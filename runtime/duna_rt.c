@@ -20,6 +20,7 @@
 // El supervisor aplica lo que init indicó con start (stop por defecto). El programa
 // termina con código 101 si algún proceso se detuvo por un fallo.
 #define _GNU_SOURCE
+#include <errno.h>
 #include <math.h>
 #include <pthread.h>
 #include <setjmp.h>
@@ -143,12 +144,12 @@ static void failure(const char *msg) {
 
 typedef struct {
     const char *msg;
-    int64_t line;
+    int64_t len, line;
 } DunaErr;
 
 void duna_fail(const DunaErr *e) {
     char m[300];
-    snprintf(m, sizeof m, "línea %lld: %s", (long long)e->line, e->msg);
+    snprintf(m, sizeof m, "línea %lld: %.*s", (long long)e->line, (int)e->len, e->msg);
     failure(m);
 }
 
@@ -289,6 +290,16 @@ void *duna_slot_reserve(void **wbuf, int64_t *wcap, int64_t arena, int64_t n, in
 // Publica un slice: si no está ya en el buffer de trabajo, lo copia ahí; después
 // intercambia los buffers. El buffer publicado anterior no se toca hasta la próxima
 // escritura del dato, así que los valores que apuntan a él siguen siendo válidos.
+// Intercambia dos buffers con sus capacidades (publica el buffer de texto de trabajo).
+void duna_bufs_swap(void **a, int64_t *ac, void **b, int64_t *bc) {
+    void *p = *a;
+    int64_t c = *ac;
+    *a = *b;
+    *ac = *bc;
+    *b = p;
+    *bc = c;
+}
+
 void duna_slot_commit(DunaSlice *slot, int64_t *cap, void **wbuf, int64_t *wcap, int64_t arena, void *data,
                       int64_t len, int64_t esz) {
     if (slot->p && data == slot->p) {  // el mismo valor que ya estaba publicado
@@ -710,4 +721,224 @@ void duna_panic_empty(int64_t line, const char *what) {
     char m[128];
     snprintf(m, sizeof m, "línea %lld: %s de un flujo vacío", (long long)line, what);
     failure(m);
+}
+
+// ---------------------------------------------------------------- strings
+// Un string es { ptr, bytes } en UTF-8, inmutable. Los resultados se reservan en la
+// arena temporal del hilo; al publicarse en un dato, el código generado los copia a
+// la arena del dato.
+
+typedef struct {
+    const char *p;
+    int64_t len;
+} DunaStr;
+
+static char *scratch_bytes(int64_t n) { return duna_alloc(0, n > 0 ? n : 1); }
+
+void duna_print_bytes(const char *p, int64_t n) { out(p, (size_t)n); }
+
+// str(x): lo que imprimiría print, capturado en un string.
+static _Thread_local Buf capture_buf;
+static _Thread_local Buf *capture_saved;
+
+void duna_capture_begin(void) {
+    capture_saved = tl_out;
+    capture_buf.len = 0;
+    tl_out = &capture_buf;
+}
+
+void duna_capture_end(DunaStr *o) {
+    tl_out = capture_saved;
+    char *d = scratch_bytes((int64_t)capture_buf.len);
+    memcpy(d, capture_buf.p, capture_buf.len);
+    o->p = d;
+    o->len = (int64_t)capture_buf.len;
+}
+
+void *duna_make_err(const char *p, int64_t n, int64_t line) {
+    DunaErr *e = duna_alloc(0, sizeof(DunaErr));
+    e->msg = p;
+    e->len = n;
+    e->line = line;
+    return e;
+}
+
+bool duna_str_eq(const char *a, int64_t an, const char *b, int64_t bn) {
+    return an == bn && (an == 0 || memcmp(a, b, (size_t)an) == 0);
+}
+
+int64_t duna_str_cmp(const char *a, int64_t an, const char *b, int64_t bn) {
+    int64_t m = an < bn ? an : bn;
+    int c = m > 0 ? memcmp(a, b, (size_t)m) : 0;
+    if (c) return c < 0 ? -1 : 1;
+    return an < bn ? -1 : an > bn;
+}
+
+// len cuenta caracteres (puntos de código), no bytes.
+int64_t duna_str_chars(const char *p, int64_t n) {
+    int64_t k = 0;
+    for (int64_t i = 0; i < n; i++) k += ((unsigned char)p[i] & 0xC0) != 0x80;
+    return k;
+}
+
+void duna_str_concat(DunaStr *o, const char *a, int64_t an, const char *b, int64_t bn) {
+    char *d = scratch_bytes(an + bn);
+    if (an) memcpy(d, a, (size_t)an);
+    if (bn) memcpy(d + an, b, (size_t)bn);
+    o->p = d;
+    o->len = an + bn;
+}
+
+static int64_t find(const char *h, int64_t hn, const char *s, int64_t sn, int64_t from) {
+    if (sn == 0) return from <= hn ? from : -1;
+    for (int64_t i = from; i + sn <= hn; i++)
+        if (h[i] == s[0] && memcmp(h + i, s, (size_t)sn) == 0) return i;
+    return -1;
+}
+
+bool duna_str_contains(const char *h, int64_t hn, const char *s, int64_t sn) { return find(h, hn, s, sn, 0) >= 0; }
+bool duna_str_starts_with(const char *h, int64_t hn, const char *s, int64_t sn) {
+    return sn <= hn && (sn == 0 || memcmp(h, s, (size_t)sn) == 0);
+}
+bool duna_str_ends_with(const char *h, int64_t hn, const char *s, int64_t sn) {
+    return sn <= hn && (sn == 0 || memcmp(h + hn - sn, s, (size_t)sn) == 0);
+}
+
+void duna_str_trim(DunaStr *o, const char *p, int64_t n) {
+    int64_t a = 0, b = n;
+    while (a < b && strchr(" \t\r\n", p[a])) a++;
+    while (b > a && strchr(" \t\r\n", p[b - 1])) b--;
+    o->p = p + a;  // un trozo del original: no hace falta copiar
+    o->len = b - a;
+}
+
+// Mayúsculas/minúsculas: ASCII y las letras latinas con tilde, diéresis o ñ
+// (U+00C0–U+00FE, que en UTF-8 son C3 80–C3 BE).
+static void change_case(DunaStr *o, const char *p, int64_t n, bool up) {
+    char *d = scratch_bytes(n);
+    for (int64_t i = 0; i < n; i++) {
+        unsigned char c = (unsigned char)p[i];
+        if (up && c >= 'a' && c <= 'z') c -= 32;
+        else if (!up && c >= 'A' && c <= 'Z') c += 32;
+        else if (c == 0xC3 && i + 1 < n) {
+            unsigned char x = (unsigned char)p[i + 1];
+            if (up && x >= 0xA0 && x <= 0xBE && x != 0xB7) x -= 0x20;        // à..þ → À..Þ (no ÷)
+            else if (!up && x >= 0x80 && x <= 0x9E && x != 0x97) x += 0x20;  // À..Þ → à..þ (no ×)
+            d[i] = (char)c;
+            d[++i] = (char)x;
+            continue;
+        }
+        d[i] = (char)c;
+    }
+    o->p = d;
+    o->len = n;
+}
+void duna_str_upper(DunaStr *o, const char *p, int64_t n) { change_case(o, p, n, true); }
+void duna_str_lower(DunaStr *o, const char *p, int64_t n) { change_case(o, p, n, false); }
+
+void duna_str_replace(DunaStr *o, const char *p, int64_t n, const char *a, int64_t an, const char *b, int64_t bn) {
+    if (an == 0) {
+        o->p = p;
+        o->len = n;
+        return;
+    }
+    int64_t count = 0;
+    for (int64_t i = find(p, n, a, an, 0); i >= 0; i = find(p, n, a, an, i + an)) count++;
+    int64_t len = n + count * (bn - an);
+    char *d = scratch_bytes(len), *w = d;
+    int64_t i = 0;
+    for (int64_t j = find(p, n, a, an, 0); j >= 0; j = find(p, n, a, an, j + an)) {
+        memcpy(w, p + i, (size_t)(j - i));
+        w += j - i;
+        if (bn) memcpy(w, b, (size_t)bn);
+        w += bn;
+        i = j + an;
+    }
+    memcpy(w, p + i, (size_t)(n - i));
+    o->p = d;
+    o->len = len;
+}
+
+// split(s, sep): los trozos apuntan al texto original. Con sep vacío, separa en caracteres.
+void duna_str_split(DunaSlice *o, const char *p, int64_t n, const char *sep, int64_t sn) {
+    int64_t parts = 0;
+    if (sn == 0) parts = duna_str_chars(p, n);
+    else
+        for (int64_t i = find(p, n, sep, sn, 0); i >= 0; i = find(p, n, sep, sn, i + sn)) parts++;
+    if (sn != 0) parts++;
+    DunaStr *xs = duna_alloc(0, parts * (int64_t)sizeof(DunaStr));
+    int64_t k = 0, i = 0;
+    if (sn == 0) {
+        while (i < n) {
+            int64_t j = i + 1;
+            while (j < n && ((unsigned char)p[j] & 0xC0) == 0x80) j++;
+            xs[k++] = (DunaStr){p + i, j - i};
+            i = j;
+        }
+    } else {
+        for (int64_t j = find(p, n, sep, sn, 0); j >= 0; j = find(p, n, sep, sn, j + sn)) {
+            xs[k++] = (DunaStr){p + i, j - i};
+            i = j + sn;
+        }
+        xs[k++] = (DunaStr){p + i, n - i};
+    }
+    o->p = xs;
+    o->len = k;
+}
+
+void duna_str_join(DunaStr *o, const DunaStr *xs, int64_t n, const char *sep, int64_t sn) {
+    int64_t len = 0;
+    for (int64_t i = 0; i < n; i++) len += xs[i].len + (i ? sn : 0);
+    char *d = scratch_bytes(len), *w = d;
+    for (int64_t i = 0; i < n; i++) {
+        if (i && sn) {
+            memcpy(w, sep, (size_t)sn);
+            w += sn;
+        }
+        if (xs[i].len) memcpy(w, xs[i].p, (size_t)xs[i].len);
+        w += xs[i].len;
+    }
+    o->p = d;
+    o->len = len;
+}
+
+// int(s) y float(s): el texto completo (sin contar espacios alrededor) debe ser un
+// número. Devuelven null o un error.
+static void *parse_error(const char *p, int64_t n, int64_t line, const char *what) {
+    char m[200];
+    int k = snprintf(m, sizeof m, "\"%.*s\" no es un %s", (int)(n > 60 ? 60 : n), p, what);
+    if (k < 0) k = 0;
+    if ((size_t)k >= sizeof m) k = sizeof m - 1;
+    char *d = scratch_bytes(k);
+    memcpy(d, m, (size_t)k);
+    return duna_make_err(d, k, line);
+}
+
+static char *trimmed_cstr(const char *p, int64_t n) {
+    DunaStr t;
+    duna_str_trim(&t, p, n);
+    char *c = scratch_bytes(t.len + 1);
+    memcpy(c, t.p, (size_t)t.len);
+    c[t.len] = 0;
+    return c;
+}
+
+void *duna_parse_int(const char *p, int64_t n, int64_t line, int64_t *out) {
+    char *c = trimmed_cstr(p, n), *end;
+    errno = 0;
+    long long v = strtoll(c, &end, 10);
+    *out = 0;
+    if (!*c || *end || errno) return parse_error(p, n, line, "número entero");
+    *out = v;
+    return NULL;
+}
+
+void *duna_parse_float(const char *p, int64_t n, int64_t line, double *out) {
+    char *c = trimmed_cstr(p, n), *end;
+    errno = 0;
+    double v = strtod(c, &end);
+    *out = 0;
+    if (!*c || *end || errno == ERANGE) return parse_error(p, n, line, "número");
+    *out = v;
+    return NULL;
 }

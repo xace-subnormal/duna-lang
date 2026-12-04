@@ -59,14 +59,39 @@ init {                               // configuración inicial, no es un main
 **Palabras clave (26):** `type arena data fn extern process on read write update
 init load unload start stop let var if else and or not true false try unsafe`.
 
-**Tipos:** `int` (i64), `float` (f64), `bool`, structs declarados con `type`, y
-slices de todos ellos: `[]int`, `[]Vec2`... También se aceptan `i64` y `f64`. Un entero literal se
+**Tipos:** `int` (i64), `float` (f64), `bool`, `string`, structs declarados con
+`type`, y slices de todos ellos: `[]int`, `[]string`, `[]Vec2`... También se aceptan `i64` y `f64`. Un entero literal se
 convierte solo a float donde hace falta (`x * 2` con `x: float`); entre variables
 la conversión es explícita: `float(n)` o `int(x)`.
 
 **Expresiones:** `+ - * / %`, `== != < <= > >=`, `and or not`, `xs[i]`
 (con comprobación de rango), `[1, 2, 3]`, bloques `{ ... }` cuyo valor es la
 última expresión, e `if c { a } else { b }` como expresión.
+
+**Strings:** texto UTF-8 inmutable.
+
+```
+let nombre = "Ana"
+"hola {nombre}, tienes {edad + 1} años"   // interpolación; {{ y }} escriben llaves
+"a" + "b"                                 // concatenación
+a == b, a < b                             // comparación (orden lexicográfico)
+str(x)                                    // cualquier valor, con el formato de print
+int("42") else 0, try float(s)            // leer números: devuelven !int y !float
+```
+
+| Función | Resultado |
+|---|---|
+| `len(s)` | cantidad de caracteres (no de bytes): `len("ñandú")` es 5 |
+| `contains(s, t)`, `starts_with(s, t)`, `ends_with(s, t)` | `bool` |
+| `split(s, sep)` | `[]string`; con `sep` vacío, separa en caracteres |
+| `join(xs, sep)` | une un `[]string` |
+| `trim(s)` | sin espacios ni saltos de línea al principio y al final |
+| `upper(s)`, `lower(s)` | también con tildes, diéresis y ñ |
+| `replace(s, viejo, nuevo)` | reemplaza todas las apariciones |
+
+Los strings pueden ir en datos, variables, parámetros, campos de structs y slices.
+`print` los muestra tal cual, y entre comillas dentro de structs y slices. Ver
+`examples/textos.duna`.
 
 **Structs:**
 
@@ -96,9 +121,10 @@ otro (AoS). Un dato no se modifica campo a campo: se asigna un valor completo.
 | `tick(100ms)`, `tick(1s)` | periódicamente. |
 
 `changed` y `tick` se pueden combinar separándolos con comas; `each` y `when` van
-solos. `each` todavía no admite datos de tipo slice. Ver `examples/eventos.duna`.
+solos. `each` todavía no admite slices ni datos que contengan strings. Ver `examples/eventos.duna`.
 
-**Errores como valores:**
+**Errores como valores** (el mensaje de `error` puede usar interpolación:
+`error("faltan {n} unidades")`):
 
 ```
 fn raiz(x: float) !float =                 // !T: un T o un error
@@ -247,6 +273,12 @@ cada arena. `make test` incluye pruebas con límites (`tests/memoria/`).
 | `crece.duna`       | 512 MiB      | 8 MiB     | 32 MiB               |
 | `intercalados.duna`| 1022 MiB     | 30 MiB    | 30 MiB               |
 
+Los datos que contienen strings (un `string`, un struct con strings o un
+`[]string`) tienen además un buffer de texto doble: al publicar, los bytes de sus
+strings se copian al de trabajo y se intercambian. Así la memoria queda acotada
+aunque el texto cambie en cada tick (`tests/memoria/textos.duna`: 64 KiB después
+de 2000 vueltas).
+
 Con dos buffers que se alternan, solo uno puede crecer en su lugar, por eso
 `crece.duna` reserva más que con un solo buffer. A cambio, publicar no copia y un
 fallo nunca deja un dato a medias.
@@ -315,4 +347,5 @@ necesita cada proceso y cuáles deben correr solos) que el runtime recorre. Las 
 4. Fuentes externas reales (teclado, red) como datos escritos por el runtime.
 5. Un dialecto MLIR `duna` para procesos y tuberías, con pases propios de fusión
    y paralelización antes de bajar a LLVM.
-6. Texto (`string`) como tipo de primera clase.
+6. Strings: subcadenas por posición (`s[a:b]`), búsqueda que devuelva posiciones,
+   y `each` con datos que contienen strings.

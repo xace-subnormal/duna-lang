@@ -12,7 +12,8 @@ static std::string tkName(TK k) {
         case TK::Int: return "int";
         case TK::Float: return "float";
         case TK::Bool: return "bool";
-        case TK::Str: return "texto";
+        case TK::Str: return "string";
+        case TK::Ptr: return "ptr";
         case TK::Void: return "nada";
         case TK::Error: return "<error>";
         case TK::Struct: return "struct";
@@ -33,11 +34,21 @@ std::string typeName(const Type& t) {
     return tkName(t.k);
 }
 
+bool hasStr(const Type& t) {
+    if (t.k == TK::Str) return true;
+    if (t.k == TK::Slice || t.k == TK::Stream) return hasStr(t.elem(0)) || (t.width == 2 && hasStr(t.elem(1)));
+    if (t.k == TK::Struct)
+        for (auto& f : t.s->fields)
+            if (hasStr(f.ty)) return true;
+    return false;
+}
+
 int sizeOf(const Type& t) {
     switch (t.k) {
         case TK::Bool: return 1;
         case TK::Struct: return t.s->size;
-        case TK::Slice: return 16;
+        case TK::Slice:
+        case TK::Str: return 16;
         default: return 8;
     }
 }

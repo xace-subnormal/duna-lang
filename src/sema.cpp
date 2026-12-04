@@ -13,8 +13,11 @@ const Type BOOL = Type::of(TK::Bool);
 
 const std::set<std::string> BUILTINS = {"print", "exit", "len",   "int",   "float", "abs",
                                         "sqrt",  "min",  "max",   "range", "zip",   "map",
-                                        "filter", "sum", "count", "fold", "error"};
-const std::set<std::string> SCALARS = {"int", "i64", "float", "f64", "bool"};
+                                        "filter", "sum", "count", "fold", "error",
+                                        "str", "contains", "starts_with", "ends_with", "split", "join",
+                                        "trim", "upper", "lower", "replace"};
+const std::set<std::string> SCALARS = {"int", "i64", "float", "f64", "bool", "string"};
+const Type STR = Type::of(TK::Str);
 
 // Un flujo de un solo valor se guarda como slice (se "recolecta").
 Type valueOf(const Type& t) {
@@ -195,6 +198,7 @@ Type Sema::resolve(const TypeAnn& a) {
     if (a.name == "int" || a.name == "i64") el = INT;
     else if (a.name == "float" || a.name == "f64") el = FLOAT;
     else if (a.name == "bool") el = BOOL;
+    else if (a.name == "string") el = STR;
     else if (structs.count(a.name)) {
         StructDecl* d = structs[a.name];
         if (d->state != 2) resolveStruct(d);
@@ -204,7 +208,7 @@ Type Sema::resolve(const TypeAnn& a) {
         for (auto& kv : structs) c.push_back(kv.first);
         std::string s = suggest(a.name, c);
         diag.error(a.loc, "tipo desconocido '" + a.name + "'",
-                   s.empty() ? "los tipos son int, float, bool, los declarados con 'type' y sus slices ([]int...)"
+                   s.empty() ? "los tipos son int, float, bool, string, los declarados con 'type' y sus slices ([]int...)"
                              : "¿quisiste decir '" + s + "'?");
         return ERR;
     }
@@ -536,6 +540,19 @@ Type Sema::binary(Expr* e, const Type* want) {
     }
     if (lt.err() || rt.err()) return ERR;
     if (lt.isStruct() || rt.isStruct()) return structBinary(e, lt, rt);
+    if (lt.isStr() || rt.isStr()) {
+        if (lt != rt) {
+            diag.error(e->loc, "'" + op + "' entre " + typeName(lt) + " y " + typeName(rt) + " no está definido",
+                       op == "+" ? "para armar un texto con valores usa interpolación: \"total: {x}\"" : "convierte con str(x)");
+            return ERR;
+        }
+        if (op == "+") return STR;
+        if (arith || logic) {
+            diag.error(e->loc, "'" + op + "' no se puede usar con strings", "+ concatena; == y < comparan");
+            return ERR;
+        }
+        return BOOL;  // == != < <= > >=: orden lexicográfico
+    }
 
     if (logic) {
         if (lt.k != TK::Bool || rt.k != TK::Bool) {
@@ -643,7 +660,7 @@ Type Sema::sliceLit(Expr* e, const Type* want) {
     if (bad) return ERR;
     Type target = anyFloat ? FLOAT : ts[0];
     if (!target.element()) {
-        diag.error(e->a[0]->loc, "un slice solo puede contener int, float, bool o structs, pero esto es " +
+        diag.error(e->a[0]->loc, "un slice solo puede contener int, float, bool, string o structs, pero esto es " +
                                      typeName(target));
         return ERR;
     }
@@ -777,11 +794,16 @@ Type Sema::elseE(Expr* e, const Type* want) {
 // error("mensaje"): en una función que devuelve !T, la termina con ese error;
 // en un proceso, hace fallar la activación (sus escrituras no se publican).
 Type Sema::errorE(Expr* e, const Type* want) {
-    if (e->a.size() != 1 || e->a[0]->k != EK::Str) {
-        diag.error(e->loc, "error recibe un texto entre comillas", "por ejemplo: error(\"el valor es negativo\")");
+    if (e->a.size() != 1) {
+        diag.error(e->loc, "error recibe un mensaje", "por ejemplo: error(\"faltan {n} unidades\")");
         return ERR;
     }
-    e->a[0]->ty = Type::of(TK::Str);
+    Type m = ex(e->a[0].get());
+    if (!m.err() && !m.isStr()) {
+        diag.error(e->a[0]->loc, "el mensaje de error debe ser string, pero es " + typeName(m),
+                   "por ejemplo: error(\"valor inválido: {x}\")");
+        return ERR;
+    }
     switch (C().k) {
         case CtxK::Fn:
             if (!C().fn->ret.fallible && !C().fn->ret.err()) {
@@ -1016,16 +1038,67 @@ Type Sema::builtin(Expr* e) {
         if (!arity(1, 1)) return ERR;
         Type t = valueOf(ex(A[0].get()));
         if (t.err()) return ERR;
-        if (t.k != TK::Slice) {
-            diag.error(A[0]->loc, "len necesita un slice, pero recibió " + typeName(t));
+        if (t.k != TK::Slice && !t.isStr()) {
+            diag.error(A[0]->loc, "len necesita un slice o un string, pero recibió " + typeName(t));
             return ERR;
         }
         return INT;
+    }
+    if (n == "str") {
+        if (!arity(1, 1)) return ERR;
+        Type t = valueOf(ex(A[0].get()));
+        if (t.err()) return ERR;
+        if (t.isVoid() || t.k == TK::Stream) {
+            diag.error(A[0]->loc, "str no puede convertir " + typeName(t) + " en texto");
+            return ERR;
+        }
+        return STR;
+    }
+    // Funciones de texto: (nombre, cantidad de argumentos string, tipo de retorno)
+    static const std::map<std::string, std::pair<int, TK>> TEXT = {
+        {"contains", {2, TK::Bool}}, {"starts_with", {2, TK::Bool}}, {"ends_with", {2, TK::Bool}},
+        {"trim", {1, TK::Str}},      {"upper", {1, TK::Str}},        {"lower", {1, TK::Str}},
+        {"replace", {3, TK::Str}},   {"split", {2, TK::Slice}}};
+    auto tf = TEXT.find(n);
+    if (tf != TEXT.end()) {
+        size_t k = (size_t)tf->second.first;
+        if (!arity(k, k)) return ERR;
+        bool bad = false;
+        for (auto& a : A) {
+            Type t = ex(a.get());
+            if (!t.err() && !t.isStr()) {
+                diag.error(a->loc, "'" + n + "' necesita strings, pero recibió " + typeName(t),
+                           t.err() ? "" : "convierte con str(x)");
+                bad = true;
+            }
+            if (t.err()) bad = true;
+        }
+        if (bad) return ERR;
+        if (tf->second.second == TK::Slice) return Type::sliceOf(STR);
+        return Type::of(tf->second.second);
+    }
+    if (n == "join") {
+        if (!arity(2, 2)) return ERR;
+        Type xs = valueOf(ex(A[0].get()));
+        Type sep = ex(A[1].get());
+        if (xs.err() || sep.err()) return ERR;
+        if (xs != Type::sliceOf(STR)) {
+            diag.error(A[0]->loc, "join necesita un []string, pero recibió " + typeName(xs),
+                       "convierte cada elemento: xs |> map(x => str(x)) |> join(\", \")");
+            return ERR;
+        }
+        if (!sep.isStr()) {
+            diag.error(A[1]->loc, "el separador de join debe ser string, pero es " + typeName(sep));
+            return ERR;
+        }
+        return STR;
     }
     if (n == "int" || n == "float" || n == "abs" || n == "sqrt") {
         if (!arity(1, 1)) return ERR;
         Type t = ex(A[0].get());
         if (t.err()) return ERR;
+        // int("42") y float("1.5") leen un número de un texto: pueden fallar.
+        if (t.isStr() && (n == "int" || n == "float")) return Type::of(n == "int" ? TK::Int : TK::Float).orError();
         if (!t.numeric()) {
             diag.error(A[0]->loc, "'" + n + "' necesita un número, pero recibió " + typeName(t));
             return ERR;
@@ -1092,7 +1165,7 @@ Type Sema::builtin(Expr* e) {
             return s;
         }
         if (!r.element()) {
-            diag.error(A[1]->loc, "la función de map debe producir int, float, bool o un struct, pero produce " +
+            diag.error(A[1]->loc, "la función de map debe producir int, float, bool, string o un struct, pero produce " +
                                       typeName(r));
             return ERR;
         }
@@ -1120,7 +1193,7 @@ Type Sema::builtin(Expr* e) {
         Type init = ex(A[1].get());
         if (s.err() || init.err()) return ERR;
         if (!init.element()) {
-            diag.error(A[1]->loc, "el valor inicial de fold debe ser int, float, bool o un struct");
+            diag.error(A[1]->loc, "el valor inicial de fold debe ser int, float, bool, string o un struct");
             return ERR;
         }
         std::vector<Type> ps{init};
@@ -1338,8 +1411,8 @@ void Sema::checkProcess(Process* pr) {
                 }
                 t.slot = findSlot(t.name, t.qual, t.loc, true);
                 if (!t.slot) break;
-                if (t.slot->ty.k == TK::Slice)
-                    diag.error(t.loc, "each todavía no admite datos de tipo slice ('" + t.name + "' es " +
+                if (t.slot->ty.k == TK::Slice || hasStr(t.slot->ty))
+                    diag.error(t.loc, "each todavía no admite datos de tipo slice ni con strings ('" + t.name + "' es " +
                                           typeName(t.slot->ty) + ")",
                                "usa changed(" + t.name + "), que se activa con el último valor");
                 pr->trigSlots.insert(t.slot);

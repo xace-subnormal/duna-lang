@@ -1,0 +1,3 @@
+// espera: no existe 'nombr'
+fn saludo(nombre: string) string = "hola {nombr}"
+init { print(saludo("Ana")) }

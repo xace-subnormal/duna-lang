@@ -1,0 +1,43 @@
+// Cuatro procesos del mismo nivel arman textos en paralelo (str usa un buffer de
+// captura por hilo) y los publican en datos de la misma arena.
+arena A {
+    data N:  int = 0
+    data T1: string = ""
+    data T2: string = ""
+    data T3: []string = []
+    data T4: string = ""
+}
+process contar
+    on     tick(1ms)
+    update N
+= if N < 40 { N + 1 } else { N }
+process p1
+    on    changed(N)
+    read  N
+    write T1
+= range(300) |> map(i => str(i * N)) |> fold("", (a, s) => if len(a) > 200 { s } else { a + s })
+process p2
+    on    changed(N)
+    read  N
+    write T2
+= upper(join(range(200) |> map(i => "número {i}") |> filter(s => contains(s, "{N % 10}")), "|"))
+process p3
+    on    changed(N)
+    read  N
+    write T3
+= split(str(range(N + 5)), ", ")
+process p4
+    on    changed(N)
+    read  N
+    write T4
+= replace(str([Vec(N, 1.5)]), "Vec", "V")
+type Vec { a: int, b: float }
+process ver
+    on   changed(N)
+    read N, T1, T2, T3, T4
+= if N == 40 {
+    print(T1)
+    print(len(T2), T3[len(T3) - 1], T4)
+    exit()
+}
+init { load A; start contar; start p1; start p2; start p3; start p4; start ver }

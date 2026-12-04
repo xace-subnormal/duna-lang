@@ -1,0 +1,62 @@
+// Strings: texto UTF-8 inmutable.
+//   - Interpolación: "hola {nombre}" ({{ y }} escriben llaves).
+//   - + concatena; == y < comparan (orden lexicográfico).
+//   - str(x) convierte cualquier valor; int(s) y float(s) pueden fallar (!int, !float).
+
+type Producto {
+    nombre: string
+    precio: float
+    stock:  int
+}
+
+// Lee una línea "nombre;precio;stock". Falla si algún número no es válido.
+fn leer(linea: string) !Producto = {
+    let campos = split(linea, ";")
+    if len(campos) != 3 { error("se esperaban 3 campos en \"{linea}\"") }
+    Producto(trim(campos[0]), try float(campos[1]), try int(campos[2]))
+}
+
+fn etiqueta(p: Producto) string = "{upper(p.nombre)} (${p.precio}, quedan {p.stock})"
+
+arena Tienda {
+    data Entrada:   string = "café; 3.5; 10\nté verde;2;0\nazúcar;1.25;x\nmañanitas;7;3"
+    data Catalogo:  []Producto = []
+    data Problemas: []string = []
+    data Resumen:   string = ""
+}
+
+process cargar
+    on    changed(Entrada)
+    read  Entrada
+    write Catalogo, Problemas
+= {
+    let lineas = split(Entrada, "\n")
+    let leidos = lineas |> map(l => leer(l) else Producto(l, 0.0, -1))   // stock -1: no se pudo leer
+    Catalogo = leidos |> filter(p => p.stock >= 0)
+    Problemas = leidos |> filter(p => p.stock < 0) |> map(p => p.nombre)
+}
+
+process resumir
+    on    changed(Catalogo)
+    read  Catalogo
+    write Resumen
+= "{len(Catalogo)} productos: " + join(Catalogo |> map(etiqueta), ", ")
+
+process mostrar
+    on   changed(Resumen)
+    read Resumen, Problemas, Catalogo
+= {
+    print(Resumen)
+    print("con problemas:", Problemas)
+    print("disponibles:", Catalogo |> filter(p => p.stock > 0) |> map(p => p.nombre))
+    print("el primero en orden:", Catalogo |> map(p => p.nombre) |> fold("~", (a, b) => if b < a { b } else { a }))
+    print("{{llaves}}", len("ñandú"), lower("ÁRBOL Ñ"), replace("a-b-c", "-", " + "), str([1.5, 2.0]))
+    print(Catalogo[0])
+}
+
+init {
+    load Tienda
+    start cargar
+    start resumir
+    start mostrar
+}

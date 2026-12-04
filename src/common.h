@@ -12,7 +12,9 @@ struct Loc {
 // Clases de tipo. Los slices contienen escalares o structs.
 // Un "flujo" (Stream) es el resultado intermedio de una tubería (map, filter,
 // zip, range): nunca se guarda en memoria, el compilador lo fusiona en un bucle.
-enum class TK { Error, Void, Int, Float, Bool, Str, Struct, Slice, Stream };
+// Str es el tipo string (texto UTF-8 inmutable: { ptr, bytes }). Ptr es un puntero
+// crudo de uso interno del generador de código.
+enum class TK { Error, Void, Int, Float, Bool, Str, Struct, Slice, Stream, Ptr };
 
 struct StructDecl;
 
@@ -46,7 +48,8 @@ struct Type {
     bool isStruct() const { return k == TK::Struct; }
     bool numeric() const { return !fallible && (k == TK::Int || k == TK::Float); }
     bool scalar() const { return !fallible && (k == TK::Int || k == TK::Float || k == TK::Bool); }
-    bool element() const { return scalar() || isStruct(); }  // lo que puede ir en un slice
+    bool isStr() const { return !fallible && k == TK::Str; }
+    bool element() const { return scalar() || isStruct() || isStr(); }  // lo que puede ir en un slice
     bool operator==(const Type& o) const {
         return k == o.k && e1 == o.e1 && e2 == o.e2 && s == o.s && s2 == o.s2 && width == o.width &&
                fallible == o.fallible;
@@ -83,6 +86,8 @@ struct StructDecl {
 };
 
 std::string typeName(const Type& t);
+// ¿El tipo contiene strings? (al publicarlo hay que copiar sus bytes a la arena del dato)
+bool hasStr(const Type& t);
 // Tamaño y alineación en memoria (coinciden con el data layout de LLVM).
 int sizeOf(const Type& t);
 int alignOf(const Type& t);

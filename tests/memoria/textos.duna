@@ -1,0 +1,37 @@
+// max-kib: 4096
+// Datos con strings que cambian en cada tick durante 2000 vueltas: un string, un
+// struct con un string y un []string. Sus bytes se copian a la arena del dato al
+// publicar; la memoria debe quedar acotada, no crecer con las vueltas.
+type Etiqueta { texto: string, n: int }
+
+arena Datos {
+    data Linea:    string = ""
+    data Marca:    Etiqueta = Etiqueta()
+    data Palabras: []string = []
+    data Vueltas:  int = 0
+}
+
+process escribir
+    on     tick(1ms)
+    update Vueltas
+    write  Linea, Marca, Palabras
+= {
+    Vueltas = Vueltas + 1
+    Linea = "vuelta número {Vueltas} " + str(range(Vueltas % 50))
+    Marca = Etiqueta("marca {Vueltas * 7}", Vueltas)
+    Palabras = range(Vueltas % 100 + 1) |> map(i => "palabra-{i}-{Vueltas}")
+}
+
+process terminar
+    on   changed(Vueltas)
+    read Vueltas, Linea, Marca, Palabras
+= if Vueltas >= 2000 {
+    print(len(Linea), Marca, len(Palabras), Palabras[0])
+    exit()
+}
+
+init {
+    load Datos
+    start escribir
+    start terminar on error exit
+}

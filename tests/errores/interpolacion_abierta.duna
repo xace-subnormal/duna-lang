@@ -1,0 +1,2 @@
+// espera: falta '}' para cerrar la interpolación
+init { print("hola {nombre") }

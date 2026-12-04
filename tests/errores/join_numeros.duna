@@ -1,0 +1,2 @@
+// espera: join necesita un []string, pero recibió []int
+init { print(join([1, 2, 3], ", ")) }

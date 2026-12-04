@@ -1,0 +1,6 @@
+3 productos: CAFÉ ($3.5, quedan 10), TÉ VERDE ($2.0, quedan 0), MAÑANITAS ($7.0, quedan 3)
+con problemas: ["azúcar;1.25;x"]
+disponibles: ["café", "mañanitas"]
+el primero en orden: café
+{llaves} 5 árbol ñ a + b + c [1.5, 2.0]
+Producto(nombre: "café", precio: 3.5, stock: 10)

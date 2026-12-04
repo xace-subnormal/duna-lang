@@ -1,0 +1,2 @@
+// espera: 'int' puede devolver un error (!int) y hay que manejarlo
+init { print(int("42") + 1) }

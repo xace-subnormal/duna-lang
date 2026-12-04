@@ -44,10 +44,12 @@ static bool continuesBefore(const Token& t) {
     return isPunct(t, {"|>", "=", "==", "!=", "<=", ">=", "+", "*", "/", "%", "=>", ".", "and", "or"});
 }
 
-std::vector<Token> lex(const std::string& src) {
+// Tokens sin filtrar los saltos de línea, terminados en End. line0/col0: posición
+// del primer carácter (para lexear el código dentro de una interpolación).
+static std::vector<Token> lexRaw(const std::string& src, int line0, int col0) {
     std::vector<Token> raw;
     std::vector<char> stack;  // pila de ( [ { abiertos
-    int line = 1, col = 1;
+    int line = line0, col = col0;
     size_t i = 0, n = src.size();
 
     auto adv = [&] {
@@ -140,11 +142,63 @@ std::vector<Token> lex(const std::string& src) {
         if (c == '"') {
             adv();
             std::string s;
+            // Interpolación: "a {x} b" se convierte en ("a " + str(x) + " b").
+            std::vector<Token> parts;  // tokens de la concatenación, si hay {...}
+            auto tok = [&](Tk k, const std::string& txt, Loc l) {
+                Token t;
+                t.t = k;
+                t.s = txt;
+                t.loc = l;
+                return t;
+            };
+            auto textPart = [&] {
+                if (s.empty()) return;
+                if (!parts.empty()) parts.push_back(tok(Tk::Punct, "+", loc));
+                parts.push_back(tok(Tk::Str, s, loc));
+                s.clear();
+            };
             while (true) {
                 if (i >= n || src[i] == '\n')
                     lexFail(loc, "texto sin cerrar", "agrega '\"' al final del texto");
                 char d = src[i];
                 if (d == '"') { adv(); break; }
+                if ((d == '{' || d == '}') && i + 1 < n && src[i + 1] == d) {  // {{ y }} son llaves literales
+                    s += d;
+                    adv();
+                    adv();
+                    continue;
+                }
+                if (d == '}')
+                    lexFail({line, col}, "'}' sin '{' dentro del texto", "para escribir una llave usa }}");
+                if (d == '{') {
+                    Loc open{line, col};
+                    textPart();
+                    adv();
+                    size_t start = i;
+                    Loc inner{line, col};
+                    int depth = 0;
+                    bool inStr = false;
+                    while (i < n && src[i] != '\n' && (inStr || depth > 0 || src[i] != '}')) {
+                        if (src[i] == '"' && (i == 0 || src[i - 1] != '\\')) inStr = !inStr;
+                        else if (!inStr && src[i] == '{') depth++;
+                        else if (!inStr && src[i] == '}') depth--;
+                        adv();
+                    }
+                    if (i >= n || src[i] != '}')
+                        lexFail(open, "falta '}' para cerrar la interpolación", "para escribir una llave usa {{");
+                    std::string code = src.substr(start, i - start);
+                    adv();
+                    if (code.find_first_not_of(" \t") == std::string::npos)
+                        lexFail(open, "interpolación vacía", "escribe una expresión entre las llaves: {x}");
+                    std::vector<Token> sub = lexRaw(code, inner.line, inner.col);
+                    sub.pop_back();  // End
+                    if (!parts.empty()) parts.push_back(tok(Tk::Punct, "+", open));
+                    parts.push_back(tok(Tk::Ident, "str", open));
+                    parts.push_back(tok(Tk::Punct, "(", open));
+                    parts.insert(parts.end(), sub.begin(), sub.end());
+                    parts.push_back(tok(Tk::Punct, ")", open));
+                    continue;
+                }
                 if (d == '\\') {
                     adv();
                     if (i >= n) lexFail(loc, "texto sin cerrar");
@@ -164,7 +218,14 @@ std::vector<Token> lex(const std::string& src) {
                 s += d;
                 adv();
             }
-            push(Tk::Str, s, loc);
+            if (parts.empty()) {
+                push(Tk::Str, s, loc);
+            } else {
+                textPart();
+                push(Tk::Punct, "(", loc);
+                raw.insert(raw.end(), parts.begin(), parts.end());
+                push(Tk::Punct, ")", loc);
+            }
             continue;
         }
 
@@ -199,6 +260,11 @@ std::vector<Token> lex(const std::string& src) {
         end.loc = {line, col};
         raw.push_back(end);
     }
+    return raw;
+}
+
+std::vector<Token> lex(const std::string& src) {
+    std::vector<Token> raw = lexRaw(src, 1, 1);
 
     // Filtra saltos de línea redundantes o que solo continúan la expresión.
     std::vector<Token> out;
