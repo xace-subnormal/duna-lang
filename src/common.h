@@ -72,6 +72,7 @@ struct TypeAnn {
     bool slice = false;
     bool fallible = false;  // !T
     bool ptr = false;       // *T
+    bool soa = false;       // soa []T (solo en datos)
     bool present = false;
     Loc loc;
     std::shared_ptr<FnTypeAnn> fn;  // fn(int, int) float: solo en parámetros de fn

@@ -122,6 +122,12 @@ guardan los elementos uno tras otro (AoS). Un dato no se modifica campo a campo:
 se asigna un valor completo (`Local = Local with { jugadores: Local.jugadores + [j] }`).
 Dos slices son iguales (`==`) si tienen el mismo largo y los mismos elementos.
 
+**soa:** `data Ps: soa []Particula = []` guarda el dato por columnas (un arreglo por
+campo escalar, aplanando los structs anidados). Las tuberías que lo recorren leen
+solo las columnas que usan, lo que ayuda a vectorizar; usarlo como valor común
+(`Ps[i]`, pasarlo a una fn) arma una copia AoS. Los campos deben ser números o
+bool, y `each` todavía no admite datos soa.
+
 **Enums y match:** si las llaves de un `type` no empiezan con `campo:`, es un enum:
 una lista de variantes, cada una con sus propios datos (o ninguno).
 
@@ -473,7 +479,6 @@ necesita cada proceso y cuáles deben correr solos) que el runtime recorre. Las 
 
 ## Pendiente (siguientes pasos sugeridos)
 
-1. Structs en formato SoA para `[]Struct` (mejor para SIMD).
 2. Paralelismo dentro de un proceso: repartir una tubería grande entre hilos.
 5. Un dialecto MLIR `duna` para procesos y tuberías, con pases propios de fusión
    y paralelización antes de bajar a LLVM.

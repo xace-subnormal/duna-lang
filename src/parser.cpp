@@ -159,6 +159,10 @@ TypeAnn Parser::type() {
         return t;
     }
     if (accept("!")) t.fallible = true;
+    if (cur().t == Tk::Ident && cur().s == "soa" && T[p + 1].t == Tk::Punct && T[p + 1].s == "[") {
+        p++;  // soa []Struct (no es palabra clave)
+        t.soa = true;
+    }
     if (accept("[")) {
         expect("]", "en el tipo slice", "un slice se escribe []int");
         t.slice = true;

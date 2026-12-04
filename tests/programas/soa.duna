@@ -1,0 +1,40 @@
+// soa []Struct: el mismo programa con un dato soa y uno AoS da los mismos resultados.
+type Vec2 { x: float, y: float }
+type P { pos: Vec2, vel: Vec2, viva: bool, id: i32, tipo: u8 }
+
+fn mover(p: P) P = p with { pos: p.pos + p.vel * 0.5, viva: p.pos.x < 6.0 }
+
+arena Mundo {
+    data Ps:   soa []P = range(5) |> map(i => P(Vec2(float(i), 0.0), Vec2(1.0, float(i)), true, i32(i), u8(i * 50)))
+    data Qs:   []P = range(5) |> map(i => P(Vec2(float(i), 0.0), Vec2(1.0, float(i)), true, i32(i), u8(i * 50)))
+    data Paso: int = 0
+}
+process avanzar
+    on     tick(1ms)
+    update Ps, Qs, Paso
+= {
+    Ps = Ps |> map(p => mover(p)) |> filter(p => p.viva)
+    Qs = Qs |> map(p => mover(p)) |> filter(p => p.viva)
+    Paso = Paso + 1
+    if Paso == 4 { stop avanzar }
+}
+process ver
+    on   changed(Paso)
+    read Ps, Qs, Paso
+= {
+    let xs = Ps |> map(p => p.pos.x) |> sum
+    print(Paso, len(Ps), xs, Ps == Qs)
+    if Paso == 4 {
+        print(Ps)
+        print(Ps[1].tipo, Ps |> map(p => int(p.id)), Ps[len(Ps) - 1] == Qs[len(Qs) - 1])
+        unload Mundo to "build/prueba_soa.txt"
+        load Mundo from "build/prueba_soa.txt"
+        print(Ps == Qs, len(Ps))
+        exit()
+    }
+}
+init {
+    load Mundo
+    start avanzar
+    start ver
+}

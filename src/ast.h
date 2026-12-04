@@ -88,6 +88,7 @@ struct Slot {
     int id = 0;
     std::vector<Process*> writers;     // en orden de declaración
     std::vector<Process*> eachSubs;    // procesos con on each(este dato)
+    bool soa = false;                  // soa []Struct: una columna por campo en la arena
 };
 
 struct Arena {

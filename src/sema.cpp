@@ -229,7 +229,23 @@ private:
 
 // ---------------------------------------------------------------- tipos
 
+// ¿Todos los campos (aplanando los structs anidados) son números o bool?
+static bool soaLeaves(const StructDecl* d) {
+    for (auto& f : d->fields) {
+        if (f.ty.isStruct()) {
+            if (!soaLeaves(f.ty.s)) return false;
+        } else if (!f.ty.scalar()) {
+            return false;
+        }
+    }
+    return true;
+}
+
 Type Sema::resolve(const TypeAnn& a) {
+    if (a.soa) {
+        diag.error(a.loc, "soa solo se puede usar en el tipo de un dato", "por ejemplo: data Ps: soa []Particula = []");
+        return ERR;
+    }
     if (a.fn) {
         diag.error(a.loc, "un tipo función solo puede ser el de un parámetro de fn",
                    "por ejemplo: fn aplicar(f: fn(int) int, x: int) int = f(x)");
@@ -714,7 +730,7 @@ Type Sema::binary(Expr* e, const Type* want) {
         return lt;
     }
     if (op == "==" || op == "!=") {
-        if ((!lt.scalar() && lt.k != TK::Enum && lt.k != TK::RawPtr) || lt != rt) {
+        if ((!lt.scalar() && lt.k != TK::Enum && lt.k != TK::RawPtr && lt.k != TK::Slice) || lt != rt) {
             diag.error(e->loc, "no se puede comparar " + typeName(lt) + " con " + typeName(rt));
             return ERR;
         }
@@ -1813,6 +1829,10 @@ void Sema::checkProcess(Process* pr) {
                 }
                 t.slot = findSlot(t.name, t.qual, t.loc, true);
                 if (!t.slot) break;
+                if (t.slot->soa) {
+                    diag.error(t.loc, "each todavía no admite datos soa", "usa changed(" + t.name + ")");
+                    break;
+                }
                 pr->trigSlots.insert(t.slot);
                 pr->eachSlot = t.slot;
                 t.slot->eachSubs.push_back(pr);
@@ -2047,7 +2067,16 @@ void Sema::run() {
                 diag.error(S->loc, "ya existe un dato '" + S->name + "' (en la arena '" + prev->second->arena->name + "')",
                            "los nombres de datos son únicos en todo el programa");
             if (!clash) slots[S->name] = S.get();  // si choca, el nombre sigue siendo del programa
-            S->ty = resolve(S->ann);
+            TypeAnn ann = S->ann;
+            ann.soa = false;
+            S->ty = resolve(ann);
+            if (S->ann.soa && !S->ty.err()) {
+                if (S->ty.k != TK::Slice || S->ty.e1 != TK::Struct || !soaLeaves(S->ty.s))
+                    diag.error(S->ann.loc, "soa necesita un slice de structs cuyos campos sean números o bool",
+                               "por ejemplo: type P { pos: Vec2, masa: float } y data Ps: soa []P = []");
+                else
+                    S->soa = true;
+            }
             if (S->ty.k == TK::RawPtr) {
                 diag.error(S->ann.loc, "un dato no puede ser un puntero", "los punteros solo viven en variables y parámetros");
                 S->ty = ERR;

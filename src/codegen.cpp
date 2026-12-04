@@ -25,6 +25,7 @@
 #include "codegen.h"
 
 #include <cstring>
+#include <algorithm>
 #include <functional>
 #include <set>
 
@@ -358,6 +359,127 @@ private:
     Val loadSlot(Slot* s);
     void assignSlot(Slot* s, Expr* value);
     void publish(Slot* s, const Val& v, bool always);
+    // ---- soa []Struct: cada campo escalar (aplanado) en su propia columna. Las
+    // columnas van una tras otra, de las de 8 bytes a las de 1 (así quedan alineadas),
+    // y cada una tiene tantos elementos como el slice: el elemento i del campo k
+    // está en base + n * col_k + i * tam_k.
+    struct Leaf {
+        std::vector<int> path;
+        Type t;
+        int size, col;
+    };
+    std::vector<Leaf> leaves(const Type& st) {
+        std::vector<Leaf> out;
+        std::function<void(const StructDecl*, std::vector<int>)> walk = [&](const StructDecl* d, std::vector<int> pre) {
+            for (size_t i = 0; i < d->fields.size(); i++) {
+                std::vector<int> p = pre;
+                p.push_back((int)i);
+                if (d->fields[i].ty.isStruct()) walk(d->fields[i].ty.s, p);
+                else out.push_back({p, d->fields[i].ty, sizeOf(d->fields[i].ty), 0});
+            }
+        };
+        walk(st.s, {});
+        std::stable_sort(out.begin(), out.end(), [](const Leaf& a, const Leaf& b) { return a.size > b.size; });
+        int c = 0;
+        for (auto& l : out) {
+            l.col = c;
+            c += l.size;
+        }
+        return out;
+    }
+    int soaSize(const Type& st) {
+        int n = 0;
+        for (auto& l : leaves(st)) n += l.size;
+        return n;
+    }
+    static std::string idxs(const std::vector<int>& p) {
+        std::string s;
+        for (int i : p) s += ", " + std::to_string(i);
+        return s;
+    }
+    Val soaColPtr(const Leaf& l, const std::string& base, const std::string& n, const std::string& i) {
+        Val off = op("mul i64 " + n + ", " + std::to_string(l.col), T_INT);
+        Val col = op("getelementptr i8, ptr " + base + ", i64 " + off.r, T_PTR);
+        return op("getelementptr " + lty(l.t) + ", ptr " + col.r + ", i64 " + i, T_PTR);
+    }
+    Val soaLoad(const Type& st, const std::string& base, const std::string& n, const std::string& i) {
+        Val acc{"zeroinitializer", st};
+        for (auto& l : leaves(st)) {
+            Val v = op("load " + lty(l.t) + ", ptr " + soaColPtr(l, base, n, i).r, l.t);
+            acc = op("insertvalue " + lty(st) + " " + acc.r + ", " + lty(l.t) + " " + v.r + idxs(l.path), st);
+        }
+        return acc;
+    }
+    void soaStore(const Val& v, const std::string& base, const std::string& n, const std::string& i) {
+        for (auto& l : leaves(v.ty)) {
+            Val x = op("extractvalue " + lty(v.ty) + " " + v.r + idxs(l.path), l.t);
+            emit("store " + lty(l.t) + " " + x.r + ", ptr " + soaColPtr(l, base, n, i).r);
+        }
+    }
+    // AoS → soa (en la arena temporal) y al revés.
+    Val toSoa(const Val& v) {
+        Type et = v.ty.elem(0);
+        Val p = extract(v, 0), n = extract(v, 1);
+        Val bytes = op("mul i64 " + n.r + ", " + std::to_string(soaSize(et)), T_INT);
+        Val buf = op("call ptr @duna_alloc(i64 0, i64 " + bytes.r + ")", T_PTR);
+        loop(intV(0), n, [&](const Val& i) { return std::vector<Val>{i}; },
+             [&](std::vector<Val>& el, const std::string&) {
+                 Val e = op("load " + lty(et) + ", ptr " + elemPtr(et, p.r, el[0].r).r, et);
+                 soaStore(e, buf.r, n.r, el[0].r);
+             });
+        return makeSlice(buf.r, n.r, et);
+    }
+    Val fromSoa(const Val& v) {
+        Type et = v.ty.elem(0);
+        Val p = extract(v, 0), n = extract(v, 1);
+        Val bytes = op("mul i64 " + n.r + ", " + std::to_string(sizeOf(et)), T_INT);
+        Val buf = op("call ptr @duna_alloc(i64 0, i64 " + bytes.r + ")", T_PTR);
+        loop(intV(0), n, [&](const Val& i) { return std::vector<Val>{i}; },
+             [&](std::vector<Val>& el, const std::string&) {
+                 Val e = soaLoad(et, p.r, n.r, el[0].r);
+                 emit("store " + lty(et) + " " + e.r + ", ptr " + elemPtr(et, buf.r, el[0].r).r);
+             });
+        return makeSlice(buf.r, n.r, et);
+    }
+    // Una tubería escrita directamente en columnas (en s, si el proceso lo asigna una
+    // sola vez, o en la arena temporal). Si filter deja menos elementos que el
+    // máximo, las columnas se acercan al final para que su largo sea el del slice.
+    Val collectSoa(Expr* e, Slot* s) {
+        Type et = e->ty.elem(0);
+        int ssz = soaSize(et);
+        std::string outLen = alloca("i64"), cap = alloca("i64");
+        std::string buf;
+        stream(
+            e,
+            [&](const Val& n) {
+                if (s)
+                    buf = op("call ptr @duna_slot_reserve(ptr " + g("wbuf.", s->name) + ", ptr " + g("wcap.", s->name) +
+                                 ", i64 " + std::to_string(s->arena->id) + ", i64 " + n.r + ", i64 " + std::to_string(ssz) + ")",
+                             T_PTR).r;
+                else
+                    buf = op("call ptr @duna_alloc(i64 0, i64 " + op("mul i64 " + n.r + ", " + std::to_string(ssz), T_INT).r + ")",
+                             T_PTR).r;
+                emit("store i64 0, ptr " + outLen);
+                emit("store i64 " + n.r + ", ptr " + cap);
+            },
+            [&](std::vector<Val>& el, const std::string&) {
+                Val l = op("load i64, ptr " + outLen, T_INT);
+                Val c = op("load i64, ptr " + cap, T_INT);
+                soaStore(el[0], buf, c.r, l.r);
+                emit("store i64 " + op("add i64 " + l.r + ", 1", T_INT).r + ", ptr " + outLen);
+            });
+        Val n = op("load i64, ptr " + outLen, T_INT), c = op("load i64, ptr " + cap, T_INT);
+        for (auto& l : leaves(et)) {
+            if (l.col == 0) continue;
+            Val from = op("getelementptr i8, ptr " + buf + ", i64 " + op("mul i64 " + c.r + ", " + std::to_string(l.col), T_INT).r, T_PTR);
+            Val to = op("getelementptr i8, ptr " + buf + ", i64 " + op("mul i64 " + n.r + ", " + std::to_string(l.col), T_INT).r, T_PTR);
+            Val bytes = op("mul i64 " + n.r + ", " + std::to_string(l.size), T_INT);
+            emit("call void @llvm.memmove.p0.p0.i64(ptr " + to.r + ", ptr " + from.r + ", i64 " + bytes.r + ", i1 false)");
+        }
+        return makeSlice(buf, n.r, et);
+    }
+    Val loadSlotRaw(Slot* s);
+    void publishValue(Slot* s, const Val& v, bool always) { publish(s, s->soa ? toSoa(v) : v, always); }
     void publishEvent(Slot* s);
     void syncWork(Arena* a, bool reload);
     Val coerce(const Val& v, const Type& to);
@@ -398,6 +520,12 @@ std::string CG::str(const std::string& s) {
 // Lectura de un dato: dentro de un proceso, los que escribe se leen de su copia
 // local; con on each(Dato), el dato es el valor del evento que se está procesando.
 Val CG::loadSlot(Slot* s) {
+    Val v = loadSlotRaw(s);
+    return s->soa ? fromSoa(v) : v;
+}
+
+// El valor tal como está guardado (en un dato soa, las columnas).
+Val CG::loadSlotRaw(Slot* s) {
     if (curProc) {
         auto w = work.find(s);
         if (w != work.end()) return op("load " + lty(s->ty) + ", ptr " + w->second.val, s->ty);
@@ -409,11 +537,13 @@ Val CG::loadSlot(Slot* s) {
 
 void CG::assignSlot(Slot* s, Expr* value) {
     if (!curProc) {  // init y valores iniciales: se publica en el momento
-        publish(s, expr(value), false);
+        publishValue(s, expr(value), false);
         return;
     }
     Work& w = work.at(s);
-    Val v = w.direct && value->ty.k == TK::Stream ? collectInto(value, s) : expr(value);
+    Val v;
+    if (s->soa) v = value->ty.k == TK::Stream ? collectSoa(value, w.direct ? s : nullptr) : toSoa(expr(value));
+    else v = w.direct && value->ty.k == TK::Stream ? collectInto(value, s) : expr(value);
     emit("store " + lty(s->ty) + " " + v.r + ", ptr " + w.val);
     emit("store i1 true, ptr " + w.dirty);
 }
@@ -424,9 +554,10 @@ void CG::publish(Slot* s, const Val& v0, bool always) {
     std::string id = std::to_string(s->id);
     if (s->ty.k == TK::Slice) {
         Val p = extract(v0, 0), n = extract(v0, 1);
+        int esz = s->soa ? soaSize(s->ty.elem(0)) : sizeOf(s->ty.elem(0));
         emit("call void @duna_slot_commit(ptr " + gp + ", ptr " + g("cap.", s->name) + ", ptr " + g("wbuf.", s->name) +
              ", ptr " + g("wcap.", s->name) + ", i64 " + std::to_string(s->arena->id) + ", ptr " + p.r + ", i64 " +
-             n.r + ", i64 " + std::to_string(sizeOf(s->ty.elem(0))) + ")");
+             n.r + ", i64 " + std::to_string(esz) + ")");
         Type et = s->ty.elem(0);
         if (hasStr(et)) {
             // Los elementos ya están en el buffer del dato: copia los bytes de sus strings
@@ -1198,6 +1329,15 @@ void CG::stream(Expr* s, const Bound& onBound, const Body& body) {
             return;
         }
     }
+    // Fuente: un dato soa, leído por columnas (las que no se usan, el optimizador las descarta).
+    if (s->k == EK::Name && s->slot && s->slot->soa) {
+        Val v = loadSlotRaw(s->slot);
+        Type et = v.ty.elem(0);
+        Val p = extract(v, 0), len = extract(v, 1);
+        onBound(len);
+        loop(intV(0), len, [&](const Val& i) { return std::vector<Val>{soaLoad(et, p.r, len.r, i.r)}; }, body);
+        return;
+    }
     // Fuente: un slice cualquiera.
     Val v = expr(s);
     Type et = v.ty.elem(0);
@@ -1722,7 +1862,7 @@ void CG::genLoad(Arena* a, bool fromFile) {
         emit("call void @duna_file_open(ptr %path, i64 %plen, i64 %line, ptr " + str(a->name) + ")");
     for (auto& s : a->slots) {
         if (!fromFile) {
-            publish(s.get(), s->init ? expr(s->init.get()) : zeroOf(s->ty), true);
+            publishValue(s.get(), s->init ? expr(s->init.get()) : zeroOf(s->ty), true);
             continue;
         }
         std::string o = alloca(lty(s->ty));
@@ -1732,10 +1872,10 @@ void CG::genLoad(Arena* a, bool fromFile) {
         std::string yes = blk("archivo"), no = blk("inicial"), done = blk("listo");
         condBr(found.r, yes, no);
         label(yes);
-        publish(s.get(), op("load " + lty(s->ty) + ", ptr " + o, s->ty), true);
+        publishValue(s.get(), op("load " + lty(s->ty) + ", ptr " + o, s->ty), true);
         br(done);
         label(no);
-        publish(s.get(), s->init ? expr(s->init.get()) : zeroOf(s->ty), true);
+        publishValue(s.get(), s->init ? expr(s->init.get()) : zeroOf(s->ty), true);
         br(done);
         label(done);
     }
@@ -1910,6 +2050,7 @@ declare void @duna_panic_slice(i64, i64, i64, i64) noreturn
 declare ptr @duna_parse_int(ptr, i64, i64, ptr)
 declare ptr @duna_parse_float(ptr, i64, i64, ptr)
 declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
+declare void @llvm.memmove.p0.p0.i64(ptr, ptr, i64, i1)
 declare void @duna_arena_load(i64)
 declare void @duna_arena_unload(i64)
 declare void @duna_start(i64, i64)
