@@ -76,7 +76,27 @@ int alignOf(const Type& t) {
     }
 }
 
+int Diagnostics::addFile(const std::string& f, const std::string& src) {
+    std::vector<std::string> ls;
+    std::string cur;
+    for (char c : src) {
+        if (c == '\n') {
+            ls.push_back(cur);
+            cur.clear();
+        } else if (c != '\r') {
+            cur += c;
+        }
+    }
+    ls.push_back(cur);
+    files.push_back(f);
+    fileLines.push_back(std::move(ls));
+    return (int)files.size() - 1;
+}
+
 void Diagnostics::load(const std::string& f, const std::string& src) {
+    files.clear();
+    fileLines.clear();
+    addFile(f, src);
     file = f;
     lines.clear();
     std::string cur;
@@ -105,9 +125,12 @@ void Diagnostics::report(bool isErr, Loc l, const std::string& msg, const std::s
     if (l.line > 0) {
         std::string num = std::to_string(l.line);
         pad = std::string(num.size(), ' ');
-        fprintf(stderr, "%s%s-->%s %s:%d:%d\n", pad.c_str(), L, R, file.c_str(), l.line, l.col);
-        if (l.line <= (int)lines.size()) {
-            const std::string& text = lines[l.line - 1];
+        bool known = l.file >= 0 && l.file < (int)files.size();
+        const std::string& fname = known ? files[l.file] : file;
+        const std::vector<std::string>& flines = known ? fileLines[l.file] : lines;
+        fprintf(stderr, "%s%s-->%s %s:%d:%d\n", pad.c_str(), L, R, fname.c_str(), l.line, l.col);
+        if (l.line <= (int)flines.size()) {
+            const std::string& text = flines[l.line - 1];
             // Prefijo con espacios (respetando tabs) hasta la columna, contando UTF-8.
             std::string caret;
             int col = 1;

@@ -1,0 +1,17 @@
+// Biblioteca estándar de Duna: textos.  Uso: use texto
+
+fn repetir(s: string, n: int) string = range(n) |> map(i => s) |> join("")
+
+// Rellena por la izquierda (o la derecha) con c hasta tener n caracteres
+fn rellenar_izq(s: string, n: int, c: string) string = repetir(c, max(n - len(s), 0)) + s
+fn rellenar_der(s: string, n: int, c: string) string = s + repetir(c, max(n - len(s), 0))
+
+// Primera letra en mayúscula
+fn capitalizar(s: string) string = if len(s) == 0 { s } else { upper(s[0]) + s[1:] }
+
+// Cuántas veces aparece t en s (sin solaparse)
+fn contar(s: string, t: string) int = if len(t) == 0 { 0 } else { len(split(s, t)) - 1 }
+
+fn invertir_texto(s: string) string = range(len(s)) |> map(i => s[len(s) - 1 - i]) |> join("")
+
+fn palabras(s: string) []string = split(trim(s), " ") |> filter(w => len(w) > 0)

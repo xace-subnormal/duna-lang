@@ -56,7 +56,7 @@ init {                               // configuración inicial, no es un main
 }
 ```
 
-**Palabras clave (28):** `type arena data fn extern process on read write update
+**Palabras clave (29):** `use type arena data fn extern process on read write update
 init load unload start stop let var if else and or not true false try unsafe with match`.
 
 **Tipos:** `int` (i64), `float` (f64), `bool`, `string`, structs declarados con
@@ -142,6 +142,19 @@ fn nombre(n: int) string = match n { 0 => "cero", 1 => "uno", else => "muchos" }
 bool) o `else`. El compilador exige cubrir todas las variantes de un enum (o poner
 `else`), y `else` con números y strings. Los enums se pueden comparar con `==`,
 guardar en datos y slices, enviar por `each` y guardar en archivos.
+
+**Módulos:** `use "geometria.duna"` suma al programa las declaraciones de otro
+archivo (la ruta es relativa al archivo que lo usa); `use mate` carga un módulo de
+la biblioteca estándar (`lib/`, o la carpeta de `DUNA_LIB`). Cada archivo se carga
+una sola vez aunque varios lo usen, todos los nombres son comunes, y los errores
+señalan el archivo donde ocurren. Un módulo puede declarar tipos, arenas, `fn` y
+procesos, pero no `init`.
+
+| Módulo | Contenido |
+|---|---|
+| `mate` | `pi`, `tau`, `limitar`, `mezclar`, `signo`, `radianes`, `grados`, `potencia`, `potencia_int`, `mcd`, `mcm`, `factorial`, `es_primo`, `promedio` |
+| `listas` | para `[]int`: `todos`, `alguno`, `contar_si`, `posicion`, `indice`, `contiene`, `invertir`, `tomar`, `saltar`, `de_a` |
+| `texto` | `repetir`, `rellenar_izq`, `rellenar_der`, `capitalizar`, `contar`, `invertir_texto`, `palabras` |
 
 **Funciones que reciben funciones:** un parámetro puede tener tipo función,
 `fn(tipos) resultado`. Se le pasa una función anónima o el nombre de una `fn`:
@@ -441,8 +454,6 @@ necesita cada proceso y cuáles deben correr solos) que el runtime recorre. Las 
 2. Paralelismo dentro de un proceso: repartir una tubería grande entre hilos.
 5. Un dialecto MLIR `duna` para procesos y tuberías, con pases propios de fusión
    y paralelización antes de bajar a LLVM.
-7. Módulos e imports: programas en varios archivos y una biblioteca estándar
-   escrita en Duna.
 13. Punteros crudos en `unsafe`.
 14. Herramientas: información de depuración (DWARF), recuperación de errores en el
     parser, resaltado de sintaxis, formateador y LSP.

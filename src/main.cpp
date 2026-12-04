@@ -30,6 +30,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
+#include <set>
 #include <iostream>
 #include <sstream>
 
@@ -37,6 +38,14 @@
 #include "lexer.h"
 #include "parser.h"
 #include "sema.h"
+
+static std::string exeDir();
+
+// Biblioteca estándar: DUNA_LIB o lib/ junto al compilador (build/../lib).
+static std::string libDir() {
+    if (const char* l = getenv("DUNA_LIB")) return l;
+    return exeDir() + "/../lib";
+}
 
 static int usage() {
     fprintf(stderr,
@@ -246,6 +255,39 @@ int main(int argc, char** argv) {
     Program P;
     try {
         P = parse(lex(src));
+        // Módulos: cada archivo se lee una vez, y sus declaraciones se suman al programa.
+        std::set<std::string> loaded;
+        if (char* r = realpath(file.c_str(), nullptr)) {
+            loaded.insert(r);
+            free(r);
+        }
+        for (size_t k = 0; k < P.uses.size(); k++) {
+            Use u = P.uses[k];
+            std::string from = diag.files[u.loc.file];
+            std::string dir = from.find('/') == std::string::npos ? "." : from.substr(0, from.rfind('/'));
+            std::string path = u.isStd ? libDir() + "/" + u.path + ".duna" : (u.path[0] == '/' ? u.path : dir + "/" + u.path);
+            char* r = realpath(path.c_str(), nullptr);
+            std::ifstream mi(path);
+            if (!r || !mi) {
+                free(r);
+                diag.error(u.loc, u.isStd ? "no existe el módulo '" + u.path + "' en la biblioteca estándar (" + libDir() + ")"
+                                          : "no pude abrir '" + path + "'");
+                continue;
+            }
+            bool seen = !loaded.insert(r).second;
+            free(r);
+            if (seen) continue;
+            std::stringstream ms;
+            ms << mi.rdbuf();
+            int idx = diag.addFile(path, ms.str());
+            Program Q = parse(lex(ms.str(), idx));
+            if (Q.init) diag.error(Q.initLoc, "un módulo no puede tener init", "init va en el programa principal");
+            for (auto& x : Q.uses) P.uses.push_back(x);
+            for (auto& x : Q.structs) P.structs.push_back(std::move(x));
+            for (auto& x : Q.arenas) P.arenas.push_back(std::move(x));
+            for (auto& x : Q.fns) P.fns.push_back(std::move(x));
+            for (auto& x : Q.procs) P.procs.push_back(std::move(x));
+        }
     } catch (CompileError&) {
         return 1;
     }

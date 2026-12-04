@@ -7,6 +7,7 @@
 
 struct Loc {
     int line = 0, col = 0;
+    int file = 0;  // índice en diag.files (0: el programa principal)
 };
 
 // Clases de tipo. Los slices contienen escalares o structs.
@@ -118,8 +119,11 @@ int alignOf(const Type& t);
 
 // Errores y avisos con el fragmento de código señalado, al estilo de Rust.
 struct Diagnostics {
-    std::string file;
+    std::string file;                 // el programa principal
     std::vector<std::string> lines;
+    std::vector<std::string> files;   // todos los archivos (programa y módulos)
+    std::vector<std::vector<std::string>> fileLines;
+    int addFile(const std::string& f, const std::string& src);
     int errors = 0, warnings = 0;
     bool color = false;
 

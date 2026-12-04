@@ -172,7 +172,15 @@ struct Process {
     }
 };
 
+// use "archivo.duna" (relativo al archivo que lo usa) o use nombre (biblioteca estándar)
+struct Use {
+    std::string path;
+    bool isStd = false;
+    Loc loc;
+};
+
 struct Program {
+    std::vector<Use> uses;
     std::vector<std::unique_ptr<StructDecl>> structs;
     std::vector<std::unique_ptr<Arena>> arenas;
     std::vector<std::unique_ptr<FnDecl>> fns;

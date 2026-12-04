@@ -97,7 +97,17 @@ Program Parser::program() {
     skipNL();
     while (!atEnd()) {
         Loc l = cur().loc;
-        if (is("arena")) arena(P);
+        if (accept("use")) {
+            Use u;
+            u.loc = l;
+            if (cur().t == Tk::Str) {
+                u.path = T[p++].s;
+            } else {
+                u.isStd = true;
+                u.path = ident("un archivo entre comillas o un módulo de la biblioteca (use mate)");
+            }
+            P.uses.push_back(u);
+        } else if (is("arena")) arena(P);
         else if (is("type")) structDecl(P);
         else if (is("fn")) fn(P, false);
         else if (accept("extern")) {
@@ -115,7 +125,7 @@ Program Parser::program() {
                      "unsafe se usa como 'unsafe process ...' o como bloque 'unsafe { ... }'");
             process(P, true);
         } else {
-            fail(l, "se esperaba una declaración (type, arena, fn, extern, process o init), pero encontré " +
+            fail(l, "se esperaba una declaración (use, type, arena, fn, extern, process o init), pero encontré " +
                         describe(cur()));
         }
         if (!atEnd() && cur().t != Tk::NL)

@@ -1,0 +1,3 @@
+// espera: tests/errores/modulos/malo.duna:2
+use "modulos/malo.duna"
+init { print(doble(2)) }
