@@ -20,6 +20,7 @@
 // El supervisor aplica lo que init indicó con start (stop por defecto). El programa
 // termina con código 101 si algún proceso se detuvo por un fallo.
 #define _GNU_SOURCE
+#include <ctype.h>
 #include <errno.h>
 #include <math.h>
 #include <pthread.h>
@@ -44,6 +45,13 @@ typedef struct {
     void *p;
     int64_t len;
 } DunaSlice;
+
+typedef struct {
+    const char *p;
+    int64_t len;
+} DunaStr;
+
+static char *scratch_bytes(int64_t n);
 
 // ---- tablas generadas por el compilador
 extern const int64_t duna_nprocs;
@@ -617,6 +625,7 @@ static void run_waves(void) {
     }
 }
 
+
 // ---------------------------------------------------------------- fuentes externas
 // Los datos de la arena Sistema los escribe el runtime, entre oleadas:
 //   Argumentos (al empezar), Linea y FinEntrada (entrada estándar línea por línea),
@@ -966,6 +975,341 @@ static void event_loop(void) {
     }
 }
 
+// ---------------------------------------------------------------- archivos
+// unload A to "f" guarda una línea "Nombre = valor" por dato (con la sintaxis de
+// Duna); load A from "f" la lee. Los datos que falten en el archivo toman su valor
+// inicial, y si el archivo no existe, todos. Los nombres desconocidos se ignoran.
+
+void duna_print_quoted(const char *p, int64_t n) {
+    out("\"", 1);
+    int64_t a = 0;
+    for (int64_t i = 0; i < n; i++) {
+        const char *e = p[i] == '"' ? "\\\"" : p[i] == '\\' ? "\\\\" : p[i] == '\n' ? "\\n" : p[i] == '\t' ? "\\t" : NULL;
+        if (!e) continue;
+        out(p + a, (size_t)(i - a));
+        out(e, 2);
+        a = i + 1;
+    }
+    out(p + a, (size_t)(n - a));
+    out("\"", 1);
+}
+
+static char *cpath(const char *p, int64_t n) {
+    char *c = malloc((size_t)n + 1);
+    if (!c) fatal("sin memoria");
+    memcpy(c, p, (size_t)n);
+    c[n] = 0;
+    return c;
+}
+
+// Escribe a un archivo temporal y lo renombra: el archivo nunca queda a medias.
+void duna_file_write(const char *pp, int64_t pn, const char *d, int64_t n, int64_t line) {
+    char *path = cpath(pp, pn), m[400];
+    size_t tl = strlen(path) + 8;
+    char *tmp = malloc(tl);
+    snprintf(tmp, tl, "%s.tmp", path);
+    FILE *f = fopen(tmp, "wb");
+    bool ok = f && fwrite(d, 1, (size_t)n, f) == (size_t)n;
+    if (f && fclose(f) != 0) ok = false;
+    if (ok && rename(tmp, path) != 0) ok = false;
+    if (!ok) {
+        snprintf(m, sizeof m, "línea %lld: no pude guardar '%s': %s", (long long)line, path, strerror(errno));
+        remove(tmp);
+        free(tmp);
+        free(path);
+        failure(m);
+    }
+    free(tmp);
+    free(path);
+}
+
+typedef struct {
+    const char *name, *val;
+    size_t nlen;
+    int line;
+} Entry;
+
+static _Thread_local struct {
+    char *text, *path;
+    Entry *e;
+    int n;
+    int64_t line;  // línea del load en el programa
+    const char *pos;
+    int vline;
+} rd;
+
+static void file_free(void) {
+    free(rd.text);
+    free(rd.path);
+    free(rd.e);
+    rd.text = rd.path = NULL;
+    rd.e = NULL;
+    rd.n = 0;
+}
+
+void duna_file_close(void) { file_free(); }
+
+void duna_file_open(const char *pp, int64_t pn, int64_t line, const char *arena) {
+    file_free();
+    rd.path = cpath(pp, pn);
+    rd.line = line;
+    FILE *f = fopen(rd.path, "rb");
+    if (!f) {
+        if (errno == ENOENT) return;  // sin archivo: valores iniciales
+        char m[400];
+        snprintf(m, sizeof m, "línea %lld: no pude abrir '%s' para cargar %s: %s", (long long)line, rd.path, arena,
+                 strerror(errno));
+        failure(m);
+    }
+    Buf b = {0};
+    char tmp[4096];
+    size_t r;
+    Buf *saved = tl_out;
+    tl_out = &b;
+    while ((r = fread(tmp, 1, sizeof tmp, f)) > 0) out(tmp, r);
+    fclose(f);
+    out("", 1);  // terminador
+    tl_out = saved;
+    rd.text = b.p;
+    int cap = 0, ln = 0;
+    for (char *l = rd.text; l && *l;) {
+        char *nl = strchr(l, '\n');
+        if (nl) *nl = 0;
+        ln++;
+        char *q = l;
+        while (*q == ' ' || *q == '\t' || *q == '\r') q++;
+        if (*q && !(q[0] == '/' && q[1] == '/')) {
+            char *eq = strchr(q, '=');
+            char *ne = q;
+            while (*ne == '_' || isalnum((unsigned char)*ne) || (unsigned char)*ne >= 0x80) ne++;
+            char *t = ne;
+            while (*t == ' ' || *t == '\t') t++;
+            if (!eq || ne == q || t != eq) {
+                char m[400];
+                snprintf(m, sizeof m, "línea %lld: en '%s', línea %d: se esperaba 'Nombre = valor'", (long long)line,
+                         rd.path, ln);
+                failure(m);
+            }
+            if (rd.n == cap) {
+                cap = cap ? cap * 2 : 16;
+                rd.e = realloc(rd.e, (size_t)cap * sizeof(Entry));
+            }
+            rd.e[rd.n++] = (Entry){q, eq + 1, (size_t)(ne - q), ln};
+        }
+        l = nl ? nl + 1 : NULL;
+    }
+}
+
+static void rd_fail(const char *what) {
+    char m[500];
+    const char *p = rd.pos;
+    while (*p == ' ' || *p == '\t') p++;
+    snprintf(m, sizeof m, "línea %lld: en '%s', línea %d: se esperaba %s, pero encontré '%.20s'", (long long)rd.line,
+             rd.path, rd.vline, what, *p ? p : "fin de línea");
+    failure(m);
+}
+
+static void rd_ws(void) {
+    while (*rd.pos == ' ' || *rd.pos == '\t' || *rd.pos == '\r') rd.pos++;
+}
+
+static bool rd_accept(char c) {
+    rd_ws();
+    if (*rd.pos != c) return false;
+    rd.pos++;
+    return true;
+}
+
+static void rd_expect(char c, const char *what) {
+    if (!rd_accept(c)) rd_fail(what);
+}
+
+// Tamaño y alineación del tipo descrito por d (igual que LLVM en x86-64/aarch64).
+static const char *desc_skip(const char *d) {
+    if (*d == '[') return desc_skip(d + 1);
+    if (*d != '(') return d + 1;
+    d++;
+    while (*d != ')') {
+        d = strchr(d, ':') + 1;
+        d = desc_skip(d);
+        if (*d == ',') d++;
+    }
+    return d + 1;
+}
+
+static void desc_layout(const char *d, size_t *size, size_t *align) {
+    switch (*d) {
+        case 'b': *size = *align = 1; return;
+        case 's':
+        case '[': *size = 16; *align = 8; return;
+        case '(': {
+            size_t off = 0, al = 1;
+            d++;
+            while (*d != ')') {
+                d = strchr(d, ':') + 1;
+                size_t fs, fa;
+                desc_layout(d, &fs, &fa);
+                off = (off + fa - 1) / fa * fa + fs;
+                if (fa > al) al = fa;
+                d = desc_skip(d);
+                if (*d == ',') d++;
+            }
+            *size = (off + al - 1) / al * al;
+            *align = al;
+            return;
+        }
+        default: *size = *align = 8;
+    }
+}
+
+static void rd_value(const char *d, void *dst);
+
+static void rd_string(DunaStr *o) {
+    rd_expect('"', "un texto entre comillas");
+    Buf b = {0};
+    Buf *saved = tl_out;
+    tl_out = &b;
+    for (;;) {
+        char c = *rd.pos;
+        if (!c) {
+            tl_out = saved;
+            free(b.p);
+            rd_fail("el cierre de las comillas");
+        }
+        rd.pos++;
+        if (c == '"') break;
+        if (c == '\\') {
+            char e = *rd.pos++;
+            c = e == 'n' ? '\n' : e == 't' ? '\t' : e == '"' ? '"' : e == '\\' ? '\\' : 0;
+            if (!c) {
+                tl_out = saved;
+                free(b.p);
+                rd.pos -= 2;
+                rd_fail("una secuencia de escape válida (\\n, \\t, \\\" o \\\\)");
+            }
+        }
+        out(&c, 1);
+    }
+    tl_out = saved;
+    char *p = scratch_bytes((int64_t)b.len);
+    if (b.len) memcpy(p, b.p, b.len);
+    free(b.p);
+    o->p = p;
+    o->len = (int64_t)b.len;
+}
+
+static void rd_value(const char *d, void *dst) {
+    rd_ws();
+    char *end;
+    switch (*d) {
+        case 'i': {
+            errno = 0;
+            long long v = strtoll(rd.pos, &end, 10);
+            if (end == rd.pos || errno || *end == '.') rd_fail("un int");
+            rd.pos = end;
+            *(int64_t *)dst = v;
+            return;
+        }
+        case 'f': {
+            double v = strtod(rd.pos, &end);
+            if (end == rd.pos || isalpha((unsigned char)*rd.pos)) rd_fail("un float");
+            rd.pos = end;
+            *(double *)dst = v;
+            return;
+        }
+        case 'b':
+            if (strncmp(rd.pos, "true", 4) == 0) {
+                *(bool *)dst = true;
+                rd.pos += 4;
+            } else if (strncmp(rd.pos, "false", 5) == 0) {
+                *(bool *)dst = false;
+                rd.pos += 5;
+            } else {
+                rd_fail("true o false");
+            }
+            return;
+        case 's': rd_string(dst); return;
+        case '[': {
+            size_t es, ea;
+            desc_layout(d + 1, &es, &ea);
+            rd_expect('[', "'[' (un slice)");
+            int64_t n = 0, cap = 0;
+            unsigned char *p = NULL;
+            if (!rd_accept(']')) {
+                do {
+                    if (n == cap) {  // crece en scratch: se copia al publicarlo
+                        int64_t nc = cap ? cap * 2 : 8;
+                        unsigned char *np = duna_alloc(0, nc * (int64_t)es);
+                        if (n) memcpy(np, p, (size_t)n * es);
+                        p = np;
+                        cap = nc;
+                    }
+                    memset(p + n * es, 0, es);
+                    rd_value(d + 1, p + n * es);
+                    n++;
+                } while (rd_accept(','));
+                rd_expect(']', "',' o ']'");
+            }
+            ((DunaSlice *)dst)->p = p;
+            ((DunaSlice *)dst)->len = n;
+            return;
+        }
+        case '(': {
+            while (*rd.pos == '_' || isalnum((unsigned char)*rd.pos) || (unsigned char)*rd.pos >= 0x80) rd.pos++;
+            rd_expect('(', "'(' (un struct)");
+            size_t off = 0;
+            const char *f = d + 1;
+            bool first = true;
+            while (*f != ')') {
+                const char *colon = strchr(f, ':');
+                size_t fs, fa, fl = (size_t)(colon - f);
+                const char *fd = colon + 1;
+                desc_layout(fd, &fs, &fa);
+                off = (off + fa - 1) / fa * fa;
+                if (!first) rd_expect(',', "',' entre campos");
+                first = false;
+                rd_ws();
+                // "campo:" es opcional, pero si está tiene que ser el que corresponde
+                const char *q = rd.pos;
+                while (*q == '_' || isalnum((unsigned char)*q) || (unsigned char)*q >= 0x80) q++;
+                const char *r = q;
+                while (*r == ' ' || *r == '\t') r++;
+                if (q != rd.pos && *r == ':') {
+                    if ((size_t)(q - rd.pos) != fl || strncmp(rd.pos, f, fl) != 0) {
+                        char what[120];
+                        snprintf(what, sizeof what, "el campo '%.*s'", (int)fl, f);
+                        rd_fail(what);
+                    }
+                    rd.pos = r + 1;
+                }
+                rd_value(fd, (unsigned char *)dst + off);
+                off += fs;
+                f = desc_skip(fd);
+                if (*f == ',') f++;
+            }
+            rd_expect(')', "')' (faltan o sobran campos)");
+            return;
+        }
+    }
+}
+
+bool duna_file_get(const char *name, const char *desc, void *dst) {
+    size_t nl = strlen(name);
+    for (int i = rd.n - 1; i >= 0; i--) {  // si se repite, vale la última
+        if (rd.e[i].nlen != nl || strncmp(rd.e[i].name, name, nl) != 0) continue;
+        rd.pos = rd.e[i].val;
+        rd.vline = rd.e[i].line;
+        size_t sz, al;
+        desc_layout(desc, &sz, &al);
+        memset(dst, 0, sz);
+        rd_value(desc, dst);
+        rd_ws();
+        if (*rd.pos) rd_fail("el fin de la línea");
+        return true;
+    }
+    return false;
+}
+
 int main(int argc, char **argv) {
     clock_gettime(CLOCK_MONOTONIC, &t0);
     for (int a = 0; a < MAX_ARENAS; a++) pthread_mutex_init(&arena_mu[a], NULL);
@@ -1082,10 +1426,7 @@ void duna_panic_empty(int64_t line, const char *what) {
 // arena temporal del hilo; al publicarse en un dato, el código generado los copia a
 // la arena del dato.
 
-typedef struct {
-    const char *p;
-    int64_t len;
-} DunaStr;
+
 
 static char *scratch_bytes(int64_t n) { return duna_alloc(0, n > 0 ? n : 1); }
 

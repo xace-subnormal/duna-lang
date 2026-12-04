@@ -265,6 +265,26 @@ fn rapido(xs: []float, i: int) float = unsafe { xs[i] }  // sin comprobar rangos
 - **`unsafe { ... }`:** dentro no se comprueban índices ni divisiones entre cero,
   y se pueden llamar funciones extern. Un proceso que usa `unsafe` corre solo.
 
+## Archivos
+
+`unload Partida to "partida.txt"` guarda los datos de la arena antes de
+descargarla, uno por línea, con la misma sintaxis de Duna:
+
+```
+Nivel = 3
+Titulo = "partida \"3\"\ncon ñ"
+Jugadores = [Jugador(nombre: "ana", pos: 1.25)]
+```
+
+`load Partida from "partida.txt"` carga la arena y toma de ahí los datos que
+encuentre; los que falten (o todos, si el archivo no existe) toman su valor
+inicial. Se ignoran las líneas vacías, los comentarios `//` y los nombres
+desconocidos; en los structs, `campo:` es opcional, pero el orden es el de la
+declaración. Un archivo mal formado es un fallo que indica el archivo y la línea.
+El archivo se escribe en uno temporal que luego se renombra, así que nunca queda a
+medias. Dentro de un proceso, para guardar una arena hay que leer todos sus
+datos. `from` y `to` no son palabras clave.
+
 ## Memoria
 
 Cada arena reserva memoria avanzando un puntero y la libera completa al
@@ -367,7 +387,6 @@ necesita cada proceso y cuáles deben correr solos) que el runtime recorre. Las 
 
 1. Structs en formato SoA para `[]Struct` (mejor para SIMD) y campos que sean slices.
 2. Paralelismo dentro de un proceso: repartir una tubería grande entre hilos.
-3. `load ... from archivo`.
 5. Un dialecto MLIR `duna` para procesos y tuberías, con pases propios de fusión
    y paralelización antes de bajar a LLVM.
 7. Módulos e imports: programas en varios archivos y una biblioteca estándar

@@ -1,0 +1,2 @@
+1 [] [] false
+42 ["a \"b\"", "línea\nnueva", "\\"] [P(nombre: "uno", x: 1.5), P(nombre: "dos", x: -0.125)] true

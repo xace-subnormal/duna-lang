@@ -1,0 +1,10 @@
+// espera: para guardar la arena A, 'p' tiene que leer todos sus datos
+arena A {
+    data N: int = 0
+    data M: int = 0
+}
+process p on tick(1s) update N = {
+    N = N + 1
+    unload A to "x.txt"
+}
+init { load A; start p }

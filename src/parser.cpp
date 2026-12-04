@@ -670,9 +670,12 @@ StmtP Parser::stmt() {
             s->loc = cur().loc;
             s->name = ident(sm.k == SK::Start || sm.k == SK::Stop ? "el nombre de un proceso"
                                                                    : "el nombre de una arena");
-            if (cur().t == Tk::Ident && cur().s == "from")
-                fail(cur().loc, "'load ... from' todavía no está implementado en esta versión",
-                     "por ahora los datos toman su valor inicial de la declaración 'data'");
+            // load A from "archivo" / unload A to "archivo" (from y to no son palabras clave)
+            const char* prep = sm.k == SK::Load ? "from" : sm.k == SK::Unload ? "to" : nullptr;
+            if (prep && cur().t == Tk::Ident && cur().s == prep) {
+                p++;
+                s->e = expr();
+            }
             if (sm.k == SK::Start && accept("on")) {
                 if (!(cur().t == Tk::Ident && cur().s == "error"))
                     fail(cur().loc, "se esperaba 'error' después de 'start " + s->name + " on'",

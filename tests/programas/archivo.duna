@@ -1,0 +1,27 @@
+// load ... from / unload ... to: ida y vuelta por un archivo.
+type P { nombre: string, x: float }
+arena Datos {
+    data N:      int = 1
+    data Textos: []string = []
+    data Ps:     []P = []
+    data Ok:     bool = false
+}
+process mostrar
+    on   tick(1ms)
+    read N, Textos, Ps, Ok
+= {
+    print(N, Textos, Ps, Ok)
+    exit()
+}
+init {
+    load Datos
+    N = 42
+    Textos = ["a \"b\"", "línea\nnueva", "\\"]
+    Ps = [P("uno", 1.5), P("dos", -0.125)]
+    Ok = true
+    unload Datos to "build/prueba_archivo.txt"
+    load Datos from "build/no_existe.txt"
+    print(N, Textos, Ps, Ok)
+    load Datos from "build/prueba_archivo.txt"
+    start mostrar
+}

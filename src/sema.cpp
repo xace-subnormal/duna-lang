@@ -1363,6 +1363,25 @@ void Sema::stmt(Stmt* s) {
                 break;
             }
             if (C().k == CtxK::Proc) C().proc->loads.insert(s->arena);
+            if (s->e) {
+                Type t = ex(s->e.get());
+                if (!t.err() && !t.isStr())
+                    diag.error(s->e->loc, "el nombre del archivo debe ser un string, pero es " + typeName(t));
+                if (s->k == SK::Unload && C().k == CtxK::Proc) {
+                    Process* pr = C().proc;
+                    std::string missing;
+                    for (auto& sl : s->arena->slots)
+                        if (!pr->readable.count(sl.get()) && !pr->writable.count(sl.get()))
+                            missing += (missing.empty() ? "" : ", ") + sl->name;
+                    if (!missing.empty())
+                        diag.error(s->loc, "para guardar la arena " + s->arena->name + ", '" + pr->name +
+                                               "' tiene que leer todos sus datos",
+                                   "agrega: read " + missing);
+                }
+                for (auto& sl : s->arena->slots)
+                    if (sl->ty.fallible)
+                        diag.error(sl->loc, "no se puede guardar en un archivo un dato que puede ser un error");
+            }
             if (s->k == SK::Load) {
                 loadedSomewhere.insert(s->arena);
                 if (C().k == CtxK::Init) initLoaded.insert(s->arena);

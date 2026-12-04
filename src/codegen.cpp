@@ -183,6 +183,7 @@ private:
     void loop(const Val& lo, const Val& hi, const std::function<std::vector<Val>(const Val&)>& gen, const Body& b);
     void stmt(Stmt* s);
     void printVal(const Val& v, bool quoted = false);
+    void genLoad(Arena* a, bool fromFile);
     Val strLit(const std::string& s) {
         return {"{ ptr " + str(s) + ", i64 " + std::to_string(s.size()) + " }", T_STR};
     }
@@ -997,9 +998,7 @@ void CG::printVal(const Val& v, bool quoted) {
         case TK::Float: emit("call void @duna_print_float(double " + v.r + ")"); break;
         case TK::Bool: emit("call void @duna_print_bool(i1 zeroext " + v.r + ")"); break;
         case TK::Str:
-            if (quoted) emit("call void @duna_print_str(ptr " + str("\"") + ")");
-            emit("call void @duna_print_bytes(" + strArgs(v) + ")");
-            if (quoted) emit("call void @duna_print_str(ptr " + str("\"") + ")");
+            emit("call void @duna_print_" + std::string(quoted ? "quoted" : "bytes") + "(" + strArgs(v) + ")");
             break;
         case TK::Struct: {
             const StructDecl* d = v.ty.s;
@@ -1195,10 +1194,28 @@ void CG::stmt(Stmt* s) {
             break;
         case SK::Expr: expr(s->e.get()); break;
         case SK::Load:
-            emit("call void " + g("load.", s->arena->name) + "()");
+            if (s->e)
+                emit("call void " + g("loadfrom.", s->arena->name) + "(" + strArgs(expr(s->e.get())) + ", i64 " +
+                     std::to_string(s->loc.line) + ")");
+            else
+                emit("call void " + g("load.", s->arena->name) + "()");
             if (curProc) syncWork(s->arena, true);
             break;
         case SK::Unload:
+            if (s->e) {  // guarda "Nombre = valor" por cada dato, y escribe el archivo de una vez
+                Val path = expr(s->e.get());
+                emit("call void @duna_capture_begin()");
+                for (auto& sl : s->arena->slots) {
+                    emit("call void @duna_print_str(ptr " + str(sl->name + " = ") + ")");
+                    printVal(loadSlot(sl.get()), true);
+                    emit("call void @duna_print_str(ptr " + str("\n") + ")");
+                }
+                std::string o = alloca("{ ptr, i64 }");
+                emit("call void @duna_capture_end(ptr " + o + ")");
+                Val text = op("load { ptr, i64 }, ptr " + o, T_STR);
+                emit("call void @duna_file_write(" + strArgs(path) + ", " + strArgs(text) + ", i64 " +
+                     std::to_string(s->loc.line) + ")");
+            }
             emit("call void @duna_arena_unload(i64 " + std::to_string(s->arena->id) + ")");
             if (curProc) syncWork(s->arena, false);
             break;
@@ -1302,7 +1319,31 @@ void CG::genProcess(Process* pr) {
     }
 }
 
+// Descripción de un tipo para el lector de archivos del runtime:
+// i int, f float, b bool, s string, [X slice, (campo:X,campo:X) struct.
+static std::string desc(const Type& t) {
+    switch (t.k) {
+        case TK::Int: return "i";
+        case TK::Float: return "f";
+        case TK::Bool: return "b";
+        case TK::Str: return "s";
+        case TK::Slice: return "[" + desc(t.elem(0));
+        case TK::Struct: {
+            std::string r = "(";
+            for (size_t i = 0; i < t.s->fields.size(); i++)
+                r += (i ? "," : "") + t.s->fields[i].name + ":" + desc(t.s->fields[i].ty);
+            return r + ")";
+        }
+        default: return "?";
+    }
+}
+
 void CG::genLoad(Arena* a) {
+    genLoad(a, false);
+    genLoad(a, true);
+}
+
+void CG::genLoad(Arena* a, bool fromFile) {
     beginFn();
     emit("call void @duna_arena_load(i64 " + std::to_string(a->id) + ")");
     for (auto& s : a->slots) {
@@ -1318,12 +1359,32 @@ void CG::genLoad(Arena* a) {
         }
     }
     // Al cargar una arena, sus valores iniciales cuentan como publicados.
+    // Con archivo, cada dato que aparece en él reemplaza su valor inicial.
+    if (fromFile)
+        emit("call void @duna_file_open(ptr %path, i64 %plen, i64 %line, ptr " + str(a->name) + ")");
     for (auto& s : a->slots) {
-        Val v = s->init ? expr(s->init.get()) : zeroOf(s->ty);
-        publish(s.get(), v, true);
+        if (!fromFile) {
+            publish(s.get(), s->init ? expr(s->init.get()) : zeroOf(s->ty), true);
+            continue;
+        }
+        std::string o = alloca(lty(s->ty));
+        Val found = op("call zeroext i1 @duna_file_get(ptr " + str(s->name) + ", ptr " + str(desc(s->ty)) +
+                           ", ptr " + o + ")",
+                       T_BOOL);
+        std::string yes = blk("archivo"), no = blk("inicial"), done = blk("listo");
+        condBr(found.r, yes, no);
+        label(yes);
+        publish(s.get(), op("load " + lty(s->ty) + ", ptr " + o, s->ty), true);
+        br(done);
+        label(no);
+        publish(s.get(), s->init ? expr(s->init.get()) : zeroOf(s->ty), true);
+        br(done);
+        label(done);
     }
+    if (fromFile) emit("call void @duna_file_close()");
     emit("ret void");
-    endFn("define internal void " + g("load.", a->name) + "()");
+    endFn(fromFile ? "define internal void " + g("loadfrom.", a->name) + "(ptr %path, i64 %plen, i64 %line)"
+                   : "define internal void " + g("load.", a->name) + "()");
 }
 
 void CG::genTables() {
@@ -1487,6 +1548,11 @@ declare void @duna_arena_unload(i64)
 declare void @duna_start(i64, i64)
 declare void @duna_stop(i64)
 declare void @duna_exit(i64)
+declare void @duna_print_quoted(ptr, i64)
+declare void @duna_file_write(ptr, i64, ptr, i64, i64)
+declare void @duna_file_open(ptr, i64, i64, ptr)
+declare zeroext i1 @duna_file_get(ptr, ptr, ptr)
+declare void @duna_file_close()
 declare void @duna_escuchar(i64, i64)
 declare void @duna_enviar(i64, ptr, i64)
 declare void @duna_difundir(ptr, i64)
