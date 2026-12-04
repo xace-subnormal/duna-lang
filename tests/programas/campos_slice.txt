@@ -1,0 +1,7 @@
+nada todavía
+ana 0 [0] 1 [0]
+ana 1 [0, 10] 2 [0, 10]
+ana 2 [0, 10, 20] 3 [0, 10, 30]
+Equipo(nombre: "local", jugadores: [Jugador(nombre: "ana 0", puntos: [0], tags: ["t0", "ñ"]), Jugador(nombre: "ana 1", puntos: [0, 10], tags: ["t1", "ñ"]), Jugador(nombre: "ana 2", puntos: [0, 10, 20], tags: ["t2", "ñ"])])
+Jugador(nombre: "ANA 2", puntos: [0, 10, 20], tags: ["t2", "ñ"]) true false
+false 3 ["t2", "ñ"]

@@ -551,7 +551,7 @@ Val CG::serialize(const Val& v, const std::string& cursor, const std::string& ba
     if (v.ty.isStruct()) {
         Val acc = v;
         for (size_t i = 0; i < v.ty.s->fields.size(); i++)
-            if (hasStr(v.ty.s->fields[i].ty)) acc = insert(acc, serialize(extract(v, (int)i), cursor, base), (int)i);
+            if (outOfLine(v.ty.s->fields[i].ty)) acc = insert(acc, serialize(extract(v, (int)i), cursor, base), (int)i);
         return acc;
     }
     if (v.ty.k != TK::Slice) return v;
@@ -579,7 +579,7 @@ Val CG::fixup(const Val& v, const std::string& base) {
     if (v.ty.isStruct()) {
         Val acc = v;
         for (size_t i = 0; i < v.ty.s->fields.size(); i++)
-            if (hasStr(v.ty.s->fields[i].ty)) acc = insert(acc, fixup(extract(v, (int)i), base), (int)i);
+            if (outOfLine(v.ty.s->fields[i].ty)) acc = insert(acc, fixup(extract(v, (int)i), base), (int)i);
         return acc;
     }
     if (v.ty.k != TK::Slice) return v;
@@ -600,11 +600,12 @@ Val CG::fixup(const Val& v, const std::string& base) {
 // Bytes de todos los strings de un valor (escalar o struct).
 Val CG::strBytes(const Val& v) {
     if (v.ty.isStr()) return extract(v, 1);
+    if (v.ty.k == TK::Slice) return extraBytes(v);  // campo slice: elementos (alineados) y lo suyo
     if (v.ty.k == TK::Enum) return eachVariant(v, [&](const Val& d) { return strBytes(d); }, true);
     Val acc = intV(0);
     if (v.ty.isStruct())
         for (size_t i = 0; i < v.ty.s->fields.size(); i++)
-            if (hasStr(v.ty.s->fields[i].ty)) {
+            if (outOfLine(v.ty.s->fields[i].ty)) {
                 Val b = strBytes(extract(v, (int)i));
                 acc = op("add i64 " + acc.r + ", " + b.r, T_INT);
             }
@@ -614,6 +615,23 @@ Val CG::strBytes(const Val& v) {
 // Copia los bytes de los strings de un valor a partir de *cursor y devuelve el
 // valor apuntando a la copia.
 Val CG::relocate(const Val& v, const std::string& cursor) {
+    if (v.ty.k == TK::Slice) {  // campo slice: copia los elementos (alineados a 8) y lo que contengan
+        Type et = v.ty.elem(0);
+        Val p = extract(v, 0), n = extract(v, 1);
+        Val bytes = op("mul i64 " + n.r + ", " + std::to_string(sizeOf(et)), T_INT);
+        Val dst = bump(cursor, bytes.r, true);
+        emit("call void @llvm.memcpy.p0.p0.i64(ptr " + dst.r + ", ptr " + p.r + ", i64 " + bytes.r + ", i1 false)");
+        if (hasStr(et))
+            loop(intV(0), n,
+                 [&](const Val& i) {
+                     Val ep = elemPtr(et, dst.r, i.r);
+                     return std::vector<Val>{ep, op("load " + lty(et) + ", ptr " + ep.r, et)};
+                 },
+                 [&](std::vector<Val>& el, const std::string&) {
+                     emit("store " + lty(et) + " " + relocate(el[1], cursor).r + ", ptr " + el[0].r);
+                 });
+        return makeSlice(dst.r, n.r, et);
+    }
     if (v.ty.k == TK::Enum && hasStr(v.ty))
         return eachVariant(v, [&](const Val& d) { return relocate(d, cursor); }, false);
     if (v.ty.isStr()) {
@@ -627,7 +645,7 @@ Val CG::relocate(const Val& v, const std::string& cursor) {
     Val acc = v;
     if (v.ty.isStruct())
         for (size_t i = 0; i < v.ty.s->fields.size(); i++)
-            if (hasStr(v.ty.s->fields[i].ty)) acc = insert(acc, relocate(extract(v, (int)i), cursor), (int)i);
+            if (outOfLine(v.ty.s->fields[i].ty)) acc = insert(acc, relocate(extract(v, (int)i), cursor), (int)i);
     return acc;
 }
 
@@ -833,6 +851,29 @@ Val CG::neg(const Val& v) {
 }
 
 Val CG::equal(const Val& a, const Val& b) {
+    if (a.ty.k == TK::Slice) {  // mismo largo y elementos iguales
+        Type et = a.ty.elem(0);
+        Val pa = extract(a, 0), na = extract(a, 1), pb = extract(b, 0), nb = extract(b, 1);
+        std::string res = alloca("i1"), cmp = blk("cmp_elems"), end = blk("fin_igual");
+        Val same = op("icmp eq i64 " + na.r + ", " + nb.r, T_BOOL);
+        emit("store i1 " + same.r + ", ptr " + res);
+        condBr(same.r, cmp, end);
+        label(cmp);
+        loop(intV(0), na,
+             [&](const Val& i) {
+                 Val x = op("load " + lty(et) + ", ptr " + elemPtr(et, pa.r, i.r).r, et);
+                 Val y = op("load " + lty(et) + ", ptr " + elemPtr(et, pb.r, i.r).r, et);
+                 return std::vector<Val>{x, y};
+             },
+             [&](std::vector<Val>& el, const std::string&) {
+                 Val e = equal(el[0], el[1]);
+                 Val r = op("load i1, ptr " + res, T_BOOL);
+                 emit("store i1 " + op("and i1 " + r.r + ", " + e.r, T_BOOL).r + ", ptr " + res);
+             });
+        br(end);
+        label(end);
+        return op("load i1, ptr " + res, T_BOOL);
+    }
     if (a.ty.k == TK::Enum) {  // misma variante y mismos datos
         std::string ma = enumMem(a), mb = enumMem(b), res = alloca("i1"), end = blk("fin_igual");
         emit("store i1 false, ptr " + res);

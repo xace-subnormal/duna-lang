@@ -115,9 +115,12 @@ a with { y: 0.0 }                     // copia de a con esos campos cambiados
 xs |> map(p => p.pos) |> sum          // sum y fold también funcionan con structs
 ```
 
-Los structs pueden anidarse (`Particula { pos: Vec2, vel: Vec2 }`), pero sus
-campos todavía no pueden ser slices. Los `[]Struct` guardan los elementos uno tras
-otro (AoS). Un dato no se modifica campo a campo: se asigna un valor completo.
+Los structs pueden anidarse (`Particula { pos: Vec2, vel: Vec2 }`) y tener campos
+slice (`Equipo { nombre: string, jugadores: []Jugador }`): al publicarse, sus
+elementos se copian a la arena del dato junto con los strings. Los `[]Struct`
+guardan los elementos uno tras otro (AoS). Un dato no se modifica campo a campo:
+se asigna un valor completo (`Local = Local with { jugadores: Local.jugadores + [j] }`).
+Dos slices son iguales (`==`) si tienen el mismo largo y los mismos elementos.
 
 **Enums y match:** si las llaves de un `type` no empiezan con `campo:`, es un enum:
 una lista de variantes, cada una con sus propios datos (o ninguno).
@@ -470,7 +473,7 @@ necesita cada proceso y cuáles deben correr solos) que el runtime recorre. Las 
 
 ## Pendiente (siguientes pasos sugeridos)
 
-1. Structs en formato SoA para `[]Struct` (mejor para SIMD) y campos que sean slices.
+1. Structs en formato SoA para `[]Struct` (mejor para SIMD).
 2. Paralelismo dentro de un proceso: repartir una tubería grande entre hilos.
 5. Un dialecto MLIR `duna` para procesos y tuberías, con pases propios de fusión
    y paralelización antes de bajar a LLVM.

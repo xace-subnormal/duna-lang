@@ -299,11 +299,6 @@ void Sema::resolveStruct(StructDecl* d) {
             noFallible(f.ty, f.ann, "un campo");
             f.ty = ERR;
         }
-        if (f.ty.k == TK::Slice) {
-            diag.error(f.ann.loc, "los campos de un struct todavía no pueden ser slices",
-                       "guarda el slice como un dato aparte en la arena");
-            f.ty = ERR;
-        }
         if (f.ty.k == TK::RawPtr) {
             diag.error(f.ann.loc, "un campo no puede ser un puntero", "los punteros solo viven en variables y parámetros");
             f.ty = ERR;

@@ -116,6 +116,9 @@ struct StructDecl {
 std::string typeName(const Type& t);
 // ¿El tipo contiene strings? (al publicarlo hay que copiar sus bytes a la arena del dato)
 bool hasStr(const Type& t);
+// ¿Un valor de este tipo, dentro de un struct, tiene datos fuera de línea (bytes de
+// strings o elementos de slices) que hay que copiar con él?
+inline bool outOfLine(const Type& t) { return t.k == TK::Slice || hasStr(t); }
 // Tamaño y alineación en memoria (coinciden con el data layout de LLVM).
 int sizeOf(const Type& t);
 int alignOf(const Type& t);

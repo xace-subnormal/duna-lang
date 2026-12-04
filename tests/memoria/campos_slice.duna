@@ -1,0 +1,19 @@
+// max-kib: 4096
+// Publicar 3000 veces un struct con slices (de tamaño acotado) no hace crecer la arena.
+type Lote { nombre: string, valores: []int, etiquetas: []string }
+arena A {
+    data L:       Lote = Lote("", [], [])
+    data Lista:   []Lote = []
+    data Vueltas: int = 0
+}
+process p
+    on     tick(1ms)
+    update L, Lista, Vueltas
+= {
+    let n = Vueltas % 50 + 1
+    L = Lote("lote {Vueltas}", range(n), range(n % 7) |> map(i => "e{i}"))
+    Lista = range(Vueltas % 9) |> map(i => L with { nombre: "copia {i}" })
+    Vueltas = Vueltas + 1
+    if Vueltas == 3000 { exit() }
+}
+init { load A; start p on error exit }

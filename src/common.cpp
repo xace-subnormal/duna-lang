@@ -43,9 +43,9 @@ std::string typeName(const Type& t) {
 bool hasStr(const Type& t) {
     if (t.k == TK::Str) return true;
     if (t.k == TK::Slice || t.k == TK::Stream) return hasStr(t.elem(0)) || (t.width == 2 && hasStr(t.elem(1)));
-    if (t.k == TK::Struct)
+    if (t.k == TK::Struct)  // un campo slice también tiene datos fuera de línea
         for (auto& f : t.s->fields)
-            if (hasStr(f.ty)) return true;
+            if (f.ty.k == TK::Slice || hasStr(f.ty)) return true;
     if (t.k == TK::Enum)
         for (auto& v : t.s->variants)
             if (hasStr(Type::structOf(v.get()))) return true;
