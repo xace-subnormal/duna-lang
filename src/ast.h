@@ -57,7 +57,7 @@ struct Expr {
     Expr(EK k, Loc l) : k(k), loc(l) {}
 };
 
-enum class SK { Let, Var, Assign, Expr, Load, Unload, Start, Stop };
+enum class SK { Let, Var, Assign, Expr, Load, Unload, Start, Stop, Store };
 
 // Qué hace el supervisor (init) si falla un proceso: start p on error ...
 enum class OnError { Stop, Continue, Exit };
@@ -73,6 +73,8 @@ struct Stmt {
     Process* proc = nullptr;
     OnError onError = OnError::Stop;
     bool toVar = false;  // asignación a una variable var
+    ExprP target;        // Store: p[i] = v (puntero crudo, en unsafe)
+    Type declTy;         // let/var con tipo anotado: el tipo final
     Stmt(SK k, Loc l) : k(k), loc(l) {}
 };
 

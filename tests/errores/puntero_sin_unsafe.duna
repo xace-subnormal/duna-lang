@@ -1,0 +1,3 @@
+// espera: 'ptr' solo se puede usar dentro de unsafe
+fn primero(xs: []int) int = ptr(xs)[0]
+init { print(primero([1])) }

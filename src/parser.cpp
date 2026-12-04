@@ -153,6 +153,11 @@ TypeAnn Parser::type() {
         t.fn->ret = type();
         return t;
     }
+    if (accept("*")) {
+        t.ptr = true;
+        t.name = ident("el tipo al que apunta (*int, *u8...)");
+        return t;
+    }
     if (accept("!")) t.fallible = true;
     if (accept("[")) {
         expect("]", "en el tipo slice", "un slice se escribe []int");
@@ -263,7 +268,7 @@ void Parser::fn(Program& P, bool isExtern) {
     }
     expect(")", "al final de los parámetros");
     if (isExtern) {
-        if (cur().t == Tk::Ident || is("[")) F->retAnn = type();
+        if (cur().t == Tk::Ident || is("[") || is("*")) F->retAnn = type();
         if (is("="))
             fail(cur().loc, "una función extern no tiene cuerpo: está definida en C",
                  "por ejemplo: extern fn cos(x: float) float");
@@ -793,6 +798,13 @@ StmtP Parser::stmt() {
         }
     }
     ExprP e = expr();
+    if (is("=") && e->k == EK::Index && !e->range) {  // p[i] = v (punteros crudos)
+        StmtP s = std::make_unique<Stmt>(SK::Store, e->loc);
+        p++;
+        s->target = std::move(e);
+        s->e = expr();
+        return s;
+    }
     if (is("=")) {
         if (e->k != EK::Name)
             fail(cur().loc, "solo se puede asignar a un dato", "por ejemplo: Contador = Contador + 1");

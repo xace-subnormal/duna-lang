@@ -55,7 +55,8 @@ std::string lty(const Type& t) {
         case TK::Enum: return "%\"enum." + t.s->name + "\"";
         case TK::Slice:
         case TK::Str: return "{ ptr, i64 }";
-        case TK::Ptr: return "ptr";
+        case TK::Ptr:
+        case TK::RawPtr: return "ptr";
         default: return "void";
     }
 }
@@ -90,6 +91,7 @@ Val zeroOf(const Type& t) {
         case TK::Float:
         case TK::F32: return {fconst(0), t};
         case TK::Bool: return {"false", t};
+        case TK::RawPtr: return {"null", t};
         default: return {"zeroinitializer", t};
     }
 }
@@ -646,6 +648,7 @@ void CG::syncWork(Arena* a, bool reload) {
 // expresión que no termina (error(...)) en poison.
 Val CG::coerce(const Val& v, const Type& to) {
     if (to.isVoid() || v.ty == to) return v;
+    if (to.k == TK::RawPtr && v.ty.k == TK::RawPtr) return {v.r, to};
     if (v.ty.isVoid() || v.r == "poison") return {"poison", to};
     if (to.fallible && !v.ty.fallible) {
         Val r = op("insertvalue " + lty(to) + " poison, " + lty(v.ty) + " " + v.r + ", 0", to);
@@ -706,6 +709,11 @@ Val CG::expr(Expr* e) {
         case EK::Index: {
             Val s = expr(e->a[0].get());
             std::string line = std::to_string(e->loc.line);
+            if (s.ty.k == TK::RawPtr) {  // sin comprobaciones: es unsafe
+                Type et = s.ty.elem(0);
+                Val p = elemPtr(et, s.r, expr(e->a[1].get()).r);
+                return op("load " + lty(et) + ", ptr " + p.r, et);
+            }
             if (s.ty.isStr()) {  // posiciones en caracteres
                 Val lo = e->a[1] ? expr(e->a[1].get()) : intV(0);
                 Val hi = e->range ? (e->a[2] ? expr(e->a[2].get()) : intV(0))
@@ -894,6 +902,16 @@ Val CG::binary(Expr* e) {
     }
     Val l = expr(e->a[0].get());
     Val r = expr(e->a[1].get());
+    if (l.ty.k == TK::RawPtr && (o == "+" || o == "-")) {
+        Type et = l.ty.elem(0);
+        if (r.ty.k == TK::RawPtr) {  // distancia en elementos
+            Val a = op("ptrtoint ptr " + l.r + " to i64", T_INT), b = op("ptrtoint ptr " + r.r + " to i64", T_INT);
+            Val d = op("sub i64 " + a.r + ", " + b.r, T_INT);
+            return op("sdiv exact i64 " + d.r + ", " + std::to_string(sizeOf(et)), T_INT);
+        }
+        Val n = o == "+" ? r : op("sub i64 0, " + r.r, T_INT);
+        return op("getelementptr " + lty(et) + ", ptr " + l.r + ", i64 " + n.r, l.ty);
+    }
     if (l.ty.k == TK::Slice && o == "+") {
         Val lp = extract(l, 0), ln = extract(l, 1), rp = extract(r, 0), rn = extract(r, 1);
         return outCall("duna_slice_concat",
@@ -1236,6 +1254,7 @@ void CG::printVal(const Val& v, bool quoted) {
         case TK::U8: emit("call void @duna_print_int(i64 " + convert(v, T_INT).r + ")"); break;
         case TK::Float: emit("call void @duna_print_float(double " + v.r + ")"); break;
         case TK::F32: emit("call void @duna_print_f32(float " + v.r + ")"); break;
+        case TK::RawPtr: emit("call void @duna_print_ptr(ptr " + v.r + ")"); break;
         case TK::Bool: emit("call void @duna_print_bool(i1 zeroext " + v.r + ")"); break;
         case TK::Str:
             emit("call void @duna_print_" + std::string(quoted ? "quoted" : "bytes") + "(" + strArgs(v) + ")");
@@ -1307,6 +1326,12 @@ Val CG::builtin(Expr* e) {
         emit("call void @duna_print_str(ptr " + str("\n") + ")");
         return none;
     }
+    if (n == "ptr") return {extract(expr(A[0].get()), 0).r, T};
+    if (n == "as_slice") {
+        Val p = expr(A[0].get()), c = expr(A[1].get());
+        return makeSlice(p.r, c.r, T.elem(0));
+    }
+    if (n == "es_nulo") return op("icmp eq ptr " + expr(A[0].get()).r + ", null", T_BOOL);
     if (n == "escuchar") {
         emit("call void @duna_escuchar(i64 " + expr(A[0].get()).r + ", i64 " + std::to_string(e->loc.line) + ")");
         return none;
@@ -1429,11 +1454,13 @@ void CG::stmt(Stmt* s) {
     switch (s->k) {
         case SK::Let: {
             Val v = expr(s->e.get());
+            if (!s->declTy.isVoid()) v = coerce(v, s->declTy);
             scopes.back()[s->name] = v;
             break;
         }
         case SK::Var: {
             Val v = expr(s->e.get());
+            if (!s->declTy.isVoid()) v = coerce(v, s->declTy);
             std::string p = alloca(lty(v.ty));
             emit("store " + lty(v.ty) + " " + v.r + ", ptr " + p);
             Val r{p, v.ty, true};
@@ -1454,6 +1481,15 @@ void CG::stmt(Stmt* s) {
             }
             break;
         case SK::Expr: expr(s->e.get()); break;
+        case SK::Store: {
+            Val b = expr(s->target->a[0].get());
+            Val i = expr(s->target->a[1].get());
+            Type et = b.ty.elem(0);
+            Val v = coerce(expr(s->e.get()), et);
+            Val p = elemPtr(et, b.r, i.r);
+            emit("store " + lty(et) + " " + v.r + ", ptr " + p.r);
+            break;
+        }
         case SK::Load:
             if (s->e)
                 emit("call void " + g("loadfrom.", s->arena->name) + "(" + strArgs(expr(s->e.get())) + ", i64 " +
@@ -1850,6 +1886,7 @@ declare double @duna_time()
 declare void @duna_print_int(i64)
 declare void @duna_print_float(double)
 declare void @duna_print_f32(float)
+declare void @duna_print_ptr(ptr)
 declare i64 @llvm.fptosi.sat.i64.f64(double)
 declare i64 @llvm.fptosi.sat.i64.f32(float)
 declare void @duna_print_bool(i1 zeroext)

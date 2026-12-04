@@ -21,6 +21,7 @@ static std::string tkName(TK k) {
         case TK::Error: return "<error>";
         case TK::Struct: return "struct";
         case TK::Enum: return "enum";
+        case TK::RawPtr: return "puntero";
         case TK::Slice: return "slice";
         case TK::Stream: return "flujo";
     }
@@ -30,6 +31,7 @@ static std::string tkName(TK k) {
 std::string typeName(const Type& t) {
     if (t.fallible) return "!" + typeName(t.base());
     if (t.k == TK::Struct || t.k == TK::Enum) return t.s->name;
+    if (t.k == TK::RawPtr) return "*" + typeName(t.elem(0));
     if (t.k == TK::Slice) return "[]" + typeName(t.elem(0));
     if (t.k == TK::Stream) {
         if (t.width == 2) return "flujo de (" + typeName(t.elem(0)) + ", " + typeName(t.elem(1)) + ")";

@@ -322,9 +322,29 @@ fn rapido(xs: []float, i: int) float = unsafe { xs[i] }  // sin comprobar rangos
   con un error. Ver `examples/unsafe.duna` (método de Newton).
 - **extern fn:** declara una función de C. Los parámetros y el retorno son
   números (`int` es `int64_t`, `i32` es `int32_t`, `u8` es `uint8_t`, `f32` es
-  `float`...) o `bool`; sin tipo de retorno, devuelve nada.
+  `float`...), `bool` o punteros; sin tipo de retorno, devuelve nada.
 - **`unsafe { ... }`:** dentro no se comprueban índices ni divisiones entre cero,
   y se pueden llamar funciones extern. Un proceso que usa `unsafe` corre solo.
+- **Punteros crudos** (`*T`), solo dentro de `unsafe`:
+
+  ```
+  extern fn malloc(n: int) *u8
+  extern fn free(p: *u8)
+
+  unsafe {
+      let p = ptr(xs)               // dirección del primer elemento de un slice
+      let x = p[2]                  // leer (sin comprobar nada)
+      let q = p + 3                 // aritmética en elementos; q - p es 3
+      let buf: *int = malloc(32)    // *u8 se convierte a cualquier *T (como void*)
+      buf[0] = 42                   // escribir a través del puntero
+      print(as_slice(buf, 4), es_nulo(buf))
+      free(buf)
+  }
+  ```
+
+  Los punteros pueden estar en variables, parámetros y funciones `extern`, pero no
+  en datos, campos ni slices. Escribir con un puntero en la memoria de un dato
+  saltea la publicación atómica: es responsabilidad de quien lo hace.
 
 ## Archivos
 
@@ -454,7 +474,6 @@ necesita cada proceso y cuáles deben correr solos) que el runtime recorre. Las 
 2. Paralelismo dentro de un proceso: repartir una tubería grande entre hilos.
 5. Un dialecto MLIR `duna` para procesos y tuberías, con pases propios de fusión
    y paralelización antes de bajar a LLVM.
-13. Punteros crudos en `unsafe`.
 14. Herramientas: información de depuración (DWARF), recuperación de errores en el
     parser, resaltado de sintaxis, formateador y LSP.
 15. Soporte para otros sistemas operativos (hoy solo Linux).

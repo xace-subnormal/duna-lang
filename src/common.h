@@ -15,7 +15,7 @@ struct Loc {
 // zip, range): nunca se guarda en memoria, el compilador lo fusiona en un bucle.
 // Str es el tipo string (texto UTF-8 inmutable: { ptr, bytes }). Ptr es un puntero
 // crudo de uso interno del generador de código.
-enum class TK { Error, Void, Int, Float, Bool, Str, Struct, Slice, Stream, Ptr, I32, U8, F32, Enum };
+enum class TK { Error, Void, Int, Float, Bool, Str, Struct, Slice, Stream, Ptr, I32, U8, F32, Enum, RawPtr };
 // Enteros: int (i64), i32, u8 (sin signo). Reales: float (f64), f32.
 inline bool isIntK(TK k) { return k == TK::Int || k == TK::I32 || k == TK::U8; }
 inline bool isFloatK(TK k) { return k == TK::Float || k == TK::F32; }
@@ -33,6 +33,8 @@ struct Type {
     static Type of(TK k) { Type t; t.k = k; return t; }
     static Type structOf(const StructDecl* d) { Type t; t.k = TK::Struct; t.s = d; return t; }
     static Type enumOf(const StructDecl* d) { Type t; t.k = TK::Enum; t.s = d; return t; }
+    // *T: puntero crudo (solo en unsafe); e1/s describen T
+    static Type ptrTo(const Type& el) { Type t; t.k = TK::RawPtr; t.e1 = el.k; t.s = el.s; return t; }
     static Type sliceOf(const Type& el) { Type t; t.k = TK::Slice; t.e1 = el.k; t.s = el.s; return t; }
     static Type streamOf(const Type& el) {
         Type t; t.k = TK::Stream; t.e1 = el.k; t.s = el.s; t.width = 1; return t;
@@ -69,6 +71,7 @@ struct TypeAnn {
     std::string name;
     bool slice = false;
     bool fallible = false;  // !T
+    bool ptr = false;       // *T
     bool present = false;
     Loc loc;
     std::shared_ptr<FnTypeAnn> fn;  // fn(int, int) float: solo en parámetros de fn

@@ -16,7 +16,7 @@ const std::set<std::string> BUILTINS = {"print", "exit", "len",   "int",   "floa
                                         "filter", "sum", "count", "fold", "error",
                                         "str", "contains", "starts_with", "ends_with", "split", "join",
                                         "trim", "upper", "lower", "replace", "find",
-                                        "escuchar", "enviar", "difundir"};
+                                        "escuchar", "enviar", "difundir", "ptr", "as_slice", "es_nulo"};
 const std::set<std::string> SCALARS = {"int", "i64", "float", "f64", "bool", "string", "i32", "u8", "f32"};
 const Type STR = Type::of(TK::Str);
 
@@ -29,6 +29,8 @@ Type valueOf(const Type& t) {
 // Un T se puede usar donde se espera !T (es el caso sin error).
 bool assignable(const Type& from, const Type& to) {
     if (from.err() || to.err()) return true;
+    // *u8 es el puntero genérico (como void* en C): se convierte a cualquier *T y al revés.
+    if (from.k == TK::RawPtr && to.k == TK::RawPtr && (from.e1 == TK::U8 || to.e1 == TK::U8)) return true;
     Type v = valueOf(from);
     return v == to || (to.fallible && v == to.base());
 }
@@ -254,6 +256,13 @@ Type Sema::resolve(const TypeAnn& a) {
                              : "¿quisiste decir '" + s + "'?");
         return ERR;
     }
+    if (a.ptr) {
+        if (!el.element()) {
+            diag.error(a.loc, "un puntero apunta a un número, bool, string, struct o enum");
+            return ERR;
+        }
+        return Type::ptrTo(el);
+    }
     Type t = a.slice ? Type::sliceOf(el) : el;
     return a.fallible ? t.orError() : t;
 }
@@ -293,6 +302,10 @@ void Sema::resolveStruct(StructDecl* d) {
         if (f.ty.k == TK::Slice) {
             diag.error(f.ann.loc, "los campos de un struct todavía no pueden ser slices",
                        "guarda el slice como un dato aparte en la arena");
+            f.ty = ERR;
+        }
+        if (f.ty.k == TK::RawPtr) {
+            diag.error(f.ann.loc, "un campo no puede ser un puntero", "los punteros solo viven en variables y parámetros");
             f.ty = ERR;
         }
         if (f.ty.err()) f.ty = INT;  // para seguir revisando sin errores en cascada
@@ -500,6 +513,11 @@ Type Sema::ex_(Expr* e, const Type* want) {
                 }
             }
             if (bad) return ERR;
+            if (b.k == TK::RawPtr) {
+                if (!inUnsafe()) diag.error(e->loc, "leer a través de un puntero requiere unsafe");
+                if (e->range) diag.error(e->loc, "un puntero no se puede cortar", "usa as_slice(p, n)");
+                return b.elem(0);
+            }
             if (b.k != TK::Slice && !b.isStr()) {
                 diag.error(e->loc, "solo se pueden indexar slices y strings, pero esto es " + typeName(b));
                 return ERR;
@@ -648,6 +666,16 @@ Type Sema::binary(Expr* e, const Type* want) {
     Type rt = ex(R, (lt.numeric() || lt.k == TK::Slice) ? &lt : nullptr);
     if (lt.numeric() && rt.numeric() && lt != rt && retypeLiteral(L, rt)) lt = rt;
     if (lt.err() || rt.err()) return ERR;
+    if (lt.k == TK::RawPtr || rt.k == TK::RawPtr) {  // p + n, p - n, p - q, p == q
+        bool cmp = op == "==" || op == "!=";
+        if (!cmp && !inUnsafe()) diag.error(e->loc, "la aritmética de punteros requiere unsafe");
+        if (lt.k == TK::RawPtr && rt.isInt() && rt.k == TK::Int && (op == "+" || op == "-")) return lt;
+        if (lt == rt && op == "-") return INT;
+        if (lt == rt && cmp) return BOOL;
+        diag.error(e->loc, "'" + op + "' no está definido entre " + typeName(lt) + " y " + typeName(rt),
+                   "con punteros: p + n, p - n, p - q, p == q");
+        return ERR;
+    }
     if (lt.isStruct() || rt.isStruct()) return structBinary(e, lt, rt);
     if ((lt.k == TK::Slice || valueOf(rt).k == TK::Slice) && op == "+") {  // concatenación de slices
         if (valueOf(rt) != lt) {
@@ -691,7 +719,7 @@ Type Sema::binary(Expr* e, const Type* want) {
         return lt;
     }
     if (op == "==" || op == "!=") {
-        if ((!lt.scalar() && lt.k != TK::Enum) || lt != rt) {
+        if ((!lt.scalar() && lt.k != TK::Enum && lt.k != TK::RawPtr) || lt != rt) {
             diag.error(e->loc, "no se puede comparar " + typeName(lt) + " con " + typeName(rt));
             return ERR;
         }
@@ -1321,6 +1349,27 @@ Type Sema::builtin(Expr* e) {
         }
         return VOID;
     }
+    if (n == "ptr" || n == "as_slice" || n == "es_nulo") {
+        if (!inUnsafe()) diag.error(l, "'" + n + "' solo se puede usar dentro de unsafe");
+        if (!arity(n == "as_slice" ? 2 : 1, n == "as_slice" ? 2 : 1)) return ERR;
+        Type t = ex(A[0].get());
+        if (t.err()) return ERR;
+        if (n == "ptr") {
+            if (t.k != TK::Slice) {
+                diag.error(A[0]->loc, "'ptr' necesita un slice, pero recibió " + typeName(t));
+                return ERR;
+            }
+            return Type::ptrTo(t.elem(0));
+        }
+        if (t.k != TK::RawPtr) {
+            diag.error(A[0]->loc, "'" + n + "' necesita un puntero, pero recibió " + typeName(t));
+            return ERR;
+        }
+        if (n == "es_nulo") return BOOL;
+        Type c = ex(A[1].get());
+        if (!c.err() && c.k != TK::Int) diag.error(A[1]->loc, "la cantidad debe ser int, pero es " + typeName(c));
+        return Type::sliceOf(t.elem(0));
+    }
     if (n == "escuchar" || n == "enviar" || n == "difundir") {
         effects(l, n);
         std::vector<TK> want = n == "escuchar" ? std::vector<TK>{TK::Int}
@@ -1545,6 +1594,7 @@ void Sema::stmt(Stmt* s) {
                 if (!assignable(t, want))
                     diag.error(s->e->loc, "'" + s->name + "' es " + typeName(want) + ", pero recibe " + typeName(t));
                 final = want;
+                s->declTy = want;
             } else {
                 final = valueOf(t);
             }
@@ -1591,6 +1641,23 @@ void Sema::stmt(Stmt* s) {
             break;
         }
         case SK::Expr: ex(s->e.get()); break;
+        case SK::Store: {
+            Expr* tg = s->target.get();
+            Type b = ex(tg->a[0].get());
+            if (b.err()) break;
+            if (b.k != TK::RawPtr) {
+                diag.error(s->loc, "solo se puede escribir con [i] = a través de un puntero",
+                           "los slices no se modifican: crea uno nuevo con map, + o with");
+                break;
+            }
+            if (!inUnsafe()) diag.error(s->loc, "escribir a través de un puntero requiere unsafe");
+            Type i = ex(tg->a[1].get());
+            if (!i.err() && i.k != TK::Int) diag.error(tg->a[1]->loc, "el índice debe ser int, pero es " + typeName(i));
+            Type el = b.elem(0);
+            Type v = ex(s->e.get(), &el);
+            if (!assignable(v, el)) diag.error(s->e->loc, "el puntero apunta a " + typeName(el) + ", pero se escribe " + typeName(v));
+            break;
+        }
         case SK::Load:
         case SK::Unload: {
             effects(s->loc, s->k == SK::Load ? "load" : "unload");
@@ -1660,9 +1727,9 @@ void Sema::checkFn(FnDecl* f) {
     if (f->isExtern) {
         f->state = 2;
         for (auto& p : f->params)
-            if (!p.ty.scalar() && !p.ty.err())
+            if (!p.ty.scalar() && p.ty.k != TK::RawPtr && !p.ty.err())
                 diag.error(p.ann.loc, "los parámetros de una función extern solo pueden ser números o bool");
-        if (f->retAnn.present && !f->ret.scalar() && !f->ret.err())
+        if (f->retAnn.present && !f->ret.scalar() && f->ret.k != TK::RawPtr && !f->ret.err())
             diag.error(f->retAnn.loc, "una función extern solo puede devolver int, float o bool");
         if (!f->retAnn.present) f->ret = VOID;
         return;
@@ -1986,6 +2053,10 @@ void Sema::run() {
                            "los nombres de datos son únicos en todo el programa");
             if (!clash) slots[S->name] = S.get();  // si choca, el nombre sigue siendo del programa
             S->ty = resolve(S->ann);
+            if (S->ty.k == TK::RawPtr) {
+                diag.error(S->ann.loc, "un dato no puede ser un puntero", "los punteros solo viven en variables y parámetros");
+                S->ty = ERR;
+            }
             noFallible(S->ty, S->ann, "un dato");
             if (S->ty.fallible) S->ty = ERR;
             S->id = (int)P.slots.size();

@@ -1452,6 +1452,12 @@ void duna_print_int(int64_t v) {
 }
 
 // Imprime el float más corto que, al volver a leerse, da exactamente el mismo valor.
+void duna_print_ptr(const void *p) {
+    char buf[32];
+    snprintf(buf, sizeof buf, p ? "%p" : "nulo", p);
+    out(buf, strlen(buf));
+}
+
 // f32: el texto más corto que vuelve al mismo f32.
 void duna_print_f32(float f) {
     char buf[64];
