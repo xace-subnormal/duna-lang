@@ -1,0 +1,39 @@
+// Prueba de hilos para tests/helgrind.sh (no es parte de make test).
+// Procesos paralelos que escriben escalares y slices (crecen en su arena),
+// varias oleadas con tick, y un proceso final que depende de todos.
+arena X {
+    data N:  int = 300000
+    data A:  []float
+    data B:  []int
+    data C:  float
+    data D:  int
+    data R:  int
+}
+process pa
+    on tick(5ms)
+    update A
+    read N
+= range(N + len(A)) |> map(i => float(i) * 0.5)
+process pb
+    on tick(5ms)
+    update B
+    read N
+= range(N + len(B)) |> filter(i => i % 3 == 0)
+process pc
+    on tick(5ms)
+    update C
+= C + 1.0
+process pd
+    on tick(5ms)
+    update D
+= D + 2
+process fin
+    on changed(A), changed(B), changed(C), changed(D)
+    read A, B, C, D
+    update R
+= {
+    print(len(A), len(B), C, D)
+    if R >= 4 { exit() }
+    R + 1
+}
+init { load X; start pa; start pb; start pc; start pd; start fin }

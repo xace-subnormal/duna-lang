@@ -1,0 +1,19 @@
+arena X {
+    data N: int = 200000
+}
+process p1
+    on changed(N)
+= print("p1", range(N) |> map(i => i % 7) |> sum)
+process p2
+    on changed(N)
+= print("p2", range(N / 1000) |> count)
+process p3
+    on changed(N)
+= {
+    print("p3 a", range(N) |> filter(i => i % 2 == 0) |> count)
+    print("p3 b")
+}
+process p4
+    on changed(N)
+= print("p4")
+init { load X; start p1; start p2; start p3; start p4 }

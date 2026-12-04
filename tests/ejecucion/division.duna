@@ -1,0 +1,3 @@
+// espera: división entre cero
+fn div(a: int, b: int) int = a / b
+init { print(div(1, 0)) }

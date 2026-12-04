@@ -1,0 +1,8 @@
+// espera: no declara dónde guardarlo
+arena X {
+    data A: int
+}
+process p
+    on changed(A)
+= A * 2
+init { load X; start p }

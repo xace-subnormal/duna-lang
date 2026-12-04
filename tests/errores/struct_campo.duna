@@ -1,0 +1,4 @@
+// espera: Vec2 no tiene un campo 'z'
+type Vec2 { x: float, y: float }
+fn f(v: Vec2) float = v.z
+init { print(f(Vec2(1.0, 2.0))) }

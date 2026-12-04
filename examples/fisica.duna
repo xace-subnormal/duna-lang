@@ -1,0 +1,55 @@
+// Simulación por pasos con arenas que se descargan y recargan.
+
+arena Engine {
+    data Gravedad: float = -9.8
+}
+
+arena Nivel {
+    data Posiciones:  []float = [10.0, 20.0, 5.0]
+    data Velocidades: []float = [0.0, 1.0, 2.0]
+    data Pasos:       int
+    data Terminado:   bool
+}
+
+process fisica
+    on     tick(10ms)
+    read   Gravedad
+    update Posiciones, Velocidades, Pasos
+= {
+    let dt = 0.01
+    Velocidades = Velocidades |> map(v => v + Gravedad * dt)
+    Posiciones = zip(Posiciones, Velocidades) |> map((p, v) => max(p + v * dt, 0.0))
+    Pasos = Pasos + 1
+}
+
+process logica
+    on    changed(Posiciones)
+    read  Posiciones
+    write Terminado
+= Posiciones |> filter(p => p > 0.0) |> count == 0
+
+process render
+    on   changed(Pasos)
+    read Posiciones
+= if Pasos % 50 == 0 {
+    print("paso", Pasos, "alturas:", Posiciones)
+}
+
+process cambioDeNivel
+    on when(Nivel.Terminado)
+    read Pasos
+= {
+    print("¡todo en el suelo tras", Pasos, "pasos! reiniciando nivel")
+    unload Nivel
+    load Nivel
+    stop fisica
+}
+
+init {
+    load Engine
+    load Nivel
+    start fisica
+    start logica
+    start render
+    start cambioDeNivel
+}

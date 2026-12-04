@@ -1,0 +1,13 @@
+// espera: el dato 'A' ya lo escribe el proceso 'uno'
+arena X {
+    data A: int
+}
+process uno
+    on tick(1s)
+    write A
+= 1
+process dos
+    on tick(1s)
+    write A
+= 2
+init { load X; start uno; start dos }

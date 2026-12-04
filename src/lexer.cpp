@@ -1,0 +1,218 @@
+#include "lexer.h"
+
+#include <cerrno>
+#include <cstring>
+#include <set>
+
+static const std::set<std::string> KEYWORDS = {
+    "arena", "data",  "fn",   "process", "on",    "read", "write", "update",
+    "init",  "load",  "unload", "start", "stop",  "let",  "if",    "else",
+    "and",   "or",    "not",  "true",    "false", "unsafe", "type", "extern",
+};
+
+std::string describe(const Token& t) {
+    switch (t.t) {
+        case Tk::Ident: return "'" + t.s + "'";
+        case Tk::Int:
+        case Tk::Float: return "el número " + t.s;
+        case Tk::Str: return "un texto";
+        case Tk::NL: return "un salto de línea";
+        case Tk::End: return "el final del archivo";
+        default: return "'" + t.s + "'";
+    }
+}
+
+[[noreturn]] static void lexFail(Loc l, const std::string& msg, const std::string& hint = "") {
+    diag.error(l, msg, hint);
+    throw CompileError{};
+}
+
+static bool isPunct(const Token& t, std::initializer_list<const char*> set) {
+    if (t.t != Tk::Punct && t.t != Tk::Kw) return false;
+    for (auto s : set)
+        if (t.s == s) return true;
+    return false;
+}
+
+// La línea continúa si termina en uno de estos tokens...
+static bool continuesAfter(const Token& t) {
+    return isPunct(t, {"+", "-", "*", "/", "%", "==", "!=", "<", "<=", ">", ">=", "=", ",",
+                       "|>", "=>", ".", ":", "(", "[", "{", "and", "or", "not"});
+}
+// ...o si la siguiente empieza con uno de estos.
+static bool continuesBefore(const Token& t) {
+    return isPunct(t, {"|>", "=", "==", "!=", "<=", ">=", "+", "*", "/", "%", "=>", ".", "and", "or"});
+}
+
+std::vector<Token> lex(const std::string& src) {
+    std::vector<Token> raw;
+    std::vector<char> stack;  // pila de ( [ { abiertos
+    int line = 1, col = 1;
+    size_t i = 0, n = src.size();
+
+    auto adv = [&] {
+        if (src[i] == '\n') {
+            line++;
+            col = 1;
+        } else if (((unsigned char)src[i] & 0xC0) != 0x80) {
+            col++;
+        }
+        i++;
+    };
+    auto push = [&](Tk t, std::string s, Loc l) {
+        Token tok;
+        tok.t = t;
+        tok.s = std::move(s);
+        tok.loc = l;
+        raw.push_back(tok);
+    };
+
+    while (i < n) {
+        char c = src[i];
+        Loc loc{line, col};
+
+        if (c == '\n') {
+            if (stack.empty() || stack.back() == '{') push(Tk::NL, "\\n", loc);
+            adv();
+            continue;
+        }
+        if (c == ' ' || c == '\t' || c == '\r') { adv(); continue; }
+        if (c == '/' && i + 1 < n && src[i + 1] == '/') {
+            while (i < n && src[i] != '\n') adv();
+            continue;
+        }
+
+        if (isdigit((unsigned char)c)) {
+            std::string num;
+            bool isFloat = false;
+            auto digits = [&] {
+                while (i < n && (isdigit((unsigned char)src[i]) || src[i] == '_')) {
+                    if (src[i] != '_') num += src[i];
+                    adv();
+                }
+            };
+            digits();
+            if (i + 1 < n && src[i] == '.' && isdigit((unsigned char)src[i + 1])) {
+                isFloat = true;
+                num += '.';
+                adv();
+                digits();
+            }
+            if (i < n && (src[i] == 'e' || src[i] == 'E')) {
+                size_t j = i + 1;
+                if (j < n && (src[j] == '+' || src[j] == '-')) j++;
+                if (j < n && isdigit((unsigned char)src[j])) {
+                    isFloat = true;
+                    num += 'e';
+                    adv();
+                    if (src[i] == '+' || src[i] == '-') { num += src[i]; adv(); }
+                    digits();
+                }
+            }
+            Token t;
+            t.loc = loc;
+            t.s = num;
+            errno = 0;
+            if (isFloat) {
+                t.t = Tk::Float;
+                t.f = strtod(num.c_str(), nullptr);
+            } else {
+                t.t = Tk::Int;
+                t.i = strtoll(num.c_str(), nullptr, 10);
+                if (errno == ERANGE)
+                    lexFail(loc, "el número " + num + " no cabe en un int de 64 bits");
+            }
+            raw.push_back(t);
+            continue;
+        }
+
+        if (isalpha((unsigned char)c) || c == '_' || (unsigned char)c >= 0x80) {
+            std::string id;
+            while (i < n && (isalnum((unsigned char)src[i]) || src[i] == '_' ||
+                             (unsigned char)src[i] >= 0x80)) {
+                id += src[i];
+                adv();
+            }
+            push(KEYWORDS.count(id) ? Tk::Kw : Tk::Ident, id, loc);
+            continue;
+        }
+
+        if (c == '"') {
+            adv();
+            std::string s;
+            while (true) {
+                if (i >= n || src[i] == '\n')
+                    lexFail(loc, "texto sin cerrar", "agrega '\"' al final del texto");
+                char d = src[i];
+                if (d == '"') { adv(); break; }
+                if (d == '\\') {
+                    adv();
+                    if (i >= n) lexFail(loc, "texto sin cerrar");
+                    char e = src[i];
+                    switch (e) {
+                        case 'n': s += '\n'; break;
+                        case 't': s += '\t'; break;
+                        case '"': s += '"'; break;
+                        case '\\': s += '\\'; break;
+                        default:
+                            lexFail({line, col}, std::string("secuencia de escape desconocida '\\") + e + "'",
+                                    "las secuencias válidas son \\n, \\t, \\\" y \\\\");
+                    }
+                    adv();
+                    continue;
+                }
+                s += d;
+                adv();
+            }
+            push(Tk::Str, s, loc);
+            continue;
+        }
+
+        static const char* two[] = {"|>", "=>", "==", "!=", "<=", ">="};
+        bool matched = false;
+        for (auto t : two) {
+            if (src.compare(i, 2, t) == 0) {
+                push(Tk::Punct, t, loc);
+                adv();
+                adv();
+                matched = true;
+                break;
+            }
+        }
+        if (matched) continue;
+
+        if (strchr("(){}[],:.=<>+-*/%;", c)) {
+            if (c == '(' || c == '[' || c == '{') stack.push_back(c);
+            if ((c == ')' || c == ']' || c == '}') && !stack.empty()) stack.pop_back();
+            push(Tk::Punct, std::string(1, c), loc);
+            adv();
+            continue;
+        }
+        if (c == '!')
+            lexFail(loc, "carácter inesperado '!'", "para negar se escribe 'not', por ejemplo: not listo");
+        if (c == '&' || c == '|')
+            lexFail(loc, std::string("carácter inesperado '") + c + "'",
+                    "los operadores lógicos se escriben 'and' y 'or'");
+        lexFail(loc, std::string("carácter inesperado '") + c + "'");
+    }
+    {
+        Token end;
+        end.t = Tk::End;
+        end.loc = {line, col};
+        raw.push_back(end);
+    }
+
+    // Filtra saltos de línea redundantes o que solo continúan la expresión.
+    std::vector<Token> out;
+    for (size_t k = 0; k < raw.size(); k++) {
+        const Token& t = raw[k];
+        if (t.t == Tk::NL) {
+            if (out.empty() || out.back().t == Tk::NL || continuesAfter(out.back())) continue;
+            size_t j = k + 1;
+            while (raw[j].t == Tk::NL) j++;
+            if (continuesBefore(raw[j])) continue;
+        }
+        out.push_back(t);
+    }
+    return out;
+}

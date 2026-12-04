@@ -1,0 +1,48 @@
+// unsafe: ciclos intencionales, funciones de C y acceso sin comprobaciones.
+
+// Funciones de la biblioteca de C (libm). Llamarlas requiere unsafe.
+extern fn cos(x: float) float
+extern fn pow(base: float, exp: float) float
+
+fn coseno(x: float) float = unsafe { cos(x) }
+
+// Suma sin comprobación de rangos: el programador garantiza que i < len(xs).
+fn sumaRapida(xs: []float) float =
+    range(len(xs)) |> map(i => unsafe { xs[i] }) |> sum
+
+arena Calculo {
+    data Estimacion: float = 1.0
+    data Error:      float = 1.0
+    data Vueltas:    int
+}
+
+// Método de Newton para la raíz de 2 con un ciclo entre dos procesos:
+// mejorar → Estimacion → medir → Error → mejorar ...
+// Sin 'unsafe' el compilador rechaza el ciclo; con él, el runtime itera
+// hasta que los valores dejan de cambiar.
+unsafe process mejorar
+    on     changed(Error)
+    update Estimacion, Vueltas
+= if Error > 0.000000000001 {
+    Estimacion = (Estimacion + 2.0 / Estimacion) / 2.0
+    Vueltas = Vueltas + 1
+}
+
+process medir
+    on    changed(Estimacion)
+    write Error
+= abs(Estimacion * Estimacion - 2.0)
+
+process informar
+    on   changed(Error)
+    read Estimacion, Vueltas
+= print("vuelta", Vueltas, "estimación", Estimacion, "error", Error)
+
+init {
+    print("cos(0) =", coseno(0.0), "2^10 =", unsafe { pow(2.0, 10.0) })
+    print("suma:", sumaRapida([1.5, 2.5, 3.0]))
+    load Calculo
+    start mejorar
+    start medir
+    start informar
+}

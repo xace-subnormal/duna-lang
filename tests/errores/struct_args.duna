@@ -1,0 +1,3 @@
+// espera: Vec2 tiene 2 campos (x, y), pero le pasaste 1
+type Vec2 { x: float, y: float }
+init { print(Vec2(1.0)) }

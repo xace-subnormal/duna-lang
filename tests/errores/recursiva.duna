@@ -1,0 +1,3 @@
+// espera: no puedo deducir el tipo de retorno de 'f' porque es recursiva
+fn f(n: int) = if n == 0 { 0 } else { f(n - 1) }
+init { print(f(3)) }

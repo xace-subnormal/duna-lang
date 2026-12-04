@@ -1,0 +1,6 @@
+paso 0 centro: Vec2(x: 0.6666666666666666, y: 10.666666666666666) rapidez máxima: 4.0
+primera: Particula(pos: Vec2(x: 0.0, y: 10.0), vel: Vec2(x: 1.0, y: -2.0), viva: true)
+paso 1 centro: Vec2(x: 1.6666666666666667, y: 9.333333333333334) rapidez máxima: 4.0
+paso 2 centro: Vec2(x: 2.6666666666666665, y: 8.0) rapidez máxima: 4.0
+paso 3 centro: Vec2(x: 3.6666666666666665, y: 6.666666666666667) rapidez máxima: 4.0
+vivas: 3 de 3

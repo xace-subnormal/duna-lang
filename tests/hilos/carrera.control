@@ -1,0 +1,16 @@
+// Control para tests/hilos.sh: w escribe A y r lee A, así que el compilador los
+// pone en niveles distintos. El script fuerza ambos al mismo nivel editando el IR
+// y TSan debe detectar la carrera. No es un programa de prueba normal.
+arena X {
+    data N: int = 3_000_000
+    data A: int
+}
+process w
+    on changed(N)
+    write A
+= range(N) |> fold(0, (acc, i) => acc + i % 5)
+process r
+    on changed(N)
+    read A
+= print("A =", A)
+init { load X; start w; start r }

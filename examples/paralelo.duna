@@ -1,0 +1,45 @@
+// Paralelismo automático: a, b, c y d no comparten datos que se escriban,
+// así que el runtime los ejecuta a la vez. 'total' depende de los cuatro y
+// corre después. Prueba: dunac plan examples/paralelo.duna
+
+arena Datos {
+    data N: int = 30_000_000
+    data A: float
+    data B: float
+    data C: float
+    data D: float
+}
+
+process a
+    on changed(N)
+    write A
+= range(N) |> map(i => sqrt(float(i))) |> sum
+
+process b
+    on changed(N)
+    write B
+= range(N) |> map(i => sqrt(float(i) * 2.0)) |> sum
+
+process c
+    on changed(N)
+    write C
+= range(N) |> filter(i => i % 3 == 0) |> map(i => sqrt(float(i))) |> sum
+
+process d
+    on changed(N)
+    write D
+= range(N) |> map(i => 1.0 / (1.0 + float(i))) |> sum
+
+process total
+    on   changed(A), changed(B), changed(C), changed(D)
+    read A, B, C, D
+= print("a + b + c + d =", A + B + C + D)
+
+init {
+    load Datos
+    start a
+    start b
+    start c
+    start d
+    start total
+}

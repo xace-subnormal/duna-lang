@@ -1,0 +1,2 @@
+// espera: se esperaba 'process' después de unsafe
+unsafe fn f() int = 1

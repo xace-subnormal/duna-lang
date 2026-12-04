@@ -1,0 +1,63 @@
+// Structs: tipos propios, operadores campo a campo y slices de structs.
+
+type Vec2 { x: float, y: float }
+
+type Particula {
+    pos: Vec2
+    vel: Vec2
+    viva: bool
+}
+
+fn largo(v: Vec2) float = sqrt(v.x * v.x + v.y * v.y)
+
+fn mover(p: Particula, dt: float) Particula =
+    Particula(pos: p.pos + p.vel * dt, vel: p.vel, viva: p.pos.y > 0.0)
+
+arena Mundo {
+    data Particulas: []Particula = [
+        Particula(Vec2(0.0, 10.0), Vec2(1.0, -2.0), true),
+        Particula(Vec2(5.0, 20.0), Vec2(0.0, -4.0), true),
+        Particula(pos: Vec2(x: -3.0, y: 2.0), vel: Vec2(2.0, 2.0), viva: true),
+    ]
+    data Centro: Vec2
+    data Pasos:  int
+}
+
+process fisica
+    on     tick(20ms)
+    update Particulas, Pasos
+= {
+    Particulas = Particulas |> map(p => mover(p, 1.0))
+    Pasos = Pasos + 1
+}
+
+process centro
+    on    changed(Particulas)
+    read  Particulas
+    write Centro
+= {
+    let vivas = Particulas |> filter(p => p.viva) |> map(p => p.pos)
+    (vivas |> sum) / float(max(len(vivas), 1))
+}
+
+process mostrar
+    on   changed(Centro)
+    read Particulas, Pasos
+= {
+    let rapidez = Particulas |> map(p => largo(p.vel)) |> max
+    print("paso", Pasos, "centro:", Centro, "rapidez máxima:", rapidez)
+    if Pasos == 0 {
+        print("primera:", Particulas[0])
+    }
+    if Pasos >= 3 {
+        print("vivas:", Particulas |> filter(p => p.viva) |> count, "de", len(Particulas))
+        exit()
+    }
+}
+
+init {
+    load Mundo
+    start fisica
+    start centro
+    start mostrar
+}

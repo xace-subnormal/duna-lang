@@ -1,0 +1,1379 @@
+#include "sema.h"
+
+#include <algorithm>
+#include <functional>
+
+namespace {
+
+const Type ERR = Type::of(TK::Error);
+const Type VOID = Type::of(TK::Void);
+const Type INT = Type::of(TK::Int);
+const Type FLOAT = Type::of(TK::Float);
+const Type BOOL = Type::of(TK::Bool);
+
+const std::set<std::string> BUILTINS = {"print", "exit", "len",   "int",   "float", "abs",
+                                        "sqrt",  "min",  "max",   "range", "zip",   "map",
+                                        "filter", "sum", "count", "fold"};
+const std::set<std::string> SCALARS = {"int", "i64", "float", "f64", "bool"};
+
+// Un flujo de un solo valor se guarda como slice (se "recolecta").
+Type valueOf(const Type& t) {
+    if (t.k == TK::Stream && t.width == 1) return Type::sliceOf(t.elem(0));
+    return t;
+}
+
+bool assignable(const Type& from, const Type& to) {
+    if (from.err() || to.err()) return true;
+    return valueOf(from) == to;
+}
+
+// ¿Todos los valores dentro del tipo son números? (para + y - campo a campo)
+bool allNumeric(const Type& t) {
+    if (t.numeric()) return true;
+    if (!t.isStruct()) return false;
+    for (auto& f : t.s->fields)
+        if (!allNumeric(f.ty)) return false;
+    return true;
+}
+
+// El tipo numérico común de todos los campos (para multiplicar por un número), o Error.
+TK uniformKind(const Type& t) {
+    if (t.numeric()) return t.k;
+    if (!t.isStruct() || t.s->fields.empty()) return TK::Error;
+    TK k = uniformKind(t.s->fields[0].ty);
+    for (auto& f : t.s->fields)
+        if (uniformKind(f.ty) != k) return TK::Error;
+    return k;
+}
+
+std::string plural(size_t n, const char* one, const char* many) {
+    return std::to_string(n) + " " + (n == 1 ? one : many);
+}
+
+void toFloat(Expr* e) {
+    e->k = EK::Float;
+    e->fval = (double)e->ival;
+    e->ty = FLOAT;
+}
+
+enum class CtxK { Fn, Proc, Guard, Init, DataInit };
+
+struct Ctx {
+    CtxK k;
+    Process* proc = nullptr;
+    FnDecl* fn = nullptr;
+    int unsafeDepth = 0;
+    std::vector<std::map<std::string, Type>> scopes;
+};
+
+class Sema {
+public:
+    explicit Sema(Program& p) : P(p) {}
+    void run();
+
+private:
+    Program& P;
+    std::map<std::string, StructDecl*> structs;
+    std::map<std::string, Arena*> arenas;
+    std::map<std::string, Slot*> slots;
+    std::map<std::string, FnDecl*> fns;
+    std::map<std::string, Process*> procs;
+    std::vector<Ctx> ctxs;
+
+    Ctx& C() { return ctxs.back(); }
+    void pushCtx(CtxK k, Process* pr = nullptr, FnDecl* f = nullptr) {
+        Ctx c;
+        c.k = k;
+        c.proc = pr;
+        c.fn = f;
+        c.scopes.emplace_back();
+        ctxs.push_back(std::move(c));
+    }
+    bool inUnsafe() {
+        return C().unsafeDepth > 0 || (C().k == CtxK::Proc && C().proc->isUnsafe);
+    }
+    void exclusive(const std::string& why) {
+        if ((C().k == CtxK::Proc || C().k == CtxK::Guard) && C().proc->exclusive.empty()) C().proc->exclusive = why;
+    }
+
+    Type resolve(const TypeAnn& a);
+    void resolveStruct(StructDecl* d);
+    const Type* local(const std::string& n);
+    Slot* findSlot(const std::string& name, const std::string& qual, Loc l, bool reportUnqualified);
+    std::vector<std::string> visibleNames();
+    bool effects(Loc l, const std::string& what);
+    void readSlot(Slot* s, Loc l);
+    void readTime(Loc l);
+    void writeSlot(Slot* s, Loc l);
+
+    Type ex(Expr* e, const Type* want = nullptr) {
+        Type t = ex_(e, want);
+        e->ty = t;
+        return t;
+    }
+    Type ex_(Expr* e, const Type* want);
+    Type name(Expr* e);
+    Type field(Expr* e);
+    Type binary(Expr* e, const Type* want);
+    Type structBinary(Expr* e, Type lt, Type rt);
+    Type sliceLit(Expr* e, const Type* want);
+    Type block(Expr* e, const Type* want);
+    Type ifE(Expr* e, const Type* want);
+    Type call(Expr* e, const Type* want);
+    Type construct(Expr* e, const StructDecl* st);
+    Type builtin(Expr* e);
+    Type asStream(Expr* arg, const std::string& who);
+    Type fnArg(Expr* f, const std::vector<Type>& params, const std::string& who, const Type* want = nullptr);
+    Type fnRet(FnDecl* f, Loc l);
+    void checkExternUse(FnDecl* f, Loc l);
+    void checkFn(FnDecl* f);
+    void stmt(Stmt* s);
+    void checkProcess(Process* pr);
+    void graph();
+};
+
+// ---------------------------------------------------------------- tipos
+
+Type Sema::resolve(const TypeAnn& a) {
+    Type el;
+    if (a.name == "int" || a.name == "i64") el = INT;
+    else if (a.name == "float" || a.name == "f64") el = FLOAT;
+    else if (a.name == "bool") el = BOOL;
+    else if (structs.count(a.name)) {
+        StructDecl* d = structs[a.name];
+        if (d->state != 2) resolveStruct(d);
+        el = Type::structOf(d);
+    } else {
+        std::vector<std::string> c(SCALARS.begin(), SCALARS.end());
+        for (auto& kv : structs) c.push_back(kv.first);
+        std::string s = suggest(a.name, c);
+        diag.error(a.loc, "tipo desconocido '" + a.name + "'",
+                   s.empty() ? "los tipos son int, float, bool, los declarados con 'type' y sus slices ([]int...)"
+                             : "¿quisiste decir '" + s + "'?");
+        return ERR;
+    }
+    return a.slice ? Type::sliceOf(el) : el;
+}
+
+// Resuelve los campos de un struct y calcula su tamaño (como el data layout de LLVM).
+void Sema::resolveStruct(StructDecl* d) {
+    if (d->state == 2) return;
+    if (d->state == 1) {
+        diag.error(d->loc, "el tipo '" + d->name + "' se contiene a sí mismo",
+                   "un struct no puede contener (directa o indirectamente) un campo de su mismo tipo");
+        d->state = 2;
+        return;
+    }
+    d->state = 1;
+    std::set<std::string> seen;
+    int off = 0, al = 1;
+    for (auto& f : d->fields) {
+        if (!seen.insert(f.name).second) diag.error(f.loc, "el campo '" + f.name + "' está repetido");
+        f.ty = resolve(f.ann);
+        if (f.ty.k == TK::Slice) {
+            diag.error(f.ann.loc, "los campos de un struct todavía no pueden ser slices",
+                       "guarda el slice como un dato aparte en la arena");
+            f.ty = ERR;
+        }
+        if (f.ty.err()) f.ty = INT;  // para seguir revisando sin errores en cascada
+        int fa = alignOf(f.ty);
+        off = (off + fa - 1) / fa * fa + sizeOf(f.ty);
+        al = std::max(al, fa);
+    }
+    if (d->fields.empty()) diag.error(d->loc, "el tipo '" + d->name + "' no tiene campos");
+    d->align = al;
+    d->size = std::max(al, (off + al - 1) / al * al);
+    d->state = 2;
+}
+
+// ---------------------------------------------------------------- utilidades
+
+const Type* Sema::local(const std::string& n) {
+    if (ctxs.empty()) return nullptr;
+    auto& sc = C().scopes;
+    for (auto it = sc.rbegin(); it != sc.rend(); ++it) {
+        auto f = it->find(n);
+        if (f != it->end()) return &f->second;
+    }
+    return nullptr;
+}
+
+std::vector<std::string> Sema::visibleNames() {
+    std::vector<std::string> v;
+    if (!ctxs.empty())
+        for (auto& sc : C().scopes)
+            for (auto& kv : sc) v.push_back(kv.first);
+    for (auto& kv : slots) v.push_back(kv.first);
+    for (auto& kv : fns) v.push_back(kv.first);
+    return v;
+}
+
+Slot* Sema::findSlot(const std::string& name, const std::string& qual, Loc l, bool reportUnqualified) {
+    if (!qual.empty()) {
+        auto a = arenas.find(qual);
+        if (a == arenas.end()) {
+            std::vector<std::string> c;
+            for (auto& kv : arenas) c.push_back(kv.first);
+            std::string s = suggest(qual, c);
+            diag.error(l, "no existe la arena '" + qual + "'", s.empty() ? "" : "¿quisiste decir '" + s + "'?");
+            return nullptr;
+        }
+        std::vector<std::string> c;
+        for (auto& s : a->second->slots) {
+            if (s->name == name) return s.get();
+            c.push_back(s->name);
+        }
+        std::string s = suggest(name, c);
+        diag.error(l, "la arena '" + qual + "' no tiene un dato '" + name + "'",
+                   s.empty() ? "" : "¿quisiste decir '" + s + "'?");
+        return nullptr;
+    }
+    auto it = slots.find(name);
+    if (it != slots.end()) return it->second;
+    if (reportUnqualified) {
+        std::vector<std::string> c;
+        for (auto& kv : slots) c.push_back(kv.first);
+        std::string s = suggest(name, c);
+        diag.error(l, "no existe el dato '" + name + "'",
+                   s.empty() ? "los datos se declaran con 'data' dentro de una arena" : "¿quisiste decir '" + s + "'?");
+    }
+    return nullptr;
+}
+
+bool Sema::effects(Loc l, const std::string& what) {
+    switch (C().k) {
+        case CtxK::Proc:
+            if (what != "print") exclusive("usa " + what);
+            return true;
+        case CtxK::Init: return true;
+        case CtxK::Fn:
+            diag.error(l, "las funciones fn son puras: no pueden usar " + what,
+                       "mueve este efecto a un proceso; la función puede devolver el valor a usar");
+            return false;
+        case CtxK::Guard:
+            diag.error(l, "la condición de when no puede usar " + what);
+            return false;
+        case CtxK::DataInit:
+            diag.error(l, "el valor inicial de un dato no puede usar " + what);
+            return false;
+    }
+    return false;
+}
+
+void Sema::readSlot(Slot* s, Loc l) {
+    switch (C().k) {
+        case CtxK::Fn:
+            diag.error(l, "las funciones fn son puras: no pueden leer el dato '" + s->name + "'",
+                       "pásalo como parámetro desde el proceso que lo lee");
+            break;
+        case CtxK::DataInit:
+            diag.error(l, "el valor inicial de un dato no puede leer otros datos ('" + s->name + "')");
+            break;
+        case CtxK::Guard: C().proc->trigSlots.insert(s); break;
+        case CtxK::Init: break;
+        case CtxK::Proc: {
+            Process* pr = C().proc;
+            if (pr->readable.count(s)) pr->usedRead.insert(s);
+            else if (pr->writable.count(s))
+                diag.error(l, "'" + s->name + "' es write (solo escritura) en el proceso '" + pr->name + "'",
+                           "para leerlo y reescribirlo declara 'update " + s->name + "' en vez de 'write " +
+                               s->name + "'");
+            else
+                diag.error(l, "el proceso '" + pr->name + "' no declara que lee '" + s->name + "'",
+                           "agrega 'read " + s->name + "' en la cabecera del proceso");
+            break;
+        }
+    }
+}
+
+void Sema::readTime(Loc l) {
+    switch (C().k) {
+        case CtxK::Fn: diag.error(l, "las funciones fn son puras: no pueden leer Tiempo", "pásalo como parámetro"); break;
+        case CtxK::DataInit: diag.error(l, "el valor inicial de un dato no puede leer Tiempo"); break;
+        case CtxK::Guard:
+            diag.error(l, "when no puede depender de Tiempo", "usa on tick(100ms) para activarte con el tiempo");
+            break;
+        case CtxK::Init: break;
+        case CtxK::Proc:
+            if (C().proc->readsTime) C().proc->usedTime = true;
+            else
+                diag.error(l, "el proceso '" + C().proc->name + "' no declara que lee 'Tiempo'",
+                           "agrega 'read Tiempo' en la cabecera del proceso");
+            break;
+    }
+}
+
+void Sema::writeSlot(Slot* s, Loc l) {
+    switch (C().k) {
+        case CtxK::Fn:
+            diag.error(l, "las funciones fn son puras: no pueden escribir el dato '" + s->name + "'",
+                       "devuelve el valor y deja que un proceso lo escriba");
+            break;
+        case CtxK::Guard: diag.error(l, "la condición de when no puede escribir datos"); break;
+        case CtxK::DataInit: diag.error(l, "el valor inicial de un dato no puede escribir otros datos"); break;
+        case CtxK::Init: break;
+        case CtxK::Proc: {
+            Process* pr = C().proc;
+            if (pr->writable.count(s)) pr->usedWrite.insert(s);
+            else if (pr->readable.count(s))
+                diag.error(l, "el proceso '" + pr->name + "' solo lee '" + s->name + "'",
+                           "para leerlo y reescribirlo declara 'update " + s->name + "'");
+            else
+                diag.error(l, "el proceso '" + pr->name + "' no declara que escribe '" + s->name + "'",
+                           "agrega 'write " + s->name + "' (o 'update " + s->name + "' si también lo lee)");
+            break;
+        }
+    }
+}
+
+// ---------------------------------------------------------------- expresiones
+
+Type Sema::ex_(Expr* e, const Type* want) {
+    switch (e->k) {
+        case EK::Int:
+            if (want && want->k == TK::Float) {
+                e->k = EK::Float;
+                e->fval = (double)e->ival;
+                return FLOAT;
+            }
+            return INT;
+        case EK::Float: return FLOAT;
+        case EK::Bool: return BOOL;
+        case EK::Str: return Type::of(TK::Str);
+        case EK::Name: return name(e);
+        case EK::Field: return field(e);
+        case EK::Unary: {
+            Type t = ex(e->a[0].get(), e->s == "-" ? want : nullptr);
+            if (t.err()) return ERR;
+            if (e->s == "-") {
+                if (!allNumeric(t)) {
+                    diag.error(e->loc, "'-' necesita un número, pero recibió " + typeName(t));
+                    return ERR;
+                }
+                return t;
+            }
+            if (t.k != TK::Bool) {
+                diag.error(e->loc, "'not' necesita un bool, pero recibió " + typeName(t));
+                return ERR;
+            }
+            return BOOL;
+        }
+        case EK::Binary: return binary(e, want);
+        case EK::Index: {
+            Type b = valueOf(ex(e->a[0].get()));
+            Type i = ex(e->a[1].get());
+            if (b.err() || i.err()) return ERR;
+            if (b.k != TK::Slice) {
+                diag.error(e->loc, "solo se pueden indexar slices, pero esto es " + typeName(b));
+                return ERR;
+            }
+            if (i.k != TK::Int) {
+                diag.error(e->a[1]->loc, "el índice debe ser int, pero es " + typeName(i));
+                return ERR;
+            }
+            return b.elem(0);
+        }
+        case EK::SliceLit: return sliceLit(e, want);
+        case EK::Lambda:
+            diag.error(e->loc, "las funciones anónimas solo se pueden usar como argumento de map, filter o fold",
+                       "por ejemplo: xs |> map(x => x * 2)");
+            return ERR;
+        case EK::Block: {
+            if (e->isUnsafe) {
+                C().unsafeDepth++;
+                exclusive("usa unsafe");
+            }
+            Type t = block(e, want);
+            if (e->isUnsafe) C().unsafeDepth--;
+            return t;
+        }
+        case EK::If: return ifE(e, want);
+        case EK::Call: return call(e, want);
+    }
+    return ERR;
+}
+
+Type Sema::name(Expr* e) {
+    if (!e->qual.empty() && !arenas.count(e->qual)) {
+        // No es Arena.Dato: es variable.campo.
+        auto base = std::make_unique<Expr>(EK::Name, e->loc);
+        base->s = e->qual;
+        e->qual.clear();
+        e->k = EK::Field;
+        e->a.push_back(std::move(base));
+        return field(e);
+    }
+    if (e->qual.empty()) {
+        if (const Type* t = local(e->s)) return *t;
+        if (e->s == "Tiempo") {
+            e->isTime = true;
+            readTime(e->loc);
+            return FLOAT;
+        }
+    }
+    if (Slot* s = findSlot(e->s, e->qual, e->loc, false)) {
+        e->slot = s;
+        readSlot(s, e->loc);
+        return s->ty;
+    }
+    if (!e->qual.empty()) return ERR;  // findSlot ya reportó
+    if (fns.count(e->s) || BUILTINS.count(e->s)) {
+        diag.error(e->loc, "'" + e->s + "' es una función; para llamarla escribe " + e->s + "(...)");
+        return ERR;
+    }
+    if (structs.count(e->s)) {
+        diag.error(e->loc, "'" + e->s + "' es un tipo; para crear un valor escribe " + e->s + "(...)");
+        return ERR;
+    }
+    if (arenas.count(e->s)) {
+        diag.error(e->loc, "'" + e->s + "' es una arena, no un valor",
+                   "para nombrar uno de sus datos escribe " + e->s + ".Dato");
+        return ERR;
+    }
+    std::string s = suggest(e->s, visibleNames());
+    diag.error(e->loc, "no existe '" + e->s + "'", s.empty() ? "" : "¿quisiste decir '" + s + "'?");
+    return ERR;
+}
+
+Type Sema::field(Expr* e) {
+    Type b = ex(e->a[0].get());
+    if (b.err()) return ERR;
+    if (!b.isStruct()) {
+        if (b.k == TK::Slice && b.e1 == TK::Struct)
+            diag.error(e->loc, "esto es " + typeName(b) + ", no un " + b.s->name,
+                       "para tomar '" + e->s + "' de cada elemento usa map(v => v." + e->s + ")");
+        else diag.error(e->loc, "un valor de tipo " + typeName(b) + " no tiene campos");
+        return ERR;
+    }
+    int idx = b.s->index(e->s);
+    if (idx < 0) {
+        std::vector<std::string> c;
+        for (auto& f : b.s->fields) c.push_back(f.name);
+        std::string s = suggest(e->s, c);
+        diag.error(e->loc, b.s->name + " no tiene un campo '" + e->s + "'",
+                   s.empty() ? "" : "¿quisiste decir '" + s + "'?");
+        return ERR;
+    }
+    e->field = idx;
+    return b.s->fields[idx].ty;
+}
+
+Type Sema::binary(Expr* e, const Type* want) {
+    const std::string& op = e->s;
+    Expr* L = e->a[0].get();
+    Expr* R = e->a[1].get();
+    bool arith = op == "+" || op == "-" || op == "*" || op == "/" || op == "%";
+    bool logic = op == "and" || op == "or";
+
+    Type lt = ex(L, (arith && want && want->numeric()) ? want : nullptr);
+    Type rt = ex(R, lt.numeric() ? &lt : nullptr);
+    if (lt.k == TK::Int && rt.k == TK::Float && L->k == EK::Int) {
+        toFloat(L);
+        lt = FLOAT;
+    }
+    if (lt.err() || rt.err()) return ERR;
+    if (lt.isStruct() || rt.isStruct()) return structBinary(e, lt, rt);
+
+    if (logic) {
+        if (lt.k != TK::Bool || rt.k != TK::Bool) {
+            diag.error(e->loc, "'" + op + "' necesita dos bool, pero recibió " + typeName(lt) + " y " + typeName(rt));
+            return ERR;
+        }
+        return BOOL;
+    }
+    if (lt.numeric() && rt.numeric() && lt != rt) {
+        diag.error(e->loc, "no se pueden mezclar int y float en '" + op + "'",
+                   "convierte uno de los dos: float(x) o int(x)");
+        return ERR;
+    }
+    if (arith) {
+        if (!lt.numeric() || !rt.numeric()) {
+            diag.error(e->loc, "'" + op + "' necesita números, pero recibió " + typeName(lt) + " y " + typeName(rt));
+            return ERR;
+        }
+        return lt;
+    }
+    if (op == "==" || op == "!=") {
+        if (!lt.scalar() || lt != rt) {
+            diag.error(e->loc, "no se puede comparar " + typeName(lt) + " con " + typeName(rt));
+            return ERR;
+        }
+        return BOOL;
+    }
+    if (!lt.numeric() || !rt.numeric()) {
+        diag.error(e->loc, "'" + op + "' necesita números, pero recibió " + typeName(lt) + " y " + typeName(rt));
+        return ERR;
+    }
+    return BOOL;
+}
+
+// Operadores campo a campo: v + w, v - w, v * 2.0, 2.0 * v, v / 2.0, v == w.
+Type Sema::structBinary(Expr* e, Type lt, Type rt) {
+    const std::string& op = e->s;
+    if (op == "==" || op == "!=") {
+        if (lt != rt) {
+            diag.error(e->loc, "no se puede comparar " + typeName(lt) + " con " + typeName(rt));
+            return ERR;
+        }
+        return BOOL;
+    }
+    if (op == "+" || op == "-") {
+        if (lt != rt) {
+            diag.error(e->loc, "'" + op + "' entre structs necesita dos valores del mismo tipo, pero recibió " +
+                                   typeName(lt) + " y " + typeName(rt));
+            return ERR;
+        }
+        if (!allNumeric(lt)) {
+            diag.error(e->loc, "'" + op + "' necesita que todos los campos de " + typeName(lt) + " sean números");
+            return ERR;
+        }
+        return lt;
+    }
+    if (op == "*" || op == "/") {
+        bool structLeft = lt.isStruct();
+        Type st = structLeft ? lt : rt, sc = structLeft ? rt : lt;
+        Expr* scE = e->a[structLeft ? 1 : 0].get();
+        if (sc.isStruct()) {
+            diag.error(e->loc, "'" + op + "' entre dos structs no está definido",
+                       "multiplica o divide por un número, o construye el resultado campo por campo");
+            return ERR;
+        }
+        if (!structLeft && op == "/") {
+            diag.error(e->loc, "no se puede dividir un número entre un " + typeName(st));
+            return ERR;
+        }
+        TK k = uniformKind(st);
+        if (k == TK::Error) {
+            diag.error(e->loc, "para usar '" + op + "' con " + typeName(st) +
+                                   ", todos sus campos deben ser del mismo tipo numérico");
+            return ERR;
+        }
+        if (sc.k == TK::Int && k == TK::Float && scE->k == EK::Int) toFloat(scE);
+        else if (sc.k != k) {
+            diag.error(scE->loc, typeName(st) + " tiene campos " + typeName(Type::of(k)) + ", así que '" + op +
+                                     "' necesita un " + typeName(Type::of(k)) + ", pero recibió " + typeName(sc));
+            return ERR;
+        }
+        return st;
+    }
+    diag.error(e->loc, "el operador '" + op + "' no se puede usar con " + typeName(lt.isStruct() ? lt : rt));
+    return ERR;
+}
+
+Type Sema::sliceLit(Expr* e, const Type* want) {
+    bool known = want && want->k == TK::Slice;
+    if (e->a.empty()) {
+        if (known) return *want;
+        diag.error(e->loc, "no puedo saber de qué tipo es este slice vacío",
+                   "anota el tipo, por ejemplo: let xs: []int = []");
+        return ERR;
+    }
+    Type ew = known ? want->elem(0) : ERR;
+    std::vector<Type> ts;
+    bool anyFloat = false, bad = false;
+    for (auto& x : e->a) {
+        Type t = ex(x.get(), known ? &ew : nullptr);
+        if (t.err()) bad = true;
+        if (t.k == TK::Float) anyFloat = true;
+        ts.push_back(t);
+    }
+    if (bad) return ERR;
+    Type target = anyFloat ? FLOAT : ts[0];
+    if (!target.element()) {
+        diag.error(e->a[0]->loc, "un slice solo puede contener int, float, bool o structs, pero esto es " +
+                                     typeName(target));
+        return ERR;
+    }
+    for (size_t i = 0; i < e->a.size(); i++) {
+        if (ts[i] == target) continue;
+        if (target.k == TK::Float && e->a[i]->k == EK::Int) {
+            toFloat(e->a[i].get());
+            continue;
+        }
+        diag.error(e->a[i]->loc, "todos los elementos del slice deben ser " + typeName(target) + ", pero este es " +
+                                     typeName(ts[i]));
+        return ERR;
+    }
+    return Type::sliceOf(target);
+}
+
+Type Sema::block(Expr* e, const Type* want) {
+    C().scopes.emplace_back();
+    Type result = VOID;
+    for (size_t i = 0; i < e->stmts.size(); i++) {
+        Stmt* s = e->stmts[i].get();
+        bool last = i + 1 == e->stmts.size();
+        if (last && s->k == SK::Expr) {
+            Type t = ex(s->e.get(), want);
+            if (!t.isVoid()) {
+                e->hasValue = true;
+                result = valueOf(t);
+            }
+        } else {
+            stmt(s);
+            if (s->k == SK::Expr && s->e->k != EK::If && s->e->k != EK::Block && !s->e->ty.isVoid() &&
+                !s->e->ty.err())
+                diag.warning(s->loc, "el valor de esta expresión no se usa",
+                             "guárdalo con let o asígnalo a un dato");
+        }
+    }
+    C().scopes.pop_back();
+    return result;
+}
+
+Type Sema::ifE(Expr* e, const Type* want) {
+    Type c = ex(e->a[0].get());
+    if (!c.err() && c.k != TK::Bool)
+        diag.error(e->a[0]->loc, "la condición del if debe ser bool, pero es " + typeName(c));
+    Type t1 = ex(e->a[1].get(), want);
+    if (e->a.size() < 3) return VOID;
+    Type t2 = ex(e->a[2].get(), want ? want : (t1.numeric() ? &t1 : nullptr));
+    if (t1.isVoid() || t2.isVoid()) return VOID;
+    if (t1.err() || t2.err()) return ERR;
+    if (t1 != t2) {
+        diag.error(e->loc, "las ramas del if producen tipos distintos: " + typeName(t1) + " y " + typeName(t2));
+        return ERR;
+    }
+    e->hasValue = true;
+    return t1;
+}
+
+Type Sema::fnRet(FnDecl* f, Loc l) {
+    if (f->retAnn.present || f->state == 2 || f->isExtern) return f->ret;
+    if (f->state == 1) {
+        diag.error(l, "no puedo deducir el tipo de retorno de '" + f->name + "' porque es recursiva",
+                   "anota el tipo, por ejemplo: fn " + f->name + "(...) int = ...");
+        return ERR;
+    }
+    checkFn(f);
+    return f->ret;
+}
+
+void Sema::checkExternUse(FnDecl* f, Loc l) {
+    if (f->isExtern && !inUnsafe())
+        diag.error(l, "'" + f->name + "' es una función extern (escrita en C): llamarla requiere unsafe",
+                   "envuelve la llamada: unsafe { " + f->name + "(...) }");
+}
+
+Type Sema::construct(Expr* e, const StructDecl* st) {
+    e->st = st;
+    bool named = false, positional = false;
+    for (size_t i = 0; i < e->a.size(); i++) {
+        if (i < e->argNames.size() && !e->argNames[i].empty()) named = true;
+        else positional = true;
+    }
+    if (named && positional) {
+        diag.error(e->loc, "al crear un " + st->name + " usa todos los campos con nombre o ninguno",
+                   "por ejemplo: " + st->name + "(x: 1.0, y: 2.0)");
+        return ERR;
+    }
+    if (positional && e->a.size() != st->fields.size()) {
+        std::string names;
+        for (auto& f : st->fields) names += (names.empty() ? "" : ", ") + f.name;
+        diag.error(e->loc, st->name + " tiene " + plural(st->fields.size(), "campo", "campos") + " (" + names +
+                               "), pero le pasaste " + std::to_string(e->a.size()),
+                   "con nombres puedes omitir campos (valen cero): " + st->name + "(" + st->fields[0].name + ": ...)");
+        return ERR;
+    }
+    std::set<int> seen;
+    bool bad = false;
+    for (size_t i = 0; i < e->a.size(); i++) {
+        int idx = (int)i;
+        if (named) {
+            idx = st->index(e->argNames[i]);
+            if (idx < 0) {
+                std::vector<std::string> c;
+                for (auto& f : st->fields) c.push_back(f.name);
+                std::string s = suggest(e->argNames[i], c);
+                diag.error(e->a[i]->loc, st->name + " no tiene un campo '" + e->argNames[i] + "'",
+                           s.empty() ? "" : "¿quisiste decir '" + s + "'?");
+                bad = true;
+                continue;
+            }
+            if (!seen.insert(idx).second) {
+                diag.error(e->a[i]->loc, "el campo '" + e->argNames[i] + "' está repetido");
+                bad = true;
+            }
+        }
+        e->fieldOf.push_back(idx);
+        const Type& ft = st->fields[idx].ty;
+        Type t = ex(e->a[i].get(), &ft);
+        if (!assignable(t, ft)) {
+            diag.error(e->a[i]->loc, "el campo '" + st->fields[idx].name + "' de " + st->name + " es " + typeName(ft) +
+                                         ", pero recibió " + typeName(t));
+            bad = true;
+        }
+    }
+    return bad ? ERR : Type::structOf(st);
+}
+
+Type Sema::call(Expr* e, const Type* want) {
+    (void)want;
+    auto sit = structs.find(e->s);
+    if (sit != structs.end()) return construct(e, sit->second);
+    for (auto& n : e->argNames)
+        if (!n.empty()) {
+            diag.error(e->loc, "solo la creación de structs acepta argumentos con nombre",
+                       "escribe los argumentos de '" + e->s + "' sin nombre");
+            return ERR;
+        }
+    if (BUILTINS.count(e->s)) return builtin(e);
+    auto it = fns.find(e->s);
+    if (it == fns.end()) {
+        std::vector<std::string> c(BUILTINS.begin(), BUILTINS.end());
+        for (auto& kv : fns) c.push_back(kv.first);
+        for (auto& kv : structs) c.push_back(kv.first);
+        std::string s = suggest(e->s, c);
+        diag.error(e->loc, "no existe la función '" + e->s + "'", s.empty() ? "" : "¿quisiste decir '" + s + "'?");
+        return ERR;
+    }
+    FnDecl* f = it->second;
+    e->fn = f;
+    checkExternUse(f, e->loc);
+    Type ret = fnRet(f, e->loc);
+    if (e->a.size() != f->params.size()) {
+        diag.error(e->loc, "'" + f->name + "' recibe " + plural(f->params.size(), "argumento", "argumentos") +
+                               ", pero le pasaste " + std::to_string(e->a.size()));
+        return ERR;
+    }
+    bool bad = false;
+    for (size_t i = 0; i < e->a.size(); i++) {
+        Type t = ex(e->a[i].get(), &f->params[i].ty);
+        if (!assignable(t, f->params[i].ty)) {
+            diag.error(e->a[i]->loc, "el parámetro '" + f->params[i].name + "' de '" + f->name + "' es " +
+                                         typeName(f->params[i].ty) + ", pero recibió " + typeName(t));
+            bad = true;
+        }
+    }
+    return bad ? ERR : ret;
+}
+
+Type Sema::asStream(Expr* arg, const std::string& who) {
+    Type t = ex(arg);
+    if (t.err()) return ERR;
+    if (t.k == TK::Slice) return Type::streamOf(t.elem(0));
+    if (t.k == TK::Stream) return t;
+    diag.error(arg->loc, "'" + who + "' necesita un slice o un flujo, pero recibió " + typeName(t));
+    return ERR;
+}
+
+static std::vector<Type> elems(const Type& s) {
+    std::vector<Type> v{s.elem(0)};
+    if (s.width == 2) v.push_back(s.elem(1));
+    return v;
+}
+
+Type Sema::fnArg(Expr* f, const std::vector<Type>& params, const std::string& who, const Type* want) {
+    if (f->k == EK::Lambda) {
+        if (f->params.size() != params.size()) {
+            diag.error(f->loc, "la función anónima recibe " + plural(f->params.size(), "parámetro", "parámetros") +
+                                   ", pero " + who + " le pasa " + std::to_string(params.size()),
+                       params.size() == 2 && who != "fold" ? "zip produce pares: escribe (a, b) => ..." : "");
+            return ERR;
+        }
+        C().scopes.emplace_back();
+        for (size_t i = 0; i < params.size(); i++) C().scopes.back()[f->params[i]] = params[i];
+        Type t = valueOf(ex(f->a[0].get(), want));
+        C().scopes.pop_back();
+        f->ty = t;
+        return t;
+    }
+    if (f->k == EK::Name && f->qual.empty() && !local(f->s)) {
+        auto it = fns.find(f->s);
+        if (it != fns.end()) {
+            FnDecl* fd = it->second;
+            f->fn = fd;
+            checkExternUse(fd, f->loc);
+            Type r = fnRet(fd, f->loc);
+            if (fd->params.size() != params.size()) {
+                diag.error(f->loc, "'" + fd->name + "' recibe " +
+                                       plural(fd->params.size(), "parámetro", "parámetros") + ", pero " + who +
+                                       " le pasa " + std::to_string(params.size()));
+                return ERR;
+            }
+            for (size_t i = 0; i < params.size(); i++) {
+                if (fd->params[i].ty != params[i] && !fd->params[i].ty.err()) {
+                    diag.error(f->loc, "'" + fd->name + "' espera " + typeName(fd->params[i].ty) + ", pero " + who +
+                                           " le pasa " + typeName(params[i]));
+                    return ERR;
+                }
+            }
+            return r;
+        }
+        if (BUILTINS.count(f->s) || structs.count(f->s)) {
+            diag.error(f->loc, "'" + f->s + "' todavía no se puede pasar por nombre",
+                       "usa una función anónima: x => " + f->s + "(x)");
+            return ERR;
+        }
+    }
+    diag.error(f->loc, who + " necesita una función", "por ejemplo: map(x => x * 2) o map(doble)");
+    return ERR;
+}
+
+Type Sema::builtin(Expr* e) {
+    auto& A = e->a;
+    const std::string& n = e->s;
+    Loc l = e->loc;
+    auto arity = [&](size_t lo, size_t hi) {
+        if (A.size() >= lo && A.size() <= hi) return true;
+        std::string want = lo == hi ? plural(lo, "argumento", "argumentos")
+                                    : "entre " + std::to_string(lo) + " y " + std::to_string(hi) + " argumentos";
+        std::string hint;
+        if (n == "map" || n == "filter" || n == "sum" || n == "count" || n == "fold")
+            hint = "con |> el valor de la izquierda es el primer argumento: xs |> " + n + "(...)";
+        diag.error(l, "'" + n + "' recibe " + want + ", pero le pasaste " + std::to_string(A.size()), hint);
+        return false;
+    };
+
+    if (n == "print") {
+        effects(l, "print");
+        for (auto& a : A) {
+            Type t = ex(a.get());
+            if (t.k == TK::Stream && t.width == 2)
+                diag.error(a->loc, "no se puede imprimir un zip directamente", "transfórmalo antes con map");
+            else if (t.isVoid())
+                diag.error(a->loc, "no se puede imprimir algo que no produce un valor");
+        }
+        return VOID;
+    }
+    if (n == "exit") {
+        effects(l, "exit");
+        if (!arity(0, 1)) return ERR;
+        if (A.size() == 1) {
+            Type t = ex(A[0].get());
+            if (!t.err() && t.k != TK::Int) diag.error(A[0]->loc, "el código de salida debe ser int");
+        }
+        return VOID;
+    }
+    if (n == "len") {
+        if (!arity(1, 1)) return ERR;
+        Type t = valueOf(ex(A[0].get()));
+        if (t.err()) return ERR;
+        if (t.k != TK::Slice) {
+            diag.error(A[0]->loc, "len necesita un slice, pero recibió " + typeName(t));
+            return ERR;
+        }
+        return INT;
+    }
+    if (n == "int" || n == "float" || n == "abs" || n == "sqrt") {
+        if (!arity(1, 1)) return ERR;
+        Type t = ex(A[0].get());
+        if (t.err()) return ERR;
+        if (!t.numeric()) {
+            diag.error(A[0]->loc, "'" + n + "' necesita un número, pero recibió " + typeName(t));
+            return ERR;
+        }
+        if (n == "int") return INT;
+        if (n == "abs") return t;
+        return FLOAT;
+    }
+    if (n == "min" || n == "max") {
+        if (!arity(1, 2)) return ERR;
+        if (A.size() == 1) {
+            Type s = asStream(A[0].get(), n);
+            if (s.err()) return ERR;
+            if (s.width != 1 || !s.elem(0).numeric()) {
+                diag.error(A[0]->loc, "'" + n + "' necesita números, pero recibió " + typeName(s));
+                return ERR;
+            }
+            return s.elem(0);
+        }
+        Type a = ex(A[0].get());
+        Type b = ex(A[1].get(), a.numeric() ? &a : nullptr);
+        if (a.k == TK::Int && b.k == TK::Float && A[0]->k == EK::Int) {
+            toFloat(A[0].get());
+            a = FLOAT;
+        }
+        if (a.err() || b.err()) return ERR;
+        if (!a.numeric() || a != b) {
+            diag.error(l, "'" + n + "' necesita dos números del mismo tipo, pero recibió " + typeName(a) + " y " +
+                              typeName(b));
+            return ERR;
+        }
+        return a;
+    }
+    if (n == "range") {
+        if (!arity(1, 2)) return ERR;
+        for (auto& a : A) {
+            Type t = ex(a.get());
+            if (!t.err() && t.k != TK::Int) diag.error(a->loc, "range necesita int, pero recibió " + typeName(t));
+        }
+        return Type::streamOf(INT);
+    }
+    if (n == "zip") {
+        if (!arity(2, 2)) return ERR;
+        Type a = valueOf(ex(A[0].get()));
+        Type b = valueOf(ex(A[1].get()));
+        if (a.err() || b.err()) return ERR;
+        if (a.k != TK::Slice || b.k != TK::Slice) {
+            diag.error(l, "zip necesita dos slices, pero recibió " + typeName(a) + " y " + typeName(b));
+            return ERR;
+        }
+        return Type::streamOf2(a.elem(0), b.elem(0));
+    }
+    if (n == "map" || n == "filter") {
+        if (!arity(2, 2)) return ERR;
+        Type s = asStream(A[0].get(), n);
+        if (s.err()) return ERR;
+        Type r = fnArg(A[1].get(), elems(s), n);
+        if (r.err()) return ERR;
+        if (n == "filter") {
+            if (r.k != TK::Bool) {
+                diag.error(A[1]->loc, "la función de filter debe devolver bool, pero devuelve " + typeName(r));
+                return ERR;
+            }
+            return s;
+        }
+        if (!r.element()) {
+            diag.error(A[1]->loc, "la función de map debe producir int, float, bool o un struct, pero produce " +
+                                      typeName(r));
+            return ERR;
+        }
+        return Type::streamOf(r);
+    }
+    if (n == "sum") {
+        if (!arity(1, 1)) return ERR;
+        Type s = asStream(A[0].get(), n);
+        if (s.err()) return ERR;
+        if (s.width != 1 || !allNumeric(s.elem(0))) {
+            diag.error(A[0]->loc, "sum necesita números (o structs de números), pero recibió " + typeName(s),
+                       s.width == 2 ? "usa map para combinar los pares de zip" : "");
+            return ERR;
+        }
+        return s.elem(0);
+    }
+    if (n == "count") {
+        if (!arity(1, 1)) return ERR;
+        Type s = asStream(A[0].get(), n);
+        return s.err() ? ERR : INT;
+    }
+    if (n == "fold") {
+        if (!arity(3, 3)) return ERR;
+        Type s = asStream(A[0].get(), n);
+        Type init = ex(A[1].get());
+        if (s.err() || init.err()) return ERR;
+        if (!init.element()) {
+            diag.error(A[1]->loc, "el valor inicial de fold debe ser int, float, bool o un struct");
+            return ERR;
+        }
+        std::vector<Type> ps{init};
+        for (auto& t : elems(s)) ps.push_back(t);
+        Type r = fnArg(A[2].get(), ps, "fold", &init);
+        if (r.err()) return ERR;
+        if (r != init) {
+            diag.error(A[2]->loc, "la función de fold debe devolver " + typeName(init) + " (el tipo del acumulador), "
+                                  "pero devuelve " + typeName(r));
+            return ERR;
+        }
+        return init;
+    }
+    return ERR;
+}
+
+// ---------------------------------------------------------------- instrucciones
+
+void Sema::stmt(Stmt* s) {
+    switch (s->k) {
+        case SK::Let: {
+            Type want = s->ann.present ? resolve(s->ann) : ERR;
+            Type t = ex(s->e.get(), s->ann.present ? &want : nullptr);
+            Type final = t;
+            if (t.isVoid()) {
+                diag.error(s->e->loc, "'" + s->name + "' no puede guardar algo que no produce un valor");
+                final = ERR;
+            } else if (t.k == TK::Stream && t.width == 2) {
+                diag.error(s->e->loc, "no se puede guardar un zip directamente", "transfórmalo con map");
+                final = ERR;
+            } else if (s->ann.present) {
+                if (!assignable(t, want))
+                    diag.error(s->e->loc, "'" + s->name + "' es " + typeName(want) + ", pero recibe " + typeName(t));
+                final = want;
+            } else {
+                final = valueOf(t);
+            }
+            C().scopes.back()[s->name] = final;
+            break;
+        }
+        case SK::Assign: {
+            if (!s->qual.empty() && !arenas.count(s->qual)) {
+                diag.error(s->loc, "no se puede asignar a un campo ('" + s->qual + "." + s->name + "')",
+                           "asigna un valor completo, por ejemplo: " + s->qual + " = Tipo(" + s->name + ": ..., ...)");
+                ex(s->e.get());
+                break;
+            }
+            if (s->qual.empty() && local(s->name)) {
+                diag.error(s->loc, "las variables let no se pueden reasignar ('" + s->name + "')",
+                           "crea una nueva: let " + s->name + "2 = ...");
+                ex(s->e.get());
+                break;
+            }
+            Slot* sl = findSlot(s->name, s->qual, s->loc, true);
+            if (!sl) {
+                ex(s->e.get());
+                break;
+            }
+            s->slot = sl;
+            writeSlot(sl, s->loc);
+            Type t = ex(s->e.get(), &sl->ty);
+            if (!assignable(t, sl->ty))
+                diag.error(s->e->loc, "'" + sl->name + "' es " + typeName(sl->ty) + ", pero se le asigna " + typeName(t));
+            break;
+        }
+        case SK::Expr: ex(s->e.get()); break;
+        case SK::Load:
+        case SK::Unload: {
+            effects(s->loc, s->k == SK::Load ? "load" : "unload");
+            auto it = arenas.find(s->name);
+            if (it == arenas.end()) {
+                std::vector<std::string> c;
+                for (auto& kv : arenas) c.push_back(kv.first);
+                std::string sg = suggest(s->name, c);
+                diag.error(s->loc, "no existe la arena '" + s->name + "'", sg.empty() ? "" : "¿quisiste decir '" + sg + "'?");
+                break;
+            }
+            s->arena = it->second;
+            if (C().k == CtxK::Proc) C().proc->loads.insert(s->arena);
+            break;
+        }
+        case SK::Start:
+        case SK::Stop: {
+            effects(s->loc, s->k == SK::Start ? "start" : "stop");
+            auto it = procs.find(s->name);
+            if (it == procs.end()) {
+                std::vector<std::string> c;
+                for (auto& kv : procs) c.push_back(kv.first);
+                std::string sg = suggest(s->name, c);
+                diag.error(s->loc, "no existe el proceso '" + s->name + "'", sg.empty() ? "" : "¿quisiste decir '" + sg + "'?");
+                break;
+            }
+            s->proc = it->second;
+            if (s->k == SK::Start) s->proc->started = true;
+            break;
+        }
+    }
+}
+
+// ---------------------------------------------------------------- declaraciones
+
+void Sema::checkFn(FnDecl* f) {
+    if (f->state != 0) return;
+    if (f->isExtern) {
+        f->state = 2;
+        for (auto& p : f->params)
+            if (!p.ty.scalar() && !p.ty.err())
+                diag.error(p.ann.loc, "los parámetros de una función extern solo pueden ser int, float o bool");
+        if (f->retAnn.present && !f->ret.scalar() && !f->ret.err())
+            diag.error(f->retAnn.loc, "una función extern solo puede devolver int, float o bool");
+        if (!f->retAnn.present) f->ret = VOID;
+        return;
+    }
+    f->state = 1;
+    pushCtx(CtxK::Fn, nullptr, f);
+    for (auto& p : f->params) C().scopes.back()[p.name] = p.ty;
+    Type t = ex(f->body.get(), f->retAnn.present ? &f->ret : nullptr);
+    if (f->retAnn.present) {
+        if (!assignable(t, f->ret))
+            diag.error(f->body->loc, "la función '" + f->name + "' debe devolver " + typeName(f->ret) +
+                                         ", pero su cuerpo produce " + typeName(t));
+    } else if (t.isVoid()) {
+        diag.error(f->loc, "la función '" + f->name + "' no produce ningún valor",
+                   "las funciones fn calculan un resultado; los efectos van en procesos");
+        f->ret = ERR;
+    } else if (t.k == TK::Stream && t.width == 2) {
+        diag.error(f->body->loc, "una función no puede devolver un zip directamente", "transfórmalo con map");
+        f->ret = ERR;
+    } else {
+        f->ret = valueOf(t);
+    }
+    ctxs.pop_back();
+    f->state = 2;
+}
+
+void Sema::checkProcess(Process* pr) {
+    if (pr->isUnsafe) pr->exclusive = "es unsafe";
+    std::map<Slot*, std::string> seen;
+    auto list = [&](std::vector<NameRef>& L, const char* kind) {
+        for (auto& r : L) {
+            if (r.qual.empty() && r.name == "Tiempo") {
+                r.isTime = true;
+                if (std::string(kind) != "read")
+                    diag.error(r.loc, "Tiempo lo escribe el sistema; los procesos solo pueden leerlo",
+                               "usa 'read Tiempo'");
+                else pr->readsTime = true;
+                continue;
+            }
+            r.slot = findSlot(r.name, r.qual, r.loc, true);
+            if (!r.slot) continue;
+            auto prev = seen.find(r.slot);
+            if (prev != seen.end()) {
+                if (prev->second == kind)
+                    diag.warning(r.loc, "'" + r.name + "' aparece dos veces en '" + kind + "'");
+                else
+                    diag.error(r.loc, "'" + r.name + "' aparece en '" + prev->second + "' y en '" + kind + "'",
+                               "para leer y reescribir un dato usa solo 'update " + r.name + "'");
+                continue;
+            }
+            seen[r.slot] = kind;
+            std::string k = kind;
+            if (k == "read" || k == "update") pr->readable.insert(r.slot);
+            if (k == "write" || k == "update") pr->writable.insert(r.slot);
+        }
+    };
+    list(pr->reads, "read");
+    list(pr->writes, "write");
+    list(pr->updates, "update");
+
+    if (pr->triggers.empty())
+        diag.error(pr->loc, "el proceso '" + pr->name + "' no tiene trigger",
+                   "agrega 'on changed(Dato)', 'on when(condición)' o 'on tick(100ms)'");
+    for (auto& t : pr->triggers) {
+        switch (t.k) {
+            case TrigK::Changed:
+                if (t.qual.empty() && t.name == "Tiempo") {
+                    diag.error(t.loc, "Tiempo cambia continuamente y no puede ser un trigger",
+                               "usa 'on tick(16ms)' y lee el tiempo con 'read Tiempo'");
+                    break;
+                }
+                t.slot = findSlot(t.name, t.qual, t.loc, true);
+                if (t.slot) pr->trigSlots.insert(t.slot);
+                break;
+            case TrigK::When: {
+                pushCtx(CtxK::Guard, pr);
+                Type c = ex(t.cond.get());
+                if (!c.err() && c.k != TK::Bool)
+                    diag.error(t.cond->loc, "la condición de when debe ser bool, pero es " + typeName(c));
+                ctxs.pop_back();
+                if (pr->triggers.size() > 1)
+                    diag.error(t.loc, "when no se puede combinar con otros triggers",
+                               "when ya se activa cuando cambia cualquier dato de su condición");
+                break;
+            }
+            case TrigK::Tick:
+                if (t.ms <= 0) diag.error(t.loc, "el intervalo de tick debe ser mayor que cero");
+                break;
+        }
+    }
+    for (Slot* s : pr->trigSlots) pr->readable.insert(s);
+
+    pushCtx(CtxK::Proc, pr);
+    const Type* want = pr->writable.size() == 1 ? &(*pr->writable.begin())->ty : nullptr;
+    Type t = ex(pr->body.get(), want);
+    if (!t.isVoid() && !t.err()) {
+        if (pr->writable.size() == 1) {
+            Slot* target = *pr->writable.begin();
+            if (!assignable(t, target->ty))
+                diag.error(pr->body->loc, "el proceso produce " + typeName(t) + ", pero '" + target->name + "' es " +
+                                              typeName(target->ty));
+            pr->implicitTarget = target;
+            pr->usedWrite.insert(target);
+        } else if (pr->writable.empty()) {
+            diag.error(pr->body->loc,
+                       "el cuerpo del proceso produce un valor (" + typeName(t) + "), pero no declara dónde guardarlo",
+                       "agrega 'write Dato' o 'update Dato' en la cabecera");
+        } else {
+            diag.error(pr->body->loc, "el proceso escribe varios datos: asigna cada uno explícitamente",
+                       "usa un bloque: = { A = ...  B = ... }");
+        }
+    }
+    ctxs.pop_back();
+
+    for (auto& r : pr->reads) {
+        if (r.isTime && !pr->usedTime)
+            diag.warning(r.loc, "el proceso '" + pr->name + "' declara 'read Tiempo' pero no lo usa");
+        if (r.slot && !pr->usedRead.count(r.slot) && !pr->trigSlots.count(r.slot))
+            diag.warning(r.loc, "el proceso '" + pr->name + "' declara 'read " + r.name + "' pero no lo usa");
+    }
+    for (auto* L : {&pr->writes, &pr->updates})
+        for (auto& r : *L)
+            if (r.slot && !pr->usedWrite.count(r.slot))
+                diag.warning(r.loc, "el proceso '" + pr->name + "' declara que escribe '" + r.name +
+                                        "' pero nunca lo escribe");
+    for (auto& r : pr->updates)
+        if (r.slot && pr->usedWrite.count(r.slot) && !pr->usedRead.count(r.slot) && !pr->trigSlots.count(r.slot))
+            diag.warning(r.loc, "el proceso '" + pr->name + "' declara 'update " + r.name + "' pero no lo lee",
+                         "usa 'write " + r.name + "'");
+}
+
+// Un solo escritor por dato; orden topológico por niveles; ciclos (permitidos solo con unsafe).
+void Sema::graph() {
+    for (auto& pr : P.procs)
+        for (auto* L : {&pr->writes, &pr->updates})
+            for (auto& r : *L) {
+                if (!r.slot) continue;
+                if (r.slot->writer && r.slot->writer != pr.get())
+                    diag.error(r.loc, "el dato '" + r.name + "' ya lo escribe el proceso '" + r.slot->writer->name + "'",
+                               "cada dato tiene un solo escritor: junta esa lógica en un proceso o usa datos distintos");
+                else r.slot->writer = pr.get();
+            }
+
+    size_t n = P.procs.size();
+    auto pr = [&](size_t i) { return P.procs[i].get(); };
+    // why[i*n+j]: datos que i escribe y j lee  →  arista i → j (i corre antes)
+    std::vector<std::vector<Slot*>> why(n * n);
+    for (size_t i = 0; i < n; i++)
+        for (size_t j = 0; j < n; j++) {
+            if (i == j) continue;
+            for (Slot* s : P.slots)
+                if (pr(i)->writable.count(s) && pr(j)->readable.count(s)) why[i * n + j].push_back(s);
+        }
+    auto edge = [&](size_t i, size_t j) { return !why[i * n + j].empty(); };
+
+    // Alcanzabilidad (Floyd–Warshall booleano) para saber qué aristas están en un ciclo.
+    std::vector<char> reach(n * n, 0);
+    for (size_t i = 0; i < n; i++)
+        for (size_t j = 0; j < n; j++) reach[i * n + j] = edge(i, j);
+    for (size_t k = 0; k < n; k++)
+        for (size_t i = 0; i < n; i++)
+            if (reach[i * n + k])
+                for (size_t j = 0; j < n; j++)
+                    if (reach[k * n + j]) reach[i * n + j] = 1;
+    // Un proceso unsafe rompe los ciclos que pasan por él: ignoramos las aristas
+    // del ciclo que llegan a él (leerá el valor anterior y se reactivará después).
+    for (size_t i = 0; i < n; i++)
+        for (size_t j = 0; j < n; j++)
+            if (edge(i, j) && pr(j)->isUnsafe && reach[j * n + i]) why[i * n + j].clear();
+
+    std::vector<int> indeg(n, 0), level(n, 0);
+    for (size_t i = 0; i < n; i++)
+        for (size_t j = 0; j < n; j++)
+            if (edge(i, j)) indeg[j]++;
+    std::vector<bool> done(n, false);
+    size_t ndone = 0;
+    while (ndone < n) {
+        size_t pick = n;
+        for (size_t i = 0; i < n; i++)
+            if (!done[i] && indeg[i] == 0) { pick = i; break; }
+        if (pick == n) {
+            // Ciclo sin unsafe: lo recorremos hacia atrás desde cualquier nodo restante.
+            size_t u = 0;
+            while (done[u]) u++;
+            std::vector<size_t> path;
+            std::vector<int> pos(n, -1);
+            while (pos[u] < 0) {
+                pos[u] = (int)path.size();
+                path.push_back(u);
+                for (size_t v = 0; v < n; v++)
+                    if (!done[v] && edge(v, u)) { u = v; break; }
+            }
+            std::vector<size_t> cyc(path.begin() + pos[u], path.end());
+            std::reverse(cyc.begin(), cyc.end());
+            std::rotate(cyc.begin(), std::min_element(cyc.begin(), cyc.end()), cyc.end());
+            std::string chain, detail;
+            for (size_t k = 0; k < cyc.size(); k++) {
+                size_t a = cyc[k], b = cyc[(k + 1) % cyc.size()];
+                chain += pr(a)->name + " → ";
+                if (!detail.empty()) detail += "; ";
+                detail += pr(a)->name + " escribe " + why[a * n + b][0]->name + " que lee " + pr(b)->name;
+            }
+            chain += pr(cyc[0])->name;
+            diag.error(pr(cyc[0])->loc, "hay un ciclo entre procesos: " + chain,
+                       detail + ". Si el ciclo es intencional, marca uno de ellos como 'unsafe process'");
+            for (size_t i = 0; i < n; i++)
+                if (!done[i]) { done[i] = true; ndone++; }
+            break;
+        }
+        done[pick] = true;
+        ndone++;
+        for (size_t j = 0; j < n; j++)
+            if (edge(pick, j)) {
+                indeg[j]--;
+                level[j] = std::max(level[j], level[pick] + 1);
+            }
+    }
+    for (size_t i = 0; i < n; i++) {
+        pr(i)->level = level[i];
+        P.order.push_back(pr(i));
+    }
+    std::stable_sort(P.order.begin(), P.order.end(),
+                     [](Process* a, Process* b) { return a->level < b->level; });
+    for (size_t i = 0; i < P.order.size(); i++) P.order[i]->order = (int)i;
+}
+
+void Sema::run() {
+    // Registro de nombres
+    for (auto& S : P.structs) {
+        if (SCALARS.count(S->name)) diag.error(S->loc, "'" + S->name + "' ya es un tipo básico");
+        else if (structs.count(S->name)) diag.error(S->loc, "ya existe un tipo llamado '" + S->name + "'");
+        structs[S->name] = S.get();
+    }
+    for (auto& S : P.structs) resolveStruct(S.get());
+    for (auto& A : P.arenas) {
+        if (arenas.count(A->name)) diag.error(A->loc, "ya existe una arena llamada '" + A->name + "'");
+        arenas[A->name] = A.get();
+        A->id = (int)arenas.size();
+        if (A->id > 63) diag.error(A->loc, "demasiadas arenas (el máximo es 63)");
+        for (auto& S : A->slots) {
+            if (S->name == "Tiempo")
+                diag.error(S->loc, "'Tiempo' es un dato del sistema", "elige otro nombre");
+            auto prev = slots.find(S->name);
+            if (prev != slots.end())
+                diag.error(S->loc, "ya existe un dato '" + S->name + "' (en la arena '" + prev->second->arena->name + "')",
+                           "los nombres de datos son únicos en todo el programa");
+            slots[S->name] = S.get();
+            S->ty = resolve(S->ann);
+            S->id = (int)P.slots.size();
+            P.slots.push_back(S.get());
+        }
+    }
+    for (auto& F : P.fns) {
+        if (BUILTINS.count(F->name))
+            diag.error(F->loc, "'" + F->name + "' ya es una función de la biblioteca estándar", "elige otro nombre");
+        else if (structs.count(F->name))
+            diag.error(F->loc, "'" + F->name + "' ya es un tipo", "elige otro nombre para la función");
+        else if (fns.count(F->name))
+            diag.error(F->loc, "ya existe una función llamada '" + F->name + "'");
+        if (F->isExtern && (F->name.rfind("duna_", 0) == 0 || F->name == "main"))
+            diag.error(F->loc, "'" + F->name + "' está reservado por el runtime de Duna");
+        fns[F->name] = F.get();
+        std::set<std::string> seen;
+        for (auto& p : F->params) {
+            if (!seen.insert(p.name).second) diag.error(p.loc, "el parámetro '" + p.name + "' está repetido");
+            p.ty = resolve(p.ann);
+        }
+        if (F->retAnn.present) F->ret = resolve(F->retAnn);
+    }
+    for (size_t i = 0; i < P.procs.size(); i++) {
+        Process* pr = P.procs[i].get();
+        if (procs.count(pr->name)) diag.error(pr->loc, "ya existe un proceso llamado '" + pr->name + "'");
+        procs[pr->name] = pr;
+        pr->declIdx = (int)i;
+    }
+
+    // Valores iniciales de los datos
+    for (Slot* s : P.slots) {
+        if (!s->init) continue;
+        pushCtx(CtxK::DataInit);
+        Type t = ex(s->init.get(), &s->ty);
+        if (!assignable(t, s->ty))
+            diag.error(s->init->loc, "'" + s->name + "' es " + typeName(s->ty) + ", pero su valor inicial es " +
+                                         typeName(t));
+        ctxs.pop_back();
+    }
+
+    for (auto& F : P.fns) checkFn(F.get());
+    for (auto& pr : P.procs) checkProcess(pr.get());
+
+    if (P.init) {
+        pushCtx(CtxK::Init);
+        ex(P.init.get());
+        ctxs.pop_back();
+    } else {
+        diag.warning(Loc{}, "no hay bloque init: el programa no hará nada",
+                     "agrega init { load MiArena  start miProceso }");
+    }
+
+    graph();
+
+    if (P.init)
+        for (auto& pr : P.procs)
+            if (!pr->started)
+                diag.warning(pr->loc, "el proceso '" + pr->name + "' nunca se inicia",
+                             "agrega 'start " + pr->name + "' en el bloque init");
+}
+
+}  // namespace
+
+void analyze(Program& P) {
+    Sema s(P);
+    s.run();
+}

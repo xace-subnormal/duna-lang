@@ -1,0 +1,297 @@
+// dunac: compilador de Duna.
+//
+//   dunac run   programa.duna          compila y ejecuta
+//   dunac build programa.duna [-o x]   genera un ejecutable
+//   dunac check programa.duna          solo revisa errores
+//   dunac ir    programa.duna [--opt]  muestra el LLVM IR (sin o con optimizar)
+//   dunac plan  programa.duna          muestra el orden y el paralelismo de los procesos
+//
+// El frontend genera LLVM IR textual; aquí LLVM (como biblioteca) lo verifica,
+// lo optimiza con el pipeline -O2 y emite un objeto nativo, que se enlaza con
+// el runtime (duna_rt.o) usando el compilador de C del sistema.
+#include <llvm/AsmParser/Parser.h>
+#include <llvm/IR/LLVMContext.h>
+#include <llvm/IR/LegacyPassManager.h>
+#include <llvm/IR/Module.h>
+#include <llvm/IR/Verifier.h>
+#include <llvm/MC/TargetRegistry.h>
+#include <llvm/Passes/PassBuilder.h>
+#include <llvm/Support/FileSystem.h>
+#include <llvm/Support/SourceMgr.h>
+#include <llvm/Support/TargetSelect.h>
+#include <llvm/Support/raw_ostream.h>
+#include <llvm/Target/TargetMachine.h>
+#include <llvm/Target/TargetOptions.h>
+#include <llvm/TargetParser/Host.h>
+#include <llvm/Transforms/Instrumentation/ThreadSanitizer.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+#include <cstdio>
+#include <cstdlib>
+#include <fstream>
+#include <iostream>
+#include <sstream>
+
+#include "codegen.h"
+#include "lexer.h"
+#include "parser.h"
+#include "sema.h"
+
+static int usage() {
+    fprintf(stderr,
+            "uso: dunac <comando> programa.duna [opciones]\n\n"
+            "comandos:\n"
+            "  run     compila y ejecuta el programa\n"
+            "  build   genera un ejecutable (-o nombre para elegir el nombre)\n"
+            "  check   solo revisa errores\n"
+            "  ir      muestra el LLVM IR generado (--opt para verlo optimizado)\n"
+            "  plan    muestra en qué orden corren los procesos y cuáles van en paralelo\n\n"
+            "opciones:\n"
+            "  -o <archivo>   nombre del ejecutable\n"
+            "  -O0            sin optimizaciones\n"
+            "  -l<lib>        enlaza una biblioteca de C (para extern fn)\n"
+            "  --tsan         instrumenta con ThreadSanitizer para buscar carreras de datos\n\n"
+            "al ejecutar, DUNA_HILOS=n fija la cantidad de hilos (1 = secuencial)\n");
+    return 2;
+}
+
+static std::string exeDir() {
+    char buf[4096];
+    ssize_t n = readlink("/proc/self/exe", buf, sizeof buf - 1);
+    if (n <= 0) return ".";
+    buf[n] = 0;
+    std::string s(buf);
+    return s.substr(0, s.rfind('/'));
+}
+
+static int runCmd(const std::vector<std::string>& argv) {
+    pid_t pid = fork();
+    if (pid == 0) {
+        std::vector<char*> a;
+        for (auto& s : argv) a.push_back(const_cast<char*>(s.c_str()));
+        a.push_back(nullptr);
+        execvp(a[0], a.data());
+        fprintf(stderr, "dunac: no pude ejecutar '%s'\n", a[0]);
+        _exit(127);
+    }
+    int st = 0;
+    waitpid(pid, &st, 0);
+    if (WIFEXITED(st)) return WEXITSTATUS(st);
+    if (WIFSIGNALED(st)) return 128 + WTERMSIG(st);
+    return 1;
+}
+
+static std::string tempPath(const char* suffix) {
+    const char* dir = getenv("TMPDIR");
+    std::string tmpl = std::string(dir ? dir : "/tmp") + "/duna-XXXXXX" + suffix;
+    std::vector<char> b(tmpl.begin(), tmpl.end());
+    b.push_back(0);
+    int fd = mkstemps(b.data(), (int)strlen(suffix));
+    if (fd < 0) {
+        perror("dunac: mkstemps");
+        exit(1);
+    }
+    close(fd);
+    return b.data();
+}
+
+[[noreturn]] static void internal(const std::string& what) {
+    fprintf(stderr, "dunac: error interno del compilador: %s\n", what.c_str());
+    fprintf(stderr, "esto es un bug de dunac; puedes ver el IR con 'dunac ir'\n");
+    exit(3);
+}
+
+// Parsea el IR, lo verifica, lo optimiza y (si objPath no es vacío) emite el objeto.
+// Con tsan, el código se instrumenta con ThreadSanitizer para detectar carreras de datos.
+static std::string backend(const std::string& ir, int optLevel, const std::string& objPath, bool tsan = false) {
+    llvm::InitializeNativeTarget();
+    llvm::InitializeNativeTargetAsmPrinter();
+    llvm::InitializeNativeTargetAsmParser();
+
+    llvm::LLVMContext ctx;
+    llvm::SMDiagnostic err;
+    std::unique_ptr<llvm::Module> M = llvm::parseAssemblyString(ir, err, ctx);
+    if (!M) {
+        std::string s;
+        llvm::raw_string_ostream os(s);
+        err.print("dunac", os);
+        internal("IR inválido\n" + s);
+    }
+    {
+        std::string s;
+        llvm::raw_string_ostream os(s);
+        if (llvm::verifyModule(*M, &os)) internal("el IR no pasa la verificación\n" + s);
+    }
+
+    llvm::Triple triple(llvm::sys::getDefaultTargetTriple());
+    std::string terr;
+    const llvm::Target* target = llvm::TargetRegistry::lookupTarget(triple.str(), terr);
+    if (!target) internal("no encontré el target nativo: " + terr);
+    llvm::TargetOptions opts;
+    std::unique_ptr<llvm::TargetMachine> TM(target->createTargetMachine(
+        triple, "generic", "", opts, llvm::Reloc::PIC_, std::nullopt,
+        optLevel > 0 ? llvm::CodeGenOptLevel::Default : llvm::CodeGenOptLevel::None));
+    M->setTargetTriple(triple);
+    M->setDataLayout(TM->createDataLayout());
+
+    if (tsan)
+        for (llvm::Function& F : *M)
+            if (!F.isDeclaration()) F.addFnAttr(llvm::Attribute::SanitizeThread);
+
+    if (optLevel > 0 || tsan) {
+        llvm::LoopAnalysisManager LAM;
+        llvm::FunctionAnalysisManager FAM;
+        llvm::CGSCCAnalysisManager CGAM;
+        llvm::ModuleAnalysisManager MAM;
+        llvm::PassBuilder PB(TM.get());
+        PB.registerModuleAnalyses(MAM);
+        PB.registerCGSCCAnalyses(CGAM);
+        PB.registerFunctionAnalyses(FAM);
+        PB.registerLoopAnalyses(LAM);
+        PB.crossRegisterProxies(LAM, FAM, CGAM, MAM);
+        llvm::ModulePassManager MPM;
+        if (optLevel > 0) MPM = PB.buildPerModuleDefaultPipeline(llvm::OptimizationLevel::O2);
+        if (tsan) {
+            MPM.addPass(llvm::ModuleThreadSanitizerPass());
+            MPM.addPass(llvm::createModuleToFunctionPassAdaptor(llvm::ThreadSanitizerPass()));
+        }
+        MPM.run(*M, MAM);
+    }
+
+    if (!objPath.empty()) {
+        std::error_code ec;
+        llvm::raw_fd_ostream out(objPath, ec, llvm::sys::fs::OF_None);
+        if (ec) internal("no pude escribir " + objPath + ": " + ec.message());
+        llvm::legacy::PassManager pm;
+        if (TM->addPassesToEmitFile(pm, out, nullptr, llvm::CodeGenFileType::ObjectFile))
+            internal("el target no puede emitir objetos");
+        pm.run(*M);
+        out.flush();
+    }
+    std::string s;
+    llvm::raw_string_ostream os(s);
+    M->print(os, nullptr);
+    return s;
+}
+
+static std::string trigText(const Trigger& t) {
+    switch (t.k) {
+        case TrigK::Changed: return "changed(" + (t.qual.empty() ? "" : t.qual + ".") + t.name + ")";
+        case TrigK::When: return "when(...)";
+        case TrigK::Tick: return "tick(" + std::to_string(t.ms) + "ms)";
+    }
+    return "";
+}
+
+static void plan(Program& P) {
+    printf("Plan de ejecución: en cada oleada los niveles corren en orden; los procesos\n"
+           "de un mismo nivel no comparten datos escritos y corren en paralelo.\n");
+    int lvl = -1;
+    for (Process* pr : P.order) {
+        if (pr->level != lvl) {
+            lvl = pr->level;
+            printf("\nnivel %d\n", lvl);
+        }
+        std::string on, rw;
+        for (auto& t : pr->triggers) on += (on.empty() ? "" : ", ") + trigText(t);
+        auto names = [&](const char* kind, const std::vector<NameRef>& L) {
+            if (L.empty()) return;
+            rw += std::string(rw.empty() ? "" : "  ") + kind;
+            for (size_t i = 0; i < L.size(); i++) rw += (i ? ", " : " ") + L[i].name;
+        };
+        names("read", pr->reads);
+        names("write", pr->writes);
+        names("update", pr->updates);
+        printf("  %-16s on %-22s %s\n", pr->name.c_str(), on.c_str(), rw.c_str());
+        if (!pr->exclusive.empty()) printf("  %-16s ↳ corre solo: %s\n", "", pr->exclusive.c_str());
+    }
+    if (P.order.empty()) printf("\n(no hay procesos)\n");
+}
+
+int main(int argc, char** argv) {
+    if (argc < 3) return usage();
+    std::string cmd = argv[1], file, out;
+    std::vector<std::string> libs;
+    int opt = 2;
+    bool showOpt = false, tsan = false;
+    for (int i = 2; i < argc; i++) {
+        std::string a = argv[i];
+        if (a == "-o" && i + 1 < argc) out = argv[++i];
+        else if (a == "-O0") opt = 0;
+        else if (a == "--opt") showOpt = true;
+        else if (a == "--tsan") tsan = true;
+        else if (a.size() > 2 && a.compare(0, 2, "-l") == 0) libs.push_back(a);
+        else if (!a.empty() && a[0] == '-') return usage();
+        else file = a;
+    }
+    if (file.empty() || (cmd != "run" && cmd != "build" && cmd != "check" && cmd != "ir" && cmd != "plan")) return usage();
+
+    std::ifstream in(file);
+    if (!in) {
+        fprintf(stderr, "dunac: no pude abrir '%s'\n", file.c_str());
+        return 1;
+    }
+    std::stringstream ss;
+    ss << in.rdbuf();
+    std::string src = ss.str();
+    diag.load(file, src);
+
+    Program P;
+    try {
+        P = parse(lex(src));
+    } catch (CompileError&) {
+        return 1;
+    }
+    analyze(P);
+    if (diag.errors > 0) {
+        fprintf(stderr, "%d %s", diag.errors, diag.errors == 1 ? "error" : "errores");
+        if (diag.warnings) fprintf(stderr, ", %d %s", diag.warnings, diag.warnings == 1 ? "aviso" : "avisos");
+        fprintf(stderr, "\n");
+        return 1;
+    }
+    if (cmd == "plan") {
+        plan(P);
+        return 0;
+    }
+    if (cmd == "check") {
+        fprintf(stderr, "sin errores%s\n", diag.warnings ? (", " + std::to_string(diag.warnings) + " aviso(s)").c_str() : "");
+        return 0;
+    }
+
+    std::string ir = codegen(P, file);
+    if (cmd == "ir") {
+        std::cout << (showOpt ? backend(ir, opt, "") : ir);
+        return 0;
+    }
+
+    std::string obj = tempPath(".o");
+    backend(ir, opt, obj, tsan);
+
+    std::string rt = getenv("DUNA_RT") ? getenv("DUNA_RT") : exeDir() + "/duna_rt.o";
+    std::string cc = getenv("DUNA_CC") ? getenv("DUNA_CC") : "cc";
+    bool run = cmd == "run";
+    if (out.empty()) {
+        if (run) out = tempPath("");
+        else {
+            std::string base = file.substr(file.rfind('/') + 1);
+            auto dot = base.rfind(".duna");
+            out = dot == std::string::npos ? base + ".out" : base.substr(0, dot);
+        }
+    }
+    std::vector<std::string> link{cc, obj, rt, "-o", out};
+    for (auto& l : libs) link.push_back(l);
+    link.push_back("-lm");
+    link.push_back("-pthread");
+    if (tsan) link.push_back("-fsanitize=thread");
+    int rc = runCmd(link);
+    remove(obj.c_str());
+    if (rc != 0) {
+        fprintf(stderr, "dunac: falló el enlazado (¿existe %s?)\n", rt.c_str());
+        return 1;
+    }
+    if (!run) return 0;
+    rc = runCmd({out});
+    remove(out.c_str());
+    return rc;
+}

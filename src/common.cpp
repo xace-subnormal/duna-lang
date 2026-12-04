@@ -1,0 +1,127 @@
+#include "common.h"
+
+#include <unistd.h>
+
+#include <algorithm>
+#include <cstdio>
+
+Diagnostics diag;
+
+static std::string tkName(TK k) {
+    switch (k) {
+        case TK::Int: return "int";
+        case TK::Float: return "float";
+        case TK::Bool: return "bool";
+        case TK::Str: return "texto";
+        case TK::Void: return "nada";
+        case TK::Error: return "<error>";
+        case TK::Struct: return "struct";
+        case TK::Slice: return "slice";
+        case TK::Stream: return "flujo";
+    }
+    return "?";
+}
+
+std::string typeName(const Type& t) {
+    if (t.k == TK::Struct) return t.s->name;
+    if (t.k == TK::Slice) return "[]" + typeName(t.elem(0));
+    if (t.k == TK::Stream) {
+        if (t.width == 2) return "flujo de (" + typeName(t.elem(0)) + ", " + typeName(t.elem(1)) + ")";
+        return "flujo de " + typeName(t.elem(0));
+    }
+    return tkName(t.k);
+}
+
+int sizeOf(const Type& t) {
+    switch (t.k) {
+        case TK::Bool: return 1;
+        case TK::Struct: return t.s->size;
+        case TK::Slice: return 16;
+        default: return 8;
+    }
+}
+
+int alignOf(const Type& t) {
+    switch (t.k) {
+        case TK::Bool: return 1;
+        case TK::Struct: return t.s->align;
+        default: return 8;
+    }
+}
+
+void Diagnostics::load(const std::string& f, const std::string& src) {
+    file = f;
+    lines.clear();
+    std::string cur;
+    for (char c : src) {
+        if (c == '\n') {
+            lines.push_back(cur);
+            cur.clear();
+        } else if (c != '\r') {
+            cur += c;
+        }
+    }
+    lines.push_back(cur);
+    color = isatty(2);
+}
+
+void Diagnostics::report(bool isErr, Loc l, const std::string& msg, const std::string& hint) {
+    if (isErr) errors++; else warnings++;
+    const char* R = color ? "\033[0m" : "";
+    const char* B = color ? "\033[1m" : "";
+    const char* K = color ? (isErr ? "\033[1;31m" : "\033[1;33m") : "";
+    const char* L = color ? "\033[1;34m" : "";
+    const char* H = color ? "\033[1;36m" : "";
+
+    fprintf(stderr, "%s%s%s%s: %s%s\n", K, isErr ? "error" : "aviso", R, B, msg.c_str(), R);
+    std::string pad = " ";
+    if (l.line > 0) {
+        std::string num = std::to_string(l.line);
+        pad = std::string(num.size(), ' ');
+        fprintf(stderr, "%s%s-->%s %s:%d:%d\n", pad.c_str(), L, R, file.c_str(), l.line, l.col);
+        if (l.line <= (int)lines.size()) {
+            const std::string& text = lines[l.line - 1];
+            // Prefijo con espacios (respetando tabs) hasta la columna, contando UTF-8.
+            std::string caret;
+            int col = 1;
+            for (size_t i = 0; i < text.size() && col < l.col; i++) {
+                unsigned char c = text[i];
+                if ((c & 0xC0) == 0x80) continue;
+                caret += (c == '\t') ? '\t' : ' ';
+                col++;
+            }
+            fprintf(stderr, "%s %s|%s\n", pad.c_str(), L, R);
+            fprintf(stderr, "%s%s |%s %s\n", L, num.c_str(), R, text.c_str());
+            fprintf(stderr, "%s %s|%s %s%s^%s\n", pad.c_str(), L, R, caret.c_str(), K, R);
+        }
+    }
+    if (!hint.empty()) fprintf(stderr, "%s %s= ayuda:%s %s\n", pad.c_str(), H, R, hint.c_str());
+    fputc('\n', stderr);
+}
+
+static size_t levenshtein(const std::string& a, const std::string& b) {
+    std::vector<size_t> prev(b.size() + 1), cur(b.size() + 1);
+    for (size_t j = 0; j <= b.size(); j++) prev[j] = j;
+    for (size_t i = 1; i <= a.size(); i++) {
+        cur[0] = i;
+        for (size_t j = 1; j <= b.size(); j++) {
+            size_t cost = (tolower(a[i - 1]) == tolower(b[j - 1])) ? 0 : 1;
+            cur[j] = std::min({prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + cost});
+        }
+        std::swap(prev, cur);
+    }
+    return prev[b.size()];
+}
+
+std::string suggest(const std::string& name, const std::vector<std::string>& cands) {
+    std::string best;
+    size_t bestD = std::max<size_t>(1, name.size() / 3) + 1;
+    for (auto& c : cands) {
+        size_t d = levenshtein(name, c);
+        if (d < bestD) {
+            bestD = d;
+            best = c;
+        }
+    }
+    return best;
+}

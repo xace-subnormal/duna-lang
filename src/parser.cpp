@@ -1,0 +1,645 @@
+// Parser descendente recursivo.
+//
+//   programa  := (type | arena | fn | extern | process | init)*
+//   type      := 'type' Nombre '{' (campo ':' tipo)* '}'
+//   arena     := 'arena' Nombre '{' ('data' nombre ':' tipo ('=' expr)?)* '}'
+//   fn        := 'fn' nombre '(' params ')' tipo? '=' expr
+//   extern    := 'extern' 'fn' nombre '(' params ')' tipo?
+//   process   := 'unsafe'? 'process' nombre (on | read | write | update)* '=' expr
+//   init      := 'init' bloque
+//
+// Precedencia de menor a mayor: or, and, not, comparación, |>, + -, * / %, unario, postfijo.
+// Así `xs |> count == 0` y `a + b |> f` se leen de forma natural.
+#include "parser.h"
+
+namespace {
+
+class Parser {
+public:
+    explicit Parser(std::vector<Token> t) : T(std::move(t)) {}
+    Program program();
+
+private:
+    std::vector<Token> T;
+    size_t p = 0;
+
+    const Token& cur() const { return T[p]; }
+    const Token& at(size_t k) const { return T[std::min(p + k, T.size() - 1)]; }
+    static bool tokIs(const Token& t, const char* s) {
+        return (t.t == Tk::Punct || t.t == Tk::Kw) && t.s == s;
+    }
+    bool is(const char* s) const { return tokIs(cur(), s); }
+    bool accept(const char* s) {
+        if (!is(s)) return false;
+        p++;
+        return true;
+    }
+    bool atEnd() const { return cur().t == Tk::End; }
+    bool isSep() const { return cur().t == Tk::NL || is(";"); }
+    void skipNL() {
+        while (cur().t == Tk::NL) p++;
+    }
+    void skipSep() {
+        while (isSep()) p++;
+    }
+
+    [[noreturn]] void fail(Loc l, const std::string& msg, const std::string& hint = "") {
+        diag.error(l, msg, hint);
+        throw CompileError{};
+    }
+    void expect(const char* s, const std::string& where, const std::string& hint = "") {
+        if (accept(s)) return;
+        fail(cur().loc, std::string("se esperaba '") + s + "' " + where + ", pero encontré " + describe(cur()),
+             hint);
+    }
+    std::string ident(const std::string& what) {
+        if (cur().t != Tk::Ident) {
+            std::string hint;
+            if (cur().t == Tk::Kw) hint = "'" + cur().s + "' es una palabra reservada; elige otro nombre";
+            fail(cur().loc, "se esperaba " + what + ", pero encontré " + describe(cur()), hint);
+        }
+        return T[p++].s;
+    }
+    ExprP mk(EK k, Loc l) { return std::make_unique<Expr>(k, l); }
+
+    TypeAnn type();
+    void arena(Program& P);
+    void structDecl(Program& P);
+    void fn(Program& P, bool isExtern);
+    void process(Program& P, bool isUnsafe);
+    Trigger trigger();
+    NameRef nameRef();
+    void nameList(std::vector<NameRef>& out);
+
+    ExprP expr();
+    ExprP pipe();
+    ExprP orE();
+    ExprP andE();
+    ExprP notE();
+    ExprP cmp();
+    ExprP add();
+    ExprP mul();
+    ExprP unary();
+    ExprP postfix();
+    ExprP primary();
+    ExprP block();
+    ExprP ifExpr();
+    ExprP lambda();
+    bool lambdaAhead() const;
+    void args(std::vector<ExprP>& out, const char* close, std::vector<std::string>* names = nullptr);
+    StmtP stmt();
+};
+
+Program Parser::program() {
+    Program P;
+    skipNL();
+    while (!atEnd()) {
+        Loc l = cur().loc;
+        if (is("arena")) arena(P);
+        else if (is("type")) structDecl(P);
+        else if (is("fn")) fn(P, false);
+        else if (accept("extern")) {
+            if (!is("fn")) fail(cur().loc, "se esperaba 'fn' después de extern", "por ejemplo: extern fn cos(x: float) float");
+            fn(P, true);
+        } else if (is("process")) process(P, false);
+        else if (is("init")) {
+            if (P.init) fail(l, "ya hay un bloque init", "un programa tiene un solo init");
+            p++;
+            P.initLoc = l;
+            P.init = block();
+        } else if (accept("unsafe")) {
+            if (!is("process"))
+                fail(cur().loc, "se esperaba 'process' después de unsafe",
+                     "unsafe se usa como 'unsafe process ...' o como bloque 'unsafe { ... }'");
+            process(P, true);
+        } else {
+            fail(l, "se esperaba una declaración (type, arena, fn, extern, process o init), pero encontré " +
+                        describe(cur()));
+        }
+        if (!atEnd() && cur().t != Tk::NL)
+            fail(cur().loc, "sobra " + describe(cur()) + " al final de la declaración");
+        skipNL();
+    }
+    return P;
+}
+
+TypeAnn Parser::type() {
+    TypeAnn t;
+    t.loc = cur().loc;
+    t.present = true;
+    if (accept("[")) {
+        expect("]", "en el tipo slice", "un slice se escribe []int");
+        t.slice = true;
+    }
+    t.name = ident("un tipo (int, float, bool o []int...)");
+    return t;
+}
+
+void Parser::arena(Program& P) {
+    auto A = std::make_unique<Arena>();
+    A->loc = cur().loc;
+    p++;
+    A->name = ident("el nombre de la arena");
+    expect("{", "después del nombre de la arena");
+    skipSep();
+    while (!is("}")) {
+        if (atEnd()) fail(A->loc, "falta '}' para cerrar la arena '" + A->name + "'");
+        if (!is("data"))
+            fail(cur().loc, "dentro de una arena solo van declaraciones 'data', pero encontré " + describe(cur()),
+                 "por ejemplo: data Contador: int = 0");
+        auto S = std::make_unique<Slot>();
+        S->loc = cur().loc;
+        p++;
+        S->name = ident("el nombre del dato");
+        expect(":", "después del nombre del dato", "por ejemplo: data " + S->name + ": int");
+        S->ann = type();
+        if (accept("=")) S->init = expr();
+        S->arena = A.get();
+        A->slots.push_back(std::move(S));
+        if (is("}")) break;
+        if (!isSep()) fail(cur().loc, "se esperaba un salto de línea después del dato, pero encontré " + describe(cur()));
+        skipSep();
+    }
+    expect("}", "al final de la arena");
+    P.arenas.push_back(std::move(A));
+}
+
+void Parser::structDecl(Program& P) {
+    auto S = std::make_unique<StructDecl>();
+    S->loc = cur().loc;
+    p++;
+    S->name = ident("el nombre del tipo");
+    expect("{", "después del nombre del tipo", "por ejemplo: type Vec2 { x: float, y: float }");
+    skipSep();
+    while (!is("}")) {
+        if (atEnd()) fail(S->loc, "falta '}' para cerrar el tipo '" + S->name + "'");
+        Field f;
+        f.loc = cur().loc;
+        f.name = ident("el nombre de un campo");
+        expect(":", "después del campo '" + f.name + "'", "los campos llevan tipo: " + f.name + ": float");
+        f.ann = type();
+        S->fields.push_back(f);
+        if (is("}")) break;
+        if (!isSep() && !is(","))
+            fail(cur().loc, "se esperaba ',' o un salto de línea entre campos, pero encontré " + describe(cur()));
+        while (isSep() || is(",")) p++;
+    }
+    p++;
+    P.structs.push_back(std::move(S));
+}
+
+void Parser::fn(Program& P, bool isExtern) {
+    auto F = std::make_unique<FnDecl>();
+    F->loc = cur().loc;
+    F->isExtern = isExtern;
+    p++;
+    F->name = ident("el nombre de la función");
+    expect("(", "después del nombre de la función");
+    while (!is(")")) {
+        Param pa;
+        pa.loc = cur().loc;
+        pa.name = ident("el nombre de un parámetro");
+        expect(":", "después del parámetro '" + pa.name + "'", "los parámetros llevan tipo: " + pa.name + ": int");
+        pa.ann = type();
+        F->params.push_back(pa);
+        if (!accept(",")) break;
+    }
+    expect(")", "al final de los parámetros");
+    if (isExtern) {
+        if (cur().t == Tk::Ident || is("[")) F->retAnn = type();
+        if (is("="))
+            fail(cur().loc, "una función extern no tiene cuerpo: está definida en C",
+                 "por ejemplo: extern fn cos(x: float) float");
+        P.fns.push_back(std::move(F));
+        return;
+    }
+    if (!is("=")) F->retAnn = type();
+    expect("=", "antes del cuerpo de la función", "por ejemplo: fn doble(x: int) int = x * 2");
+    F->body = expr();
+    P.fns.push_back(std::move(F));
+}
+
+NameRef Parser::nameRef() {
+    NameRef r;
+    r.loc = cur().loc;
+    r.name = ident("el nombre de un dato");
+    if (accept(".")) {
+        r.qual = r.name;
+        r.name = ident("el nombre de un dato después de '" + r.qual + ".'");
+    }
+    return r;
+}
+
+void Parser::nameList(std::vector<NameRef>& out) {
+    do out.push_back(nameRef());
+    while (accept(","));
+}
+
+Trigger Parser::trigger() {
+    Trigger t;
+    t.loc = cur().loc;
+    std::string k = ident("un trigger (changed, when o tick)");
+    if (k == "changed") {
+        t.k = TrigK::Changed;
+        expect("(", "después de changed");
+        NameRef r = nameRef();
+        t.name = r.name;
+        t.qual = r.qual;
+        t.loc = r.loc;
+        expect(")", "al final de changed(...)");
+    } else if (k == "when") {
+        t.k = TrigK::When;
+        expect("(", "después de when");
+        t.cond = expr();
+        expect(")", "al final de when(...)");
+    } else if (k == "tick") {
+        t.k = TrigK::Tick;
+        expect("(", "después de tick");
+        if (cur().t != Tk::Int)
+            fail(cur().loc, "tick necesita un intervalo, pero encontré " + describe(cur()),
+                 "por ejemplo: tick(100ms) o tick(1s)");
+        t.ms = cur().i;
+        p++;
+        if (cur().t == Tk::Ident) {
+            if (cur().s == "ms") p++;
+            else if (cur().s == "s") { t.ms *= 1000; p++; }
+            else fail(cur().loc, "unidad de tiempo desconocida '" + cur().s + "'", "usa ms o s");
+        }
+        expect(")", "al final de tick(...)");
+    } else {
+        fail(t.loc, "trigger desconocido '" + k + "'",
+             "los triggers son changed(Dato), when(condición) y tick(100ms)");
+    }
+    return t;
+}
+
+void Parser::process(Program& P, bool isUnsafe) {
+    auto Pr = std::make_unique<Process>();
+    Pr->loc = cur().loc;
+    Pr->isUnsafe = isUnsafe;
+    p++;
+    Pr->name = ident("el nombre del proceso");
+    while (true) {
+        skipNL();
+        if (accept("on")) {
+            do Pr->triggers.push_back(trigger());
+            while (accept(","));
+        } else if (accept("read")) nameList(Pr->reads);
+        else if (accept("write")) nameList(Pr->writes);
+        else if (accept("update")) nameList(Pr->updates);
+        else if (is("=")) break;
+        else
+            fail(cur().loc, "se esperaba on, read, write, update o '=', pero encontré " + describe(cur()),
+                 "la cabecera de un proceso declara su trigger y sus datos, y '=' inicia el cuerpo");
+    }
+    p++;  // '='
+    Pr->body = expr();
+    P.procs.push_back(std::move(Pr));
+}
+
+// ---------------------------------------------------------------- expresiones
+
+ExprP Parser::expr() { return orE(); }
+
+ExprP Parser::pipe() {
+    ExprP l = add();
+    while (is("|>")) {
+        p++;
+        ExprP r = postfix();
+        if (r->k == EK::Call) {
+            r->a.insert(r->a.begin(), std::move(l));
+            if (!r->argNames.empty()) r->argNames.insert(r->argNames.begin(), "");
+            l = std::move(r);
+        } else if (r->k == EK::Name && r->qual.empty()) {
+            ExprP c = mk(EK::Call, r->loc);
+            c->s = r->s;
+            c->a.push_back(std::move(l));
+            l = std::move(c);
+        } else {
+            fail(r->loc, "después de '|>' va una función", "por ejemplo: xs |> map(x => x * 2) |> sum");
+        }
+    }
+    return l;
+}
+
+ExprP Parser::orE() {
+    ExprP l = andE();
+    while (is("or")) {
+        ExprP b = mk(EK::Binary, cur().loc);
+        b->s = T[p++].s;
+        b->a.push_back(std::move(l));
+        b->a.push_back(andE());
+        l = std::move(b);
+    }
+    return l;
+}
+
+ExprP Parser::andE() {
+    ExprP l = notE();
+    while (is("and")) {
+        ExprP b = mk(EK::Binary, cur().loc);
+        b->s = T[p++].s;
+        b->a.push_back(std::move(l));
+        b->a.push_back(notE());
+        l = std::move(b);
+    }
+    return l;
+}
+
+ExprP Parser::notE() {
+    if (is("not")) {
+        ExprP u = mk(EK::Unary, cur().loc);
+        u->s = T[p++].s;
+        u->a.push_back(notE());
+        return u;
+    }
+    return cmp();
+}
+
+static bool isCmp(const Token& t) {
+    return t.t == Tk::Punct &&
+           (t.s == "==" || t.s == "!=" || t.s == "<" || t.s == "<=" || t.s == ">" || t.s == ">=");
+}
+
+ExprP Parser::cmp() {
+    ExprP l = pipe();
+    if (isCmp(cur())) {
+        ExprP b = mk(EK::Binary, cur().loc);
+        b->s = T[p++].s;
+        b->a.push_back(std::move(l));
+        b->a.push_back(pipe());
+        if (isCmp(cur()))
+            fail(cur().loc, "las comparaciones no se encadenan", "escribe a < b and b < c");
+        return b;
+    }
+    return l;
+}
+
+ExprP Parser::add() {
+    ExprP l = mul();
+    while (is("+") || is("-")) {
+        ExprP b = mk(EK::Binary, cur().loc);
+        b->s = T[p++].s;
+        b->a.push_back(std::move(l));
+        b->a.push_back(mul());
+        l = std::move(b);
+    }
+    return l;
+}
+
+ExprP Parser::mul() {
+    ExprP l = unary();
+    while (is("*") || is("/") || is("%")) {
+        ExprP b = mk(EK::Binary, cur().loc);
+        b->s = T[p++].s;
+        b->a.push_back(std::move(l));
+        b->a.push_back(unary());
+        l = std::move(b);
+    }
+    return l;
+}
+
+ExprP Parser::unary() {
+    if (is("-")) {
+        Loc l = cur().loc;
+        p++;
+        ExprP e = unary();
+        if (e->k == EK::Int) { e->ival = -e->ival; e->loc = l; return e; }
+        if (e->k == EK::Float) { e->fval = -e->fval; e->loc = l; return e; }
+        ExprP u = mk(EK::Unary, l);
+        u->s = "-";
+        u->a.push_back(std::move(e));
+        return u;
+    }
+    return postfix();
+}
+
+void Parser::args(std::vector<ExprP>& out, const char* close, std::vector<std::string>* names) {
+    while (!is(close)) {
+        if (names) {
+            if (cur().t == Tk::Ident && tokIs(at(1), ":")) {
+                names->push_back(cur().s);
+                p += 2;
+            } else {
+                names->push_back("");
+            }
+        }
+        out.push_back(expr());
+        if (!accept(",")) break;
+    }
+    expect(close, "al final de la lista");
+}
+
+ExprP Parser::postfix() {
+    ExprP e = primary();
+    while (true) {
+        if (is("(")) {
+            if (e->k != EK::Name || !e->qual.empty())
+                fail(cur().loc, "solo se pueden llamar funciones por su nombre");
+            Loc l = e->loc;
+            p++;
+            ExprP c = mk(EK::Call, l);
+            c->s = e->s;
+            args(c->a, ")", &c->argNames);
+            e = std::move(c);
+        } else if (is("[")) {
+            ExprP ix = mk(EK::Index, cur().loc);
+            p++;
+            ix->a.push_back(std::move(e));
+            ix->a.push_back(expr());
+            expect("]", "al final del índice");
+            e = std::move(ix);
+        } else if (is(".")) {
+            Loc l = cur().loc;
+            p++;
+            std::string f = ident("un nombre después de '.'");
+            if (e->k == EK::Name && e->qual.empty()) {
+                // Arena.Dato o variable.campo: lo decide el análisis semántico.
+                e->qual = e->s;
+                e->s = f;
+            } else {
+                ExprP fe = mk(EK::Field, l);
+                fe->s = f;
+                fe->a.push_back(std::move(e));
+                e = std::move(fe);
+            }
+        } else {
+            break;
+        }
+    }
+    return e;
+}
+
+bool Parser::lambdaAhead() const {
+    // ( ) =>   |   ( a , b ) =>
+    size_t k = 1;
+    if (tokIs(at(k), ")")) return tokIs(at(k + 1), "=>");
+    while (true) {
+        if (at(k).t != Tk::Ident) return false;
+        k++;
+        if (tokIs(at(k), ")")) return tokIs(at(k + 1), "=>");
+        if (!tokIs(at(k), ",")) return false;
+        k++;
+    }
+}
+
+ExprP Parser::lambda() {
+    ExprP l = mk(EK::Lambda, cur().loc);
+    if (accept("(")) {
+        while (!is(")")) {
+            l->params.push_back(ident("un parámetro"));
+            if (!accept(",")) break;
+        }
+        expect(")", "al final de los parámetros");
+    } else {
+        l->params.push_back(ident("un parámetro"));
+    }
+    expect("=>", "en la función anónima");
+    l->a.push_back(expr());
+    return l;
+}
+
+ExprP Parser::primary() {
+    const Token& t = cur();
+    switch (t.t) {
+        case Tk::Int: {
+            ExprP e = mk(EK::Int, t.loc);
+            e->ival = t.i;
+            p++;
+            return e;
+        }
+        case Tk::Float: {
+            ExprP e = mk(EK::Float, t.loc);
+            e->fval = t.f;
+            p++;
+            return e;
+        }
+        case Tk::Str: {
+            ExprP e = mk(EK::Str, t.loc);
+            e->s = t.s;
+            p++;
+            return e;
+        }
+        case Tk::Ident: {
+            if (tokIs(at(1), "=>")) return lambda();
+            ExprP e = mk(EK::Name, t.loc);
+            e->s = t.s;
+            p++;
+            return e;
+        }
+        default: break;
+    }
+    if (is("true") || is("false")) {
+        ExprP e = mk(EK::Bool, t.loc);
+        e->bval = is("true");
+        p++;
+        return e;
+    }
+    if (is("(")) {
+        if (lambdaAhead()) return lambda();
+        p++;
+        ExprP e = expr();
+        expect(")", "para cerrar el paréntesis");
+        return e;
+    }
+    if (is("[")) {
+        ExprP e = mk(EK::SliceLit, t.loc);
+        p++;
+        args(e->a, "]");
+        return e;
+    }
+    if (is("{")) return block();
+    if (is("if")) return ifExpr();
+    if (is("unsafe")) {
+        p++;
+        if (!is("{"))
+            fail(cur().loc, "se esperaba '{' después de unsafe", "por ejemplo: unsafe { xs[i] }");
+        ExprP b = block();
+        b->isUnsafe = true;
+        return b;
+    }
+    fail(t.loc, "se esperaba una expresión, pero encontré " + describe(t));
+}
+
+ExprP Parser::block() {
+    ExprP b = mk(EK::Block, cur().loc);
+    expect("{", "para abrir el bloque");
+    skipSep();
+    while (!is("}")) {
+        if (atEnd()) fail(b->loc, "falta '}' para cerrar este bloque");
+        b->stmts.push_back(stmt());
+        if (is("}")) break;
+        if (!isSep())
+            fail(cur().loc, "se esperaba un salto de línea o '}' después de la instrucción, pero encontré " +
+                                describe(cur()));
+        skipSep();
+    }
+    p++;
+    return b;
+}
+
+ExprP Parser::ifExpr() {
+    ExprP e = mk(EK::If, cur().loc);
+    p++;
+    e->a.push_back(expr());
+    if (!is("{"))
+        fail(cur().loc, "se esperaba '{' después de la condición del if, pero encontré " + describe(cur()));
+    e->a.push_back(block());
+    size_t save = p;
+    skipNL();
+    if (accept("else")) {
+        if (is("if")) e->a.push_back(ifExpr());
+        else if (is("{")) e->a.push_back(block());
+        else fail(cur().loc, "se esperaba '{' o 'if' después de else, pero encontré " + describe(cur()));
+    } else {
+        p = save;
+    }
+    return e;
+}
+
+StmtP Parser::stmt() {
+    Loc l = cur().loc;
+    if (accept("let")) {
+        StmtP s = std::make_unique<Stmt>(SK::Let, l);
+        s->name = ident("el nombre de la variable");
+        if (accept(":")) s->ann = type();
+        expect("=", "en la declaración let", "por ejemplo: let total = a + b");
+        s->e = expr();
+        return s;
+    }
+    struct { const char* kw; SK k; } simple[] = {
+        {"load", SK::Load}, {"unload", SK::Unload}, {"start", SK::Start}, {"stop", SK::Stop}};
+    for (auto& sm : simple) {
+        if (accept(sm.kw)) {
+            StmtP s = std::make_unique<Stmt>(sm.k, l);
+            s->loc = cur().loc;
+            s->name = ident(sm.k == SK::Start || sm.k == SK::Stop ? "el nombre de un proceso"
+                                                                   : "el nombre de una arena");
+            if (cur().t == Tk::Ident && cur().s == "from")
+                fail(cur().loc, "'load ... from' todavía no está implementado en esta versión",
+                     "por ahora los datos toman su valor inicial de la declaración 'data'");
+            return s;
+        }
+    }
+    ExprP e = expr();
+    if (is("=")) {
+        if (e->k != EK::Name)
+            fail(cur().loc, "solo se puede asignar a un dato", "por ejemplo: Contador = Contador + 1");
+        StmtP s = std::make_unique<Stmt>(SK::Assign, e->loc);
+        s->name = e->s;
+        s->qual = e->qual;
+        p++;
+        s->e = expr();
+        return s;
+    }
+    StmtP s = std::make_unique<Stmt>(SK::Expr, l);
+    s->e = std::move(e);
+    return s;
+}
+
+}  // namespace
+
+Program parse(std::vector<Token> toks) {
+    Parser ps(std::move(toks));
+    return ps.program();
+}

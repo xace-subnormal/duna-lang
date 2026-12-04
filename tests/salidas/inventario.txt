@@ -1,0 +1,7 @@
+valor del inventario: 210.0
+productos agotados: 2
+pares: [2, 4, 6, 8, 10]
+suma de cuadrados: 220
+máximo: 100.0 mínimo: 0.5
+10! = 3628800
+producto: 120

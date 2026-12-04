@@ -1,0 +1,8 @@
+// espera: ¿quisiste decir 'Contador'?
+arena X {
+    data Contador: int
+}
+process p
+    on changed(Contadr)
+= print("x")
+init { load X; start p }

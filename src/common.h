@@ -1,0 +1,107 @@
+// Tipos básicos compartidos por todo el compilador: posiciones, tipos y diagnósticos.
+#pragma once
+#include <cstdint>
+#include <memory>
+#include <string>
+#include <vector>
+
+struct Loc {
+    int line = 0, col = 0;
+};
+
+// Clases de tipo. Los slices contienen escalares o structs.
+// Un "flujo" (Stream) es el resultado intermedio de una tubería (map, filter,
+// zip, range): nunca se guarda en memoria, el compilador lo fusiona en un bucle.
+enum class TK { Error, Void, Int, Float, Bool, Str, Struct, Slice, Stream };
+
+struct StructDecl;
+
+struct Type {
+    TK k = TK::Void;
+    TK e1 = TK::Void, e2 = TK::Void;     // elemento(s) de slice o flujo
+    const StructDecl* s = nullptr;       // struct (si k == Struct) o struct de e1
+    const StructDecl* s2 = nullptr;      // struct de e2
+    int width = 0;                       // valores por elemento de flujo (zip = 2)
+
+    static Type of(TK k) { Type t; t.k = k; return t; }
+    static Type structOf(const StructDecl* d) { Type t; t.k = TK::Struct; t.s = d; return t; }
+    static Type sliceOf(const Type& el) { Type t; t.k = TK::Slice; t.e1 = el.k; t.s = el.s; return t; }
+    static Type streamOf(const Type& el) {
+        Type t; t.k = TK::Stream; t.e1 = el.k; t.s = el.s; t.width = 1; return t;
+    }
+    static Type streamOf2(const Type& a, const Type& b) {
+        Type t; t.k = TK::Stream; t.e1 = a.k; t.s = a.s; t.e2 = b.k; t.s2 = b.s; t.width = 2; return t;
+    }
+    Type elem(int i = 0) const {
+        Type t;
+        t.k = i == 0 ? e1 : e2;
+        t.s = i == 0 ? s : s2;
+        return t;
+    }
+    bool err() const { return k == TK::Error; }
+    bool isVoid() const { return k == TK::Void; }
+    bool isStruct() const { return k == TK::Struct; }
+    bool numeric() const { return k == TK::Int || k == TK::Float; }
+    bool scalar() const { return k == TK::Int || k == TK::Float || k == TK::Bool; }
+    bool element() const { return scalar() || isStruct(); }  // lo que puede ir en un slice
+    bool operator==(const Type& o) const {
+        return k == o.k && e1 == o.e1 && e2 == o.e2 && s == o.s && s2 == o.s2 && width == o.width;
+    }
+    bool operator!=(const Type& o) const { return !(*this == o); }
+};
+
+struct TypeAnn {
+    std::string name;
+    bool slice = false;
+    bool present = false;
+    Loc loc;
+};
+
+struct Field {
+    std::string name;
+    Loc loc;
+    TypeAnn ann;
+    Type ty;
+};
+
+struct StructDecl {
+    std::string name;
+    Loc loc;
+    std::vector<Field> fields;
+    int state = 0;  // resolución de tipos: 0 pendiente, 1 en curso, 2 lista
+    int size = 0, align = 1;
+    int index(const std::string& f) const {
+        for (size_t i = 0; i < fields.size(); i++)
+            if (fields[i].name == f) return (int)i;
+        return -1;
+    }
+};
+
+std::string typeName(const Type& t);
+// Tamaño y alineación en memoria (coinciden con el data layout de LLVM).
+int sizeOf(const Type& t);
+int alignOf(const Type& t);
+
+// Errores y avisos con el fragmento de código señalado, al estilo de Rust.
+struct Diagnostics {
+    std::string file;
+    std::vector<std::string> lines;
+    int errors = 0, warnings = 0;
+    bool color = false;
+
+    void load(const std::string& f, const std::string& src);
+    void report(bool isErr, Loc l, const std::string& msg, const std::string& hint);
+    void error(Loc l, const std::string& msg, const std::string& hint = "") {
+        report(true, l, msg, hint);
+    }
+    void warning(Loc l, const std::string& msg, const std::string& hint = "") {
+        report(false, l, msg, hint);
+    }
+};
+extern Diagnostics diag;
+
+// Se lanza cuando un error impide seguir (lexer y parser).
+struct CompileError {};
+
+// Devuelve el candidato más parecido a `name` o "" si ninguno se parece.
+std::string suggest(const std::string& name, const std::vector<std::string>& cands);

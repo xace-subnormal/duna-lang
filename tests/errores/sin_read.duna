@@ -1,0 +1,10 @@
+// espera: el proceso 'p' no declara que lee 'B'
+arena X {
+    data A: int
+    data B: int
+}
+process p
+    on changed(A)
+    write A
+= B
+init { load X; start p }

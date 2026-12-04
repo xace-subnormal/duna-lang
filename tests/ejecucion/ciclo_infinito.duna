@@ -1,0 +1,14 @@
+// espera: un ciclo entre procesos (unsafe) no se estabiliza
+arena X {
+    data A: int
+    data B: int
+}
+unsafe process a
+    on changed(B)
+    write A
+= B + 1
+process b
+    on changed(A)
+    write B
+= A + 1
+init { load X; start a; start b }

@@ -1,0 +1,14 @@
+// espera: hay un ciclo entre procesos: a → b → a
+arena X {
+    data A: int
+    data B: int
+}
+process a
+    on changed(B)
+    write A
+= B + 1
+process b
+    on changed(A)
+    write B
+= A + 1
+init { load X; start a; start b }

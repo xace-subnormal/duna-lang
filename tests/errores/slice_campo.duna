@@ -1,0 +1,4 @@
+// espera: para tomar 'x' de cada elemento usa map(v => v.x)
+type Vec2 { x: float, y: float }
+fn f(vs: []Vec2) []float = vs.x
+init { print(f([Vec2(1.0, 2.0)])) }

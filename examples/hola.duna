@@ -1,0 +1,25 @@
+// Un contador que avanza cada 100ms y termina al llegar a 5.
+
+arena Estado {
+    data Contador: int = 0
+}
+
+process contar
+    on     tick(100ms)
+    update Contador
+= Contador + 1
+
+process mostrar
+    on changed(Contador)
+= {
+    print("contador:", Contador)
+    if Contador >= 5 {
+        exit()
+    }
+}
+
+init {
+    load Estado
+    start contar
+    start mostrar
+}

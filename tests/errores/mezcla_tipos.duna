@@ -1,0 +1,3 @@
+// espera: no se pueden mezclar int y float en '+'
+fn f(a: int, b: float) float = a + b
+init { print(f(1, 2.0)) }

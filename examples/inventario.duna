@@ -1,0 +1,53 @@
+// Funciones puras y tuberías: el compilador fusiona cada tubería en un solo bucle.
+
+arena Tienda {
+    data Precios: []float = [12.5, 3.0, 7.25, 100.0, 0.5]
+    data Stock:   []int   = [3, 0, 10, 1, 0]
+    data Valor:   float
+    data Agotados: int
+}
+
+fn valorLinea(precio: float, cantidad: int) float = precio * float(cantidad)
+
+fn cuadrado(x: int) = x * x          // el tipo de retorno se deduce
+
+fn factorial(n: int) int =
+    if n <= 1 { 1 } else { n * factorial(n - 1) }
+
+process valorar
+    on    changed(Precios), changed(Stock)
+    read  Precios, Stock
+    write Valor
+= zip(Precios, Stock) |> map(valorLinea) |> sum
+
+process contarAgotados
+    on    changed(Stock)
+    write Agotados
+= Stock |> filter(s => s == 0) |> count
+
+process reporte
+    on changed(Valor), changed(Agotados)
+= {
+    print("valor del inventario:", Valor)
+    print("productos agotados:", Agotados)
+}
+
+process demo
+    on   changed(Valor)
+    read Precios
+= {
+    let pares = range(1, 11) |> filter(n => n % 2 == 0)
+    print("pares:", pares)
+    print("suma de cuadrados:", pares |> map(cuadrado) |> sum)
+    print("máximo:", Precios |> max, "mínimo:", Precios |> min)
+    print("10! =", factorial(10))
+    print("producto:", range(1, 6) |> fold(1, (acc, x) => acc * x))
+}
+
+init {
+    load Tienda
+    start valorar
+    start contarAgotados
+    start reporte
+    start demo
+}

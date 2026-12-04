@@ -1,0 +1,864 @@
+// Generación de LLVM IR textual.
+//
+// Modelo de memoria del código generado:
+//   - Cada dato (slot) es una variable global. Un slice es { ptr, i64 } (datos, largo)
+//     y tiene además una capacidad en una global aparte.
+//   - Un struct es un tipo con nombre de LLVM (%"struct.Vec2") y se maneja por valor.
+//     Los slices de structs guardan los elementos uno tras otro (AoS).
+//   - Los slices temporales viven en la arena temporal del hilo, que el runtime
+//     vacía después de cada ejecución de un proceso.
+//   - Las tuberías (map, filter, zip, range + sum, count, fold, ...) se fusionan en
+//     un único bucle: no se crean slices intermedios.
+//
+// Los valores locales se emiten en SSA; los acumuladores usan alloca en el bloque
+// de entrada y LLVM los convierte en registros (mem2reg).
+#include "codegen.h"
+
+#include <cstring>
+#include <functional>
+
+namespace {
+
+struct Val {
+    std::string r;  // referencia LLVM: %t3, 42, true, 0x..., zeroinitializer
+    Type ty;
+};
+
+const Type T_INT = Type::of(TK::Int);
+const Type T_BOOL = Type::of(TK::Bool);
+const Type T_PTR = Type::of(TK::Str);
+const Type T_FLOAT = Type::of(TK::Float);
+
+std::string lty(const Type& t) {
+    switch (t.k) {
+        case TK::Int: return "i64";
+        case TK::Float: return "double";
+        case TK::Bool: return "i1";
+        case TK::Struct: return "%\"struct." + t.s->name + "\"";
+        case TK::Slice: return "{ ptr, i64 }";
+        case TK::Str: return "ptr";
+        default: return "void";
+    }
+}
+
+std::string fconst(double d) {
+    uint64_t b;
+    memcpy(&b, &d, 8);
+    char buf[32];
+    snprintf(buf, sizeof buf, "0x%016llX", (unsigned long long)b);
+    return buf;
+}
+
+// Nombre global entre comillas: admite identificadores con acentos o ñ.
+std::string g(const std::string& prefix, const std::string& name) { return "@\"" + prefix + name + "\""; }
+
+Val zeroOf(const Type& t) {
+    switch (t.k) {
+        case TK::Int: return {"0", t};
+        case TK::Float: return {fconst(0), t};
+        case TK::Bool: return {"false", t};
+        default: return {"zeroinitializer", t};
+    }
+}
+
+using Body = std::function<void(std::vector<Val>&, const std::string& cont)>;
+using Bound = std::function<void(const Val& n)>;
+
+class CG {
+public:
+    CG(Program& p) : P(p) {}
+    std::string run(const std::string& src);
+
+private:
+    Program& P;
+    std::string globals, funcs;
+    std::string body, allocas, curBlk;
+    int tmpN = 0, blkN = 0, strN = 0;
+    int unsafeDepth = 0;  // dentro de unsafe { } no se comprueban rangos ni divisiones
+    std::map<std::string, std::string> strCache;
+    std::vector<std::map<std::string, Val>> scopes;
+
+    std::string t() { return "%t" + std::to_string(tmpN++); }
+    std::string blk(const char* hint) { return std::string(hint) + std::to_string(blkN++); }
+    void emit(const std::string& s) { body += "  " + s + "\n"; }
+    void label(const std::string& b) {
+        body += b + ":\n";
+        curBlk = b;
+    }
+    void br(const std::string& b) { emit("br label %" + b); }
+    void condBr(const std::string& c, const std::string& a, const std::string& b) {
+        emit("br i1 " + c + ", label %" + a + ", label %" + b);
+    }
+    std::string alloca(const std::string& ty) {
+        std::string r = "%v" + std::to_string(tmpN++);
+        allocas += "  " + r + " = alloca " + ty + "\n";
+        return r;
+    }
+    void beginFn() {
+        body.clear();
+        allocas.clear();
+        curBlk = "entry";
+        scopes.clear();
+        scopes.emplace_back();
+        unsafeDepth = 0;
+    }
+    void endFn(const std::string& header) { funcs += header + " {\nentry:\n" + allocas + body + "}\n\n"; }
+
+    std::string str(const std::string& s);
+    Val op(const std::string& ins, const Type& ty) {
+        std::string r = t();
+        emit(r + " = " + ins);
+        return {r, ty};
+    }
+    Val intV(int64_t v) { return {std::to_string(v), T_INT}; }
+    Val extract(const Val& s, int idx) {
+        Type ft = s.ty.k == TK::Struct ? s.ty.s->fields[idx].ty : (idx == 0 ? T_PTR : T_INT);
+        return op("extractvalue " + lty(s.ty) + " " + s.r + ", " + std::to_string(idx), ft);
+    }
+    Val insert(const Val& agg, const Val& v, int idx) {
+        return op("insertvalue " + lty(agg.ty) + " " + agg.r + ", " + lty(v.ty) + " " + v.r + ", " +
+                      std::to_string(idx),
+                  agg.ty);
+    }
+    Val makeSlice(const std::string& ptr, const std::string& len, const Type& elem) {
+        Val s{"poison", Type::sliceOf(elem)};
+        s = insert(s, {ptr, T_PTR}, 0);
+        return insert(s, {len, T_INT}, 1);
+    }
+    Val elemPtr(const Type& et, const std::string& base, const std::string& idx) {
+        return op("getelementptr " + lty(et) + ", ptr " + base + ", i64 " + idx, T_PTR);
+    }
+    void panicIf(const std::string& cond, const std::string& call) {
+        std::string bad = blk("panic"), ok = blk("ok");
+        condBr(cond, bad, ok);
+        label(bad);
+        emit(call);
+        emit("unreachable");
+        label(ok);
+    }
+
+    Val expr(Expr* e);
+    Val name(Expr* e);
+    Val binary(Expr* e);
+    Val arith(const std::string& o, const Val& l, const Val& r, int line);
+    Val neg(const Val& v);
+    Val equal(const Val& a, const Val& b);
+    Val block(Expr* e);
+    Val ifE(Expr* e);
+    Val call(Expr* e);
+    Val builtin(Expr* e);
+    Val apply(Expr* f, std::vector<Val> args);
+    Val callFn(FnDecl* f, const std::vector<Val>& args);
+    Val collect(Expr* e);
+    Val reduce(Expr* src, const Val& init, const std::function<Val(const Val& acc, std::vector<Val>& el)>& step);
+    void stream(Expr* s, const Bound& onBound, const Body& body);
+    void loop(const Val& lo, const Val& hi, const std::function<std::vector<Val>(const Val&)>& gen, const Body& b);
+    void stmt(Stmt* s);
+    void printVal(const Val& v);
+    Val loadSlot(Slot* s);
+    void storeSlot(Slot* s, const Val& v, bool always);
+    Val minmax(const std::string& n, const Val& a, const Val& b);
+
+    void genFn(FnDecl* f);
+    void genProcess(Process* pr);
+    void genLoad(Arena* a);
+    void genTables();
+};
+
+std::string CG::str(const std::string& s) {
+    auto it = strCache.find(s);
+    if (it != strCache.end()) return it->second;
+    std::string name = "@.str." + std::to_string(strN++);
+    std::string enc;
+    for (unsigned char c : s) {
+        if (c >= 32 && c < 127 && c != '"' && c != '\\') enc += (char)c;
+        else {
+            char buf[8];
+            snprintf(buf, sizeof buf, "\\%02X", c);
+            enc += buf;
+        }
+    }
+    globals += name + " = private unnamed_addr constant [" + std::to_string(s.size() + 1) + " x i8] c\"" + enc +
+               "\\00\"\n";
+    strCache[s] = name;
+    return name;
+}
+
+// ---------------------------------------------------------------- datos
+
+Val CG::loadSlot(Slot* s) { return op("load " + lty(s->ty) + ", ptr " + g("slot.", s->name), s->ty); }
+
+void CG::storeSlot(Slot* s, const Val& v, bool always) {
+    std::string gp = g("slot.", s->name);
+    std::string id = std::to_string(s->id);
+    if (s->ty.k == TK::Slice) {
+        Val p = extract(v, 0), n = extract(v, 1);
+        emit("call void @duna_slice_store(ptr " + gp + ", ptr " + g("cap.", s->name) + ", i64 " +
+             std::to_string(s->arena->id) + ", ptr " + p.r + ", i64 " + n.r + ", i64 " +
+             std::to_string(sizeOf(s->ty.elem(0))) + ")");
+        emit("call void @duna_changed(i64 " + id + ")");
+        return;
+    }
+    std::string ty = lty(s->ty);
+    if (always) {
+        emit("store " + ty + " " + v.r + ", ptr " + gp);
+        emit("call void @duna_changed(i64 " + id + ")");
+        return;
+    }
+    // Solo se avisa del cambio si el valor realmente cambió.
+    Val old = op("load " + ty + ", ptr " + gp, s->ty);
+    emit("store " + ty + " " + v.r + ", ptr " + gp);
+    Val same = equal(old, v);
+    std::string mk = blk("changed"), done = blk("same");
+    condBr(same.r, done, mk);
+    label(mk);
+    emit("call void @duna_changed(i64 " + id + ")");
+    br(done);
+    label(done);
+}
+
+// ---------------------------------------------------------------- expresiones
+
+Val CG::expr(Expr* e) {
+    if (e->ty.k == TK::Stream) return collect(e);
+    switch (e->k) {
+        case EK::Int: return intV(e->ival);
+        case EK::Float: return {fconst(e->fval), T_FLOAT};
+        case EK::Bool: return {e->bval ? "true" : "false", T_BOOL};
+        case EK::Str: return {str(e->s), T_PTR};
+        case EK::Name: return name(e);
+        case EK::Field: return extract(expr(e->a[0].get()), e->field);
+        case EK::Unary: {
+            Val v = expr(e->a[0].get());
+            if (e->s == "not") return op("xor i1 " + v.r + ", true", v.ty);
+            return neg(v);
+        }
+        case EK::Binary: return binary(e);
+        case EK::Index: {
+            Val s = expr(e->a[0].get());
+            Val i = expr(e->a[1].get());
+            if (unsafeDepth == 0) {
+                Val n = extract(s, 1);
+                Val bad = op("icmp uge i64 " + i.r + ", " + n.r, T_BOOL);
+                panicIf(bad.r, "call void @duna_panic_index(i64 " + std::to_string(e->loc.line) + ", i64 " + i.r +
+                                   ", i64 " + n.r + ")");
+            }
+            Val p = extract(s, 0);
+            Val ep = elemPtr(e->ty, p.r, i.r);
+            return op("load " + lty(e->ty) + ", ptr " + ep.r, e->ty);
+        }
+        case EK::SliceLit: {
+            Type el = e->ty.elem(0);
+            size_t n = e->a.size();
+            if (n == 0) return makeSlice("null", "0", el);
+            Val buf = op("call ptr @duna_alloc(i64 0, i64 " + std::to_string(n * sizeOf(el)) + ")", T_PTR);
+            for (size_t i = 0; i < n; i++) {
+                Val v = expr(e->a[i].get());
+                Val ep = elemPtr(el, buf.r, std::to_string(i));
+                emit("store " + lty(el) + " " + v.r + ", ptr " + ep.r);
+            }
+            return makeSlice(buf.r, std::to_string(n), el);
+        }
+        case EK::Block: {
+            if (e->isUnsafe) unsafeDepth++;
+            Val v = block(e);
+            if (e->isUnsafe) unsafeDepth--;
+            return v;
+        }
+        case EK::If: return ifE(e);
+        case EK::Call: return call(e);
+        case EK::Lambda: break;
+    }
+    return {"", Type::of(TK::Void)};
+}
+
+Val CG::name(Expr* e) {
+    if (e->isTime) return op("call double @duna_time()", T_FLOAT);
+    if (e->slot) return loadSlot(e->slot);
+    for (auto it = scopes.rbegin(); it != scopes.rend(); ++it) {
+        auto f = it->find(e->s);
+        if (f != it->end()) return f->second;
+    }
+    return {"poison", e->ty};
+}
+
+// Aritmética escalar o campo a campo (struct op struct, struct op número).
+Val CG::arith(const std::string& o, const Val& l, const Val& r, int line) {
+    if (l.ty.isStruct() || r.ty.isStruct()) {
+        Type st = l.ty.isStruct() ? l.ty : r.ty;
+        Val acc{"zeroinitializer", st};
+        for (size_t i = 0; i < st.s->fields.size(); i++) {
+            Val a = l.ty.isStruct() ? extract(l, (int)i) : l;
+            Val b = r.ty.isStruct() ? extract(r, (int)i) : r;
+            acc = insert(acc, arith(o, a, b, line), (int)i);
+        }
+        return acc;
+    }
+    std::string args = lty(l.ty) + " " + l.r + ", " + r.r;
+    if (l.ty.k == TK::Float) {
+        static const std::map<std::string, std::string> fop = {
+            {"+", "fadd"}, {"-", "fsub"}, {"*", "fmul"}, {"/", "fdiv"}, {"%", "frem"}};
+        return op(fop.at(o) + " " + args, l.ty);
+    }
+    if ((o == "/" || o == "%") && unsafeDepth == 0) {
+        Val z = op("icmp eq i64 " + r.r + ", 0", T_BOOL);
+        panicIf(z.r, "call void @duna_panic_div(i64 " + std::to_string(line) + ")");
+    }
+    static const std::map<std::string, std::string> iop = {
+        {"+", "add"}, {"-", "sub"}, {"*", "mul"}, {"/", "sdiv"}, {"%", "srem"}};
+    return op(iop.at(o) + " " + args, l.ty);
+}
+
+Val CG::neg(const Val& v) {
+    if (v.ty.isStruct()) {
+        Val acc{"zeroinitializer", v.ty};
+        for (size_t i = 0; i < v.ty.s->fields.size(); i++) acc = insert(acc, neg(extract(v, (int)i)), (int)i);
+        return acc;
+    }
+    if (v.ty.k == TK::Float) return op("fneg double " + v.r, v.ty);
+    return op("sub i64 0, " + v.r, v.ty);
+}
+
+Val CG::equal(const Val& a, const Val& b) {
+    if (a.ty.isStruct()) {
+        Val acc{"true", T_BOOL};
+        for (size_t i = 0; i < a.ty.s->fields.size(); i++) {
+            Val e = equal(extract(a, (int)i), extract(b, (int)i));
+            acc = op("and i1 " + acc.r + ", " + e.r, T_BOOL);
+        }
+        return acc;
+    }
+    if (a.ty.k == TK::Float) return op("fcmp oeq double " + a.r + ", " + b.r, T_BOOL);
+    return op("icmp eq " + lty(a.ty) + " " + a.r + ", " + b.r, T_BOOL);
+}
+
+Val CG::binary(Expr* e) {
+    const std::string& o = e->s;
+    if (o == "and" || o == "or") {
+        Val l = expr(e->a[0].get());
+        std::string lb = curBlk, rhs = blk("rhs"), end = blk("logic");
+        if (o == "and") condBr(l.r, rhs, end);
+        else condBr(l.r, end, rhs);
+        label(rhs);
+        Val r = expr(e->a[1].get());
+        std::string rb = curBlk;
+        br(end);
+        label(end);
+        return op("phi i1 [ " + std::string(o == "and" ? "false" : "true") + ", %" + lb + " ], [ " + r.r + ", %" +
+                      rb + " ]",
+                  e->ty);
+    }
+    Val l = expr(e->a[0].get());
+    Val r = expr(e->a[1].get());
+    if (o == "+" || o == "-" || o == "*" || o == "/" || o == "%") return arith(o, l, r, e->loc.line);
+    if (o == "==") return equal(l, r);
+    if (o == "!=") {
+        Val eq = equal(l, r);
+        return op("xor i1 " + eq.r + ", true", T_BOOL);
+    }
+    std::string args = lty(l.ty) + " " + l.r + ", " + r.r;
+    static const std::map<std::string, std::string> fop = {
+        {"<", "fcmp olt"}, {"<=", "fcmp ole"}, {">", "fcmp ogt"}, {">=", "fcmp oge"}};
+    static const std::map<std::string, std::string> iop = {
+        {"<", "icmp slt"}, {"<=", "icmp sle"}, {">", "icmp sgt"}, {">=", "icmp sge"}};
+    return op((l.ty.k == TK::Float ? fop : iop).at(o) + " " + args, T_BOOL);
+}
+
+Val CG::block(Expr* e) {
+    scopes.emplace_back();
+    Val v{"", Type::of(TK::Void)};
+    for (size_t i = 0; i < e->stmts.size(); i++) {
+        Stmt* s = e->stmts[i].get();
+        if (i + 1 == e->stmts.size() && e->hasValue) v = expr(s->e.get());
+        else stmt(s);
+    }
+    scopes.pop_back();
+    return v;
+}
+
+Val CG::ifE(Expr* e) {
+    Val c = expr(e->a[0].get());
+    std::string th = blk("then"), el = blk("else"), end = blk("endif");
+    bool hasElse = e->a.size() > 2;
+    condBr(c.r, th, hasElse ? el : end);
+    label(th);
+    Val a = expr(e->a[1].get());
+    std::string ab = curBlk;
+    br(end);
+    Val b;
+    std::string bb;
+    if (hasElse) {
+        label(el);
+        b = expr(e->a[2].get());
+        bb = curBlk;
+        br(end);
+    }
+    label(end);
+    if (!e->hasValue) return {"", Type::of(TK::Void)};
+    return op("phi " + lty(e->ty) + " [ " + a.r + ", %" + ab + " ], [ " + b.r + ", %" + bb + " ]", e->ty);
+}
+
+Val CG::callFn(FnDecl* f, const std::vector<Val>& args) {
+    std::string al;
+    for (size_t i = 0; i < args.size(); i++) {
+        if (i) al += ", ";
+        al += lty(f->params[i].ty) + " " + args[i].r;
+    }
+    std::string callee = f->isExtern ? "@\"" + f->name + "\"" : g("fn.", f->name);
+    std::string ins = "call " + lty(f->ret) + " " + callee + "(" + al + ")";
+    if (f->ret.isVoid()) {
+        emit(ins);
+        return {"", f->ret};
+    }
+    return op(ins, f->ret);
+}
+
+Val CG::call(Expr* e) {
+    if (e->st) {
+        Val acc{"zeroinitializer", e->ty};
+        for (size_t i = 0; i < e->a.size(); i++) acc = insert(acc, expr(e->a[i].get()), e->fieldOf[i]);
+        return acc;
+    }
+    if (!e->fn) return builtin(e);
+    std::vector<Val> args;
+    for (auto& a : e->a) args.push_back(expr(a.get()));
+    return callFn(e->fn, args);
+}
+
+// Aplica una función (anónima, que se expande en línea, o con nombre) a valores.
+Val CG::apply(Expr* f, std::vector<Val> args) {
+    if (f->k == EK::Lambda) {
+        scopes.emplace_back();
+        for (size_t i = 0; i < args.size(); i++) scopes.back()[f->params[i]] = args[i];
+        Val v = expr(f->a[0].get());
+        scopes.pop_back();
+        return v;
+    }
+    return callFn(f->fn, args);
+}
+
+// ---------------------------------------------------------------- tuberías fusionadas
+
+void CG::loop(const Val& lo, const Val& hi, const std::function<std::vector<Val>(const Val&)>& gen, const Body& b) {
+    std::string iv = alloca("i64");
+    emit("store i64 " + lo.r + ", ptr " + iv);
+    std::string hdr = blk("loop"), bd = blk("body"), latch = blk("next"), ex = blk("done");
+    br(hdr);
+    label(hdr);
+    Val i = op("load i64, ptr " + iv, T_INT);
+    Val c = op("icmp slt i64 " + i.r + ", " + hi.r, T_BOOL);
+    condBr(c.r, bd, ex);
+    label(bd);
+    std::vector<Val> el = gen(i);
+    b(el, latch);
+    br(latch);
+    label(latch);
+    Val n = op("add i64 " + i.r + ", 1", T_INT);
+    emit("store i64 " + n.r + ", ptr " + iv);
+    br(hdr);
+    label(ex);
+}
+
+void CG::stream(Expr* s, const Bound& onBound, const Body& body) {
+    if (s->k == EK::Call && !s->fn && !s->st) {
+        const std::string& n = s->s;
+        if (n == "map") {
+            Expr* f = s->a[1].get();
+            stream(s->a[0].get(), onBound, [&](std::vector<Val>& el, const std::string& cont) {
+                std::vector<Val> v{apply(f, el)};
+                body(v, cont);
+            });
+            return;
+        }
+        if (n == "filter") {
+            Expr* f = s->a[1].get();
+            stream(s->a[0].get(), onBound, [&](std::vector<Val>& el, const std::string& cont) {
+                Val c = apply(f, el);
+                std::string pass = blk("keep");
+                condBr(c.r, pass, cont);
+                label(pass);
+                body(el, cont);
+            });
+            return;
+        }
+        if (n == "range") {
+            Val lo = s->a.size() == 1 ? intV(0) : expr(s->a[0].get());
+            Val hi = expr(s->a[s->a.size() == 1 ? 0 : 1].get());
+            Val d = op("sub i64 " + hi.r + ", " + lo.r, T_INT);
+            onBound(op("call i64 @llvm.smax.i64(i64 " + d.r + ", i64 0)", T_INT));
+            loop(lo, hi, [](const Val& i) { return std::vector<Val>{i}; }, body);
+            return;
+        }
+        if (n == "zip") {
+            Val a = expr(s->a[0].get()), b = expr(s->a[1].get());
+            Val pa = extract(a, 0), la = extract(a, 1), pb = extract(b, 0), lb = extract(b, 1);
+            Val len = op("call i64 @llvm.smin.i64(i64 " + la.r + ", i64 " + lb.r + ")", T_INT);
+            onBound(len);
+            Type ta = a.ty.elem(0), tb = b.ty.elem(0);
+            loop(intV(0), len,
+                 [&](const Val& i) {
+                     Val ea = elemPtr(ta, pa.r, i.r);
+                     Val va = op("load " + lty(ta) + ", ptr " + ea.r, ta);
+                     Val eb = elemPtr(tb, pb.r, i.r);
+                     Val vb = op("load " + lty(tb) + ", ptr " + eb.r, tb);
+                     return std::vector<Val>{va, vb};
+                 },
+                 body);
+            return;
+        }
+    }
+    // Fuente: un slice cualquiera.
+    Val v = expr(s);
+    Type et = v.ty.elem(0);
+    Val p = extract(v, 0), len = extract(v, 1);
+    onBound(len);
+    loop(intV(0), len,
+         [&](const Val& i) {
+             Val ep = elemPtr(et, p.r, i.r);
+             return std::vector<Val>{op("load " + lty(et) + ", ptr " + ep.r, et)};
+         },
+         body);
+}
+
+// Materializa un flujo como slice en la arena temporal (reserva una sola vez).
+Val CG::collect(Expr* e) {
+    Type et = e->ty.elem(0);
+    std::string elt = lty(et);
+    std::string outLen = alloca("i64");
+    std::string buf;
+    stream(
+        e,
+        [&](const Val& n) {
+            Val bytes = op("mul i64 " + n.r + ", " + std::to_string(sizeOf(et)), T_INT);
+            buf = op("call ptr @duna_alloc(i64 0, i64 " + bytes.r + ")", T_PTR).r;
+            emit("store i64 0, ptr " + outLen);
+        },
+        [&](std::vector<Val>& el, const std::string&) {
+            Val l = op("load i64, ptr " + outLen, T_INT);
+            Val ep = elemPtr(et, buf, l.r);
+            emit("store " + elt + " " + el[0].r + ", ptr " + ep.r);
+            Val l2 = op("add i64 " + l.r + ", 1", T_INT);
+            emit("store i64 " + l2.r + ", ptr " + outLen);
+        });
+    Val n = op("load i64, ptr " + outLen, T_INT);
+    return makeSlice(buf, n.r, et);
+}
+
+Val CG::reduce(Expr* src, const Val& init, const std::function<Val(const Val&, std::vector<Val>&)>& step) {
+    std::string ty = lty(init.ty);
+    std::string acc = alloca(ty);
+    emit("store " + ty + " " + init.r + ", ptr " + acc);
+    stream(src, [](const Val&) {},
+           [&](std::vector<Val>& el, const std::string&) {
+               Val a = op("load " + ty + ", ptr " + acc, init.ty);
+               Val nv = step(a, el);
+               emit("store " + ty + " " + nv.r + ", ptr " + acc);
+           });
+    return op("load " + ty + ", ptr " + acc, init.ty);
+}
+
+Val CG::minmax(const std::string& n, const Val& a, const Val& b) {
+    if (a.ty.k == TK::Float)
+        return op("call double @llvm." + std::string(n == "min" ? "minnum" : "maxnum") + ".f64(double " + a.r +
+                      ", double " + b.r + ")",
+                  a.ty);
+    return op("call i64 @llvm.s" + n + ".i64(i64 " + a.r + ", i64 " + b.r + ")", a.ty);
+}
+
+// ---------------------------------------------------------------- biblioteca
+
+void CG::printVal(const Val& v) {
+    switch (v.ty.k) {
+        case TK::Int: emit("call void @duna_print_int(i64 " + v.r + ")"); break;
+        case TK::Float: emit("call void @duna_print_float(double " + v.r + ")"); break;
+        case TK::Bool: emit("call void @duna_print_bool(i1 zeroext " + v.r + ")"); break;
+        case TK::Str: emit("call void @duna_print_str(ptr " + v.r + ")"); break;
+        case TK::Struct: {
+            const StructDecl* d = v.ty.s;
+            emit("call void @duna_print_str(ptr " + str(d->name + "(") + ")");
+            for (size_t i = 0; i < d->fields.size(); i++) {
+                emit("call void @duna_print_str(ptr " + str((i ? ", " : "") + d->fields[i].name + ": ") + ")");
+                printVal(extract(v, (int)i));
+            }
+            emit("call void @duna_print_str(ptr " + str(")") + ")");
+            break;
+        }
+        case TK::Slice: {
+            Type et = v.ty.elem(0);
+            Val p = extract(v, 0), n = extract(v, 1);
+            emit("call void @duna_print_str(ptr " + str("[") + ")");
+            loop(intV(0), n,
+                 [&](const Val& i) {
+                     Val ep = elemPtr(et, p.r, i.r);
+                     return std::vector<Val>{i, op("load " + lty(et) + ", ptr " + ep.r, et)};
+                 },
+                 [&](std::vector<Val>& el, const std::string&) {
+                     Val first = op("icmp eq i64 " + el[0].r + ", 0", T_BOOL);
+                     std::string sep = blk("sep"), item = blk("item");
+                     condBr(first.r, item, sep);
+                     label(sep);
+                     emit("call void @duna_print_str(ptr " + str(", ") + ")");
+                     br(item);
+                     label(item);
+                     printVal(el[1]);
+                 });
+            emit("call void @duna_print_str(ptr " + str("]") + ")");
+            break;
+        }
+        default: break;
+    }
+}
+
+Val CG::builtin(Expr* e) {
+    const std::string& n = e->s;
+    auto& A = e->a;
+    Type T = e->ty;
+    const Val none{"", Type::of(TK::Void)};
+
+    if (n == "print") {
+        for (size_t i = 0; i < A.size(); i++) {
+            if (i) emit("call void @duna_print_str(ptr " + str(" ") + ")");
+            printVal(expr(A[i].get()));
+        }
+        emit("call void @duna_print_str(ptr " + str("\n") + ")");
+        return none;
+    }
+    if (n == "exit") {
+        Val c = A.empty() ? intV(0) : expr(A[0].get());
+        emit("call void @duna_exit(i64 " + c.r + ")");
+        return none;
+    }
+    if (n == "len") return extract(expr(A[0].get()), 1);
+    if (n == "int" || n == "float" || n == "abs" || n == "sqrt") {
+        Val v = expr(A[0].get());
+        bool isF = v.ty.k == TK::Float;
+        if (n == "int") return isF ? op("fptosi double " + v.r + " to i64", T) : v;
+        if (n == "float") return isF ? v : op("sitofp i64 " + v.r + " to double", T);
+        if (n == "abs")
+            return isF ? op("call double @llvm.fabs.f64(double " + v.r + ")", T)
+                       : op("call i64 @llvm.abs.i64(i64 " + v.r + ", i1 false)", T);
+        if (!isF) v = op("sitofp i64 " + v.r + " to double", T);
+        return op("call double @llvm.sqrt.f64(double " + v.r + ")", T);
+    }
+    if (n == "min" || n == "max") {
+        if (A.size() == 2) return minmax(n, expr(A[0].get()), expr(A[1].get()));
+        // Reducción: el primer elemento inicia el acumulador; un flujo vacío es un error.
+        std::string seen = alloca("i1");
+        emit("store i1 false, ptr " + seen);
+        Val r = reduce(A[0].get(), zeroOf(T), [&](const Val& acc, std::vector<Val>& el) {
+            Val s = op("load i1, ptr " + seen, T_BOOL);
+            Val m = minmax(n, acc, el[0]);
+            emit("store i1 true, ptr " + seen);
+            return op("select i1 " + s.r + ", " + lty(T) + " " + m.r + ", " + lty(T) + " " + el[0].r, T);
+        });
+        Val s = op("load i1, ptr " + seen, T_BOOL);
+        Val empty = op("xor i1 " + s.r + ", true", T_BOOL);
+        panicIf(empty.r, "call void @duna_panic_empty(i64 " + std::to_string(e->loc.line) + ", ptr " + str(n) + ")");
+        return r;
+    }
+    if (n == "sum")
+        return reduce(A[0].get(), zeroOf(T), [&](const Val& acc, std::vector<Val>& el) {
+            return arith("+", acc, el[0], e->loc.line);
+        });
+    if (n == "count")
+        return reduce(A[0].get(), intV(0), [&](const Val& acc, std::vector<Val>&) {
+            return op("add i64 " + acc.r + ", 1", T);
+        });
+    if (n == "fold") {
+        Val init = expr(A[1].get());
+        Expr* f = A[2].get();
+        return reduce(A[0].get(), init, [&](const Val& acc, std::vector<Val>& el) {
+            std::vector<Val> args{acc};
+            args.insert(args.end(), el.begin(), el.end());
+            return apply(f, args);
+        });
+    }
+    return none;  // map/filter/zip/range se manejan como flujos
+}
+
+// ---------------------------------------------------------------- instrucciones
+
+void CG::stmt(Stmt* s) {
+    switch (s->k) {
+        case SK::Let: {
+            Val v = expr(s->e.get());
+            scopes.back()[s->name] = v;
+            break;
+        }
+        case SK::Assign: storeSlot(s->slot, expr(s->e.get()), false); break;
+        case SK::Expr: expr(s->e.get()); break;
+        case SK::Load: emit("call void " + g("load.", s->arena->name) + "()"); break;
+        case SK::Unload: emit("call void @duna_arena_unload(i64 " + std::to_string(s->arena->id) + ")"); break;
+        case SK::Start: emit("call void @duna_start(i64 " + std::to_string(s->proc->order) + ")"); break;
+        case SK::Stop: emit("call void @duna_stop(i64 " + std::to_string(s->proc->order) + ")"); break;
+    }
+}
+
+// ---------------------------------------------------------------- declaraciones
+
+void CG::genFn(FnDecl* f) {
+    if (f->isExtern) {
+        std::string ps;
+        for (size_t i = 0; i < f->params.size(); i++) {
+            if (i) ps += ", ";
+            ps += lty(f->params[i].ty) + (f->params[i].ty.k == TK::Bool ? " zeroext" : "");
+        }
+        std::string ret = lty(f->ret) + (f->ret.k == TK::Bool ? " zeroext" : "");
+        funcs += "declare " + ret + " @\"" + f->name + "\"(" + ps + ")\n\n";
+        return;
+    }
+    beginFn();
+    std::string params;
+    for (size_t i = 0; i < f->params.size(); i++) {
+        if (i) params += ", ";
+        std::string r = "%a" + std::to_string(i);
+        params += lty(f->params[i].ty) + " " + r;
+        scopes.back()[f->params[i].name] = {r, f->params[i].ty};
+    }
+    Val v = expr(f->body.get());
+    emit("ret " + lty(f->ret) + " " + v.r);
+    endFn("define internal " + lty(f->ret) + " " + g("fn.", f->name) + "(" + params + ")");
+}
+
+void CG::genProcess(Process* pr) {
+    beginFn();
+    Val v = expr(pr->body.get());
+    if (pr->implicitTarget) storeSlot(pr->implicitTarget, v, false);
+    emit("ret void");
+    endFn("define internal void " + g("proc.", pr->name) + "()");
+
+    if (Trigger* w = pr->whenTrigger()) {
+        beginFn();
+        Val c = expr(w->cond.get());
+        emit("ret i1 " + c.r);
+        endFn("define internal zeroext i1 " + g("guard.", pr->name) + "()");
+    }
+}
+
+void CG::genLoad(Arena* a) {
+    beginFn();
+    emit("call void @duna_arena_load(i64 " + std::to_string(a->id) + ")");
+    for (auto& s : a->slots) {
+        if (s->ty.k == TK::Slice) {
+            emit("store { ptr, i64 } zeroinitializer, ptr " + g("slot.", s->name));
+            emit("store i64 0, ptr " + g("cap.", s->name));
+        }
+    }
+    for (auto& s : a->slots) {
+        Val v = s->init ? expr(s->init.get()) : zeroOf(s->ty);
+        storeSlot(s.get(), v, true);
+    }
+    emit("ret void");
+    endFn("define internal void " + g("load.", a->name) + "()");
+}
+
+void CG::genTables() {
+    size_t n = P.order.size();
+    auto arr = [&](const std::string& name, const std::string& ty, const std::vector<std::string>& items) {
+        globals += "@" + name + " = constant [" + std::to_string(items.size()) + " x " + ty + "] ";
+        if (items.empty()) {
+            globals += "zeroinitializer\n";
+            return;
+        }
+        globals += "[";
+        for (size_t i = 0; i < items.size(); i++) globals += (i ? ", " : "") + ty + " " + items[i];
+        globals += "]\n";
+    };
+    std::vector<std::string> procs, guards, ticks, masks, names, levels, flags;
+    for (Process* pr : P.order) {
+        procs.push_back(g("proc.", pr->name));
+        guards.push_back(pr->whenTrigger() ? g("guard.", pr->name) : "null");
+        ticks.push_back(std::to_string(pr->tickMs()));
+        uint64_t m = 0;
+        for (Slot* s : pr->readable) m |= 1ull << s->arena->id;
+        for (Slot* s : pr->writable) m |= 1ull << s->arena->id;
+        masks.push_back(std::to_string((int64_t)m));
+        names.push_back(str(pr->name));
+        levels.push_back(std::to_string(pr->level));
+        flags.push_back(pr->exclusive.empty() ? "0" : "1");
+    }
+    globals += "@duna_nprocs = constant i64 " + std::to_string(n) + "\n";
+    arr("duna_procs", "ptr", procs);
+    arr("duna_guards", "ptr", guards);
+    arr("duna_tick_ms", "i64", ticks);
+    arr("duna_proc_arenas", "i64", masks);
+    arr("duna_proc_names", "ptr", names);
+    arr("duna_proc_level", "i64", levels);
+    arr("duna_proc_flags", "i64", flags);
+
+    // Para cada dato: qué procesos se activan cuando cambia.
+    std::vector<std::string> off, trig;
+    for (Slot* s : P.slots) {
+        off.push_back(std::to_string(trig.size()));
+        for (Process* pr : P.order)
+            if (pr->trigSlots.count(s)) trig.push_back(std::to_string(pr->order));
+    }
+    off.push_back(std::to_string(trig.size()));
+    globals += "@duna_nslots = constant i64 " + std::to_string(P.slots.size()) + "\n";
+    arr("duna_slot_trig_off", "i64", off);
+    arr("duna_slot_trig", "i64", trig);
+
+    std::vector<std::string> anames{str("temporal")};
+    for (auto& a : P.arenas) anames.push_back(str(a->name));
+    globals += "@duna_narenas = constant i64 " + std::to_string(P.arenas.size()) + "\n";
+    arr("duna_arena_names", "ptr", anames);
+}
+
+std::string CG::run(const std::string& src) {
+    std::string types;
+    for (auto& st : P.structs) {
+        types += lty(Type::structOf(st.get())) + " = type { ";
+        for (size_t i = 0; i < st->fields.size(); i++) types += (i ? ", " : "") + lty(st->fields[i].ty);
+        types += " }\n";
+    }
+    for (Slot* s : P.slots) {
+        globals += g("slot.", s->name) + " = internal global " + lty(s->ty) + " zeroinitializer\n";
+        if (s->ty.k == TK::Slice) globals += g("cap.", s->name) + " = internal global i64 0\n";
+    }
+    for (auto& f : P.fns) genFn(f.get());
+    for (auto& pr : P.procs) genProcess(pr.get());
+    for (auto& a : P.arenas) genLoad(a.get());
+
+    beginFn();
+    if (P.init) expr(P.init.get());
+    emit("ret void");
+    endFn("define void @duna_program_init()");
+
+    genTables();
+
+    std::string out = "; Módulo generado por dunac a partir de " + src + "\n";
+    out += "source_filename = \"" + src + "\"\n\n";
+    out += types + "\n" + globals + "\n" + funcs;
+    out += R"(declare ptr @duna_alloc(i64, i64)
+declare void @duna_changed(i64)
+declare void @duna_slice_store(ptr, ptr, i64, ptr, i64, i64)
+declare void @duna_arena_load(i64)
+declare void @duna_arena_unload(i64)
+declare void @duna_start(i64)
+declare void @duna_stop(i64)
+declare void @duna_exit(i64)
+declare double @duna_time()
+declare void @duna_print_int(i64)
+declare void @duna_print_float(double)
+declare void @duna_print_bool(i1 zeroext)
+declare void @duna_print_str(ptr)
+declare void @duna_panic_index(i64, i64, i64) noreturn
+declare void @duna_panic_div(i64) noreturn
+declare void @duna_panic_empty(i64, ptr) noreturn
+declare double @llvm.sqrt.f64(double)
+declare double @llvm.fabs.f64(double)
+declare double @llvm.minnum.f64(double, double)
+declare double @llvm.maxnum.f64(double, double)
+declare i64 @llvm.abs.i64(i64, i1)
+declare i64 @llvm.smin.i64(i64, i64)
+declare i64 @llvm.smax.i64(i64, i64)
+)";
+    return out;
+}
+
+}  // namespace
+
+std::string codegen(Program& P, const std::string& sourceName) {
+    CG cg(P);
+    return cg.run(sourceName);
+}
