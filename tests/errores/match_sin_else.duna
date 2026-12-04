@@ -1,0 +1,5 @@
+// espera: al match le falta el caso else
+fn nombre(n: int) string = match n {
+    0 => "cero"
+}
+init { print(nombre(1)) }

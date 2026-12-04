@@ -20,6 +20,7 @@ static std::string tkName(TK k) {
         case TK::Void: return "nada";
         case TK::Error: return "<error>";
         case TK::Struct: return "struct";
+        case TK::Enum: return "enum";
         case TK::Slice: return "slice";
         case TK::Stream: return "flujo";
     }
@@ -28,7 +29,7 @@ static std::string tkName(TK k) {
 
 std::string typeName(const Type& t) {
     if (t.fallible) return "!" + typeName(t.base());
-    if (t.k == TK::Struct) return t.s->name;
+    if (t.k == TK::Struct || t.k == TK::Enum) return t.s->name;
     if (t.k == TK::Slice) return "[]" + typeName(t.elem(0));
     if (t.k == TK::Stream) {
         if (t.width == 2) return "flujo de (" + typeName(t.elem(0)) + ", " + typeName(t.elem(1)) + ")";
@@ -43,6 +44,9 @@ bool hasStr(const Type& t) {
     if (t.k == TK::Struct)
         for (auto& f : t.s->fields)
             if (hasStr(f.ty)) return true;
+    if (t.k == TK::Enum)
+        for (auto& v : t.s->variants)
+            if (hasStr(Type::structOf(v.get()))) return true;
     return false;
 }
 
@@ -53,6 +57,7 @@ int sizeOf(const Type& t) {
         case TK::I32:
         case TK::F32: return 4;
         case TK::Struct: return t.s->size;
+        case TK::Enum: return 8 + 8 * t.s->payloadWords;
         case TK::Slice:
         case TK::Str: return 16;
         default: return 8;
@@ -66,6 +71,7 @@ int alignOf(const Type& t) {
         case TK::I32:
         case TK::F32: return 4;
         case TK::Struct: return t.s->align;
+        case TK::Enum: return 8;
         default: return 8;
     }
 }

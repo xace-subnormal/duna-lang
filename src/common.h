@@ -14,7 +14,7 @@ struct Loc {
 // zip, range): nunca se guarda en memoria, el compilador lo fusiona en un bucle.
 // Str es el tipo string (texto UTF-8 inmutable: { ptr, bytes }). Ptr es un puntero
 // crudo de uso interno del generador de código.
-enum class TK { Error, Void, Int, Float, Bool, Str, Struct, Slice, Stream, Ptr, I32, U8, F32 };
+enum class TK { Error, Void, Int, Float, Bool, Str, Struct, Slice, Stream, Ptr, I32, U8, F32, Enum };
 // Enteros: int (i64), i32, u8 (sin signo). Reales: float (f64), f32.
 inline bool isIntK(TK k) { return k == TK::Int || k == TK::I32 || k == TK::U8; }
 inline bool isFloatK(TK k) { return k == TK::Float || k == TK::F32; }
@@ -31,6 +31,7 @@ struct Type {
 
     static Type of(TK k) { Type t; t.k = k; return t; }
     static Type structOf(const StructDecl* d) { Type t; t.k = TK::Struct; t.s = d; return t; }
+    static Type enumOf(const StructDecl* d) { Type t; t.k = TK::Enum; t.s = d; return t; }
     static Type sliceOf(const Type& el) { Type t; t.k = TK::Slice; t.e1 = el.k; t.s = el.s; return t; }
     static Type streamOf(const Type& el) {
         Type t; t.k = TK::Stream; t.e1 = el.k; t.s = el.s; t.width = 1; return t;
@@ -54,7 +55,7 @@ struct Type {
     bool isFloat() const { return !fallible && isFloatK(k); }
     bool scalar() const { return numeric() || (!fallible && k == TK::Bool); }
     bool isStr() const { return !fallible && k == TK::Str; }
-    bool element() const { return scalar() || isStruct() || isStr(); }  // lo que puede ir en un slice
+    bool element() const { return scalar() || isStruct() || isStr() || (!fallible && k == TK::Enum); }  // lo que puede ir en un slice
     bool operator==(const Type& o) const {
         return k == o.k && e1 == o.e1 && e2 == o.e2 && s == o.s && s2 == o.s2 && width == o.width &&
                fallible == o.fallible;
@@ -83,6 +84,18 @@ struct StructDecl {
     std::vector<Field> fields;
     int state = 0;  // resolución de tipos: 0 pendiente, 1 en curso, 2 lista
     int size = 0, align = 1;
+    // Enum: type Forma { Circulo(r: float), Vacio }. Cada variante es un StructDecl
+    // con sus campos; en memoria, el enum es { i64 etiqueta, [palabras x i64] datos }.
+    bool isEnum = false;
+    std::vector<std::unique_ptr<StructDecl>> variants;
+    const StructDecl* parent = nullptr;  // en una variante: su enum
+    int tag = 0;                         // en una variante: su número
+    int payloadWords = 0;                // en un enum
+    const StructDecl* variant(const std::string& n) const {
+        for (auto& v : variants)
+            if (v->name == n) return v.get();
+        return nullptr;
+    }
     int index(const std::string& f) const {
         for (size_t i = 0; i < fields.size(); i++)
             if (fields[i].name == f) return (int)i;

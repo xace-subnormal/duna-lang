@@ -15,7 +15,18 @@ struct Process;
 using ExprP = std::unique_ptr<Expr>;
 using StmtP = std::unique_ptr<Stmt>;
 
-enum class EK { Int, Float, Bool, Str, Name, Call, Unary, Binary, Index, Field, SliceLit, Lambda, Block, If, With };
+enum class EK { Int, Float, Bool, Str, Name, Call, Unary, Binary, Index, Field, SliceLit, Lambda, Block, If, With, Match };
+
+// Un caso de match: Circulo(r) =>, Vacio =>, 0 =>, "hola" =>, else =>
+struct Pattern {
+    enum K { Variant, Lit, Else } k = Else;
+    Loc loc;
+    std::string name;                // variante
+    std::vector<std::string> binds;  // nombres para sus campos (_ ignora uno)
+    bool parens = false;
+    ExprP lit;                       // literal
+    const StructDecl* variant = nullptr;
+};
 
 struct Expr {
     EK k;
@@ -34,6 +45,7 @@ struct Expr {
     bool isUnsafe = false;              // bloque unsafe { ... }
     bool range = false;                 // xs[a:b] (a[1] y a[2] pueden ser nulos)
     bool tail = false;                  // llamada en posición de cola (codegen)
+    std::vector<Pattern> pats;          // match: un patrón por caso; a[0] es el valor y a[i+1] el caso i
     // Resolución
     Slot* slot = nullptr;
     FnDecl* fn = nullptr;

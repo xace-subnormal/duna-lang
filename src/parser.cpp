@@ -85,6 +85,7 @@ private:
     ExprP primary();
     ExprP block();
     ExprP ifExpr();
+    ExprP matchExpr();
     ExprP lambda();
     bool lambdaAhead() const;
     void args(std::vector<ExprP>& out, const char* close, std::vector<std::string>* names = nullptr);
@@ -173,6 +174,36 @@ void Parser::structDecl(Program& P) {
     S->name = ident("el nombre del tipo");
     expect("{", "después del nombre del tipo", "por ejemplo: type Vec2 { x: float, y: float }");
     skipSep();
+    // Si no empieza con "campo:", es un enum: type Forma { Circulo(r: float), Vacio }
+    if (cur().t == Tk::Ident && !(T[p + 1].t == Tk::Punct && T[p + 1].s == ":")) {
+        S->isEnum = true;
+        while (!is("}")) {
+            if (atEnd()) fail(S->loc, "falta '}' para cerrar el tipo '" + S->name + "'");
+            auto V = std::make_unique<StructDecl>();
+            V->loc = cur().loc;
+            V->name = ident("el nombre de una variante");
+            if (accept("(")) {
+                while (!is(")")) {
+                    Field f;
+                    f.loc = cur().loc;
+                    f.name = ident("el nombre de un campo");
+                    expect(":", "después del campo '" + f.name + "'", "los campos llevan tipo: " + f.name + ": float");
+                    f.ann = type();
+                    V->fields.push_back(f);
+                    if (!accept(",")) break;
+                }
+                expect(")", "para cerrar los campos de '" + V->name + "'");
+            }
+            S->variants.push_back(std::move(V));
+            if (is("}")) break;
+            if (!isSep() && !is(","))
+                fail(cur().loc, "se esperaba ',' o un salto de línea entre variantes, pero encontré " + describe(cur()));
+            while (isSep() || is(",")) p++;
+        }
+        p++;
+        P.structs.push_back(std::move(S));
+        return;
+    }
     while (!is("}")) {
         if (atEnd()) fail(S->loc, "falta '}' para cerrar el tipo '" + S->name + "'");
         Field f;
@@ -311,7 +342,7 @@ void Parser::process(Program& P, bool isUnsafe) {
 
 ExprP Parser::expr() {
     ExprP l = orE();
-    if (is("else")) {
+    if (is("else") && !(T[p + 1].t == Tk::Punct && T[p + 1].s == "=>")) {  // "else =>" es un caso de match
         // f(x) else 0: el valor de la derecha reemplaza a un error.
         ExprP b = mk(EK::Binary, cur().loc);
         b->s = T[p++].s;
@@ -601,6 +632,7 @@ ExprP Parser::primary() {
     }
     if (is("{")) return block();
     if (is("if")) return ifExpr();
+    if (is("match")) return matchExpr();
     if (is("!")) fail(t.loc, "'!' solo se usa en tipos (!int)", "para negar se escribe 'not', por ejemplo: not listo");
     if (is("unsafe")) {
         p++;
@@ -628,6 +660,49 @@ ExprP Parser::block() {
     }
     p++;
     return b;
+}
+
+// match valor { Patrón => expresión ... }
+ExprP Parser::matchExpr() {
+    ExprP e = mk(EK::Match, cur().loc);
+    p++;
+    e->a.push_back(expr());
+    expect("{", "después del valor del match", "por ejemplo: match f { Circulo(r) => r * r, Vacio => 0.0 }");
+    skipSep();
+    while (!is("}")) {
+        if (atEnd()) fail(e->loc, "falta '}' para cerrar el match");
+        Pattern pt;
+        pt.loc = cur().loc;
+        if (accept("else")) {
+            pt.k = Pattern::Else;
+        } else if (cur().t == Tk::Ident) {
+            pt.k = Pattern::Variant;
+            pt.name = T[p++].s;
+            if (accept("(")) {
+                pt.parens = true;
+                while (!is(")")) {
+                    pt.binds.push_back(ident("un nombre para el campo"));
+                    if (!accept(",")) break;
+                }
+                expect(")", "para cerrar el patrón");
+            }
+        } else if (cur().t == Tk::Int || cur().t == Tk::Str || is("true") || is("false") || is("-")) {
+            pt.k = Pattern::Lit;
+            pt.lit = unary();
+        } else {
+            fail(cur().loc, "se esperaba un caso (una variante, un valor o else), pero encontré " + describe(cur()),
+                 "por ejemplo: Circulo(r) => 3.14 * r * r");
+        }
+        expect("=>", "después del caso", "por ejemplo: Vacio => 0.0");
+        e->a.push_back(expr());
+        e->pats.push_back(std::move(pt));
+        if (is("}")) break;
+        if (!isSep() && !is(","))
+            fail(cur().loc, "se esperaba ',' o un salto de línea entre casos, pero encontré " + describe(cur()));
+        while (isSep() || is(",")) p++;
+    }
+    p++;
+    return e;
 }
 
 ExprP Parser::ifExpr() {

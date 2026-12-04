@@ -56,8 +56,8 @@ init {                               // configuración inicial, no es un main
 }
 ```
 
-**Palabras clave (27):** `type arena data fn extern process on read write update
-init load unload start stop let var if else and or not true false try unsafe with`.
+**Palabras clave (28):** `type arena data fn extern process on read write update
+init load unload start stop let var if else and or not true false try unsafe with match`.
 
 **Tipos:** `int` (i64), `float` (f64), `bool`, `string`, structs declarados con
 `type`, y slices de todos ellos: `[]int`, `[]string`, `[]Vec2`... También se aceptan `i64` y `f64`.
@@ -118,6 +118,30 @@ xs |> map(p => p.pos) |> sum          // sum y fold también funcionan con struc
 Los structs pueden anidarse (`Particula { pos: Vec2, vel: Vec2 }`), pero sus
 campos todavía no pueden ser slices. Los `[]Struct` guardan los elementos uno tras
 otro (AoS). Un dato no se modifica campo a campo: se asigna un valor completo.
+
+**Enums y match:** si las llaves de un `type` no empiezan con `campo:`, es un enum:
+una lista de variantes, cada una con sus propios datos (o ninguno).
+
+```
+type Forma {
+    Circulo(r: float)
+    Rect(w: float, h: float)
+    Vacio
+}
+let f = Circulo(2.0)                  // o Circulo(r: 2.0); Vacio no lleva paréntesis
+
+fn area(f: Forma) float = match f {
+    Circulo(r) => 3.14 * r * r        // r toma el campo de la variante
+    Rect(w, _) => w * w               // _ ignora un campo
+    Vacio => 0.0
+}
+fn nombre(n: int) string = match n { 0 => "cero", 1 => "uno", else => "muchos" }
+```
+
+`match` es una expresión: cada caso es una variante, un valor (entero, string o
+bool) o `else`. El compilador exige cubrir todas las variantes de un enum (o poner
+`else`), y `else` con números y strings. Los enums se pueden comparar con `==`,
+guardar en datos y slices, enviar por `each` y guardar en archivos.
 
 **Triggers:**
 
@@ -400,7 +424,6 @@ necesita cada proceso y cuáles deben correr solos) que el runtime recorre. Las 
    y paralelización antes de bajar a LLVM.
 7. Módulos e imports: programas en varios archivos y una biblioteca estándar
    escrita en Duna.
-8. Enums con datos y `match` (entre otras cosas, para inspeccionar qué error ocurrió).
 9. Genéricos o funciones de orden superior propias.
 13. Punteros crudos en `unsafe`.
 14. Herramientas: información de depuración (DWARF), recuperación de errores en el

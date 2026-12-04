@@ -1127,6 +1127,14 @@ static void rd_expect(char c, const char *what) {
 // Tamaño y alineación del tipo descrito por d (igual que LLVM en x86-64/aarch64).
 static const char *desc_skip(const char *d) {
     if (*d == '[') return desc_skip(d + 1);
+    if (*d == '<') {  // <Nombre(...)|Nombre(...)>
+        d++;
+        for (;;) {
+            d = desc_skip(strchr(d, '('));
+            if (*d == '>') return d + 1;
+            d++;  // '|'
+        }
+    }
     if (*d != '(') return d + 1;
     d++;
     while (*d != ')') {
@@ -1145,6 +1153,22 @@ static void desc_layout(const char *d, size_t *size, size_t *align) {
         case 'g': *size = *align = 4; return;
         case 's':
         case '[': *size = 16; *align = 8; return;
+        case '<': {
+            size_t words = 0;
+            d++;
+            for (;;) {
+                const char *v = strchr(d, '(');
+                size_t vs, va;
+                desc_layout(v, &vs, &va);
+                if ((vs + 7) / 8 > words) words = (vs + 7) / 8;
+                d = desc_skip(v);
+                if (*d == '>') break;
+                d++;
+            }
+            *size = 8 + 8 * words;
+            *align = 8;
+            return;
+        }
         case '(': {
             size_t off = 0, al = 1;
             d++;
@@ -1274,6 +1298,30 @@ static void rd_value(const char *d, void *dst) {
             }
             ((DunaSlice *)dst)->p = p;
             ((DunaSlice *)dst)->len = n;
+            return;
+        }
+        case '<': {
+            rd_ws();
+            const char *q = rd.pos;
+            while (*q == '_' || isalnum((unsigned char)*q) || (unsigned char)*q >= 0x80) q++;
+            size_t nl = (size_t)(q - rd.pos);
+            const char *v = d + 1;
+            for (int64_t tag = 0;; tag++) {
+                const char *paren = strchr(v, '(');
+                if ((size_t)(paren - v) == nl && nl && strncmp(v, rd.pos, nl) == 0) {
+                    *(int64_t *)dst = tag;
+                    rd.pos = q;
+                    rd_ws();
+                    // Sin campos, el paréntesis es opcional: Vacio o Vacio()
+                    if (paren[1] == ')' && *rd.pos != '(') return;
+                    rd_value(paren, (unsigned char *)dst + 8);
+                    return;
+                }
+                v = desc_skip(paren);
+                if (*v == '>') break;
+                v++;
+            }
+            rd_fail("una variante del enum");
             return;
         }
         case '(': {

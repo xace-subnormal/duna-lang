@@ -1,0 +1,61 @@
+type Vec2 { x: float, y: float }
+type Forma {
+    Circulo(r: float)
+    Rect(esquina: Vec2, w: float, h: float)
+    Etiqueta(texto: string)
+    Vacio
+}
+type Resultado { Ok(valor: int), Falla(motivo: string) }
+fn area(f: Forma) float = match f {
+    Circulo(r) => 3.0 * r * r
+    Rect(_, w, h) => w * h
+    Etiqueta => 0.0
+    Vacio => 0.0
+}
+fn nombre(n: int) string = match n {
+    0 => "cero"
+    1 => "uno"
+    -1 => "menos uno"
+    else => "muchos"
+}
+fn dividir(a: int, b: int) Resultado = if b == 0 { Falla("división por cero") } else { Ok(a / b) }
+arena Mundo {
+    data Formas: []Forma = [Circulo(1.0), Vacio]
+    data Ultimo: Resultado = Ok(0)
+    data Eventos: Forma = Vacio
+}
+process agregar
+    on     tick(1ms)
+    update Formas
+    write  Eventos, Ultimo
+= {
+    Formas = Formas + [Rect(Vec2(1.0, 2.0), 3.0, 4.0), Etiqueta("hola \"mundo\"")]
+    Ultimo = dividir(7, 0)
+    Eventos = Etiqueta("evento {len(Formas)}")
+    stop agregar
+}
+process ver
+    on   each(Eventos)
+    read Eventos, Formas, Ultimo
+= if Eventos != Vacio {
+    print(Eventos, Formas, Ultimo)
+    print(Formas |> map(f => area(f)) |> sum)
+    let msg = match Ultimo {
+        Ok(v) => "ok {v}"
+        Falla(m) => "falló: {m}"
+    }
+    print(msg, nombre(0), nombre(-1), nombre(5))
+    match Eventos {
+        Etiqueta(t) => print("etiqueta:", t)
+        else => print("otra")
+    }
+    unload Mundo to "build/prueba_enum.txt"
+    load Mundo from "build/prueba_enum.txt"
+    print("cargado:", Formas, Ultimo)
+    exit()
+}
+init {
+    load Mundo
+    start agregar
+    start ver
+}

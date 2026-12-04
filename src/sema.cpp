@@ -131,6 +131,7 @@ public:
 private:
     Program& P;
     std::map<std::string, StructDecl*> structs;
+    std::map<std::string, StructDecl*> variants;  // variante de enum → su declaración
     std::map<std::string, Arena*> arenas;
     std::map<std::string, Slot*> slots;
     std::map<std::string, FnDecl*> fns;
@@ -203,6 +204,7 @@ private:
     Type sliceLit(Expr* e, const Type* want);
     Type block(Expr* e, const Type* want);
     Type ifE(Expr* e, const Type* want);
+    Type matchE(Expr* e, const Type* want);
     Type call(Expr* e, const Type* want);
     Type construct(Expr* e, const StructDecl* st);
     Type builtin(Expr* e);
@@ -230,7 +232,7 @@ Type Sema::resolve(const TypeAnn& a) {
     else if (structs.count(a.name)) {
         StructDecl* d = structs[a.name];
         if (d->state != 2) resolveStruct(d);
-        el = Type::structOf(d);
+        el = d->isEnum ? Type::enumOf(d) : Type::structOf(d);
     } else {
         std::vector<std::string> c(SCALARS.begin(), SCALARS.end());
         for (auto& kv : structs) c.push_back(kv.first);
@@ -254,6 +256,19 @@ void Sema::resolveStruct(StructDecl* d) {
         return;
     }
     d->state = 1;
+    if (d->isEnum) {
+        if (d->variants.empty()) diag.error(d->loc, "el enum '" + d->name + "' no tiene variantes");
+        int words = 0;
+        for (auto& v : d->variants) {
+            resolveStruct(v.get());
+            words = std::max(words, (v->size + 7) / 8);
+        }
+        d->payloadWords = words;
+        d->size = 8 + 8 * words;
+        d->align = 8;
+        d->state = 2;
+        return;
+    }
     std::set<std::string> seen;
     int off = 0, al = 1;
     for (auto& f : d->fields) {
@@ -273,7 +288,7 @@ void Sema::resolveStruct(StructDecl* d) {
         off = (off + fa - 1) / fa * fa + sizeOf(f.ty);
         al = std::max(al, fa);
     }
-    if (d->fields.empty()) diag.error(d->loc, "el tipo '" + d->name + "' no tiene campos");
+    if (d->fields.empty() && !d->parent) diag.error(d->loc, "el tipo '" + d->name + "' no tiene campos");
     d->align = al;
     d->size = std::max(al, (off + al - 1) / al * al);
     d->state = 2;
@@ -528,6 +543,7 @@ Type Sema::ex_(Expr* e, const Type* want) {
             return t;
         }
         case EK::If: return ifE(e, want);
+        case EK::Match: return matchE(e, want);
         case EK::Call: return call(e, want);
     }
     return ERR;
@@ -560,6 +576,15 @@ Type Sema::name(Expr* e) {
     if (fns.count(e->s) || BUILTINS.count(e->s)) {
         diag.error(e->loc, "'" + e->s + "' es una función; para llamarla escribe " + e->s + "(...)");
         return ERR;
+    }
+    if (variants.count(e->s)) {
+        StructDecl* v = variants[e->s];
+        if (!v->fields.empty()) {
+            diag.error(e->loc, "'" + e->s + "' lleva datos: escribe " + e->s + "(...)");
+            return ERR;
+        }
+        e->st = v;
+        return Type::enumOf(v->parent);
     }
     if (structs.count(e->s)) {
         diag.error(e->loc, "'" + e->s + "' es un tipo; para crear un valor escribe " + e->s + "(...)");
@@ -654,7 +679,7 @@ Type Sema::binary(Expr* e, const Type* want) {
         return lt;
     }
     if (op == "==" || op == "!=") {
-        if (!lt.scalar() || lt != rt) {
+        if ((!lt.scalar() && lt.k != TK::Enum) || lt != rt) {
             diag.error(e->loc, "no se puede comparar " + typeName(lt) + " con " + typeName(rt));
             return ERR;
         }
@@ -821,6 +846,113 @@ Type Sema::ifE(Expr* e, const Type* want) {
     return t1;
 }
 
+// match: los casos de un enum deben cubrir todas sus variantes (o tener else);
+// los de un número, string o bool, tener else (salvo true y false).
+Type Sema::matchE(Expr* e, const Type* want) {
+    bool allow = allowHere;
+    Type t = ex(e->a[0].get());
+    if (t.err()) return ERR;
+    bool isEnum = t.k == TK::Enum;
+    if (!isEnum && !t.isInt() && !t.isStr() && t.k != TK::Bool) {
+        diag.error(e->a[0]->loc, "match funciona con enums, enteros, strings y bool, pero esto es " + typeName(t));
+        return ERR;
+    }
+    std::set<int> covered;
+    std::set<bool> bools;
+    bool hasElse = false, have = false, bad = false;
+    Type res;
+    std::set<Arena*> before = initLoaded, common;
+    bool firstArm = true;
+    for (size_t i = 0; i < e->pats.size(); i++) {
+        Pattern& pt = e->pats[i];
+        if (hasElse) diag.error(pt.loc, "este caso nunca se usa: else ya cubre todo", "pon else al final");
+        C().scopes.emplace_back();
+        if (pt.k == Pattern::Else) {
+            hasElse = true;
+        } else if (pt.k == Pattern::Variant) {
+            const StructDecl* v = isEnum ? t.s->variant(pt.name) : nullptr;
+            if (!isEnum) {
+                diag.error(pt.loc, "'" + pt.name + "' no es un valor que se pueda comparar",
+                           "en un match de " + typeName(t) + " los casos son valores como 1 o \"a\", o else");
+                bad = true;
+            } else if (!v) {
+                std::vector<std::string> c;
+                for (auto& x : t.s->variants) c.push_back(x->name);
+                std::string sg = suggest(pt.name, c);
+                diag.error(pt.loc, t.s->name + " no tiene una variante '" + pt.name + "'",
+                           sg.empty() ? "" : "¿quisiste decir '" + sg + "'?");
+                bad = true;
+            } else {
+                pt.variant = v;
+                if (!covered.insert(v->tag).second) diag.error(pt.loc, "el caso " + v->name + " está repetido");
+                if (pt.parens && pt.binds.size() != v->fields.size()) {
+                    diag.error(pt.loc, v->name + " tiene " + plural(v->fields.size(), "campo", "campos") +
+                                           ", pero el caso nombra " + std::to_string(pt.binds.size()),
+                               "usa _ para ignorar un campo");
+                    bad = true;
+                } else {
+                    for (size_t k = 0; k < pt.binds.size(); k++)
+                        if (pt.binds[k] != "_") C().scopes.back()[pt.binds[k]] = v->fields[k].ty;
+                }
+            }
+        } else {
+            if (isEnum) {
+                diag.error(pt.loc, "en un match de " + typeName(t) + " los casos son sus variantes");
+                bad = true;
+            } else {
+                Type lt = ex(pt.lit.get(), &t);
+                if (!lt.err() && lt != t) {
+                    diag.error(pt.loc, "el caso es " + typeName(lt) + ", pero el valor es " + typeName(t));
+                    bad = true;
+                }
+                if (pt.lit->k == EK::Bool && !bools.insert(pt.lit->bval).second)
+                    diag.error(pt.loc, "el caso está repetido");
+            }
+        }
+        initLoaded = before;
+        pendingAllow = allow;
+        Type at = ex(e->a[i + 1].get(), want ? want : (have && res.numeric() ? &res : nullptr));
+        C().scopes.pop_back();
+        if (firstArm) common = initLoaded;
+        else
+            for (auto it = common.begin(); it != common.end();) it = initLoaded.count(*it) ? std::next(it) : common.erase(it);
+        firstArm = false;
+        if (isNever(e->a[i + 1].get())) continue;
+        if (at.err()) {
+            bad = true;
+            continue;
+        }
+        if (!have) {
+            res = at;
+            have = true;
+        } else if (at != res) {
+            if (at.base() == res.base()) res = res.orError();
+            else if (!res.isVoid() && !at.isVoid()) {
+                diag.error(e->a[i + 1]->loc, "los casos del match producen tipos distintos: " + typeName(res) + " y " +
+                                                  typeName(at));
+                bad = true;
+            } else {
+                res = VOID;
+            }
+        }
+    }
+    initLoaded = firstArm ? before : common;
+    if (!hasElse) {
+        if (isEnum && covered.size() < t.s->variants.size()) {
+            std::string miss;
+            for (auto& v : t.s->variants)
+                if (!covered.count(v->tag)) miss += (miss.empty() ? "" : ", ") + v->name;
+            diag.error(e->loc, "al match le faltan casos de " + t.s->name + ": " + miss, "agrégalos o usa else => ...");
+        } else if (!isEnum && !(t.k == TK::Bool && bools.size() == 2)) {
+            diag.error(e->loc, "al match le falta el caso else", "por ejemplo: else => 0");
+        }
+    }
+    if (bad) return ERR;
+    if (!have || res.isVoid()) return VOID;
+    e->hasValue = true;
+    return res;
+}
+
 // En init, los datos de una arena solo se pueden usar después de cargarla.
 void Sema::checkInitLoaded(Slot* s, Loc l) {
     if (initLoaded.count(s->arena) || !reportedEarly.insert(s).second) return;
@@ -930,6 +1062,10 @@ Type Sema::construct(Expr* e, const StructDecl* st) {
                    "por ejemplo: " + st->name + "(x: 1.0, y: 2.0)");
         return ERR;
     }
+    if (st->fields.empty() && !e->a.empty()) {
+        diag.error(e->loc, st->name + " no lleva datos", "escribe solo " + st->name);
+        return ERR;
+    }
     if (positional && e->a.size() != st->fields.size()) {
         std::string names;
         for (auto& f : st->fields) names += (names.empty() ? "" : ", ") + f.name;
@@ -967,13 +1103,22 @@ Type Sema::construct(Expr* e, const StructDecl* st) {
             bad = true;
         }
     }
-    return bad ? ERR : Type::structOf(st);
+    if (bad) return ERR;
+    return st->parent ? Type::enumOf(st->parent) : Type::structOf(st);
 }
 
 Type Sema::call(Expr* e, const Type* want) {
     (void)want;
     auto sit = structs.find(e->s);
+    if (sit != structs.end() && sit->second->isEnum) {
+        std::string names;
+        for (auto& v : sit->second->variants) names += (names.empty() ? "" : ", ") + v->name;
+        diag.error(e->loc, "'" + e->s + "' es un enum: crea una de sus variantes (" + names + ")");
+        return ERR;
+    }
     if (sit != structs.end()) return construct(e, sit->second);
+    auto vit = variants.find(e->s);
+    if (vit != variants.end()) return construct(e, vit->second);
     for (auto& n : e->argNames)
         if (!n.empty()) {
             diag.error(e->loc, "solo la creación de structs acepta argumentos con nombre",
@@ -1736,7 +1881,17 @@ void Sema::run() {
         if (SCALARS.count(S->name)) diag.error(S->loc, "'" + S->name + "' ya es un tipo básico");
         else if (structs.count(S->name)) diag.error(S->loc, "ya existe un tipo llamado '" + S->name + "'");
         structs[S->name] = S.get();
+        for (size_t i = 0; i < S->variants.size(); i++) {
+            StructDecl* V = S->variants[i].get();
+            V->parent = S.get();
+            V->tag = (int)i;
+            if (variants.count(V->name) || SCALARS.count(V->name))
+                diag.error(V->loc, "ya existe un tipo o una variante llamada '" + V->name + "'");
+            variants[V->name] = V;
+        }
     }
+    for (auto& [n, V] : variants)
+        if (structs.count(n)) diag.error(V->loc, "ya existe un tipo llamado '" + n + "'");
     for (auto& S : P.structs) resolveStruct(S.get());
     for (auto& A : P.arenas) {
         if (arenas.count(A->name)) diag.error(A->loc, "ya existe una arena llamada '" + A->name + "'");

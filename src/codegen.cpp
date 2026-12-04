@@ -52,6 +52,7 @@ std::string lty(const Type& t) {
         case TK::F32: return "float";
         case TK::Bool: return "i1";
         case TK::Struct: return "%\"struct." + t.s->name + "\"";
+        case TK::Enum: return "%\"enum." + t.s->name + "\"";
         case TK::Slice:
         case TK::Str: return "{ ptr, i64 }";
         case TK::Ptr: return "ptr";
@@ -190,6 +191,59 @@ private:
     Val equal(const Val& a, const Val& b);
     Val block(Expr* e);
     Val ifE(Expr* e);
+    Val matchE(Expr* e);
+    // Enums: crear una variante, leer la etiqueta y los datos de la variante activa.
+    std::string enumMem(const Val& v) {
+        std::string m = alloca(lty(v.ty));
+        emit("store " + lty(v.ty) + " " + v.r + ", ptr " + m);
+        return m;
+    }
+    Val enumTag(const std::string& m, const Type& et) {
+        Val p = op("getelementptr " + lty(et) + ", ptr " + m + ", i32 0, i32 0", T_PTR);
+        return op("load i64, ptr " + p.r, T_INT);
+    }
+    Val enumData(const std::string& m, const Type& et, const StructDecl* v) {
+        Val p = op("getelementptr " + lty(et) + ", ptr " + m + ", i32 0, i32 1", T_PTR);
+        Type vt = Type::structOf(v);
+        return op("load " + lty(vt) + ", ptr " + p.r, vt);
+    }
+    Val makeVariant(const StructDecl* v, const Val& data) {
+        Type et = Type::enumOf(v->parent);
+        std::string m = alloca(lty(et));
+        emit("store " + lty(et) + " zeroinitializer, ptr " + m);
+        Val tp = op("getelementptr " + lty(et) + ", ptr " + m + ", i32 0, i32 0", T_PTR);
+        emit("store i64 " + std::to_string(v->tag) + ", ptr " + tp.r);
+        Val dp = op("getelementptr " + lty(et) + ", ptr " + m + ", i32 0, i32 1", T_PTR);
+        emit("store " + lty(data.ty) + " " + data.r + ", ptr " + dp.r);
+        return op("load " + lty(et) + ", ptr " + m, et);
+    }
+    // Aplica f a los datos de la variante activa (solo a las que tienen strings).
+    // Con bytes, f devuelve un i64 y se devuelve ese número (0 si no aplica); si no,
+    // f devuelve los datos cambiados y se devuelve el enum con ellos.
+    Val eachVariant(const Val& v, const std::function<Val(const Val&)>& f, bool bytes) {
+        std::string m = enumMem(v);
+        std::string acc = alloca("i64");
+        emit("store i64 0, ptr " + acc);
+        Val tag = enumTag(m, v.ty);
+        for (auto& var : v.ty.s->variants) {
+            if (!hasStr(Type::structOf(var.get()))) continue;
+            std::string yes = blk("variante"), no = blk("otra");
+            Val c = op("icmp eq i64 " + tag.r + ", " + std::to_string(var->tag), T_BOOL);
+            condBr(c.r, yes, no);
+            label(yes);
+            Val r = f(enumData(m, v.ty, var.get()));
+            if (bytes) {
+                emit("store i64 " + r.r + ", ptr " + acc);
+            } else {
+                Val dp = op("getelementptr " + lty(v.ty) + ", ptr " + m + ", i32 0, i32 1", T_PTR);
+                emit("store " + lty(r.ty) + " " + r.r + ", ptr " + dp.r);
+            }
+            br(no);
+            label(no);
+        }
+        if (bytes) return op("load i64, ptr " + acc, T_INT);
+        return op("load " + lty(v.ty) + ", ptr " + m, v.ty);
+    }
     Val call(Expr* e);
     Val builtin(Expr* e);
     Val apply(Expr* f, std::vector<Val> args);
@@ -418,7 +472,7 @@ void CG::publishEvent(Slot* s) {
 // Bytes que un valor necesita fuera de sí mismo en un registro de evento.
 Val CG::extraBytes(const Val& v) {
     if (v.ty.isStr()) return extract(v, 1);
-    if (v.ty.isStruct()) return strBytes(v);
+    if (v.ty.isStruct() || v.ty.k == TK::Enum) return strBytes(v);
     if (v.ty.k != TK::Slice) return intV(0);
     Type et = v.ty.elem(0);
     Val p = extract(v, 0), n = extract(v, 1);
@@ -441,6 +495,8 @@ Val CG::extraBytes(const Val& v) {
 }
 
 Val CG::serialize(const Val& v, const std::string& cursor, const std::string& base) {
+    if (v.ty.k == TK::Enum && hasStr(v.ty))
+        return eachVariant(v, [&](const Val& d) { return serialize(d, cursor, base); }, false);
     if (v.ty.isStr()) {
         Val p = extract(v, 0), n = extract(v, 1);
         Val dst = bump(cursor, n.r, false);
@@ -472,6 +528,8 @@ Val CG::serialize(const Val& v, const std::string& cursor, const std::string& ba
 }
 
 Val CG::fixup(const Val& v, const std::string& base) {
+    if (v.ty.k == TK::Enum && hasStr(v.ty))
+        return eachVariant(v, [&](const Val& d) { return fixup(d, base); }, false);
     if (v.ty.isStr()) return insert(v, absPtr(extract(v, 0).r, base), 0);
     if (v.ty.isStruct()) {
         Val acc = v;
@@ -497,6 +555,7 @@ Val CG::fixup(const Val& v, const std::string& base) {
 // Bytes de todos los strings de un valor (escalar o struct).
 Val CG::strBytes(const Val& v) {
     if (v.ty.isStr()) return extract(v, 1);
+    if (v.ty.k == TK::Enum) return eachVariant(v, [&](const Val& d) { return strBytes(d); }, true);
     Val acc = intV(0);
     if (v.ty.isStruct())
         for (size_t i = 0; i < v.ty.s->fields.size(); i++)
@@ -510,6 +569,8 @@ Val CG::strBytes(const Val& v) {
 // Copia los bytes de los strings de un valor a partir de *cursor y devuelve el
 // valor apuntando a la copia.
 Val CG::relocate(const Val& v, const std::string& cursor) {
+    if (v.ty.k == TK::Enum && hasStr(v.ty))
+        return eachVariant(v, [&](const Val& d) { return relocate(d, cursor); }, false);
     if (v.ty.isStr()) {
         Val p = extract(v, 0), n = extract(v, 1);
         Val dst = op("load ptr, ptr " + cursor, T_PTR);
@@ -656,6 +717,7 @@ Val CG::expr(Expr* e) {
             return v;
         }
         case EK::If: return ifE(e);
+        case EK::Match: return matchE(e);
         case EK::With: {
             Val v = expr(e->a[0].get());
             for (size_t k = 1; k < e->a.size(); k++) v = insert(v, expr(e->a[k].get()), e->fieldOf[k - 1]);
@@ -669,6 +731,7 @@ Val CG::expr(Expr* e) {
 
 Val CG::name(Expr* e) {
     if (e->isTime) return op("call double @duna_time()", T_FLOAT);
+    if (e->st) return makeVariant(e->st, {"zeroinitializer", Type::structOf(e->st)});
     if (e->slot) return loadSlot(e->slot);
     for (auto it = scopes.rbegin(); it != scopes.rend(); ++it) {
         auto f = it->find(e->s);
@@ -719,6 +782,27 @@ Val CG::neg(const Val& v) {
 }
 
 Val CG::equal(const Val& a, const Val& b) {
+    if (a.ty.k == TK::Enum) {  // misma variante y mismos datos
+        std::string ma = enumMem(a), mb = enumMem(b), res = alloca("i1"), end = blk("fin_igual");
+        emit("store i1 false, ptr " + res);
+        Val ta = enumTag(ma, a.ty), tb = enumTag(mb, b.ty);
+        for (auto& var : a.ty.s->variants) {
+            std::string yes = blk("igual_var"), no = blk("otra");
+            Val c1 = op("icmp eq i64 " + ta.r + ", " + std::to_string(var->tag), T_BOOL);
+            Val c2 = op("icmp eq i64 " + tb.r + ", " + std::to_string(var->tag), T_BOOL);
+            Val c = op("and i1 " + c1.r + ", " + c2.r, T_BOOL);
+            condBr(c.r, yes, no);
+            label(yes);
+            Val eq = var->fields.empty() ? Val{"true", T_BOOL}
+                                         : equal(enumData(ma, a.ty, var.get()), enumData(mb, b.ty, var.get()));
+            emit("store i1 " + eq.r + ", ptr " + res);
+            br(end);
+            label(no);
+        }
+        br(end);
+        label(end);
+        return op("load i1, ptr " + res, T_BOOL);
+    }
     if (a.ty.isStruct()) {
         Val acc{"true", T_BOOL};
         for (size_t i = 0; i < a.ty.s->fields.size(); i++) {
@@ -813,6 +897,48 @@ Val CG::block(Expr* e) {
     return v;
 }
 
+Val CG::matchE(Expr* e) {
+    Val v = expr(e->a[0].get());
+    bool isEnum = v.ty.k == TK::Enum;
+    std::string m;
+    Val tag;
+    if (isEnum) {
+        m = enumMem(v);
+        tag = enumTag(m, v.ty);
+    }
+    std::string end = blk("fin_match");
+    std::vector<std::pair<std::string, std::string>> in;  // valor, bloque
+    for (size_t i = 0; i < e->pats.size(); i++) {
+        Pattern& pt = e->pats[i];
+        std::string body = blk("caso"), next = blk("sig_caso");
+        if (pt.k == Pattern::Else) {
+            br(body);
+        } else {
+            Val c = pt.k == Pattern::Variant ? op("icmp eq i64 " + tag.r + ", " + std::to_string(pt.variant->tag), T_BOOL)
+                                             : equal(v, expr(pt.lit.get()));
+            condBr(c.r, body, next);
+        }
+        label(body);
+        scopes.emplace_back();
+        if (pt.k == Pattern::Variant && !pt.binds.empty()) {
+            Val d = enumData(m, v.ty, pt.variant);
+            for (size_t k = 0; k < pt.binds.size(); k++)
+                if (pt.binds[k] != "_") scopes.back()[pt.binds[k]] = extract(d, (int)k);
+        }
+        Val r = expr(e->a[i + 1].get());
+        scopes.pop_back();
+        if (e->hasValue) in.push_back({coerce(r, e->ty).r, curBlk});
+        br(end);
+        label(next);
+    }
+    emit("unreachable");  // los casos cubren todo (lo verifica sema)
+    label(end);
+    if (!e->hasValue) return {"", Type::of(TK::Void)};
+    std::string phi = "phi " + lty(e->ty) + " ";
+    for (size_t i = 0; i < in.size(); i++) phi += (i ? ", " : "") + std::string("[ ") + in[i].first + ", %" + in[i].second + " ]";
+    return op(phi, e->ty);
+}
+
 Val CG::ifE(Expr* e) {
     Val c = expr(e->a[0].get());
     std::string th = blk("then"), el = blk("else"), end = blk("endif");
@@ -854,9 +980,9 @@ Val CG::callFn(FnDecl* f, const std::vector<Val>& args) {
 
 Val CG::call(Expr* e) {
     if (e->st) {
-        Val acc{"zeroinitializer", e->ty};
+        Val acc{"zeroinitializer", Type::structOf(e->st)};
         for (size_t i = 0; i < e->a.size(); i++) acc = insert(acc, expr(e->a[i].get()), e->fieldOf[i]);
-        return acc;
+        return e->st->parent ? makeVariant(e->st, acc) : acc;
     }
     if (!e->fn && e->s == "error") {
         if (e->a[0]->k == EK::Str) {
@@ -1064,6 +1190,23 @@ void CG::printVal(const Val& v, bool quoted) {
         case TK::Str:
             emit("call void @duna_print_" + std::string(quoted ? "quoted" : "bytes") + "(" + strArgs(v) + ")");
             break;
+        case TK::Enum: {
+            std::string m = enumMem(v), end = blk("fin_variante");
+            Val tag = enumTag(m, v.ty);
+            for (auto& var : v.ty.s->variants) {
+                std::string yes = blk("variante"), no = blk("otra");
+                Val c = op("icmp eq i64 " + tag.r + ", " + std::to_string(var->tag), T_BOOL);
+                condBr(c.r, yes, no);
+                label(yes);
+                if (var->fields.empty()) emit("call void @duna_print_str(ptr " + str(var->name) + ")");
+                else printVal(enumData(m, v.ty, var.get()), true);
+                br(end);
+                label(no);
+            }
+            br(end);
+            label(end);
+            break;
+        }
         case TK::Struct: {
             const StructDecl* d = v.ty.s;
             emit("call void @duna_print_str(ptr " + str(d->name + "(") + ")");
@@ -1409,6 +1552,12 @@ static std::string desc(const Type& t) {
         case TK::Bool: return "b";
         case TK::Str: return "s";
         case TK::Slice: return "[" + desc(t.elem(0));
+        case TK::Enum: {  // <Circulo(r:f)|Vacio()>
+            std::string r = "<";
+            for (size_t i = 0; i < t.s->variants.size(); i++)
+                r += (i ? "|" : "") + t.s->variants[i]->name + desc(Type::structOf(t.s->variants[i].get()));
+            return r + ">";
+        }
         case TK::Struct: {
             std::string r = "(";
             for (size_t i = 0; i < t.s->fields.size(); i++)
@@ -1557,6 +1706,15 @@ void CG::genTables() {
 std::string CG::run(const std::string& src) {
     std::string types;
     for (auto& st : P.structs) {
+        if (st->isEnum) {
+            types += lty(Type::enumOf(st.get())) + " = type { i64, [" + std::to_string(st->payloadWords) + " x i64] }\n";
+            for (auto& v : st->variants) {
+                types += lty(Type::structOf(v.get())) + " = type { ";
+                for (size_t i = 0; i < v->fields.size(); i++) types += (i ? ", " : "") + lty(v->fields[i].ty);
+                types += " }\n";
+            }
+            continue;
+        }
         types += lty(Type::structOf(st.get())) + " = type { ";
         for (size_t i = 0; i < st->fields.size(); i++) types += (i ? ", " : "") + lty(st->fields[i].ty);
         types += " }\n";
