@@ -18,7 +18,8 @@ done
 for f in tests/programas/*.duna; do
     in="${f%.duna}.entrada"; [ -f "$in" ] || in=/dev/null
     args=$(sed -n 's|^// args: ||p' "$f")
-    out=$(eval "$DUNAC run \"\$f\" -- $args" < "$in" 2>&1)
+    opts=$(sed -n 's|^// opciones: ||p' "$f")
+    out=$(eval "$DUNAC run $opts \"\$f\" -- $args" < "$in" 2>&1)
     if [ "$out" = "$(cat "${f%.duna}.txt")" ]; then pass; else bad "$f" "$out"; fi
 done
 

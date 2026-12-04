@@ -332,6 +332,10 @@ fallo nunca deja un dato a medias.
 - Un proceso solo lee lo que declara en `read`/`update` (o en su trigger), y
   solo escribe lo que declara en `write`/`update`. `write` es solo escritura.
 - Las `fn` son puras: no leen ni escriben datos, ni usan `print`, `exit`, `load`...
+- **Recursión de cola garantizada:** si una `fn` se llama a sí misma como último
+  paso (el valor de la función, o de una rama de un `if` que es ese valor), la
+  llamada se convierte en un salto: no usa pila, aun con `-O0`. Así se escriben
+  los bucles: `fn suma(n: int, acc: int) int = if n == 0 { acc } else { suma(n - 1, acc + n) }`.
 - **Valores iniciales y arranque:** todo dato lleva valor inicial. `init` no puede
   usar un dato antes del `load` de su arena (una carga dentro de un `if` solo
   cuenta dentro de ese `if`), y es un error que un proceso use una arena que
@@ -394,8 +398,6 @@ necesita cada proceso y cuáles deben correr solos) que el runtime recorre. Las 
 8. Enums con datos y `match` (entre otras cosas, para inspeccionar qué error ocurrió).
 9. Genéricos o funciones de orden superior propias.
 11. Más tipos numéricos: `i32`, `u8`, `f32`.
-12. Bucles o recursión de cola garantizada (hoy una recursión profunda puede
-    desbordar la pila).
 13. Punteros crudos en `unsafe`.
 14. Herramientas: información de depuración (DWARF), recuperación de errores en el
     parser, resaltado de sintaxis, formateador y LSP.

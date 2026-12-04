@@ -183,6 +183,17 @@ private:
     void loop(const Val& lo, const Val& hi, const std::function<std::vector<Val>(const Val&)>& gen, const Body& b);
     void stmt(Stmt* s);
     void printVal(const Val& v, bool quoted = false);
+    std::vector<std::string> tailParams;
+    std::string tailStart;
+    static void markTail(Expr* e) {
+        if (!e) return;
+        if (e->k == EK::Call) e->tail = true;
+        if (e->k == EK::If && e->hasValue) {
+            markTail(e->a[1].get());
+            if (e->a.size() > 2) markTail(e->a[2].get());
+        }
+        if (e->k == EK::Block && e->hasValue && !e->stmts.empty()) markTail(e->stmts.back()->e.get());
+    }
     void genLoad(Arena* a, bool fromFile);
     Val strLit(const std::string& s) {
         return {"{ ptr " + str(s) + ", i64 " + std::to_string(s.size()) + " }", T_STR};
@@ -835,6 +846,14 @@ Val CG::call(Expr* e) {
     if (!e->fn) return builtin(e);
     std::vector<Val> args;
     for (auto& a : e->a) args.push_back(expr(a.get()));
+    if (e->tail && e->fn == curFn) {
+        for (size_t i = 0; i < args.size(); i++)
+            emit("store " + lty(e->fn->params[i].ty) + " " + coerce(args[i], e->fn->params[i].ty).r + ", ptr " +
+                 tailParams[i]);
+        br(tailStart);
+        label(blk("tras_cola"));  // bloque inalcanzable: el valor no se usa
+        return e->fn->ret.isVoid() ? Val{"", e->fn->ret} : Val{"poison", e->fn->ret};
+    }
     return callFn(e->fn, args);
 }
 
@@ -1241,13 +1260,23 @@ void CG::genFn(FnDecl* f) {
         return;
     }
     beginFn();
+    // Los parámetros viven en variables: una llamada a sí misma en posición de cola
+    // los reemplaza y vuelve al principio (recursión de cola garantizada, sin pila).
     std::string params;
+    tailParams.clear();
     for (size_t i = 0; i < f->params.size(); i++) {
         if (i) params += ", ";
         std::string r = "%a" + std::to_string(i);
         params += lty(f->params[i].ty) + " " + r;
-        scopes.back()[f->params[i].name] = {r, f->params[i].ty};
+        std::string slot = alloca(lty(f->params[i].ty));
+        emit("store " + lty(f->params[i].ty) + " " + r + ", ptr " + slot);
+        scopes.back()[f->params[i].name] = {slot, f->params[i].ty, true};
+        tailParams.push_back(slot);
     }
+    tailStart = blk("inicio");
+    br(tailStart);
+    label(tailStart);
+    markTail(f->body.get());
     curFn = f;
     Val v = coerce(expr(f->body.get()), f->ret);
     emit("ret " + lty(f->ret) + " " + v.r);

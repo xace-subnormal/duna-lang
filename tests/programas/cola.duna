@@ -1,0 +1,12 @@
+// opciones: -O0
+fn suma(n: int, acc: int) int = if n == 0 { acc } else { suma(n - 1, acc + n) }
+fn mcd(a: int, b: int) int = {
+    let r = if b == 0 { 0 } else { a % b }
+    if b == 0 { a } else { mcd(b, r) }
+}
+fn digitos(n: int, s: string) string = if n < 10 { "{n}{s}" } else { digitos(n / 10, "{n % 10}{s}") }
+fn fib(n: int) int = if n < 2 { n } else { fib(n - 1) + fib(n - 2) }
+fn par(n: int) bool = if n == 0 { true } else { not par(n - 1) }
+init {
+    print(suma(100_000_000, 0), mcd(1071, 462), digitos(9876543210, ""), fib(20), par(1001))
+}

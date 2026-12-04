@@ -33,6 +33,7 @@ struct Expr {
     bool hasValue = false;              // el bloque produce el valor de su última expresión
     bool isUnsafe = false;              // bloque unsafe { ... }
     bool range = false;                 // xs[a:b] (a[1] y a[2] pueden ser nulos)
+    bool tail = false;                  // llamada en posición de cola (codegen)
     // Resolución
     Slot* slot = nullptr;
     FnDecl* fn = nullptr;
