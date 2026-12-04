@@ -349,3 +349,16 @@ necesita cada proceso y cuáles deben correr solos) que el runtime recorre. Las 
    y paralelización antes de bajar a LLVM.
 6. Strings: subcadenas por posición (`s[a:b]`), búsqueda que devuelva posiciones,
    y `each` con datos que contienen strings.
+7. Módulos e imports: programas en varios archivos y una biblioteca estándar
+   escrita en Duna.
+8. Enums con datos y `match` (entre otras cosas, para inspeccionar qué error ocurrió).
+9. Genéricos o funciones de orden superior propias.
+10. Más operaciones con slices (subslices, agregar elementos) y actualizar un
+    campo de un struct (`p with { x: 3.0 }`).
+11. Más tipos numéricos: `i32`, `u8`, `f32`.
+12. Bucles o recursión de cola garantizada (hoy una recursión profunda puede
+    desbordar la pila).
+13. Punteros crudos en `unsafe`.
+14. Herramientas: información de depuración (DWARF), recuperación de errores en el
+    parser, resaltado de sintaxis, formateador y LSP.
+15. Soporte para otros sistemas operativos (hoy solo Linux).
