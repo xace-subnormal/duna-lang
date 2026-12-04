@@ -1,0 +1,23 @@
+arena A {
+    data Paso:  int = 0
+    data Lista: []string = []
+}
+process gen
+    on     tick(1ms)
+    update Paso
+= {
+    if Paso == 2 { stop gen }
+    Paso + 1
+}
+process a
+    on    changed(Paso)
+    read  Paso
+    write Lista
+= range(Paso + 1) |> map(i => "a{i}")
+process b
+    on    changed(Paso)
+    read  Paso
+    write Lista
+= ["b-{Paso}", upper("ñ{Paso}")]
+process ver on each(Lista) read Lista = print(Lista)
+init { load A; start gen; start a; start b; start ver }

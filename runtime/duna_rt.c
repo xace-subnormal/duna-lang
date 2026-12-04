@@ -57,6 +57,7 @@ extern const int64_t duna_each_slot[];
 extern const int64_t duna_each_proc[];
 extern const int64_t duna_each_size[];
 extern void *const duna_each_buf[];
+extern void **const duna_each_base[];
 extern void duna_program_init(void);
 
 #define FLAG_EXCLUSIVE 1
@@ -364,12 +365,18 @@ typedef struct {
     unsigned char *p;
     size_t head, len, cap;  // bytes: [head, len) están pendientes
     pthread_mutex_t mu;
+    unsigned char *cur;  // el registro que se está procesando
+    size_t curcap;
 } Queue;
 
 static Queue *queues;          // por entrada de duna_each_*
 static int64_t *proc_each;     // por proceso: su cola, o -1
 
-static void queue_push(Queue *q, const void *v, size_t n) {
+// Cada evento es un registro de tamaño variable: [n: 8 bytes][n bytes, rellenado a 8].
+static size_t rec_size(size_t n) { return 8 + ((n + 7) & ~(size_t)7); }
+
+static void queue_push(Queue *q, const void *v, size_t len) {
+    size_t n = rec_size(len);
     mu_lock(&q->mu);
     if (q->len + n > q->cap) {
         if (q->head > 0) {  // compacta antes de crecer
@@ -385,17 +392,28 @@ static void queue_push(Queue *q, const void *v, size_t n) {
             q->cap = c;
         }
     }
-    memcpy(q->p + q->len, v, n);
+    uint64_t l = len;
+    memcpy(q->p + q->len, &l, 8);
+    memcpy(q->p + q->len + 8, v, len);
     q->len += n;
     mu_unlock(&q->mu);
 }
 
-static bool queue_pop(Queue *q, void *v, size_t n) {
+// Saca un registro a *cur (que crece si hace falta y sigue válido hasta el próximo pop).
+static bool queue_pop(Queue *q, unsigned char **cur, size_t *curcap) {
     mu_lock(&q->mu);
     bool ok = q->head < q->len;
     if (ok) {
-        memcpy(v, q->p + q->head, n);
-        q->head += n;
+        uint64_t l;
+        memcpy(&l, q->p + q->head, 8);
+        if (l > *curcap) {
+            free(*cur);
+            *curcap = l * 2;
+            *cur = aligned_alloc(16, (*curcap + 15) & ~(size_t)15);
+            if (!*cur) fatal("sin memoria");
+        }
+        memcpy(*cur, q->p + q->head + 8, l);
+        q->head += rec_size(l);
         if (q->head == q->len) q->head = q->len = 0;
     }
     mu_unlock(&q->mu);
@@ -479,8 +497,11 @@ static void run_proc(int64_t i, bool buffered) {
         run_once(i);
     } else {
         // on each: una activación por cada valor en la cola, en orden.
-        while (queue_pop(&queues[k], duna_each_buf[k], (size_t)duna_each_size[k]))
+        while (queue_pop(&queues[k], &queues[k].cur, &queues[k].curcap)) {
+            memcpy(duna_each_buf[k], queues[k].cur, (size_t)duna_each_size[k]);
+            *duna_each_base[k] = queues[k].cur;
             if (!run_once(i) && on_error[i] != ON_ERROR_CONTINUE) break;
+        }
     }
     current = -1;
     tl_out = NULL;
@@ -941,4 +962,50 @@ void *duna_parse_float(const char *p, int64_t n, int64_t line, double *out) {
     if (!*c || *end || errno == ERANGE) return parse_error(p, n, line, "número");
     *out = v;
     return NULL;
+}
+
+// s[a:b] con posiciones en caracteres (como len). s[i] es s[i:i+1].
+void duna_str_slice(DunaStr *o, const char *p, int64_t n, int64_t lo, int64_t hi, bool toEnd, int64_t line) {
+    int64_t chars = duna_str_chars(p, n);
+    if (toEnd) hi = chars;
+    if (lo < 0 || hi > chars || lo > hi) {
+        char m[200];
+        snprintf(m, sizeof m, "línea %lld: posiciones %lld:%lld fuera de rango (el string tiene %lld caracteres)",
+                 (long long)line, (long long)lo, (long long)hi, (long long)chars);
+        failure(m);
+    }
+    int64_t i = 0, c = 0, a = n, b = n;
+    for (; i <= n; i++) {
+        if (i == n || ((unsigned char)p[i] & 0xC0) != 0x80) {
+            if (c == lo && a == n) a = i;
+            if (c == hi) {
+                b = i;
+                break;
+            }
+            c++;
+        }
+    }
+    o->p = p + a;
+    o->len = b - a;
+}
+
+// find(s, t): posición (en caracteres) de la primera aparición de t, o -1.
+int64_t duna_str_find(const char *h, int64_t hn, const char *s, int64_t sn) {
+    int64_t i = find(h, hn, s, sn, 0);
+    return i < 0 ? -1 : duna_str_chars(h, i);
+}
+
+void duna_slice_concat(DunaSlice *o, const void *a, int64_t an, const void *b, int64_t bn, int64_t esz) {
+    unsigned char *d = duna_alloc(0, (an + bn) * esz);
+    if (an) memcpy(d, a, (size_t)(an * esz));
+    if (bn) memcpy(d + an * esz, b, (size_t)(bn * esz));
+    o->p = d;
+    o->len = an + bn;
+}
+
+void duna_panic_slice(int64_t line, int64_t lo, int64_t hi, int64_t len) {
+    char m[200];
+    snprintf(m, sizeof m, "línea %lld: trozo %lld:%lld fuera de rango (el slice tiene %lld elementos)", (long long)line,
+             (long long)lo, (long long)hi, (long long)len);
+    failure(m);
 }

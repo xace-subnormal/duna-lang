@@ -56,8 +56,8 @@ init {                               // configuración inicial, no es un main
 }
 ```
 
-**Palabras clave (26):** `type arena data fn extern process on read write update
-init load unload start stop let var if else and or not true false try unsafe`.
+**Palabras clave (27):** `type arena data fn extern process on read write update
+init load unload start stop let var if else and or not true false try unsafe with`.
 
 **Tipos:** `int` (i64), `float` (f64), `bool`, `string`, structs declarados con
 `type`, y slices de todos ellos: `[]int`, `[]string`, `[]Vec2`... También se aceptan `i64` y `f64`. Un entero literal se
@@ -65,8 +65,9 @@ convierte solo a float donde hace falta (`x * 2` con `x: float`); entre variable
 la conversión es explícita: `float(n)` o `int(x)`.
 
 **Expresiones:** `+ - * / %`, `== != < <= > >=`, `and or not`, `xs[i]`
-(con comprobación de rango), `[1, 2, 3]`, bloques `{ ... }` cuyo valor es la
-última expresión, e `if c { a } else { b }` como expresión.
+(con comprobación de rango), trozos `xs[a:b]`, `xs[a:]`, `xs[:b]` (sin copiar),
+`[1, 2, 3]`, `xs + ys` (concatena), bloques `{ ... }` cuyo valor es la última
+expresión, e `if c { a } else { b }` como expresión.
 
 **Strings:** texto UTF-8 inmutable.
 
@@ -82,6 +83,8 @@ int("42") else 0, try float(s)            // leer números: devuelven !int y !fl
 | Función | Resultado |
 |---|---|
 | `len(s)` | cantidad de caracteres (no de bytes): `len("ñandú")` es 5 |
+| `s[i]`, `s[a:b]`, `s[a:]`, `s[:b]` | un carácter o un trozo; las posiciones cuentan caracteres |
+| `find(s, t)` | posición (en caracteres) de la primera aparición de `t`, o -1 |
 | `contains(s, t)`, `starts_with(s, t)`, `ends_with(s, t)` | `bool` |
 | `split(s, sep)` | `[]string`; con `sep` vacío, separa en caracteres |
 | `join(xs, sep)` | une un `[]string` |
@@ -104,6 +107,7 @@ a.x                                   // acceso a campo (también Dato.campo)
 a + b, a - b, -a                      // campo a campo
 a * 2.0, 2.0 * a, a / 2.0             // por un número del mismo tipo que los campos
 a == b, a != b
+a with { y: 0.0 }                     // copia de a con esos campos cambiados
 xs |> map(p => p.pos) |> sum          // sum y fold también funcionan con structs
 ```
 
@@ -121,7 +125,8 @@ otro (AoS). Un dato no se modifica campo a campo: se asigna un valor completo.
 | `tick(100ms)`, `tick(1s)` | periódicamente. |
 
 `changed` y `tick` se pueden combinar separándolos con comas; `each` y `when` van
-solos. `each` todavía no admite slices ni datos que contengan strings. Ver `examples/eventos.duna`.
+solos. `each` admite cualquier tipo: los valores se copian a la cola como registros
+autocontenidos (con sus strings y elementos). Ver `examples/eventos.duna`.
 
 **Errores como valores** (el mensaje de `error` puede usar interpolación:
 `error("faltan {n} unidades")`):
@@ -347,14 +352,10 @@ necesita cada proceso y cuáles deben correr solos) que el runtime recorre. Las 
 4. Fuentes externas reales (teclado, red) como datos escritos por el runtime.
 5. Un dialecto MLIR `duna` para procesos y tuberías, con pases propios de fusión
    y paralelización antes de bajar a LLVM.
-6. Strings: subcadenas por posición (`s[a:b]`), búsqueda que devuelva posiciones,
-   y `each` con datos que contienen strings.
 7. Módulos e imports: programas en varios archivos y una biblioteca estándar
    escrita en Duna.
 8. Enums con datos y `match` (entre otras cosas, para inspeccionar qué error ocurrió).
 9. Genéricos o funciones de orden superior propias.
-10. Más operaciones con slices (subslices, agregar elementos) y actualizar un
-    campo de un struct (`p with { x: 3.0 }`).
 11. Más tipos numéricos: `i32`, `u8`, `f32`.
 12. Bucles o recursión de cola garantizada (hoy una recursión profunda puede
     desbordar la pila).

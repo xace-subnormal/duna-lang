@@ -1,7 +1,7 @@
 #!/bin/sh
 # Pruebas de dunac: ejemplos (salida esperada), errores de compilación y de ejecución.
 cd "$(dirname "$0")/.." || exit 1
-DUNAC=./build/dunac
+DUNAC="timeout 60 ./build/dunac"
 ok=0; fail=0
 pass() { ok=$((ok + 1)); }
 bad()  { fail=$((fail + 1)); echo "FALLA: $1"; [ -n "$2" ] && printf '%s\n' "$2" | sed 's/^/    /'; }
@@ -11,6 +11,12 @@ for f in examples/*.duna; do
     [ -f "$exp" ] || continue
     out=$($DUNAC run "$f" 2>&1)
     if [ "$out" = "$(cat "$exp")" ]; then pass; else bad "$f" "$out"; fi
+done
+
+# Programas de prueba: la salida (stdout y stderr) debe coincidir con el .txt.
+for f in tests/programas/*.duna; do
+    out=$($DUNAC run "$f" 2>&1)
+    if [ "$out" = "$(cat "${f%.duna}.txt")" ]; then pass; else bad "$f" "$out"; fi
 done
 
 for f in tests/errores/*.duna; do

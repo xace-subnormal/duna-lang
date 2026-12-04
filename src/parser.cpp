@@ -473,9 +473,33 @@ ExprP Parser::postfix() {
             ExprP ix = mk(EK::Index, cur().loc);
             p++;
             ix->a.push_back(std::move(e));
-            ix->a.push_back(expr());
+            ix->a.push_back(is(":") ? nullptr : expr());
+            if (accept(":")) {  // xs[a:b], xs[a:], xs[:b]
+                ix->range = true;
+                ix->a.push_back(is("]") ? nullptr : expr());
+            } else if (!ix->a[1]) {
+                fail(cur().loc, "falta el índice", "por ejemplo: xs[0] o xs[1:3]");
+            }
             expect("]", "al final del índice");
             e = std::move(ix);
+        } else if (is("with")) {
+            // p with { campo: valor, ... }: una copia de p con esos campos cambiados.
+            ExprP w = mk(EK::With, cur().loc);
+            p++;
+            w->a.push_back(std::move(e));
+            expect("{", "después de with", "por ejemplo: p with { x: 1.0 }");
+            skipSep();
+            while (!is("}")) {
+                w->argNames.push_back(ident("el nombre de un campo"));
+                expect(":", "después del campo", "por ejemplo: p with { x: 1.0 }");
+                w->a.push_back(expr());
+                if (is("}")) break;
+                if (!isSep() && !is(","))
+                    fail(cur().loc, "se esperaba ',' o un salto de línea entre campos, pero encontré " + describe(cur()));
+                while (isSep() || is(",")) p++;
+            }
+            p++;
+            e = std::move(w);
         } else if (is(".")) {
             Loc l = cur().loc;
             p++;

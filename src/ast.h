@@ -15,7 +15,7 @@ struct Process;
 using ExprP = std::unique_ptr<Expr>;
 using StmtP = std::unique_ptr<Stmt>;
 
-enum class EK { Int, Float, Bool, Str, Name, Call, Unary, Binary, Index, Field, SliceLit, Lambda, Block, If };
+enum class EK { Int, Float, Bool, Str, Name, Call, Unary, Binary, Index, Field, SliceLit, Lambda, Block, If, With };
 
 struct Expr {
     EK k;
@@ -32,6 +32,7 @@ struct Expr {
     std::vector<StmtP> stmts;           // instrucciones de un bloque
     bool hasValue = false;              // el bloque produce el valor de su última expresión
     bool isUnsafe = false;              // bloque unsafe { ... }
+    bool range = false;                 // xs[a:b] (a[1] y a[2] pueden ser nulos)
     // Resolución
     Slot* slot = nullptr;
     FnDecl* fn = nullptr;

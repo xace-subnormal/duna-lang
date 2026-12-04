@@ -15,7 +15,7 @@ const std::set<std::string> BUILTINS = {"print", "exit", "len",   "int",   "floa
                                         "sqrt",  "min",  "max",   "range", "zip",   "map",
                                         "filter", "sum", "count", "fold", "error",
                                         "str", "contains", "starts_with", "ends_with", "split", "join",
-                                        "trim", "upper", "lower", "replace"};
+                                        "trim", "upper", "lower", "replace", "find"};
 const std::set<std::string> SCALARS = {"int", "i64", "float", "f64", "bool", "string"};
 const Type STR = Type::of(TK::Str);
 
@@ -427,17 +427,56 @@ Type Sema::ex_(Expr* e, const Type* want) {
         case EK::Binary: return binary(e, want);
         case EK::Index: {
             Type b = valueOf(ex(e->a[0].get()));
-            Type i = ex(e->a[1].get());
-            if (b.err() || i.err()) return ERR;
-            if (b.k != TK::Slice) {
-                diag.error(e->loc, "solo se pueden indexar slices, pero esto es " + typeName(b));
+            bool bad = b.err();
+            for (size_t k = 1; k < e->a.size(); k++) {
+                if (!e->a[k]) continue;
+                Type i = ex(e->a[k].get());
+                if (i.err()) bad = true;
+                else if (i.k != TK::Int) {
+                    diag.error(e->a[k]->loc, "el índice debe ser int, pero es " + typeName(i));
+                    bad = true;
+                }
+            }
+            if (bad) return ERR;
+            if (b.k != TK::Slice && !b.isStr()) {
+                diag.error(e->loc, "solo se pueden indexar slices y strings, pero esto es " + typeName(b));
                 return ERR;
             }
-            if (i.k != TK::Int) {
-                diag.error(e->a[1]->loc, "el índice debe ser int, pero es " + typeName(i));
-                return ERR;
-            }
+            if (e->range || b.isStr()) return b;  // un trozo; en un string, s[i] es un carácter
             return b.elem(0);
+        }
+        case EK::With: {
+            Type b = ex(e->a[0].get());
+            if (b.err()) return ERR;
+            if (!b.isStruct()) {
+                diag.error(e->loc, "with solo se usa con structs, pero esto es " + typeName(b));
+                return ERR;
+            }
+            bool bad = false;
+            std::set<int> seen;
+            for (size_t k = 1; k < e->a.size(); k++) {
+                const std::string& f = e->argNames[k - 1];
+                int idx = b.s->index(f);
+                if (idx < 0) {
+                    std::vector<std::string> c;
+                    for (auto& fd : b.s->fields) c.push_back(fd.name);
+                    std::string sg = suggest(f, c);
+                    diag.error(e->a[k]->loc, b.s->name + " no tiene un campo '" + f + "'",
+                               sg.empty() ? "" : "¿quisiste decir '" + sg + "'?");
+                    bad = true;
+                    continue;
+                }
+                if (!seen.insert(idx).second) diag.error(e->a[k]->loc, "el campo '" + f + "' está repetido");
+                e->fieldOf.push_back(idx);
+                const Type& ft = b.s->fields[idx].ty;
+                Type t = ex(e->a[k].get(), &ft);
+                if (!assignable(t, ft)) {
+                    diag.error(e->a[k]->loc, "el campo '" + f + "' de " + b.s->name + " es " + typeName(ft) +
+                                                 ", pero recibió " + typeName(t));
+                    bad = true;
+                }
+            }
+            return bad ? ERR : b;
         }
         case EK::SliceLit: return sliceLit(e, want);
         case EK::Lambda:
@@ -532,14 +571,23 @@ Type Sema::binary(Expr* e, const Type* want) {
     bool arith = op == "+" || op == "-" || op == "*" || op == "/" || op == "%";
     bool logic = op == "and" || op == "or";
 
-    Type lt = ex(L, (arith && want && want->numeric()) ? want : nullptr);
-    Type rt = ex(R, lt.numeric() ? &lt : nullptr);
+    Type lt = ex(L, (arith && want && (want->numeric() || want->k == TK::Slice)) ? want : nullptr);
+    if (op == "+" && lt.k == TK::Stream && lt.width == 1) lt = valueOf(lt);
+    Type rt = ex(R, (lt.numeric() || lt.k == TK::Slice) ? &lt : nullptr);
     if (lt.k == TK::Int && rt.k == TK::Float && L->k == EK::Int) {
         toFloat(L);
         lt = FLOAT;
     }
     if (lt.err() || rt.err()) return ERR;
     if (lt.isStruct() || rt.isStruct()) return structBinary(e, lt, rt);
+    if ((lt.k == TK::Slice || valueOf(rt).k == TK::Slice) && op == "+") {  // concatenación de slices
+        if (valueOf(rt) != lt) {
+            diag.error(e->loc, "'+' entre slices necesita dos del mismo tipo, pero recibió " + typeName(lt) + " y " +
+                                   typeName(valueOf(rt)));
+            return ERR;
+        }
+        return lt;
+    }
     if (lt.isStr() || rt.isStr()) {
         if (lt != rt) {
             diag.error(e->loc, "'" + op + "' entre " + typeName(lt) + " y " + typeName(rt) + " no está definido",
@@ -1058,7 +1106,7 @@ Type Sema::builtin(Expr* e) {
     static const std::map<std::string, std::pair<int, TK>> TEXT = {
         {"contains", {2, TK::Bool}}, {"starts_with", {2, TK::Bool}}, {"ends_with", {2, TK::Bool}},
         {"trim", {1, TK::Str}},      {"upper", {1, TK::Str}},        {"lower", {1, TK::Str}},
-        {"replace", {3, TK::Str}},   {"split", {2, TK::Slice}}};
+        {"replace", {3, TK::Str}},   {"split", {2, TK::Slice}},      {"find", {2, TK::Int}}};
     auto tf = TEXT.find(n);
     if (tf != TEXT.end()) {
         size_t k = (size_t)tf->second.first;
@@ -1411,10 +1459,6 @@ void Sema::checkProcess(Process* pr) {
                 }
                 t.slot = findSlot(t.name, t.qual, t.loc, true);
                 if (!t.slot) break;
-                if (t.slot->ty.k == TK::Slice || hasStr(t.slot->ty))
-                    diag.error(t.loc, "each todavía no admite datos de tipo slice ni con strings ('" + t.name + "' es " +
-                                          typeName(t.slot->ty) + ")",
-                               "usa changed(" + t.name + "), que se activa con el último valor");
                 pr->trigSlots.insert(t.slot);
                 pr->eachSlot = t.slot;
                 t.slot->eachSubs.push_back(pr);
