@@ -1,0 +1,30 @@
+// max-kib: 16384
+// Un dato que crece en cada tick: 1000 elementos más por vuelta, 300 vueltas.
+// El tamaño final es 300 000 ints (unos 2,3 MiB): la arena debería reservar un
+// múltiplo pequeño de eso, no la suma de todos los tamaños intermedios.
+arena Datos {
+    data Xs:     []int
+    data Vueltas: int
+}
+
+process crecer
+    on     tick(1ms)
+    update Xs, Vueltas
+= {
+    Xs = range(len(Xs) + 1000)
+    Vueltas = Vueltas + 1
+}
+
+process terminar
+    on   changed(Vueltas)
+    read Xs
+= if Vueltas >= 300 {
+    print("elementos:", len(Xs))
+    exit()
+}
+
+init {
+    load Datos
+    start crecer
+    start terminar
+}

@@ -25,5 +25,13 @@ for f in tests/ejecucion/*.duna; do
     if [ $? -eq 101 ] && printf '%s' "$out" | grep -qF "$want"; then pass; else bad "$f" "$out"; fi
 done
 
+# Memoria: la arena no debe reservar más que el límite indicado en el archivo.
+for f in tests/memoria/*.duna; do
+    max=$(sed -n 's|^// max-kib: ||p' "$f")
+    out=$(DUNA_MEMORIA=1 $DUNAC run "$f" 2>&1)
+    kib=$(printf '%s\n' "$out" | awk '/^  [^ ]/ && $1 != "arena" {if ($3 > m) m = $3} END {print m + 0}')
+    if [ $? -eq 0 ] && [ "$kib" -gt 0 ] && [ "$kib" -le "$max" ]; then pass; else bad "$f (reservó $kib KiB, máximo $max)" "$out"; fi
+done
+
 echo "$ok bien, $fail mal"
 [ "$fail" -eq 0 ]

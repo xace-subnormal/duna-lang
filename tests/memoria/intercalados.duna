@@ -1,0 +1,34 @@
+// max-kib: 65536
+// Dos datos que crecen intercalados en la misma arena (ninguno puede crecer en
+// su lugar) y uno que alterna entre grande y chico (debe reutilizar su memoria).
+arena Datos {
+    data As:      []int
+    data Bs:      []float
+    data Cs:      []int
+    data Vueltas: int
+}
+
+process crecer
+    on     tick(1ms)
+    update As, Bs, Vueltas
+    write  Cs
+= {
+    As = range(len(As) + 1000)
+    Bs = range(len(Bs) + 700) |> map(i => float(i))
+    Cs = if Vueltas % 2 == 0 { range(200000) } else { range(10) }
+    Vueltas = Vueltas + 1
+}
+
+process terminar
+    on   changed(Vueltas)
+    read As, Bs, Cs
+= if Vueltas >= 300 {
+    print("elementos:", len(As), len(Bs), len(Cs))
+    exit()
+}
+
+init {
+    load Datos
+    start crecer
+    start terminar
+}

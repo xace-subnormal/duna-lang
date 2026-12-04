@@ -14,8 +14,9 @@ ok()  { echo "  ok   $1"; }
 bad() { echo "  MAL  $1"; fail=1; }
 tsan_warnings() { DUNA_HILOS=4 $G "$1" 2>&1 >/dev/null | grep -c "WARNING: ThreadSanitizer"; }
 
-# Runtime normal y runtime roto a propósito (sin el mutex de las arenas).
-sed -e 's/^    mu_lock(&arena_mu\[a\]);$//' -e 's/^    mu_unlock(&arena_mu\[a\]);$//' runtime/duna_rt.c > "$tmp/roto.c"
+# Runtime normal y runtime roto a propósito (sin los mutex de las arenas).
+sed -e '/^ *mu_lock(&arena_mu\[[a-z]*\]);$/d' -e '/^ *mu_unlock(&arena_mu\[[a-z]*\]);$/d' runtime/duna_rt.c > "$tmp/roto.c"
+[ "$(grep -c 'mu_lock(&arena_mu' "$tmp/roto.c")" = 0 ] || { echo "el control no pudo quitar los mutex de las arenas"; exit 1; }
 for v in tsan:-fsanitize=thread hg:-DDUNA_HELGRIND; do
     $G gcc -O1 -g -std=c11 "${v#*:}" -c runtime/duna_rt.c -o "$tmp/rt_${v%%:*}.o" || exit 1
     $G gcc -O1 -g -std=c11 "${v#*:}" -c "$tmp/roto.c" -o "$tmp/roto_${v%%:*}.o" || exit 1

@@ -192,11 +192,55 @@ void duna_arena_unload(int64_t a) {
     loaded_mask &= ~(1ull << a);
 }
 
-// Guarda un slice en un dato: reutiliza su memoria si cabe, si no reserva en su arena.
+// Con DUNA_MEMORIA=1, al terminar se informa cuánta memoria reservó cada arena.
+static size_t peak_reserved[MAX_ARENAS];
+
+static void note_reserved(int64_t a) {
+    size_t r = 0;
+    for (Chunk *c = arena_head[a]; c; c = c->next) r += HDR + c->cap;
+    if (r > peak_reserved[a]) peak_reserved[a] = r;
+}
+
+static void memory_report(void) {
+    if (!getenv("DUNA_MEMORIA")) return;
+    fprintf(stderr, "memoria por arena (KiB):\n  %-16s %12s %12s %12s\n", "arena", "en uso", "reservada", "pico");
+    for (int64_t a = 1; a <= duna_narenas; a++) {
+        size_t used = 0, res = 0;
+        for (Chunk *c = arena_head[a]; c; c = c->next) {
+            used += c->used;
+            res += HDR + c->cap;
+        }
+        fprintf(stderr, "  %-16s %12zu %12zu %12zu\n", duna_arena_names[a], used / 1024, res / 1024,
+                peak_reserved[a] / 1024);
+    }
+}
+
+static size_t round16(int64_t bytes) { return ((size_t)(bytes > 0 ? bytes : 0) + 15) & ~(size_t)15; }
+
+// Si p es lo último que se reservó en la arena y hay espacio, lo agranda sin moverlo.
+static bool grow_in_place(int64_t a, void *p, size_t old, size_t nw) {
+    Chunk *c = arena_head[a];
+    if (!c || (unsigned char *)p + old != (unsigned char *)c + HDR + c->used) return false;
+    if (c->used - old + nw > c->cap) return false;
+    c->used = c->used - old + nw;
+    return true;
+}
+
+// Guarda un slice en un dato: reutiliza su memoria si cabe; si no, la agranda.
+// La capacidad se duplica (lo que queda abandonado en la arena suma menos que el
+// bloque actual) y, si el bloque es el último de la arena, crece en su lugar.
 void duna_slice_store(DunaSlice *slot, int64_t *cap, int64_t arena, void *data, int64_t len, int64_t esz) {
     if (len > *cap || !slot->p) {
-        int64_t nc = len < 4 ? 4 : len;
-        slot->p = duna_alloc(arena, nc * esz);
+        int64_t nc = *cap * 2;
+        if (nc < len) nc = len;
+        if (nc < 4) nc = 4;
+        // Todo con el mutex de la arena: otros procesos pueden estar reservando en ella.
+        mu_lock(&arena_mu[arena]);
+        bool inplace = slot->p && grow_in_place(arena, slot->p, round16(*cap * esz), round16(nc * esz));
+        // Si se mueve, el bloque viejo sigue válido: data puede apuntar a él.
+        if (!inplace) slot->p = bump(&arena_head[arena], round16(nc * esz));
+        note_reserved(arena);
+        mu_unlock(&arena_mu[arena]);
         *cap = nc;
     }
     if (data != slot->p && len > 0) memmove(slot->p, data, (size_t)(len * esz));
@@ -252,6 +296,7 @@ void duna_stop(int64_t p) {
 
 void duna_exit(int64_t code) {
     fflush(stdout);
+    memory_report();
     exit((int)code);
 }
 
@@ -409,6 +454,7 @@ int main(void) {
         run_waves();
     }
     fflush(stdout);
+    memory_report();
     return 0;
 }
 

@@ -160,6 +160,28 @@ fn rapido(xs: []float, i: int) float = unsafe { xs[i] }  // sin comprobar rangos
 - **`unsafe { ... }`:** dentro no se comprueban índices ni divisiones entre cero,
   y se pueden llamar funciones extern. Un proceso que usa `unsafe` corre solo.
 
+## Memoria
+
+Cada arena reserva memoria avanzando un puntero y la libera completa al
+descargarse (`unload`) o recargarse (`load`). La arena temporal de cada hilo se
+vacía después de cada proceso. Cuando un dato de tipo slice necesita más espacio:
+
+- su capacidad se **duplica**, así que lo que queda abandonado en la arena suma
+  menos que el bloque actual;
+- si el bloque es lo último que se reservó en la arena, **crece en su lugar**,
+  sin copiar ni abandonar nada;
+- si el slice se achica, conserva su capacidad y la reutiliza.
+
+Así, la memoria de una arena queda acotada a un múltiplo pequeño del tamaño máximo
+de sus datos, aunque un proceso con `tick` corra durante horas. Con
+`DUNA_MEMORIA=1`, el programa informa al terminar cuánta memoria usó y reservó
+cada arena. `make test` incluye pruebas con límites (`tests/memoria/`).
+
+| `tests/memoria/`   | antes: reservada | ahora: reservada |
+|--------------------|-----------------:|-----------------:|
+| `crece.duna`       | 512 MiB          | 8 MiB            |
+| `intercalados.duna`| 1022 MiB         | 30 MiB           |
+
 ## Lo que revisa el compilador
 
 - Un proceso solo lee lo que declara en `read`/`update` (o en su trigger), y
