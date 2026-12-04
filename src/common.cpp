@@ -11,6 +11,9 @@ static std::string tkName(TK k) {
     switch (k) {
         case TK::Int: return "int";
         case TK::Float: return "float";
+        case TK::I32: return "i32";
+        case TK::U8: return "u8";
+        case TK::F32: return "f32";
         case TK::Bool: return "bool";
         case TK::Str: return "string";
         case TK::Ptr: return "ptr";
@@ -45,7 +48,10 @@ bool hasStr(const Type& t) {
 
 int sizeOf(const Type& t) {
     switch (t.k) {
-        case TK::Bool: return 1;
+        case TK::Bool:
+        case TK::U8: return 1;
+        case TK::I32:
+        case TK::F32: return 4;
         case TK::Struct: return t.s->size;
         case TK::Slice:
         case TK::Str: return 16;
@@ -55,7 +61,10 @@ int sizeOf(const Type& t) {
 
 int alignOf(const Type& t) {
     switch (t.k) {
-        case TK::Bool: return 1;
+        case TK::Bool:
+        case TK::U8: return 1;
+        case TK::I32:
+        case TK::F32: return 4;
         case TK::Struct: return t.s->align;
         default: return 8;
     }

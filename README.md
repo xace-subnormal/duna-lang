@@ -60,9 +60,13 @@ init {                               // configuración inicial, no es un main
 init load unload start stop let var if else and or not true false try unsafe with`.
 
 **Tipos:** `int` (i64), `float` (f64), `bool`, `string`, structs declarados con
-`type`, y slices de todos ellos: `[]int`, `[]string`, `[]Vec2`... También se aceptan `i64` y `f64`. Un entero literal se
-convierte solo a float donde hace falta (`x * 2` con `x: float`); entre variables
-la conversión es explícita: `float(n)` o `int(x)`.
+`type`, y slices de todos ellos: `[]int`, `[]string`, `[]Vec2`... También se aceptan `i64` y `f64`.
+Para ahorrar memoria hay `i32`, `u8` (de 0 a 255) y `f32`: un `[]u8` ocupa un
+byte por elemento. Un número literal toma el tipo que hace falta (`x * 2` con
+`x: float`, `b + 1` con `b: u8`), y es un error si no cabe (`let b: u8 = 300`).
+Entre variables la conversión es explícita: `float(n)`, `int(x)`, `i32(x)`,
+`u8(x)`, `f32(x)`. Los enteros dan la vuelta al desbordarse (`u8(250) + 10` es 4;
+`u8(300)` es 44); de real a entero se trunca hacia cero.
 
 **Expresiones:** `+ - * / %`, `== != < <= > >=`, `and or not`, `xs[i]`
 (con comprobación de rango), trozos `xs[a:b]`, `xs[a:]`, `xs[:b]` (sin copiar),
@@ -179,7 +183,7 @@ Con `Tecla`, la terminal pasa a modo raw y se restaura al terminar. Ver
 `examples/chat.duna`.
 
 Otras funciones: `print(...)`, `exit(código?)`, `error("...")`, `len`, `abs`, `sqrt`,
-`min(a, b)`, `max(a, b)`, `int`, `float`, `escuchar`, `enviar`, `difundir`.
+`min(a, b)`, `max(a, b)`, `int`, `float`, `i32`, `u8`, `f32`, `escuchar`, `enviar`, `difundir`.
 
 ## Paralelismo
 
@@ -260,8 +264,9 @@ fn rapido(xs: []float, i: int) float = unsafe { xs[i] }  // sin comprobar rangos
   anterior de lo que recibe, y se reactiva cuando cambia. El runtime itera hasta
   que los datos dejan de cambiar. Si nunca se estabilizan, el programa termina
   con un error. Ver `examples/unsafe.duna` (método de Newton).
-- **extern fn:** declara una función de C. Los parámetros y el retorno son `int`,
-  `float` o `bool`; sin tipo de retorno, devuelve nada.
+- **extern fn:** declara una función de C. Los parámetros y el retorno son
+  números (`int` es `int64_t`, `i32` es `int32_t`, `u8` es `uint8_t`, `f32` es
+  `float`...) o `bool`; sin tipo de retorno, devuelve nada.
 - **`unsafe { ... }`:** dentro no se comprueban índices ni divisiones entre cero,
   y se pueden llamar funciones extern. Un proceso que usa `unsafe` corre solo.
 
@@ -397,7 +402,6 @@ necesita cada proceso y cuáles deben correr solos) que el runtime recorre. Las 
    escrita en Duna.
 8. Enums con datos y `match` (entre otras cosas, para inspeccionar qué error ocurrió).
 9. Genéricos o funciones de orden superior propias.
-11. Más tipos numéricos: `i32`, `u8`, `f32`.
 13. Punteros crudos en `unsafe`.
 14. Herramientas: información de depuración (DWARF), recuperación de errores en el
     parser, resaltado de sintaxis, formateador y LSP.

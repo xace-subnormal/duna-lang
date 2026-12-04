@@ -14,7 +14,10 @@ struct Loc {
 // zip, range): nunca se guarda en memoria, el compilador lo fusiona en un bucle.
 // Str es el tipo string (texto UTF-8 inmutable: { ptr, bytes }). Ptr es un puntero
 // crudo de uso interno del generador de código.
-enum class TK { Error, Void, Int, Float, Bool, Str, Struct, Slice, Stream, Ptr };
+enum class TK { Error, Void, Int, Float, Bool, Str, Struct, Slice, Stream, Ptr, I32, U8, F32 };
+// Enteros: int (i64), i32, u8 (sin signo). Reales: float (f64), f32.
+inline bool isIntK(TK k) { return k == TK::Int || k == TK::I32 || k == TK::U8; }
+inline bool isFloatK(TK k) { return k == TK::Float || k == TK::F32; }
 
 struct StructDecl;
 
@@ -46,8 +49,10 @@ struct Type {
     bool err() const { return k == TK::Error; }
     bool isVoid() const { return k == TK::Void; }
     bool isStruct() const { return k == TK::Struct; }
-    bool numeric() const { return !fallible && (k == TK::Int || k == TK::Float); }
-    bool scalar() const { return !fallible && (k == TK::Int || k == TK::Float || k == TK::Bool); }
+    bool numeric() const { return !fallible && (isIntK(k) || isFloatK(k)); }
+    bool isInt() const { return !fallible && isIntK(k); }
+    bool isFloat() const { return !fallible && isFloatK(k); }
+    bool scalar() const { return numeric() || (!fallible && k == TK::Bool); }
     bool isStr() const { return !fallible && k == TK::Str; }
     bool element() const { return scalar() || isStruct() || isStr(); }  // lo que puede ir en un slice
     bool operator==(const Type& o) const {

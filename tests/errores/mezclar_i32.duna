@@ -1,0 +1,3 @@
+// espera: no se pueden mezclar i32 y int
+fn f(a: i32, b: int) int = a + b
+init { print(f(1, 2)) }

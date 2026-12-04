@@ -1139,7 +1139,10 @@ static const char *desc_skip(const char *d) {
 
 static void desc_layout(const char *d, size_t *size, size_t *align) {
     switch (*d) {
-        case 'b': *size = *align = 1; return;
+        case 'b':
+        case 'u': *size = *align = 1; return;
+        case 'w':
+        case 'g': *size = *align = 4; return;
         case 's':
         case '[': *size = 16; *align = 8; return;
         case '(': {
@@ -1208,6 +1211,25 @@ static void rd_value(const char *d, void *dst) {
             if (end == rd.pos || errno || *end == '.') rd_fail("un int");
             rd.pos = end;
             *(int64_t *)dst = v;
+            return;
+        }
+        case 'w':
+        case 'u': {
+            errno = 0;
+            long long v = strtoll(rd.pos, &end, 10);
+            bool u = *d == 'u';
+            if (end == rd.pos || errno || *end == '.' || v < (u ? 0 : INT32_MIN) || v > (u ? 255 : INT32_MAX))
+                rd_fail(u ? "un u8 (de 0 a 255)" : "un i32");
+            rd.pos = end;
+            if (u) *(uint8_t *)dst = (uint8_t)v;
+            else *(int32_t *)dst = (int32_t)v;
+            return;
+        }
+        case 'g': {
+            float v = strtof(rd.pos, &end);
+            if (end == rd.pos || isalpha((unsigned char)*rd.pos)) rd_fail("un f32");
+            rd.pos = end;
+            *(float *)dst = v;
             return;
         }
         case 'f': {
@@ -1382,6 +1404,23 @@ void duna_print_int(int64_t v) {
 }
 
 // Imprime el float más corto que, al volver a leerse, da exactamente el mismo valor.
+// f32: el texto más corto que vuelve al mismo f32.
+void duna_print_f32(float f) {
+    char buf[64];
+    double a = fabs((double)f);
+    bool plain = isfinite(f) && (a == 0 || (a >= 1e-4 && a < 1e15));
+    for (int prec = plain ? 0 : 1; prec <= (plain ? 24 : 9); prec++) {
+        snprintf(buf, sizeof buf, plain ? "%.*f" : "%.*g", prec, (double)f);
+        if (strtof(buf, NULL) == f) break;
+    }
+    if (plain && strchr(buf, '.')) {
+        size_t n = strlen(buf);
+        while (n > 2 && buf[n - 1] == '0' && buf[n - 2] != '.') buf[--n] = 0;
+    }
+    if (!strpbrk(buf, ".eEn")) strcat(buf, ".0");
+    out(buf, strlen(buf));
+}
+
 void duna_print_float(double d) {
     char buf[400];
     double a = fabs(d);

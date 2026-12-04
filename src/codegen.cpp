@@ -47,6 +47,9 @@ std::string lty(const Type& t) {
     switch (t.k) {
         case TK::Int: return "i64";
         case TK::Float: return "double";
+        case TK::I32: return "i32";
+        case TK::U8: return "i8";
+        case TK::F32: return "float";
         case TK::Bool: return "i1";
         case TK::Struct: return "%\"struct." + t.s->name + "\"";
         case TK::Slice:
@@ -67,10 +70,24 @@ std::string fconst(double d) {
 // Nombre global entre comillas: admite identificadores con acentos o ñ.
 std::string g(const std::string& prefix, const std::string& name) { return "@\"" + prefix + name + "\""; }
 
+// Sufijo de los intrínsecos de LLVM: llvm.smax.i32, llvm.sqrt.f32...
+std::string isuf(const Type& t) {
+    switch (t.k) {
+        case TK::I32: return "i32";
+        case TK::U8: return "i8";
+        case TK::F32: return "f32";
+        case TK::Float: return "f64";
+        default: return "i64";
+    }
+}
+
 Val zeroOf(const Type& t) {
     switch (t.k) {
-        case TK::Int: return {"0", t};
-        case TK::Float: return {fconst(0), t};
+        case TK::Int:
+        case TK::I32:
+        case TK::U8: return {"0", t};
+        case TK::Float:
+        case TK::F32: return {fconst(0), t};
         case TK::Bool: return {"false", t};
         default: return {"zeroinitializer", t};
     }
@@ -183,6 +200,7 @@ private:
     void loop(const Val& lo, const Val& hi, const std::function<std::vector<Val>(const Val&)>& gen, const Body& b);
     void stmt(Stmt* s);
     void printVal(const Val& v, bool quoted = false);
+    Val convert(const Val& v, const Type& to);
     std::vector<std::string> tailParams;
     std::string tailStart;
     static void markTail(Expr* e) {
@@ -556,8 +574,10 @@ void CG::raise(const std::string& errPtr) {
 Val CG::expr(Expr* e) {
     if (e->ty.k == TK::Stream) return collect(e);
     switch (e->k) {
-        case EK::Int: return intV(e->ival);
-        case EK::Float: return {fconst(e->fval), T_FLOAT};
+        case EK::Int: return {std::to_string(e->ival), e->ty.isInt() ? Type::of(e->ty.k) : T_INT};
+        case EK::Float:  // una constante float de LLVM tiene que ser exacta en f32
+            if (e->ty.k == TK::F32) return {fconst((double)(float)e->fval), e->ty};
+            return {fconst(e->fval), T_FLOAT};
         case EK::Bool: return {e->bval ? "true" : "false", T_BOOL};
         case EK::Str: return strLit(e->s);
         case EK::Name: return name(e);
@@ -672,18 +692,20 @@ Val CG::arith(const std::string& o, const Val& l, const Val& r, int line) {
         return acc;
     }
     std::string args = lty(l.ty) + " " + l.r + ", " + r.r;
-    if (l.ty.k == TK::Float) {
+    if (l.ty.isFloat()) {
         static const std::map<std::string, std::string> fop = {
             {"+", "fadd"}, {"-", "fsub"}, {"*", "fmul"}, {"/", "fdiv"}, {"%", "frem"}};
         return op(fop.at(o) + " " + args, l.ty);
     }
     if ((o == "/" || o == "%") && unsafeDepth == 0) {
-        Val z = op("icmp eq i64 " + r.r + ", 0", T_BOOL);
+        Val z = op("icmp eq " + lty(r.ty) + " " + r.r + ", 0", T_BOOL);
         panicIf(z.r, "call void @duna_panic_div(i64 " + std::to_string(line) + ")");
     }
     static const std::map<std::string, std::string> iop = {
         {"+", "add"}, {"-", "sub"}, {"*", "mul"}, {"/", "sdiv"}, {"%", "srem"}};
-    return op(iop.at(o) + " " + args, l.ty);
+    std::string in = iop.at(o);
+    if (l.ty.k == TK::U8 && (o == "/" || o == "%")) in = o == "/" ? "udiv" : "urem";
+    return op(in + " " + args, l.ty);
 }
 
 Val CG::neg(const Val& v) {
@@ -692,8 +714,8 @@ Val CG::neg(const Val& v) {
         for (size_t i = 0; i < v.ty.s->fields.size(); i++) acc = insert(acc, neg(extract(v, (int)i)), (int)i);
         return acc;
     }
-    if (v.ty.k == TK::Float) return op("fneg double " + v.r, v.ty);
-    return op("sub i64 0, " + v.r, v.ty);
+    if (v.ty.isFloat()) return op("fneg " + lty(v.ty) + " " + v.r, v.ty);
+    return op("sub " + lty(v.ty) + " 0, " + v.r, v.ty);
 }
 
 Val CG::equal(const Val& a, const Val& b) {
@@ -705,7 +727,7 @@ Val CG::equal(const Val& a, const Val& b) {
         }
         return acc;
     }
-    if (a.ty.k == TK::Float) return op("fcmp oeq double " + a.r + ", " + b.r, T_BOOL);
+    if (a.ty.isFloat()) return op("fcmp oeq " + lty(a.ty) + " " + a.r + ", " + b.r, T_BOOL);
     if (a.ty.isStr()) return op("call zeroext i1 @duna_str_eq(" + strArgs(a) + ", " + strArgs(b) + ")", T_BOOL);
     return op("icmp eq " + lty(a.ty) + " " + a.r + ", " + b.r, T_BOOL);
 }
@@ -774,7 +796,9 @@ Val CG::binary(Expr* e) {
         {"<", "fcmp olt"}, {"<=", "fcmp ole"}, {">", "fcmp ogt"}, {">=", "fcmp oge"}};
     static const std::map<std::string, std::string> iop = {
         {"<", "icmp slt"}, {"<=", "icmp sle"}, {">", "icmp sgt"}, {">=", "icmp sge"}};
-    return op((l.ty.k == TK::Float ? fop : iop).at(o) + " " + args, T_BOOL);
+    static const std::map<std::string, std::string> uop = {
+        {"<", "icmp ult"}, {"<=", "icmp ule"}, {">", "icmp ugt"}, {">=", "icmp uge"}};
+    return op((l.ty.isFloat() ? fop : l.ty.k == TK::U8 ? uop : iop).at(o) + " " + args, T_BOOL);
 }
 
 Val CG::block(Expr* e) {
@@ -1000,12 +1024,30 @@ Val CG::reduce(Expr* src, const Val& init, const std::function<Val(const Val&, s
     return op("load " + ty + ", ptr " + acc, init.ty);
 }
 
+// Conversión entre tipos numéricos. De real a entero se trunca hacia cero (pasando
+// por i64, así los valores fuera de rango dan resultados definidos al truncar).
+Val CG::convert(const Val& v, const Type& to) {
+    if (v.ty.k == to.k) return v;
+    std::string f = lty(v.ty), t = lty(to);
+    int fb = sizeOf(v.ty) * 8, tb = sizeOf(to) * 8;
+    bool fu = v.ty.k == TK::U8;
+    if (v.ty.isInt() && to.isInt())
+        return op(std::string(tb < fb ? "trunc" : fu ? "zext" : "sext") + " " + f + " " + v.r + " to " + t, to);
+    if (v.ty.isInt() && to.isFloat()) return op(std::string(fu ? "uitofp" : "sitofp") + " " + f + " " + v.r + " to " + t, to);
+    if (v.ty.isFloat() && to.isFloat()) return op(std::string(tb < fb ? "fptrunc" : "fpext") + " " + f + " " + v.r + " to " + t, to);
+    Val w = op("call i64 @llvm.fptosi.sat.i64." + isuf(v.ty) + "(" + f + " " + v.r + ")", T_INT);
+    return to.k == TK::Int ? w : op("trunc i64 " + w.r + " to " + t, to);
+}
+
 Val CG::minmax(const std::string& n, const Val& a, const Val& b) {
-    if (a.ty.k == TK::Float)
-        return op("call double @llvm." + std::string(n == "min" ? "minnum" : "maxnum") + ".f64(double " + a.r +
-                      ", double " + b.r + ")",
+    std::string t = lty(a.ty);
+    if (a.ty.isFloat())
+        return op("call " + t + " @llvm." + std::string(n == "min" ? "minnum" : "maxnum") + "." + isuf(a.ty) + "(" +
+                      t + " " + a.r + ", " + t + " " + b.r + ")",
                   a.ty);
-    return op("call i64 @llvm.s" + n + ".i64(i64 " + a.r + ", i64 " + b.r + ")", a.ty);
+    std::string sign = a.ty.k == TK::U8 ? "u" : "s";
+    return op("call " + t + " @llvm." + sign + n + "." + isuf(a.ty) + "(" + t + " " + a.r + ", " + t + " " + b.r + ")",
+              a.ty);
 }
 
 // ---------------------------------------------------------------- biblioteca
@@ -1013,8 +1055,11 @@ Val CG::minmax(const std::string& n, const Val& a, const Val& b) {
 // Imprime un valor. Dentro de structs y slices, los strings van entre comillas.
 void CG::printVal(const Val& v, bool quoted) {
     switch (v.ty.k) {
-        case TK::Int: emit("call void @duna_print_int(i64 " + v.r + ")"); break;
+        case TK::Int:
+        case TK::I32:
+        case TK::U8: emit("call void @duna_print_int(i64 " + convert(v, T_INT).r + ")"); break;
         case TK::Float: emit("call void @duna_print_float(double " + v.r + ")"); break;
+        case TK::F32: emit("call void @duna_print_f32(float " + v.r + ")"); break;
         case TK::Bool: emit("call void @duna_print_bool(i1 zeroext " + v.r + ")"); break;
         case TK::Str:
             emit("call void @duna_print_" + std::string(quoted ? "quoted" : "bytes") + "(" + strArgs(v) + ")");
@@ -1093,16 +1138,20 @@ Val CG::builtin(Expr* e) {
         return extract(v, 1);
     }
     if (Val r = stringBuiltin(e); !r.ty.isVoid() || n == "str") return r;
-    if (n == "int" || n == "float" || n == "abs" || n == "sqrt") {
+    if ((n == "int" || n == "float" || n == "abs" || n == "sqrt" || n == "i32" || n == "u8" || n == "f32") &&
+        !e->ty.fallible) {
         Val v = expr(A[0].get());
-        bool isF = v.ty.k == TK::Float;
-        if (n == "int") return isF ? op("fptosi double " + v.r + " to i64", T) : v;
-        if (n == "float") return isF ? v : op("sitofp i64 " + v.r + " to double", T);
-        if (n == "abs")
-            return isF ? op("call double @llvm.fabs.f64(double " + v.r + ")", T)
-                       : op("call i64 @llvm.abs.i64(i64 " + v.r + ", i1 false)", T);
-        if (!isF) v = op("sitofp i64 " + v.r + " to double", T);
-        return op("call double @llvm.sqrt.f64(double " + v.r + ")", T);
+        if (n == "abs") {
+            if (v.ty.k == TK::U8) return v;
+            std::string t = lty(v.ty);
+            return v.ty.isFloat() ? op("call " + t + " @llvm.fabs." + isuf(v.ty) + "(" + t + " " + v.r + ")", T)
+                                  : op("call " + t + " @llvm.abs." + isuf(v.ty) + "(" + t + " " + v.r + ", i1 false)", T);
+        }
+        if (n == "sqrt") {
+            v = convert(v, T);
+            return op("call " + lty(T) + " @llvm.sqrt." + isuf(T) + "(" + lty(T) + " " + v.r + ")", T);
+        }
+        return convert(v, T);
     }
     if (n == "min" || n == "max") {
         if (A.size() == 2) return minmax(n, expr(A[0].get()), expr(A[1].get()));
@@ -1253,9 +1302,9 @@ void CG::genFn(FnDecl* f) {
         std::string ps;
         for (size_t i = 0; i < f->params.size(); i++) {
             if (i) ps += ", ";
-            ps += lty(f->params[i].ty) + (f->params[i].ty.k == TK::Bool ? " zeroext" : "");
+            ps += lty(f->params[i].ty) + (f->params[i].ty.k == TK::Bool || f->params[i].ty.k == TK::U8 ? " zeroext" : "");
         }
-        std::string ret = lty(f->ret) + (f->ret.k == TK::Bool ? " zeroext" : "");
+        std::string ret = lty(f->ret) + (f->ret.k == TK::Bool || f->ret.k == TK::U8 ? " zeroext" : "");
         funcs += "declare " + ret + " @\"" + f->name + "\"(" + ps + ")\n\n";
         return;
     }
@@ -1354,6 +1403,9 @@ static std::string desc(const Type& t) {
     switch (t.k) {
         case TK::Int: return "i";
         case TK::Float: return "f";
+        case TK::I32: return "w";
+        case TK::U8: return "u";
+        case TK::F32: return "g";
         case TK::Bool: return "b";
         case TK::Str: return "s";
         case TK::Slice: return "[" + desc(t.elem(0));
@@ -1588,6 +1640,9 @@ declare void @duna_difundir(ptr, i64)
 declare double @duna_time()
 declare void @duna_print_int(i64)
 declare void @duna_print_float(double)
+declare void @duna_print_f32(float)
+declare i64 @llvm.fptosi.sat.i64.f64(double)
+declare i64 @llvm.fptosi.sat.i64.f32(float)
 declare void @duna_print_bool(i1 zeroext)
 declare void @duna_print_str(ptr)
 declare void @duna_panic_index(i64, i64, i64) noreturn
@@ -1600,6 +1655,15 @@ declare double @llvm.maxnum.f64(double, double)
 declare i64 @llvm.abs.i64(i64, i1)
 declare i64 @llvm.smin.i64(i64, i64)
 declare i64 @llvm.smax.i64(i64, i64)
+declare float @llvm.sqrt.f32(float)
+declare float @llvm.fabs.f32(float)
+declare float @llvm.minnum.f32(float, float)
+declare float @llvm.maxnum.f32(float, float)
+declare i32 @llvm.abs.i32(i32, i1)
+declare i32 @llvm.smin.i32(i32, i32)
+declare i32 @llvm.smax.i32(i32, i32)
+declare i8 @llvm.umin.i8(i8, i8)
+declare i8 @llvm.umax.i8(i8, i8)
 )";
     return out;
 }

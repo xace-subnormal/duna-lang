@@ -11,13 +11,13 @@ const Type INT = Type::of(TK::Int);
 const Type FLOAT = Type::of(TK::Float);
 const Type BOOL = Type::of(TK::Bool);
 
-const std::set<std::string> BUILTINS = {"print", "exit", "len",   "int",   "float", "abs",
+const std::set<std::string> BUILTINS = {"print", "exit", "len",   "int",   "float", "abs", "i32", "u8", "f32",
                                         "sqrt",  "min",  "max",   "range", "zip",   "map",
                                         "filter", "sum", "count", "fold", "error",
                                         "str", "contains", "starts_with", "ends_with", "split", "join",
                                         "trim", "upper", "lower", "replace", "find",
                                         "escuchar", "enviar", "difundir"};
-const std::set<std::string> SCALARS = {"int", "i64", "float", "f64", "bool", "string"};
+const std::set<std::string> SCALARS = {"int", "i64", "float", "f64", "bool", "string", "i32", "u8", "f32"};
 const Type STR = Type::of(TK::Str);
 
 // Un flujo de un solo valor se guarda como slice (se "recolecta").
@@ -45,8 +45,11 @@ bool isNever(const Expr* e) {
 // Cómo se escribe el valor cero de un tipo (para sugerencias).
 std::string zeroText(const Type& t) {
     switch (t.k) {
-        case TK::Int: return "0";
-        case TK::Float: return "0.0";
+        case TK::Int:
+        case TK::I32:
+        case TK::U8: return "0";
+        case TK::Float:
+        case TK::F32: return "0.0";
         case TK::Bool: return "false";
         case TK::Slice: return "[]";
         case TK::Struct: return t.s->name + "()";
@@ -81,6 +84,27 @@ void toFloat(Expr* e) {
     e->k = EK::Float;
     e->fval = (double)e->ival;
     e->ty = FLOAT;
+}
+
+// Un literal numérico toma el tipo que se espera de él: en "x + 1" con x: u8, el 1
+// es u8. Devuelve false si no es un literal o no puede tener ese tipo.
+bool fitsLiteral(Expr* e, const Type& t) {
+    if (!t.numeric()) return false;
+    if (e->k == EK::Float) return t.isFloat();
+    if (e->k != EK::Int) return false;
+    if (t.k == TK::U8) return e->ival >= 0 && e->ival <= 255;
+    if (t.k == TK::I32) return e->ival >= INT32_MIN && e->ival <= INT32_MAX;
+    return true;
+}
+
+bool retypeLiteral(Expr* e, const Type& t) {
+    if (!fitsLiteral(e, t)) return false;
+    if (e->k == EK::Int && t.isFloat()) {
+        e->k = EK::Float;
+        e->fval = (double)e->ival;
+    }
+    e->ty = Type::of(t.k);
+    return true;
 }
 
 enum class CtxK { Fn, Proc, Guard, Init, DataInit };
@@ -198,6 +222,9 @@ Type Sema::resolve(const TypeAnn& a) {
     Type el;
     if (a.name == "int" || a.name == "i64") el = INT;
     else if (a.name == "float" || a.name == "f64") el = FLOAT;
+    else if (a.name == "i32") el = Type::of(TK::I32);
+    else if (a.name == "u8") el = Type::of(TK::U8);
+    else if (a.name == "f32") el = Type::of(TK::F32);
     else if (a.name == "bool") el = BOOL;
     else if (a.name == "string") el = STR;
     else if (structs.count(a.name)) {
@@ -209,7 +236,7 @@ Type Sema::resolve(const TypeAnn& a) {
         for (auto& kv : structs) c.push_back(kv.first);
         std::string s = suggest(a.name, c);
         diag.error(a.loc, "tipo desconocido '" + a.name + "'",
-                   s.empty() ? "los tipos son int, float, bool, string, los declarados con 'type' y sus slices ([]int...)"
+                   s.empty() ? "los tipos son int, float, bool, string, i32, u8, f32, los declarados con 'type' y sus slices ([]int...)"
                              : "¿quisiste decir '" + s + "'?");
         return ERR;
     }
@@ -400,13 +427,17 @@ void Sema::writeSlot(Slot* s, Loc l) {
 Type Sema::ex_(Expr* e, const Type* want) {
     switch (e->k) {
         case EK::Int:
-            if (want && want->k == TK::Float) {
-                e->k = EK::Float;
-                e->fval = (double)e->ival;
-                return FLOAT;
+            if (want && want->numeric() && want->k != TK::Int) {
+                if (!fitsLiteral(e, *want)) {
+                    diag.error(e->loc, std::to_string(e->ival) + " no cabe en " + typeName(*want),
+                               want->k == TK::U8 ? "u8 va de 0 a 255" : "i32 va de -2147483648 a 2147483647");
+                    return ERR;
+                }
+                retypeLiteral(e, *want);
+                return e->ty;
             }
             return INT;
-        case EK::Float: return FLOAT;
+        case EK::Float: return want && want->k == TK::F32 ? Type::of(TK::F32) : FLOAT;
         case EK::Bool: return BOOL;
         case EK::Str: return Type::of(TK::Str);
         case EK::Name: return name(e);
@@ -578,10 +609,7 @@ Type Sema::binary(Expr* e, const Type* want) {
     Type lt = ex(L, (arith && want && (want->numeric() || want->k == TK::Slice)) ? want : nullptr);
     if (op == "+" && lt.k == TK::Stream && lt.width == 1) lt = valueOf(lt);
     Type rt = ex(R, (lt.numeric() || lt.k == TK::Slice) ? &lt : nullptr);
-    if (lt.k == TK::Int && rt.k == TK::Float && L->k == EK::Int) {
-        toFloat(L);
-        lt = FLOAT;
-    }
+    if (lt.numeric() && rt.numeric() && lt != rt && retypeLiteral(L, rt)) lt = rt;
     if (lt.err() || rt.err()) return ERR;
     if (lt.isStruct() || rt.isStruct()) return structBinary(e, lt, rt);
     if ((lt.k == TK::Slice || valueOf(rt).k == TK::Slice) && op == "+") {  // concatenación de slices
@@ -614,8 +642,8 @@ Type Sema::binary(Expr* e, const Type* want) {
         return BOOL;
     }
     if (lt.numeric() && rt.numeric() && lt != rt) {
-        diag.error(e->loc, "no se pueden mezclar int y float en '" + op + "'",
-                   "convierte uno de los dos: float(x) o int(x)");
+        diag.error(e->loc, "no se pueden mezclar " + typeName(lt) + " y " + typeName(rt) + " en '" + op + "'",
+                   "convierte uno de los dos: " + typeName(rt) + "(x) o " + typeName(lt) + "(x)");
         return ERR;
     }
     if (arith) {
@@ -680,8 +708,8 @@ Type Sema::structBinary(Expr* e, Type lt, Type rt) {
                                    ", todos sus campos deben ser del mismo tipo numérico");
             return ERR;
         }
-        if (sc.k == TK::Int && k == TK::Float && scE->k == EK::Int) toFloat(scE);
-        else if (sc.k != k) {
+        if (sc.k != k && retypeLiteral(scE, Type::of(k))) {
+        } else if (sc.k != k) {
             diag.error(scE->loc, typeName(st) + " tiene campos " + typeName(Type::of(k)) + ", así que '" + op +
                                      "' necesita un " + typeName(Type::of(k)) + ", pero recibió " + typeName(sc));
             return ERR;
@@ -1159,7 +1187,7 @@ Type Sema::builtin(Expr* e) {
         }
         return STR;
     }
-    if (n == "int" || n == "float" || n == "abs" || n == "sqrt") {
+    if (n == "int" || n == "float" || n == "abs" || n == "sqrt" || n == "i32" || n == "u8" || n == "f32") {
         if (!arity(1, 1)) return ERR;
         Type t = ex(A[0].get());
         if (t.err()) return ERR;
@@ -1170,7 +1198,11 @@ Type Sema::builtin(Expr* e) {
             return ERR;
         }
         if (n == "int") return INT;
+        if (n == "i32") return Type::of(TK::I32);
+        if (n == "u8") return Type::of(TK::U8);
+        if (n == "f32") return Type::of(TK::F32);
         if (n == "abs") return t;
+        if (n == "sqrt" && t.k == TK::F32) return t;
         return FLOAT;
     }
     if (n == "min" || n == "max") {
@@ -1186,10 +1218,7 @@ Type Sema::builtin(Expr* e) {
         }
         Type a = ex(A[0].get());
         Type b = ex(A[1].get(), a.numeric() ? &a : nullptr);
-        if (a.k == TK::Int && b.k == TK::Float && A[0]->k == EK::Int) {
-            toFloat(A[0].get());
-            a = FLOAT;
-        }
+        if (a.numeric() && b.numeric() && a != b && retypeLiteral(A[0].get(), b)) a = b;
         if (a.err() || b.err()) return ERR;
         if (!a.numeric() || a != b) {
             diag.error(l, "'" + n + "' necesita dos números del mismo tipo, pero recibió " + typeName(a) + " y " +
@@ -1416,7 +1445,7 @@ void Sema::checkFn(FnDecl* f) {
         f->state = 2;
         for (auto& p : f->params)
             if (!p.ty.scalar() && !p.ty.err())
-                diag.error(p.ann.loc, "los parámetros de una función extern solo pueden ser int, float o bool");
+                diag.error(p.ann.loc, "los parámetros de una función extern solo pueden ser números o bool");
         if (f->retAnn.present && !f->ret.scalar() && !f->ret.err())
             diag.error(f->retAnn.loc, "una función extern solo puede devolver int, float o bool");
         if (!f->retAnn.present) f->ret = VOID;
