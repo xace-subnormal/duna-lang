@@ -2,24 +2,24 @@ type Msg { de: string, n: int, tags: int }
 arena A {
     data Paso:   int = 0
     data Texto:  string = "inicio"
-    data Mensaje: Msg = Msg("nadie", 0, 0)
+    data Msj: Msg = Msg("nadie", 0, 0)
     data Lista:  []string = []
     data Nums:   []int = []
 }
 process gen
     on     tick(1ms)
     update Paso
-    write  Texto, Mensaje, Lista, Nums
+    write  Texto, Msj, Lista, Nums
 = {
     Paso = Paso + 1
     Texto = "texto número {Paso}"
-    Mensaje = Msg("usuario-{Paso * 11}", Paso, Paso % 3)
+    Msj = Msg("usuario-{Paso * 11}", Paso, Paso % 3)
     Lista = range(Paso) |> map(i => "e{i}-{Paso}")
     Nums = range(Paso)
     if Paso == 4 { stop gen }
 }
 process t  on each(Texto)   read Texto   = print("T:", Texto)
-process m  on each(Mensaje) read Mensaje = print("M:", Mensaje)
+process m  on each(Msj) read Msj = print("M:", Msj)
 process l  on each(Lista)   read Lista   = print("L:", Lista, len(Lista))
 process n  on each(Nums)    read Nums    = print("N:", Nums |> sum)
 init { load A; start gen; start t; start m; start l; start n }

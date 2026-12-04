@@ -158,9 +158,28 @@ Las funciones se pasan por nombre (`map(doble)`) o como funciones anónimas
 sin slices intermedios; LLVM además suele vectorizarla. Puedes verlo con
 `dunac ir --opt`.
 
+**Datos del sistema:** los escribe el runtime y los procesos solo los leen
+(declarándolos con `read`, como cualquier dato).
+
+| Dato | Contenido | Uso típico |
+|---|---|---|
+| `Tiempo: float` | segundos desde el inicio | `read Tiempo` |
+| `Argumentos: []string` | argumentos del programa (`dunac run x.duna -- a b`) | `read Argumentos` |
+| `Linea: string` | cada línea de la entrada estándar | `on each(Linea)` |
+| `FinEntrada: bool` | se vuelve `true` al terminar la entrada | `on when(FinEntrada)` |
+| `Tecla: string` | cada tecla, sin esperar Enter: `"a"`, `"ñ"`, `"enter"`, `"espacio"`, `"tab"`, `"borrar"`, `"esc"`, `"arriba"`, `"abajo"`, `"izquierda"`, `"derecha"`... | `on each(Tecla)` |
+| `Mensaje: MensajeRed` | cada línea recibida por red: `{ cliente: int, texto: string }` | `on each(Mensaje)` |
+| `Conexiones: int` | clientes conectados | `on changed(Conexiones)` |
+
+`escuchar(puerto)` abre un puerto TCP (solo en esta máquina, 127.0.0.1);
+`enviar(cliente, texto)` le escribe una línea a un cliente y `difundir(texto)`, a
+todos. Un programa no puede leer `Linea` y `Tecla` a la vez. Mientras haya
+entrada por leer, un puerto abierto o ticks activos, el programa sigue corriendo.
+Con `Tecla`, la terminal pasa a modo raw y se restaura al terminar. Ver
+`examples/chat.duna`.
+
 Otras funciones: `print(...)`, `exit(código?)`, `error("...")`, `len`, `abs`, `sqrt`,
-`min(a, b)`, `max(a, b)`, `int`, `float`. Dato del sistema: `Tiempo`
-(segundos desde el inicio; se declara con `read Tiempo`).
+`min(a, b)`, `max(a, b)`, `int`, `float`, `escuchar`, `enviar`, `difundir`.
 
 ## Paralelismo
 
@@ -349,7 +368,6 @@ necesita cada proceso y cuáles deben correr solos) que el runtime recorre. Las 
 1. Structs en formato SoA para `[]Struct` (mejor para SIMD) y campos que sean slices.
 2. Paralelismo dentro de un proceso: repartir una tubería grande entre hilos.
 3. `load ... from archivo`.
-4. Fuentes externas reales (teclado, red) como datos escritos por el runtime.
 5. Un dialecto MLIR `duna` para procesos y tuberías, con pases propios de fusión
    y paralelización antes de bajar a LLVM.
 7. Módulos e imports: programas en varios archivos y una biblioteca estándar

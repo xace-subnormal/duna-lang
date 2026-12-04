@@ -5,7 +5,7 @@
 type Etiqueta { texto: string, n: int }
 
 arena Datos {
-    data Linea:    string = ""
+    data Renglon:    string = ""
     data Marca:    Etiqueta = Etiqueta()
     data Palabras: []string = []
     data Vueltas:  int = 0
@@ -14,19 +14,19 @@ arena Datos {
 process escribir
     on     tick(1ms)
     update Vueltas
-    write  Linea, Marca, Palabras
+    write  Renglon, Marca, Palabras
 = {
     Vueltas = Vueltas + 1
-    Linea = "vuelta número {Vueltas} " + str(range(Vueltas % 50))
+    Renglon = "vuelta número {Vueltas} " + str(range(Vueltas % 50))
     Marca = Etiqueta("marca {Vueltas * 7}", Vueltas)
     Palabras = range(Vueltas % 100 + 1) |> map(i => "palabra-{i}-{Vueltas}")
 }
 
 process terminar
     on   changed(Vueltas)
-    read Vueltas, Linea, Marca, Palabras
+    read Vueltas, Renglon, Marca, Palabras
 = if Vueltas >= 2000 {
-    print(len(Linea), Marca, len(Palabras), Palabras[0])
+    print(len(Renglon), Marca, len(Palabras), Palabras[0])
     exit()
 }
 

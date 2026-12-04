@@ -1,0 +1,8 @@
+tecla a → x = 0
+tecla derecha → x = 1
+tecla derecha → x = 2
+tecla izquierda → x = 1
+tecla ñ → x = 1
+tecla espacio → x = 1
+tecla esc → x = 1
+tecla tab → x = 1

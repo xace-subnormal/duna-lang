@@ -9,13 +9,16 @@ bad()  { fail=$((fail + 1)); echo "FALLA: $1"; [ -n "$2" ] && printf '%s\n' "$2"
 for f in examples/*.duna; do
     exp="tests/salidas/$(basename "$f" .duna).txt"
     [ -f "$exp" ] || continue
-    out=$($DUNAC run "$f" 2>&1)
+    out=$($DUNAC run "$f" 2>&1 < /dev/null)
     if [ "$out" = "$(cat "$exp")" ]; then pass; else bad "$f" "$out"; fi
 done
 
 # Programas de prueba: la salida (stdout y stderr) debe coincidir con el .txt.
+# Si hay un .entrada, es la entrada estándar; "// args: ..." da los argumentos.
 for f in tests/programas/*.duna; do
-    out=$($DUNAC run "$f" 2>&1)
+    in="${f%.duna}.entrada"; [ -f "$in" ] || in=/dev/null
+    args=$(sed -n 's|^// args: ||p' "$f")
+    out=$(eval "$DUNAC run \"\$f\" -- $args" < "$in" 2>&1)
     if [ "$out" = "$(cat "${f%.duna}.txt")" ]; then pass; else bad "$f" "$out"; fi
 done
 
@@ -38,6 +41,19 @@ for f in tests/memoria/*.duna; do
     kib=$(printf '%s\n' "$out" | awk '/^  [^ ]/ && $1 != "arena" {if ($3 > m) m = $3} END {print m + 0}')
     if [ $? -eq 0 ] && [ "$kib" -gt 0 ] && [ "$kib" -le "$max" ]; then pass; else bad "$f (reservó $kib KiB, máximo $max)" "$out"; fi
 done
+
+# Red: un servidor de chat y dos clientes (si hay python3).
+if command -v python3 > /dev/null; then
+    $DUNAC run examples/chat.duna > /tmp/duna_chat.$$ 2>&1 &
+    srv=$!
+    sleep 1.5
+    cli=$(python3 -I tests/red_cliente.py 2>&1)
+    wait $srv
+    out="$(cat /tmp/duna_chat.$$)
+$cli"
+    rm -f /tmp/duna_chat.$$
+    if [ "$out" = "$(cat tests/salidas/chat_red.txt)" ]; then pass; else bad "red (examples/chat.duna)" "$out"; fi
+fi
 
 echo "$ok bien, $fail mal"
 [ "$fail" -eq 0 ]

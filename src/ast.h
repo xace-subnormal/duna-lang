@@ -79,7 +79,13 @@ struct Arena {
     Loc loc;
     std::vector<std::unique_ptr<Slot>> slots;
     int id = 0;
+    bool isSystem = false;  // la arena Sistema: datos que escribe el runtime
 };
+
+// Datos del sistema, en este orden (el runtime los ubica por posición).
+inline const char* const SYS_SLOTS[] = {"Argumentos", "Linea", "FinEntrada", "Tecla", "Mensaje", "Conexiones"};
+inline const char* const SYS_TYPES[] = {"[]string", "string", "bool", "string", "MensajeRed", "int"};
+constexpr int N_SYS = 6;
 
 struct Param {
     std::string name;

@@ -51,6 +51,7 @@ static int usage() {
             "  -o <archivo>   nombre del ejecutable\n"
             "  -O0            sin optimizaciones\n"
             "  -l<lib>        enlaza una biblioteca de C (para extern fn)\n"
+            "  -- args...     (run) argumentos para el programa: dato Argumentos\n"
             "  --tsan         instrumenta con ThreadSanitizer para buscar carreras de datos\n\n"
             "al ejecutar, DUNA_HILOS=n fija la cantidad de hilos (1 = secuencial)\n");
     return 2;
@@ -213,11 +214,15 @@ static void plan(Program& P) {
 int main(int argc, char** argv) {
     if (argc < 3) return usage();
     std::string cmd = argv[1], file, out;
-    std::vector<std::string> libs;
+    std::vector<std::string> libs, progArgs;
     int opt = 2;
     bool showOpt = false, tsan = false;
     for (int i = 2; i < argc; i++) {
         std::string a = argv[i];
+        if (a == "--") {  // lo que sigue son los argumentos del programa (run)
+            progArgs.assign(argv + i + 1, argv + argc);
+            break;
+        }
         if (a == "-o" && i + 1 < argc) out = argv[++i];
         else if (a == "-O0") opt = 0;
         else if (a == "--opt") showOpt = true;
@@ -292,7 +297,9 @@ int main(int argc, char** argv) {
         return 1;
     }
     if (!run) return 0;
-    rc = runCmd({out});
+    std::vector<std::string> cmdline{out};
+    cmdline.insert(cmdline.end(), progArgs.begin(), progArgs.end());
+    rc = runCmd(cmdline);
     remove(out.c_str());
     return rc;
 }

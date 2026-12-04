@@ -32,6 +32,13 @@
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <poll.h>
+#include <signal.h>
+#include <sys/socket.h>
+#include <sys/uio.h>
+#include <termios.h>
 
 typedef struct {
     void *p;
@@ -332,15 +339,6 @@ static double now(void) {
 
 double duna_time(void) { return now(); }
 
-static void sleep_until(double t) {
-    double d = t - now();
-    if (d <= 0) return;
-    struct timespec ts;
-    ts.tv_sec = (time_t)d;
-    ts.tv_nsec = (long)((d - (double)ts.tv_sec) * 1e9);
-    while (nanosleep(&ts, &ts) != 0) {
-    }
-}
 
 // ---------------------------------------------------------------- procesos
 
@@ -619,7 +617,356 @@ static void run_waves(void) {
     }
 }
 
-int main(void) {
+// ---------------------------------------------------------------- fuentes externas
+// Los datos de la arena Sistema los escribe el runtime, entre oleadas:
+//   Argumentos (al empezar), Linea y FinEntrada (entrada estándar línea por línea),
+//   Tecla (entrada en modo raw, tecla por tecla), Mensaje y Conexiones (red TCP).
+// El bucle principal espera con poll() a la vez los ticks, la entrada y los sockets.
+
+extern const int64_t duna_sys_arena, duna_sys_used;
+extern const int64_t duna_sys_slot[];
+extern void *const duna_sys_ptr[];
+enum { SYS_ARGUMENTOS, SYS_LINEA, SYS_FIN, SYS_TECLA, SYS_MENSAJE, SYS_CONEXIONES };
+#define USED(k) (duna_sys_used & (1ll << (k)))
+
+typedef struct {
+    const char *p;
+    int64_t len;
+} SysStr;
+
+static void set_arguments(int argc, char **argv) {
+    SysStr *xs = malloc((size_t)(argc > 1 ? argc - 1 : 1) * sizeof(SysStr));
+    if (!xs) fatal("sin memoria");
+    for (int i = 1; i < argc; i++) xs[i - 1] = (SysStr){argv[i], (int64_t)strlen(argv[i])};
+    DunaSlice *slot = duna_sys_ptr[SYS_ARGUMENTOS];
+    slot->p = xs;
+    slot->len = argc - 1;
+}
+
+// Los textos publicados viven en memoria del runtime; se conservan los dos últimos
+// de cada dato (los procesos lo leen antes de que llegue el siguiente).
+static char *kept[6][2];
+
+static const char *keep_text(int k, const char *p, size_t n) {
+    char *c = malloc(n ? n : 1);
+    if (!c) fatal("sin memoria");
+    memcpy(c, p, n);
+    free(kept[k][1]);
+    kept[k][1] = kept[k][0];
+    kept[k][0] = c;
+    return c;
+}
+
+// Publica un string (Linea o Tecla): el valor, changed y each (como registro).
+static void publish_text(int k, const char *p, size_t n) {
+    SysStr *g = duna_sys_ptr[k];
+    g->p = keep_text(k, p, n);
+    g->len = (int64_t)n;
+    int64_t slot = duna_sys_slot[k];
+    duna_changed(slot);
+    unsigned char *rec = malloc(16 + n);
+    SysStr h = {(const char *)16, (int64_t)n};
+    memcpy(rec, &h, 16);
+    memcpy(rec + 16, p, n);
+    duna_publish(slot, rec, (int64_t)(16 + n));
+    free(rec);
+}
+
+static void publish_int(int k, int64_t v, size_t size) {
+    if (size == 1) *(bool *)duna_sys_ptr[k] = v != 0;
+    else *(int64_t *)duna_sys_ptr[k] = v;
+    duna_changed(duna_sys_slot[k]);
+    duna_publish(duna_sys_slot[k], duna_sys_ptr[k], (int64_t)size);
+}
+
+// Mensaje es un MensajeRed { cliente: int, texto: string }.
+static void publish_message(int64_t client, const char *p, size_t n) {
+    struct {
+        int64_t cliente;
+        SysStr texto;
+    } *g = duna_sys_ptr[SYS_MENSAJE];
+    g->cliente = client;
+    g->texto.p = keep_text(SYS_MENSAJE, p, n);
+    g->texto.len = (int64_t)n;
+    duna_changed(duna_sys_slot[SYS_MENSAJE]);
+    unsigned char *rec = malloc(24 + n);
+    int64_t hdr[3] = {client, 24, (int64_t)n};
+    memcpy(rec, hdr, 24);
+    memcpy(rec + 24, p, n);
+    duna_publish(duna_sys_slot[SYS_MENSAJE], rec, (int64_t)(24 + n));
+    free(rec);
+}
+
+// ---- entrada estándar
+static bool input_open;           // todavía hay entrada por leer
+static bool raw_mode;
+static struct termios saved_tio;
+static Buf line_buf;
+
+static void restore_terminal(void) {
+    if (raw_mode) tcsetattr(STDIN_FILENO, TCSANOW, &saved_tio);
+    raw_mode = false;
+}
+
+static void on_signal(int sig) {
+    restore_terminal();
+    signal(sig, SIG_DFL);
+    raise(sig);
+}
+
+static void start_input(void) {
+    input_open = USED(SYS_LINEA) || USED(SYS_FIN) || USED(SYS_TECLA);
+    if (!USED(SYS_TECLA) || !isatty(STDIN_FILENO)) return;
+    // Tecla: modo raw (sin eco ni espera de Enter); Ctrl-C sigue funcionando.
+    if (tcgetattr(STDIN_FILENO, &saved_tio) != 0) return;
+    struct termios t = saved_tio;
+    t.c_lflag &= ~(tcflag_t)(ICANON | ECHO);
+    t.c_cc[VMIN] = 1;
+    t.c_cc[VTIME] = 0;
+    if (tcsetattr(STDIN_FILENO, TCSANOW, &t) != 0) return;
+    raw_mode = true;
+    atexit(restore_terminal);
+    signal(SIGINT, on_signal);
+    signal(SIGTERM, on_signal);
+}
+
+static void end_input(void) {
+    input_open = false;
+    restore_terminal();
+    if (USED(SYS_FIN)) {
+        publish_int(SYS_FIN, 1, 1);
+        run_waves();
+    }
+}
+
+// Nombre de la tecla que empieza en p (n bytes disponibles); devuelve cuántos usa.
+static size_t key_name(const unsigned char *p, size_t n, const char **name, size_t *len) {
+    static const struct {
+        const char *seq, *name;
+    } esc[] = {{"\x1b[A", "arriba"}, {"\x1b[B", "abajo"},   {"\x1b[C", "derecha"}, {"\x1b[D", "izquierda"},
+               {"\x1bOA", "arriba"}, {"\x1bOB", "abajo"},   {"\x1bOC", "derecha"}, {"\x1bOD", "izquierda"},
+               {"\x1b[H", "inicio"}, {"\x1b[F", "fin"},     {"\x1b[3~", "suprimir"}};
+    if (p[0] == 0x1b) {
+        for (size_t k = 0; k < sizeof esc / sizeof esc[0]; k++) {
+            size_t l = strlen(esc[k].seq);
+            if (l <= n && memcmp(p, esc[k].seq, l) == 0) {
+                *name = esc[k].name;
+                *len = strlen(esc[k].name);
+                return l;
+            }
+        }
+        *name = "esc";
+        *len = 3;
+        return 1;
+    }
+    switch (p[0]) {
+        case '\r':
+        case '\n': *name = "enter"; *len = 5; return 1;
+        case '\t': *name = "tab"; *len = 3; return 1;
+        case ' ': *name = "espacio"; *len = 7; return 1;
+        case 127:
+        case 8: *name = "borrar"; *len = 6; return 1;
+    }
+    size_t l = 1;  // un carácter UTF-8 completo
+    while (l < n && (p[l] & 0xC0) == 0x80) l++;
+    *name = (const char *)p;
+    *len = l;
+    return l;
+}
+
+static void read_input(void) {
+    unsigned char buf[4096];
+    ssize_t r = read(STDIN_FILENO, buf, sizeof buf);
+    if (r <= 0) {
+        if (USED(SYS_LINEA) && line_buf.len) {  // última línea sin salto final
+            publish_text(SYS_LINEA, line_buf.p, line_buf.len);
+            line_buf.len = 0;
+            run_waves();
+        }
+        end_input();
+        return;
+    }
+    if (USED(SYS_TECLA)) {
+        for (size_t i = 0; i < (size_t)r;) {
+            if (buf[i] == 4) {  // Ctrl-D
+                end_input();
+                return;
+            }
+            const char *name;
+            size_t len;
+            i += key_name(buf + i, (size_t)r - i, &name, &len);
+            publish_text(SYS_TECLA, name, len);
+            run_waves();
+        }
+        return;
+    }
+    // Linea: una activación por línea (sin el salto de línea).
+    for (ssize_t i = 0; i < r; i++) {
+        if (buf[i] != '\n') {
+            Buf *saved = tl_out;
+            tl_out = &line_buf;
+            out((const char *)buf + i, 1);
+            tl_out = saved;
+            continue;
+        }
+        size_t n = line_buf.len;
+        if (n && line_buf.p[n - 1] == '\r') n--;
+        if (USED(SYS_LINEA)) publish_text(SYS_LINEA, line_buf.p, n);
+        line_buf.len = 0;
+        run_waves();
+    }
+}
+
+// ---- red: escuchar(puerto), enviar(cliente, texto), difundir(texto)
+#define MAX_CLIENTS 64
+static int listen_fd = -1;
+static struct {
+    int fd;
+    int64_t id;
+    Buf in;
+} clients[MAX_CLIENTS];
+static int nclients;
+static int64_t next_client = 1;
+
+void duna_escuchar(int64_t port, int64_t line) {
+    char m[160];
+    if (listen_fd >= 0) return;
+    int fd = socket(AF_INET, SOCK_STREAM, 0);
+    int one = 1;
+    setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
+    struct sockaddr_in a = {0};
+    a.sin_family = AF_INET;
+    a.sin_port = htons((uint16_t)port);
+    a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);  // solo esta máquina
+    if (fd < 0 || port <= 0 || port > 65535 || bind(fd, (struct sockaddr *)&a, sizeof a) != 0 || listen(fd, 16) != 0) {
+        snprintf(m, sizeof m, "línea %lld: no pude escuchar en el puerto %lld: %s", (long long)line, (long long)port,
+                 strerror(errno));
+        if (fd >= 0) close(fd);
+        failure(m);
+    }
+    listen_fd = fd;
+}
+
+static int find_client_fd(int fd) {
+    for (int i = 0; i < nclients; i++)
+        if (clients[i].fd == fd) return i;
+    return -1;
+}
+
+static int find_client(int64_t id) {
+    for (int i = 0; i < nclients; i++)
+        if (clients[i].id == id) return i;
+    return -1;
+}
+
+static void send_line(int fd, const char *p, int64_t n) {
+    struct iovec v[2] = {{(void *)p, (size_t)n}, {"\n", 1}};
+    struct msghdr mh = {0};
+    mh.msg_iov = v;
+    mh.msg_iovlen = 2;
+    (void)sendmsg(fd, &mh, MSG_NOSIGNAL);
+}
+
+void duna_enviar(int64_t id, const char *p, int64_t n) {
+    int i = find_client(id);
+    if (i >= 0) send_line(clients[i].fd, p, n);
+}
+
+void duna_difundir(const char *p, int64_t n) {
+    for (int i = 0; i < nclients; i++) send_line(clients[i].fd, p, n);
+}
+
+static void accept_client(void) {
+    int fd = accept(listen_fd, NULL, NULL);
+    if (fd < 0) return;
+    if (nclients == MAX_CLIENTS) {
+        close(fd);
+        return;
+    }
+    clients[nclients].fd = fd;
+    clients[nclients].id = next_client++;
+    clients[nclients].in.len = 0;
+    nclients++;
+    publish_int(SYS_CONEXIONES, nclients, 8);
+    run_waves();
+}
+
+static void read_client(int i) {
+    char buf[4096];
+    ssize_t r = read(clients[i].fd, buf, sizeof buf);
+    int64_t id = clients[i].id;
+    if (r <= 0) {
+        close(clients[i].fd);
+        free(clients[i].in.p);
+        clients[i] = clients[--nclients];
+        publish_int(SYS_CONEXIONES, nclients, 8);
+        run_waves();
+        return;
+    }
+    Buf *b = &clients[i].in;  // las oleadas no cambian la lista de clientes
+    for (ssize_t k = 0; k < r; k++) {
+        if (buf[k] != '\n') {
+            Buf *saved = tl_out;
+            tl_out = b;
+            out(buf + k, 1);
+            tl_out = saved;
+            continue;
+        }
+        size_t n = b->len;
+        if (n && b->p[n - 1] == '\r') n--;
+        publish_message(id, b->p, n);
+        b->len = 0;
+        run_waves();
+    }
+}
+
+// ---- bucle principal
+static void event_loop(void) {
+    start_input();
+    for (;;) {
+        double best = INFINITY;
+        for (int64_t i = 0; i < duna_nprocs; i++)
+            if (enabled[i] && duna_tick_ms[i] > 0 && arenas_ok(i) && next_tick[i] < best) best = next_tick[i];
+        struct pollfd fds[2 + MAX_CLIENTS];
+        int nfds = 0, in_ix = -1, ls_ix = -1, cl0 = 0;
+        if (input_open) fds[in_ix = nfds++] = (struct pollfd){STDIN_FILENO, POLLIN, 0};
+        if (listen_fd >= 0) fds[ls_ix = nfds++] = (struct pollfd){listen_fd, POLLIN, 0};
+        cl0 = nfds;
+        for (int i = 0; i < nclients; i++) fds[nfds++] = (struct pollfd){clients[i].fd, POLLIN, 0};
+        if (best == INFINITY && nfds == 0) break;  // nada más que esperar
+        fflush(stdout);
+        int timeout = -1;
+        if (best != INFINITY) {
+            double d = (best - now()) * 1000.0;
+            timeout = d <= 0 ? 0 : (int)ceil(d);
+        }
+        int r = poll(fds, (nfds_t)nfds, timeout);
+        if (r < 0 && errno != EINTR) fatal("poll falló");
+        if (r > 0) {
+            if (in_ix >= 0 && fds[in_ix].revents) read_input();
+            if (ls_ix >= 0 && fds[ls_ix].revents) accept_client();
+            // De atrás hacia adelante: read_client puede quitar un cliente de la lista.
+            for (int k = nfds - 1; k >= cl0; k--)
+                if (fds[k].revents) {
+                    int i = find_client_fd(fds[k].fd);
+                    if (i >= 0) read_client(i);
+                }
+        }
+        double t = now();
+        bool due = false;
+        for (int64_t i = 0; i < duna_nprocs; i++) {
+            if (!enabled[i] || duna_tick_ms[i] <= 0 || next_tick[i] > t + 1e-6) continue;
+            atomic_store(&pending[i], true);
+            due = true;
+            double ms = (double)duna_tick_ms[i] / 1000.0;
+            next_tick[i] += ms;
+            if (next_tick[i] < t) next_tick[i] = t + ms;  // no acumular retraso
+        }
+        if (due) run_waves();
+    }
+}
+
+int main(int argc, char **argv) {
     clock_gettime(CLOCK_MONOTONIC, &t0);
     for (int a = 0; a < MAX_ARENAS; a++) pthread_mutex_init(&arena_mu[a], NULL);
     size_t n = duna_nprocs > 0 ? (size_t)duna_nprocs : 1;
@@ -651,29 +998,15 @@ int main(void) {
     if (cores < 1) cores = 1;
     nthreads = (int)(cores < (long)n ? cores : (long)n);
 
+    loaded_mask |= 1ull << duna_sys_arena;  // la arena Sistema siempre está cargada
+    set_arguments(argc, argv);
     in_init = true;
     duna_program_init();
     in_init = false;
     scratch_reset();
     run_waves();
 
-    for (;;) {
-        double best = INFINITY;
-        for (int64_t i = 0; i < duna_nprocs; i++)
-            if (enabled[i] && duna_tick_ms[i] > 0 && arenas_ok(i) && next_tick[i] < best) best = next_tick[i];
-        if (best == INFINITY) break;  // nada más que hacer
-        fflush(stdout);
-        sleep_until(best);
-        double t = now();
-        for (int64_t i = 0; i < duna_nprocs; i++) {
-            if (!enabled[i] || duna_tick_ms[i] <= 0 || next_tick[i] > t + 1e-6) continue;
-            atomic_store(&pending[i], true);
-            double ms = (double)duna_tick_ms[i] / 1000.0;
-            next_tick[i] += ms;
-            if (next_tick[i] < t) next_tick[i] = t + ms;  // no acumular retraso
-        }
-        run_waves();
-    }
+    event_loop();
     fflush(stdout);
     memory_report();
     return any_failed ? 101 : 0;

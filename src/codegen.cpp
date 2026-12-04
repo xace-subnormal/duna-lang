@@ -1051,6 +1051,19 @@ Val CG::builtin(Expr* e) {
         emit("call void @duna_print_str(ptr " + str("\n") + ")");
         return none;
     }
+    if (n == "escuchar") {
+        emit("call void @duna_escuchar(i64 " + expr(A[0].get()).r + ", i64 " + std::to_string(e->loc.line) + ")");
+        return none;
+    }
+    if (n == "enviar") {
+        Val c = expr(A[0].get());
+        emit("call void @duna_enviar(i64 " + c.r + ", " + strArgs(expr(A[1].get())) + ")");
+        return none;
+    }
+    if (n == "difundir") {
+        emit("call void @duna_difundir(" + strArgs(expr(A[0].get())) + ")");
+        return none;
+    }
     if (n == "exit") {
         Val c = A.empty() ? intV(0) : expr(A[0].get());
         emit("call void @duna_exit(i64 " + c.r + ")");
@@ -1376,6 +1389,23 @@ void CG::genTables() {
     arr("duna_slot_trig_off", "i64", off);
     arr("duna_slot_trig", "i64", trig);
 
+    // Datos del sistema: el runtime los escribe (Argumentos, Linea, Tecla, Mensaje...).
+    {
+        Arena* sys = P.arenas.back().get();
+        std::vector<std::string> ids, ptrs;
+        int64_t used = 0;
+        for (int i = 0; i < N_SYS; i++) {
+            Slot* s = sys->slots[i].get();
+            ids.push_back(std::to_string(s->id));
+            ptrs.push_back(g("slot.", s->name));
+            for (Process* pr : P.order)
+                if (pr->readable.count(s) && pr->started) used |= 1ll << i;
+        }
+        globals += "@duna_sys_arena = constant i64 " + std::to_string(sys->id) + "\n";
+        globals += "@duna_sys_used = constant i64 " + std::to_string(used) + "\n";
+        arr("duna_sys_slot", "i64", ids);
+        arr("duna_sys_ptr", "ptr", ptrs);
+    }
     std::vector<std::string> anames{str("temporal")};
     for (auto& a : P.arenas) anames.push_back(str(a->name));
     globals += "@duna_narenas = constant i64 " + std::to_string(P.arenas.size()) + "\n";
@@ -1408,7 +1438,8 @@ std::string CG::run(const std::string& src) {
                        " = internal global ptr null\n";
     for (auto& f : P.fns) genFn(f.get());
     for (auto& pr : P.procs) genProcess(pr.get());
-    for (auto& a : P.arenas) genLoad(a.get());
+    for (auto& a : P.arenas)
+        if (!a->isSystem) genLoad(a.get());
 
     beginFn();
     if (P.init) expr(P.init.get());
@@ -1456,6 +1487,9 @@ declare void @duna_arena_unload(i64)
 declare void @duna_start(i64, i64)
 declare void @duna_stop(i64)
 declare void @duna_exit(i64)
+declare void @duna_escuchar(i64, i64)
+declare void @duna_enviar(i64, ptr, i64)
+declare void @duna_difundir(ptr, i64)
 declare double @duna_time()
 declare void @duna_print_int(i64)
 declare void @duna_print_float(double)

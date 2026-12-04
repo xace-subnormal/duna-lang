@@ -1,0 +1,25 @@
+// Servidor de chat: escuchar(puerto) abre un puerto TCP (solo esta máquina).
+// Cada línea que llega es un Mensaje { cliente, texto }. Pruébalo con: nc 127.0.0.1 47123
+arena Sala {
+    data Total: int = 0
+}
+process recibir
+    on     each(Mensaje)
+    read   Mensaje
+    update Total
+= {
+    Total = Total + 1
+    if Mensaje.texto == "salir" { exit() }
+    enviar(Mensaje.cliente, "recibido #{Total}")
+    difundir("[{Mensaje.cliente}] {Mensaje.texto}")
+}
+process conexiones
+    on   changed(Conexiones)
+    read Conexiones
+= print("conectados: {Conexiones}")
+init {
+    load Sala
+    escuchar(47123)
+    start recibir
+    start conexiones
+}

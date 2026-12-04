@@ -12,7 +12,7 @@ printf '#!/bin/sh\nexec %s/%s gcc "$@"\n' "$PWD" "$G" > "$tmp/cc" && chmod +x "$
 fail=0
 ok()  { echo "  ok   $1"; }
 bad() { echo "  MAL  $1"; fail=1; }
-tsan_warnings() { DUNA_HILOS=4 $G "$1" 2>&1 >/dev/null | grep -c "WARNING: ThreadSanitizer"; }
+tsan_warnings() { DUNA_HILOS=4 timeout 300 $G "$1" < /dev/null 2>&1 >/dev/null | grep -c "WARNING: ThreadSanitizer"; }
 
 # Runtime normal y runtime roto a propósito (sin los mutex de las arenas).
 sed -e '/^ *mu_lock(&arena_mu\[[a-z]*\]);$/d' -e '/^ *mu_unlock(&arena_mu\[[a-z]*\]);$/d' runtime/duna_rt.c > "$tmp/roto.c"
@@ -25,6 +25,8 @@ done
 echo "ThreadSanitizer (runtime y código generado instrumentados, 4 hilos):"
 for f in examples/*.duna tests/hilos/*.duna; do
     n=$(basename "$f" .duna)
+    # Solo los ejemplos que terminan solos (los que tienen salida esperada; chat espera conexiones).
+    case "$f" in examples/*) [ -f "tests/salidas/$n.txt" ] || continue ;; esac
     sed 's/30_000_000/2_000_000/' "$f" > "$tmp/$n.duna"   # paralelo.duna, más corto
     DUNA_RT="$tmp/rt_tsan.o" DUNA_CC="$tmp/cc" ./build/dunac build --tsan "$tmp/$n.duna" -o "$tmp/$n" || exit 1
     w=$(tsan_warnings "$tmp/$n")
@@ -44,7 +46,7 @@ w=$(tsan_warnings "$tmp/carrera")
 [ "$w" != 0 ] && ok "control: procesos mal planificados detectados ($w avisos)" || bad "control: no detectó la carrera entre procesos"
 
 echo "Helgrind (runtime; pending se marca como atómico, Helgrind no entiende C11 atomics):"
-hg() { DUNA_HILOS=4 $G valgrind --tool=helgrind --fair-sched=yes "$1" 2>&1 >/dev/null |
+hg() { DUNA_HILOS=4 timeout 600 $G valgrind --tool=helgrind --fair-sched=yes "$1" < /dev/null 2>&1 >/dev/null |
        sed -n 's/.*ERROR SUMMARY: \([0-9]*\) errors.*/\1/p'; }
 for n in estres orden fallos textos; do
     DUNA_RT="$tmp/rt_hg.o" DUNA_CC="$tmp/cc" ./build/dunac build tests/hilos/$n.duna -o "$tmp/hg_$n" || exit 1

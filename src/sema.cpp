@@ -15,7 +15,8 @@ const std::set<std::string> BUILTINS = {"print", "exit", "len",   "int",   "floa
                                         "sqrt",  "min",  "max",   "range", "zip",   "map",
                                         "filter", "sum", "count", "fold", "error",
                                         "str", "contains", "starts_with", "ends_with", "split", "join",
-                                        "trim", "upper", "lower", "replace", "find"};
+                                        "trim", "upper", "lower", "replace", "find",
+                                        "escuchar", "enviar", "difundir"};
 const std::set<std::string> SCALARS = {"int", "i64", "float", "f64", "bool", "string"};
 const Type STR = Type::of(TK::Str);
 
@@ -376,7 +377,10 @@ void Sema::writeSlot(Slot* s, Loc l) {
             break;
         case CtxK::Guard: diag.error(l, "la condición de when no puede escribir datos"); break;
         case CtxK::DataInit: diag.error(l, "el valor inicial de un dato no puede escribir otros datos"); break;
-        case CtxK::Init: checkInitLoaded(s, l); break;
+        case CtxK::Init:
+            if (s->arena->isSystem) diag.error(l, "'" + s->name + "' lo escribe el sistema");
+            checkInitLoaded(s, l);
+            break;
         case CtxK::Proc: {
             Process* pr = C().proc;
             if (pr->writable.count(s)) pr->usedWrite.insert(s);
@@ -1073,6 +1077,20 @@ Type Sema::builtin(Expr* e) {
         }
         return VOID;
     }
+    if (n == "escuchar" || n == "enviar" || n == "difundir") {
+        effects(l, n);
+        std::vector<TK> want = n == "escuchar" ? std::vector<TK>{TK::Int}
+                               : n == "enviar" ? std::vector<TK>{TK::Int, TK::Str}
+                                               : std::vector<TK>{TK::Str};
+        if (!arity(want.size(), want.size())) return ERR;
+        for (size_t i = 0; i < want.size(); i++) {
+            Type t = ex(A[i].get());
+            if (!t.err() && t.k != want[i])
+                diag.error(A[i]->loc, "'" + n + "' espera " + typeName(Type::of(want[i])) + " en el argumento " +
+                                          std::to_string(i + 1) + ", pero recibió " + typeName(t));
+        }
+        return VOID;
+    }
     if (n == "exit") {
         effects(l, "exit");
         if (!arity(0, 1)) return ERR;
@@ -1340,6 +1358,10 @@ void Sema::stmt(Stmt* s) {
                 break;
             }
             s->arena = it->second;
+            if (s->arena->isSystem) {
+                diag.error(s->loc, "la arena Sistema siempre está cargada; no se puede cargar ni descargar");
+                break;
+            }
             if (C().k == CtxK::Proc) C().proc->loads.insert(s->arena);
             if (s->k == SK::Load) {
                 loadedSomewhere.insert(s->arena);
@@ -1418,6 +1440,11 @@ void Sema::checkProcess(Process* pr) {
             }
             r.slot = findSlot(r.name, r.qual, r.loc, true);
             if (!r.slot) continue;
+            if (r.slot->arena->isSystem && std::string(kind) != "read") {
+                diag.error(r.loc, "'" + r.name + "' lo escribe el sistema; los procesos solo pueden leerlo",
+                           "usa 'read " + r.name + "'");
+                continue;
+            }
             auto prev = seen.find(r.slot);
             if (prev != seen.end()) {
                 if (prev->second == kind)
@@ -1625,7 +1652,37 @@ void Sema::graph() {
     for (size_t i = 0; i < P.order.size(); i++) P.order[i]->order = (int)i;
 }
 
+// Agrega la arena Sistema (al final, para no cambiar los ids de las arenas del
+// programa) y el struct MensajeRed.
+static void addSystem(Program& P) {
+    auto m = std::make_unique<StructDecl>();
+    m->name = "MensajeRed";
+    for (auto [n, t] : {std::pair{"cliente", "int"}, std::pair{"texto", "string"}}) {
+        Field f;
+        f.name = n;
+        f.ann.name = t;
+        f.ann.present = true;
+        m->fields.push_back(f);
+    }
+    P.structs.insert(P.structs.begin(), std::move(m));
+    auto a = std::make_unique<Arena>();
+    a->name = "Sistema";
+    a->isSystem = true;
+    for (int i = 0; i < N_SYS; i++) {
+        auto s = std::make_unique<Slot>();
+        s->name = SYS_SLOTS[i];
+        std::string t = SYS_TYPES[i];
+        s->ann.present = true;
+        s->ann.slice = t.rfind("[]", 0) == 0;
+        s->ann.name = s->ann.slice ? t.substr(2) : t;
+        s->arena = a.get();
+        a->slots.push_back(std::move(s));
+    }
+    P.arenas.push_back(std::move(a));
+}
+
 void Sema::run() {
+    addSystem(P);
     // Registro de nombres
     for (auto& S : P.structs) {
         if (SCALARS.count(S->name)) diag.error(S->loc, "'" + S->name + "' ya es un tipo básico");
@@ -1637,15 +1694,22 @@ void Sema::run() {
         if (arenas.count(A->name)) diag.error(A->loc, "ya existe una arena llamada '" + A->name + "'");
         arenas[A->name] = A.get();
         A->id = (int)arenas.size();
+        if (A->isSystem) {
+            initLoaded.insert(A.get());
+            loadedSomewhere.insert(A.get());
+        }
         if (A->id > 63) diag.error(A->loc, "demasiadas arenas (el máximo es 63)");
         for (auto& S : A->slots) {
             if (S->name == "Tiempo")
                 diag.error(S->loc, "'Tiempo' es un dato del sistema", "elige otro nombre");
             auto prev = slots.find(S->name);
-            if (prev != slots.end())
+            bool clash = prev != slots.end() && A->isSystem;
+            if (clash)
+                diag.error(prev->second->loc, "'" + S->name + "' es un dato del sistema", "elige otro nombre");
+            else if (prev != slots.end())
                 diag.error(S->loc, "ya existe un dato '" + S->name + "' (en la arena '" + prev->second->arena->name + "')",
                            "los nombres de datos son únicos en todo el programa");
-            slots[S->name] = S.get();
+            if (!clash) slots[S->name] = S.get();  // si choca, el nombre sigue siendo del programa
             S->ty = resolve(S->ann);
             noFallible(S->ty, S->ann, "un dato");
             if (S->ty.fallible) S->ty = ERR;
@@ -1682,7 +1746,7 @@ void Sema::run() {
     // Valores iniciales de los datos
     for (Slot* s : P.slots) {
         if (!s->init) {
-            if (!s->ty.err())
+            if (!s->ty.err() && !s->arena->isSystem)
                 diag.error(s->loc, "el dato '" + s->name + "' necesita un valor inicial",
                            "por ejemplo: data " + s->name + ": " + typeName(s->ty) + " = " + zeroText(s->ty));
             continue;
@@ -1708,6 +1772,19 @@ void Sema::run() {
     }
 
     graph();
+
+    // Linea y Tecla leen la misma entrada estándar de formas distintas.
+    {
+        Slot *linea = P.arenas.back()->slots[1].get(), *tecla = P.arenas.back()->slots[3].get();
+        Process *usaL = nullptr, *usaT = nullptr;
+        for (auto& pr : P.procs) {
+            if (pr->readable.count(linea) && !usaL) usaL = pr.get();
+            if (pr->readable.count(tecla) && !usaT) usaT = pr.get();
+        }
+        if (usaL && usaT && linea->arena->isSystem && tecla->arena->isSystem)
+            diag.error(usaT->loc, "un programa no puede leer Linea y Tecla a la vez",
+                       "Linea lee la entrada línea por línea; Tecla, tecla por tecla ('" + usaL->name + "' usa Linea)");
+    }
 
     if (P.init)
         for (auto& pr : P.procs) {
