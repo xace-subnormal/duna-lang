@@ -129,6 +129,20 @@ TypeAnn Parser::type() {
     TypeAnn t;
     t.loc = cur().loc;
     t.present = true;
+    if (accept("fn")) {  // fn(int, float) bool
+        t.fn = std::make_shared<FnTypeAnn>();
+        t.name = "fn";
+        expect("(", "en el tipo función", "por ejemplo: f: fn(int) int");
+        while (!is(")")) {
+            t.fn->params.push_back(type());
+            if (!accept(",")) break;
+        }
+        expect(")", "para cerrar los parámetros del tipo función");
+        if (cur().t != Tk::Ident && !is("[") && !is("!") && !is("fn"))
+            fail(cur().loc, "falta el tipo de resultado de la función", "por ejemplo: f: fn(int) int");
+        t.fn->ret = type();
+        return t;
+    }
     if (accept("!")) t.fallible = true;
     if (accept("[")) {
         expect("]", "en el tipo slice", "un slice se escribe []int");

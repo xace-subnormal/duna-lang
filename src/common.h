@@ -63,12 +63,18 @@ struct Type {
     bool operator!=(const Type& o) const { return !(*this == o); }
 };
 
+struct FnTypeAnn;
 struct TypeAnn {
     std::string name;
     bool slice = false;
     bool fallible = false;  // !T
     bool present = false;
     Loc loc;
+    std::shared_ptr<FnTypeAnn> fn;  // fn(int, int) float: solo en parámetros de fn
+};
+struct FnTypeAnn {
+    std::vector<TypeAnn> params;
+    TypeAnn ret;
 };
 
 struct Field {

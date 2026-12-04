@@ -1,0 +1,30 @@
+type Vec2 { x: float, y: float }
+fn aplicar(f: fn(int) int, x: int) int = f(x)
+fn dos_veces(f: fn(int) int, x: int) int = f(f(x))
+fn componer(f: fn(int) int, g: fn(int) int, x: int) int = g(f(x))
+fn mapear(xs: []int, f: fn(int) int) []int = xs |> map(f)
+fn contar_si(xs: []int, p: fn(int) bool) int = xs |> filter(p) |> count
+fn reducir(xs: []float, inicio: float, f: fn(float, float) float) float = fold(xs, inicio, f)
+fn mejor(xs: []Vec2, clave: fn(Vec2) float) Vec2 = fold(xs, xs[0], (a, b) => if clave(b) > clave(a) { b } else { a })
+fn reenviar(f: fn(int) int, x: int) int = dos_veces(f, x) + aplicar(y => f(y) * 10, x)
+fn doble(x: int) int = x * 2
+fn suma_hasta(n: int, acc: int) int = if n == 0 { acc } else { suma_hasta(n - 1, acc + aplicar(doble, n)) }
+init {
+    let k = 100
+    let x = 7
+    print(aplicar(x => x + k, 1), dos_veces(doble, 3), componer(doble, v => v + x, 5))
+    print(mapear([1, 2, 3], v => v * k), contar_si([1, 5, 10, 15], v => v > x))
+    print(reducir([1.0, 2.0, 3.5], 0.0, (a, b) => a + b), reducir([2.0, 3.0], 1.0, (a, b) => a * b))
+    let ps = [Vec2(1.0, 5.0), Vec2(3.0, 1.0), Vec2(2.0, 2.0)]
+    print(mejor(ps, p => p.x), mejor(ps, p => p.y))
+    print(reenviar(v => v + 1, 1), suma_hasta(10, 0))
+    load A
+    start usar
+}
+arena A {
+    data Base: int = 1000
+}
+process usar on tick(1ms) read Base = {
+    print(mapear([1, 2], v => v + Base))
+    exit()
+}

@@ -45,6 +45,7 @@ struct Expr {
     bool isUnsafe = false;              // bloque unsafe { ... }
     bool range = false;                 // xs[a:b] (a[1] y a[2] pueden ser nulos)
     bool tail = false;                  // llamada en posición de cola (codegen)
+    bool callParam = false;             // f(x) donde f es un parámetro función
     std::vector<Pattern> pats;          // match: un patrón por caso; a[0] es el valor y a[i+1] el caso i
     // Resolución
     Slot* slot = nullptr;
@@ -105,6 +106,10 @@ struct Param {
     Loc loc;
     TypeAnn ann;
     Type ty;
+    // Parámetro función (fn(int) int): la fn que lo recibe se expande en línea.
+    bool isFn = false;
+    std::vector<Type> sigParams;
+    Type sigRet;
 };
 
 struct FnDecl {
@@ -115,6 +120,7 @@ struct FnDecl {
     Type ret;
     ExprP body;
     bool isExtern = false;  // extern fn: función de C, sin cuerpo
+    bool isInline = false;  // recibe funciones: se expande en cada llamada
     int state = 0;          // 0 sin revisar, 1 revisando, 2 lista
 };
 

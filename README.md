@@ -143,6 +143,25 @@ bool) o `else`. El compilador exige cubrir todas las variantes de un enum (o pon
 `else`), y `else` con números y strings. Los enums se pueden comparar con `==`,
 guardar en datos y slices, enviar por `each` y guardar en archivos.
 
+**Funciones que reciben funciones:** un parámetro puede tener tipo función,
+`fn(tipos) resultado`. Se le pasa una función anónima o el nombre de una `fn`:
+
+```
+fn aplicar(f: fn(int) int, x: int) int = f(x)
+fn contar_si(xs: []int, p: fn(int) bool) int = xs |> filter(p) |> count
+fn mejor(xs: []Vec2, clave: fn(Vec2) float) Vec2 =
+    fold(xs, xs[0], (a, b) => if clave(b) > clave(a) { b } else { a })
+
+aplicar(x => x + k, 1)                // la función anónima puede usar k
+contar_si(xs, x => x > limite)
+mejor(puntos, p => p.y)
+```
+
+Estas `fn` se expanden en cada llamada, igual que las funciones anónimas de `map`:
+no hay punteros a función ni memoria para capturar variables, y el optimizador ve
+todo junto. Por eso no pueden llamarse a sí mismas, y los parámetros función solo
+se pueden llamar o pasar a otra función (no guardar en variables ni datos).
+
 **Triggers:**
 
 | Trigger | Se activa |
@@ -424,7 +443,6 @@ necesita cada proceso y cuáles deben correr solos) que el runtime recorre. Las 
    y paralelización antes de bajar a LLVM.
 7. Módulos e imports: programas en varios archivos y una biblioteca estándar
    escrita en Duna.
-9. Genéricos o funciones de orden superior propias.
 13. Punteros crudos en `unsafe`.
 14. Herramientas: información de depuración (DWARF), recuperación de errores en el
     parser, resaltado de sintaxis, formateador y LSP.

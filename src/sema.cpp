@@ -107,6 +107,12 @@ bool retypeLiteral(Expr* e, const Type& t) {
     return true;
 }
 
+static std::string sigName(const Param& p) {
+    std::string s = "fn(";
+    for (size_t i = 0; i < p.sigParams.size(); i++) s += (i ? ", " : "") + typeName(p.sigParams[i]);
+    return s + ") " + typeName(p.sigRet);
+}
+
 enum class CtxK { Fn, Proc, Guard, Init, DataInit };
 
 struct Local {
@@ -210,6 +216,7 @@ private:
     Type builtin(Expr* e);
     Type asStream(Expr* arg, const std::string& who);
     Type fnArg(Expr* f, const std::vector<Type>& params, const std::string& who, const Type* want = nullptr);
+    Param* fnParam(const std::string& n);
     Type fnRet(FnDecl* f, Loc l);
     void checkExternUse(FnDecl* f, Loc l);
     void checkFn(FnDecl* f);
@@ -221,6 +228,11 @@ private:
 // ---------------------------------------------------------------- tipos
 
 Type Sema::resolve(const TypeAnn& a) {
+    if (a.fn) {
+        diag.error(a.loc, "un tipo función solo puede ser el de un parámetro de fn",
+                   "por ejemplo: fn aplicar(f: fn(int) int, x: int) int = f(x)");
+        return ERR;
+    }
     Type el;
     if (a.name == "int" || a.name == "i64") el = INT;
     else if (a.name == "float" || a.name == "f64") el = FLOAT;
@@ -1125,6 +1137,25 @@ Type Sema::call(Expr* e, const Type* want) {
                        "escribe los argumentos de '" + e->s + "' sin nombre");
             return ERR;
         }
+    if (Param* fp = fnParam(e->s)) {  // llamada a un parámetro función
+        e->callParam = true;
+        if (e->a.size() != fp->sigParams.size()) {
+            diag.error(e->loc, "'" + e->s + "' es " + sigName(*fp) + ": recibe " +
+                                   plural(fp->sigParams.size(), "argumento", "argumentos") + ", pero le pasaste " +
+                                   std::to_string(e->a.size()));
+            return ERR;
+        }
+        bool bad = false;
+        for (size_t i = 0; i < e->a.size(); i++) {
+            Type t = ex(e->a[i].get(), &fp->sigParams[i]);
+            if (!assignable(t, fp->sigParams[i])) {
+                diag.error(e->a[i]->loc, "'" + e->s + "' espera " + typeName(fp->sigParams[i]) + " en el argumento " +
+                                             std::to_string(i + 1) + ", pero recibió " + typeName(t));
+                bad = true;
+            }
+        }
+        return bad ? ERR : fp->sigRet;
+    }
     if (e->s == "error" && !fns.count("error")) return errorE(e, want);
     if (BUILTINS.count(e->s)) return builtin(e);
     auto it = fns.find(e->s);
@@ -1139,6 +1170,11 @@ Type Sema::call(Expr* e, const Type* want) {
     FnDecl* f = it->second;
     e->fn = f;
     checkExternUse(f, e->loc);
+    if (f->isInline && f->state == 1) {
+        diag.error(e->loc, "'" + f->name + "' recibe funciones, así que no puede llamarse a sí misma",
+                   "las fn que reciben funciones se expanden en cada llamada");
+        return ERR;
+    }
     Type ret = fnRet(f, e->loc);
     if (e->a.size() != f->params.size()) {
         diag.error(e->loc, "'" + f->name + "' recibe " + plural(f->params.size(), "argumento", "argumentos") +
@@ -1147,6 +1183,17 @@ Type Sema::call(Expr* e, const Type* want) {
     }
     bool bad = false;
     for (size_t i = 0; i < e->a.size(); i++) {
+        if (f->params[i].isFn) {
+            const Param& fp = f->params[i];
+            Type r = fnArg(e->a[i].get(), fp.sigParams, "'" + f->name + "'", &fp.sigRet);
+            if (r.err()) bad = true;
+            else if (!assignable(r, fp.sigRet)) {
+                diag.error(e->a[i]->loc, "'" + fp.name + "' de '" + f->name + "' es " + sigName(fp) +
+                                             ", pero la función que recibió devuelve " + typeName(r));
+                bad = true;
+            }
+            continue;
+        }
         Type t = ex(e->a[i].get(), &f->params[i].ty);
         if (!assignable(t, f->params[i].ty)) {
             diag.error(e->a[i]->loc, "el parámetro '" + f->params[i].name + "' de '" + f->name + "' es " +
@@ -1172,7 +1219,26 @@ static std::vector<Type> elems(const Type& s) {
     return v;
 }
 
+// Parámetro función de la fn que se está revisando (o nullptr).
+Param* Sema::fnParam(const std::string& n) {
+    if (ctxs.empty() || C().k != CtxK::Fn || local(n)) return nullptr;
+    for (auto& p : C().fn->params)
+        if (p.isFn && p.name == n) return &p;
+    return nullptr;
+}
+
 Type Sema::fnArg(Expr* f, const std::vector<Type>& params, const std::string& who, const Type* want) {
+    if (f->k == EK::Name && f->qual.empty()) {
+        if (Param* fp = fnParam(f->s)) {
+            if (fp->sigParams != params) {
+                std::string ps;
+                for (size_t i = 0; i < params.size(); i++) ps += (i ? ", " : "") + typeName(params[i]);
+                diag.error(f->loc, "'" + f->s + "' es " + sigName(*fp) + ", pero " + who + " le pasa (" + ps + ")");
+                return ERR;
+            }
+            return fp->sigRet;
+        }
+    }
     if (f->k == EK::Lambda) {
         if (f->params.size() != params.size()) {
             diag.error(f->loc, "la función anónima recibe " + plural(f->params.size(), "parámetro", "parámetros") +
@@ -1193,6 +1259,11 @@ Type Sema::fnArg(Expr* f, const std::vector<Type>& params, const std::string& wh
             FnDecl* fd = it->second;
             f->fn = fd;
             checkExternUse(fd, f->loc);
+            if (fd->isInline) {
+                diag.error(f->loc, "'" + fd->name + "' recibe funciones, así que no se puede pasar por nombre",
+                           "usa una función anónima: x => " + fd->name + "(...)");
+                return ERR;
+            }
             Type r = fnRet(fd, f->loc);
             if (r.fallible) {
                 diag.error(f->loc, "'" + fd->name + "' puede devolver un error, así que " + who + " no puede usarla directamente",
@@ -1598,7 +1669,8 @@ void Sema::checkFn(FnDecl* f) {
     }
     f->state = 1;
     pushCtx(CtxK::Fn, nullptr, f);
-    for (auto& p : f->params) C().scopes.back()[p.name] = p.ty;
+    for (auto& p : f->params)
+        if (!p.isFn) C().scopes.back()[p.name] = p.ty;
     Type t = ex(f->body.get(), f->retAnn.present ? &f->ret : nullptr);
     if (f->retAnn.present) {
         if (!assignable(t, f->ret))
@@ -1933,6 +2005,19 @@ void Sema::run() {
         std::set<std::string> seen;
         for (auto& p : F->params) {
             if (!seen.insert(p.name).second) diag.error(p.loc, "el parámetro '" + p.name + "' está repetido");
+            if (p.ann.fn) {
+                if (F->isExtern) diag.error(p.ann.loc, "una función extern no puede recibir funciones");
+                p.isFn = true;
+                F->isInline = true;
+                for (auto& a : p.ann.fn->params) {
+                    Type t = resolve(a);
+                    noFallible(t, a, "un parámetro");
+                    p.sigParams.push_back(t);
+                }
+                p.sigRet = resolve(p.ann.fn->ret);
+                p.ty = VOID;
+                continue;
+            }
             p.ty = resolve(p.ann);
             noFallible(p.ty, p.ann, "un parámetro");
             if (p.ty.fallible) p.ty = ERR;

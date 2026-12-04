@@ -110,6 +110,49 @@ private:
     int unsafeDepth = 0;  // dentro de unsafe { } no se comprueban rangos ni divisiones
     std::map<std::string, std::string> strCache;
     std::vector<std::map<std::string, Val>> scopes;
+    // Parámetros función de las fn expandidas en línea: a qué función se refieren y
+    // en qué entorno (variables y parámetros función) se escribió esa función.
+    struct Binding;
+    using BindMap = std::map<std::string, std::shared_ptr<Binding>>;
+    struct Binding {
+        Expr* f;
+        std::vector<std::map<std::string, Val>> scopes;
+        BindMap binds;
+    };
+    BindMap binds;
+    Val applyBinding(const Binding& b, std::vector<Val> args) {
+        if (b.f->k != EK::Lambda) return callFn(b.f->fn, args);
+        auto savedScopes = std::move(scopes);
+        auto savedBinds = std::move(binds);
+        scopes = b.scopes;
+        binds = b.binds;
+        Val v = apply(b.f, args);
+        scopes = std::move(savedScopes);
+        binds = std::move(savedBinds);
+        return v;
+    }
+    Val inlineCall(Expr* e) {
+        FnDecl* fd = e->fn;
+        std::map<std::string, Val> params;
+        BindMap nb;
+        for (size_t i = 0; i < e->a.size(); i++) {
+            Expr* a = e->a[i].get();
+            if (!fd->params[i].isFn) {
+                params[fd->params[i].name] = coerce(expr(a), fd->params[i].ty);
+                continue;
+            }
+            if (a->k == EK::Name && !a->fn && binds.count(a->s)) nb[fd->params[i].name] = binds[a->s];  // reenvío
+            else nb[fd->params[i].name] = std::make_shared<Binding>(Binding{a, scopes, binds});
+        }
+        auto savedScopes = std::move(scopes);
+        auto savedBinds = std::move(binds);
+        scopes = {params};
+        binds = nb;
+        Val v = coerce(expr(fd->body.get()), fd->ret);
+        scopes = std::move(savedScopes);
+        binds = std::move(savedBinds);
+        return v;
+    }
     int errN = 0;
 
     // Contexto de la función que se está generando.
@@ -993,7 +1036,13 @@ Val CG::call(Expr* e) {
         }
         return e->ty.isVoid() ? Val{"", e->ty} : Val{"poison", e->ty};
     }
+    if (e->callParam) {
+        std::vector<Val> args;
+        for (auto& a : e->a) args.push_back(expr(a.get()));
+        return coerce(applyBinding(*binds.at(e->s), args), e->ty);
+    }
     if (!e->fn) return builtin(e);
+    if (e->fn->isInline) return inlineCall(e);
     std::vector<Val> args;
     for (auto& a : e->a) args.push_back(expr(a.get()));
     if (e->tail && e->fn == curFn) {
@@ -1009,6 +1058,7 @@ Val CG::call(Expr* e) {
 
 // Aplica una función (anónima, que se expande en línea, o con nombre) a valores.
 Val CG::apply(Expr* f, std::vector<Val> args) {
+    if (f->k == EK::Name && !f->fn && binds.count(f->s)) return applyBinding(*binds[f->s], args);
     if (f->k == EK::Lambda) {
         scopes.emplace_back();
         for (size_t i = 0; i < args.size(); i++) scopes.back()[f->params[i]] = args[i];
@@ -1441,6 +1491,7 @@ void CG::stmt(Stmt* s) {
 // ---------------------------------------------------------------- declaraciones
 
 void CG::genFn(FnDecl* f) {
+    if (f->isInline) return;  // se expande en cada llamada
     if (f->isExtern) {
         std::string ps;
         for (size_t i = 0; i < f->params.size(); i++) {
