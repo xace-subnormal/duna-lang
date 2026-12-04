@@ -23,6 +23,7 @@ static std::string tkName(TK k) {
 }
 
 std::string typeName(const Type& t) {
+    if (t.fallible) return "!" + typeName(t.base());
     if (t.k == TK::Struct) return t.s->name;
     if (t.k == TK::Slice) return "[]" + typeName(t.elem(0));
     if (t.k == TK::Stream) {

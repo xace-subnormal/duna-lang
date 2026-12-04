@@ -2,10 +2,10 @@
 // Dos datos que crecen intercalados en la misma arena (ninguno puede crecer en
 // su lugar) y uno que alterna entre grande y chico (debe reutilizar su memoria).
 arena Datos {
-    data As:      []int
-    data Bs:      []float
-    data Cs:      []int
-    data Vueltas: int
+    data As:      []int = []
+    data Bs:      []float = []
+    data Cs:      []int = []
+    data Vueltas: int = 0
 }
 
 process crecer

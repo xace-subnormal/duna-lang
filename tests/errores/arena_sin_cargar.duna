@@ -1,0 +1,9 @@
+// espera: esa arena nunca se carga, así que el proceso nunca correría
+arena Nivel {
+    data Vidas: int = 3
+}
+process mostrar
+    on   changed(Vidas)
+    read Vidas
+= print(Vidas)
+init { start mostrar }

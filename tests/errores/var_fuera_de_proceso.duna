@@ -1,0 +1,6 @@
+// espera: var solo se puede usar dentro de un proceso
+fn f(x: int) int = {
+    var y = x
+    y
+}
+init { print(f(1)) }

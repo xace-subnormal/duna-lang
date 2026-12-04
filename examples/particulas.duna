@@ -19,8 +19,8 @@ arena Mundo {
         Particula(Vec2(5.0, 20.0), Vec2(0.0, -4.0), true),
         Particula(pos: Vec2(x: -3.0, y: 2.0), vel: Vec2(2.0, 2.0), viva: true),
     ]
-    data Centro: Vec2
-    data Pasos:  int
+    data Centro: Vec2 = Vec2()
+    data Pasos:  int = 0
 }
 
 process fisica

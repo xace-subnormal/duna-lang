@@ -13,7 +13,7 @@ const Type BOOL = Type::of(TK::Bool);
 
 const std::set<std::string> BUILTINS = {"print", "exit", "len",   "int",   "float", "abs",
                                         "sqrt",  "min",  "max",   "range", "zip",   "map",
-                                        "filter", "sum", "count", "fold"};
+                                        "filter", "sum", "count", "fold", "error"};
 const std::set<std::string> SCALARS = {"int", "i64", "float", "f64", "bool"};
 
 // Un flujo de un solo valor se guarda como slice (se "recolecta").
@@ -22,9 +22,32 @@ Type valueOf(const Type& t) {
     return t;
 }
 
+// Un T se puede usar donde se espera !T (es el caso sin error).
 bool assignable(const Type& from, const Type& to) {
     if (from.err() || to.err()) return true;
-    return valueOf(from) == to;
+    Type v = valueOf(from);
+    return v == to || (to.fallible && v == to.base());
+}
+
+// Expresiones que nunca producen un valor porque cortan la ejecución: error("...").
+bool isNever(const Expr* e) {
+    if (e->k == EK::Call) return e->s == "error" && !e->fn && !e->st;
+    if (e->k == EK::Block)
+        return !e->stmts.empty() && e->stmts.back()->k == SK::Expr && isNever(e->stmts.back()->e.get());
+    if (e->k == EK::If) return e->a.size() == 3 && isNever(e->a[1].get()) && isNever(e->a[2].get());
+    return false;
+}
+
+// Cómo se escribe el valor cero de un tipo (para sugerencias).
+std::string zeroText(const Type& t) {
+    switch (t.k) {
+        case TK::Int: return "0";
+        case TK::Float: return "0.0";
+        case TK::Bool: return "false";
+        case TK::Slice: return "[]";
+        case TK::Struct: return t.s->name + "()";
+        default: return "...";
+    }
 }
 
 // ¿Todos los valores dentro del tipo son números? (para + y - campo a campo)
@@ -58,12 +81,18 @@ void toFloat(Expr* e) {
 
 enum class CtxK { Fn, Proc, Guard, Init, DataInit };
 
+struct Local {
+    Type ty;
+    bool isVar = false;
+    Local(Type t = Type(), bool v = false) : ty(t), isVar(v) {}
+};
+
 struct Ctx {
     CtxK k;
     Process* proc = nullptr;
     FnDecl* fn = nullptr;
     int unsafeDepth = 0;
-    std::vector<std::map<std::string, Type>> scopes;
+    std::vector<std::map<std::string, Local>> scopes;
 };
 
 class Sema {
@@ -79,6 +108,12 @@ private:
     std::map<std::string, FnDecl*> fns;
     std::map<std::string, Process*> procs;
     std::vector<Ctx> ctxs;
+    // !T solo puede aparecer donde se maneja: como resultado de una función que
+    // devuelve !T, o como operando de try / else.
+    bool pendingAllow = false, allowHere = false;
+    // Arenas cargadas en este punto del bloque init, y en cualquier parte del programa.
+    std::set<Arena*> initLoaded, loadedSomewhere;
+    std::set<Slot*> reportedEarly;
 
     Ctx& C() { return ctxs.back(); }
     void pushCtx(CtxK k, Process* pr = nullptr, FnDecl* f = nullptr) {
@@ -107,10 +142,31 @@ private:
     void writeSlot(Slot* s, Loc l);
 
     Type ex(Expr* e, const Type* want = nullptr) {
+        bool allow = pendingAllow || (want && want->fallible);
+        pendingAllow = false;
+        bool saved = allowHere;
+        allowHere = allow;
         Type t = ex_(e, want);
+        allowHere = saved;
+        if (t.fallible && !allow) {
+            std::string what = e->k == EK::Call ? "'" + e->s + "' puede devolver un error" : "esto puede ser un error";
+            diag.error(e->loc, what + " (" + typeName(t) + ") y hay que manejarlo",
+                       "usa 'try' para propagarlo o 'else' para dar un valor alternativo: " +
+                           (e->k == EK::Call ? e->s + "(...) else ..." : std::string("x else ...")));
+            t = t.base();
+        }
         e->ty = t;
         return t;
     }
+    void noFallible(const Type& t, const TypeAnn& a, const std::string& what) {
+        if (t.fallible)
+            diag.error(a.loc, what + " no puede ser " + typeName(t),
+                       "!T solo se usa como tipo de retorno de una función; maneja el error antes de guardarlo");
+    }
+    void checkInitLoaded(Slot* s, Loc l);
+    Type tryE(Expr* e, const Type* want);
+    Type elseE(Expr* e, const Type* want);
+    Type errorE(Expr* e, const Type* want);
     Type ex_(Expr* e, const Type* want);
     Type name(Expr* e);
     Type field(Expr* e);
@@ -152,7 +208,8 @@ Type Sema::resolve(const TypeAnn& a) {
                              : "¿quisiste decir '" + s + "'?");
         return ERR;
     }
-    return a.slice ? Type::sliceOf(el) : el;
+    Type t = a.slice ? Type::sliceOf(el) : el;
+    return a.fallible ? t.orError() : t;
 }
 
 // Resuelve los campos de un struct y calcula su tamaño (como el data layout de LLVM).
@@ -170,6 +227,10 @@ void Sema::resolveStruct(StructDecl* d) {
     for (auto& f : d->fields) {
         if (!seen.insert(f.name).second) diag.error(f.loc, "el campo '" + f.name + "' está repetido");
         f.ty = resolve(f.ann);
+        if (f.ty.fallible) {
+            noFallible(f.ty, f.ann, "un campo");
+            f.ty = ERR;
+        }
         if (f.ty.k == TK::Slice) {
             diag.error(f.ann.loc, "los campos de un struct todavía no pueden ser slices",
                        "guarda el slice como un dato aparte en la arena");
@@ -193,7 +254,7 @@ const Type* Sema::local(const std::string& n) {
     auto& sc = C().scopes;
     for (auto it = sc.rbegin(); it != sc.rend(); ++it) {
         auto f = it->find(n);
-        if (f != it->end()) return &f->second;
+        if (f != it->end()) return &f->second.ty;
     }
     return nullptr;
 }
@@ -270,7 +331,7 @@ void Sema::readSlot(Slot* s, Loc l) {
             diag.error(l, "el valor inicial de un dato no puede leer otros datos ('" + s->name + "')");
             break;
         case CtxK::Guard: C().proc->trigSlots.insert(s); break;
-        case CtxK::Init: break;
+        case CtxK::Init: checkInitLoaded(s, l); break;
         case CtxK::Proc: {
             Process* pr = C().proc;
             if (pr->readable.count(s)) pr->usedRead.insert(s);
@@ -311,7 +372,7 @@ void Sema::writeSlot(Slot* s, Loc l) {
             break;
         case CtxK::Guard: diag.error(l, "la condición de when no puede escribir datos"); break;
         case CtxK::DataInit: diag.error(l, "el valor inicial de un dato no puede escribir otros datos"); break;
-        case CtxK::Init: break;
+        case CtxK::Init: checkInitLoaded(s, l); break;
         case CtxK::Proc: {
             Process* pr = C().proc;
             if (pr->writable.count(s)) pr->usedWrite.insert(s);
@@ -343,6 +404,7 @@ Type Sema::ex_(Expr* e, const Type* want) {
         case EK::Name: return name(e);
         case EK::Field: return field(e);
         case EK::Unary: {
+            if (e->s == "try") return tryE(e, want);
             Type t = ex(e->a[0].get(), e->s == "-" ? want : nullptr);
             if (t.err()) return ERR;
             if (e->s == "-") {
@@ -462,6 +524,7 @@ Type Sema::binary(Expr* e, const Type* want) {
     const std::string& op = e->s;
     Expr* L = e->a[0].get();
     Expr* R = e->a[1].get();
+    if (op == "else") return elseE(e, want);
     bool arith = op == "+" || op == "-" || op == "*" || op == "/" || op == "%";
     bool logic = op == "and" || op == "or";
 
@@ -604,6 +667,7 @@ Type Sema::block(Expr* e, const Type* want) {
         Stmt* s = e->stmts[i].get();
         bool last = i + 1 == e->stmts.size();
         if (last && s->k == SK::Expr) {
+            pendingAllow = allowHere;
             Type t = ex(s->e.get(), want);
             if (!t.isVoid()) {
                 e->hasValue = true;
@@ -622,20 +686,117 @@ Type Sema::block(Expr* e, const Type* want) {
 }
 
 Type Sema::ifE(Expr* e, const Type* want) {
+    bool allow = allowHere;
     Type c = ex(e->a[0].get());
     if (!c.err() && c.k != TK::Bool)
         diag.error(e->a[0]->loc, "la condición del if debe ser bool, pero es " + typeName(c));
+    // En init, una arena cargada en una sola rama no cuenta como cargada después del if.
+    std::set<Arena*> before = initLoaded;
+    pendingAllow = allow;
     Type t1 = ex(e->a[1].get(), want);
-    if (e->a.size() < 3) return VOID;
+    std::set<Arena*> after1 = initLoaded;
+    initLoaded = before;
+    if (e->a.size() < 3) {
+        for (Arena* a : before)
+            if (!after1.count(a)) initLoaded.erase(a);
+        return VOID;
+    }
+    pendingAllow = allow;
     Type t2 = ex(e->a[2].get(), want ? want : (t1.numeric() ? &t1 : nullptr));
+    std::set<Arena*> both;
+    for (Arena* a : initLoaded)
+        if (after1.count(a)) both.insert(a);
+    initLoaded = both;
+    // Una rama que termina con error(...) no produce valor: el if toma el tipo de la otra.
+    if (isNever(e->a[1].get()) && !t2.isVoid()) t1 = t2;
+    if (isNever(e->a[2].get()) && !t1.isVoid()) t2 = t1;
     if (t1.isVoid() || t2.isVoid()) return VOID;
     if (t1.err() || t2.err()) return ERR;
     if (t1 != t2) {
+        if (t1.base() == t2.base()) {
+            e->hasValue = true;
+            return t1.orError();
+        }
         diag.error(e->loc, "las ramas del if producen tipos distintos: " + typeName(t1) + " y " + typeName(t2));
         return ERR;
     }
     e->hasValue = true;
     return t1;
+}
+
+// En init, los datos de una arena solo se pueden usar después de cargarla.
+void Sema::checkInitLoaded(Slot* s, Loc l) {
+    if (initLoaded.count(s->arena) || !reportedEarly.insert(s).second) return;
+    diag.error(l, "init usa '" + s->name + "' antes de cargar su arena '" + s->arena->name + "'",
+               "pon 'load " + s->arena->name + "' antes de esta línea (si la carga está dentro de un if, "
+               "solo cuenta dentro de ese if)");
+}
+
+// try f(x): si f falla, la función actual devuelve ese error (o el proceso falla).
+Type Sema::tryE(Expr* e, const Type* want) {
+    Type w = want ? want->base().orError() : ERR;
+    pendingAllow = true;
+    Type t = ex(e->a[0].get(), want ? &w : nullptr);
+    if (t.err()) return ERR;
+    if (!t.fallible) {
+        diag.error(e->loc, "esto no puede fallar (es " + typeName(t) + "): no necesita try", "quita 'try'");
+        return t;
+    }
+    if (C().k == CtxK::Fn && !C().fn->ret.fallible && !C().fn->ret.err())
+        diag.error(e->loc, "try propaga el error, pero la función '" + C().fn->name + "' no devuelve !T",
+                   "declara el tipo de retorno como !" + typeName(C().fn->ret.isVoid() ? INT : C().fn->ret) +
+                       ", o usa else para dar un valor alternativo");
+    return t.base();
+}
+
+// a else b: el valor de a, o b si a es un error.
+Type Sema::elseE(Expr* e, const Type* want) {
+    Expr* L = e->a[0].get();
+    Expr* R = e->a[1].get();
+    bool allow = allowHere;
+    Type w = want ? want->base().orError() : ERR;
+    pendingAllow = true;
+    Type lt = ex(L, want ? &w : nullptr);
+    if (!lt.err() && !lt.fallible) {
+        diag.error(L->loc, "esto no puede fallar (es " + typeName(lt) + "): no necesita else",
+                   "else da un valor alternativo para funciones que devuelven !T");
+        lt = ERR;
+    }
+    Type T = lt.err() ? ERR : lt.base();
+    pendingAllow = allow;
+    Type rt = ex(R, lt.err() ? nullptr : &T);
+    if (lt.err() || rt.err()) return ERR;
+    if (rt.fallible && rt.base() == T) return lt;  // a else b, donde b también puede fallar
+    if (!isNever(R) && !assignable(rt, T)) {
+        diag.error(R->loc, "el valor alternativo de else debe ser " + typeName(T) + ", pero es " + typeName(rt));
+        return ERR;
+    }
+    return T;
+}
+
+// error("mensaje"): en una función que devuelve !T, la termina con ese error;
+// en un proceso, hace fallar la activación (sus escrituras no se publican).
+Type Sema::errorE(Expr* e, const Type* want) {
+    if (e->a.size() != 1 || e->a[0]->k != EK::Str) {
+        diag.error(e->loc, "error recibe un texto entre comillas", "por ejemplo: error(\"el valor es negativo\")");
+        return ERR;
+    }
+    e->a[0]->ty = Type::of(TK::Str);
+    switch (C().k) {
+        case CtxK::Fn:
+            if (!C().fn->ret.fallible && !C().fn->ret.err()) {
+                diag.error(e->loc, "la función '" + C().fn->name + "' no devuelve !T, así que no puede producir un error",
+                           C().fn->retAnn.present ? "declara el tipo de retorno como !" + typeName(C().fn->ret)
+                                                  : "anota el tipo de retorno, por ejemplo: !float");
+                return ERR;
+            }
+            break;
+        case CtxK::DataInit:
+            diag.error(e->loc, "el valor inicial de un dato no puede ser un error");
+            return ERR;
+        default: break;
+    }
+    return want && !want->isVoid() ? *want : VOID;
 }
 
 Type Sema::fnRet(FnDecl* f, Loc l) {
@@ -717,6 +878,7 @@ Type Sema::call(Expr* e, const Type* want) {
                        "escribe los argumentos de '" + e->s + "' sin nombre");
             return ERR;
         }
+    if (e->s == "error" && !fns.count("error")) return errorE(e, want);
     if (BUILTINS.count(e->s)) return builtin(e);
     auto it = fns.find(e->s);
     if (it == fns.end()) {
@@ -785,6 +947,11 @@ Type Sema::fnArg(Expr* f, const std::vector<Type>& params, const std::string& wh
             f->fn = fd;
             checkExternUse(fd, f->loc);
             Type r = fnRet(fd, f->loc);
+            if (r.fallible) {
+                diag.error(f->loc, "'" + fd->name + "' puede devolver un error, así que " + who + " no puede usarla directamente",
+                           "usa una función anónima que maneje el error: x => " + fd->name + "(x) else ...");
+                return ERR;
+            }
             if (fd->params.size() != params.size()) {
                 diag.error(f->loc, "'" + fd->name + "' recibe " +
                                        plural(fd->params.size(), "parámetro", "parámetros") + ", pero " + who +
@@ -974,8 +1141,14 @@ Type Sema::builtin(Expr* e) {
 
 void Sema::stmt(Stmt* s) {
     switch (s->k) {
-        case SK::Let: {
+        case SK::Let:
+        case SK::Var: {
+            bool isVar = s->k == SK::Var;
+            if (isVar && C().k != CtxK::Proc)
+                diag.error(s->loc, "var solo se puede usar dentro de un proceso",
+                           "fuera de los procesos los valores son inmutables: usa let");
             Type want = s->ann.present ? resolve(s->ann) : ERR;
+            if (s->ann.present) noFallible(want, s->ann, isVar ? "una variable var" : "una variable let");
             Type t = ex(s->e.get(), s->ann.present ? &want : nullptr);
             Type final = t;
             if (t.isVoid()) {
@@ -991,7 +1164,7 @@ void Sema::stmt(Stmt* s) {
             } else {
                 final = valueOf(t);
             }
-            C().scopes.back()[s->name] = final;
+            C().scopes.back()[s->name] = Local(final, isVar);
             break;
         }
         case SK::Assign: {
@@ -1002,9 +1175,23 @@ void Sema::stmt(Stmt* s) {
                 break;
             }
             if (s->qual.empty() && local(s->name)) {
-                diag.error(s->loc, "las variables let no se pueden reasignar ('" + s->name + "')",
-                           "crea una nueva: let " + s->name + "2 = ...");
-                ex(s->e.get());
+                Local* lv = nullptr;
+                for (auto it = C().scopes.rbegin(); it != C().scopes.rend() && !lv; ++it) {
+                    auto f = it->find(s->name);
+                    if (f != it->end()) lv = &f->second;
+                }
+                if (!lv->isVar) {
+                    diag.error(s->loc, "las variables let no se pueden reasignar ('" + s->name + "')",
+                               C().k == CtxK::Proc ? "si necesitas cambiarla, declárala con var: var " + s->name + " = ..."
+                                                   : "crea una nueva: let " + s->name + "2 = ...");
+                    ex(s->e.get());
+                    break;
+                }
+                s->toVar = true;
+                Type vt = lv->ty;
+                Type t = ex(s->e.get(), &vt);
+                if (!assignable(t, vt))
+                    diag.error(s->e->loc, "'" + s->name + "' es " + typeName(vt) + ", pero se le asigna " + typeName(t));
                 break;
             }
             Slot* sl = findSlot(s->name, s->qual, s->loc, true);
@@ -1033,6 +1220,12 @@ void Sema::stmt(Stmt* s) {
             }
             s->arena = it->second;
             if (C().k == CtxK::Proc) C().proc->loads.insert(s->arena);
+            if (s->k == SK::Load) {
+                loadedSomewhere.insert(s->arena);
+                if (C().k == CtxK::Init) initLoaded.insert(s->arena);
+            } else if (C().k == CtxK::Init) {
+                initLoaded.erase(s->arena);
+            }
             break;
         }
         case SK::Start:
@@ -1125,7 +1318,7 @@ void Sema::checkProcess(Process* pr) {
 
     if (pr->triggers.empty())
         diag.error(pr->loc, "el proceso '" + pr->name + "' no tiene trigger",
-                   "agrega 'on changed(Dato)', 'on when(condición)' o 'on tick(100ms)'");
+                   "agrega 'on changed(Dato)', 'on each(Dato)', 'on when(condición)' o 'on tick(100ms)'");
     for (auto& t : pr->triggers) {
         switch (t.k) {
             case TrigK::Changed:
@@ -1136,6 +1329,25 @@ void Sema::checkProcess(Process* pr) {
                 }
                 t.slot = findSlot(t.name, t.qual, t.loc, true);
                 if (t.slot) pr->trigSlots.insert(t.slot);
+                break;
+            case TrigK::Each:
+                if (t.qual.empty() && t.name == "Tiempo") {
+                    diag.error(t.loc, "Tiempo cambia continuamente y no puede ser un trigger",
+                               "usa 'on tick(16ms)' y lee el tiempo con 'read Tiempo'");
+                    break;
+                }
+                t.slot = findSlot(t.name, t.qual, t.loc, true);
+                if (!t.slot) break;
+                if (t.slot->ty.k == TK::Slice)
+                    diag.error(t.loc, "each todavía no admite datos de tipo slice ('" + t.name + "' es " +
+                                          typeName(t.slot->ty) + ")",
+                               "usa changed(" + t.name + "), que se activa con el último valor");
+                pr->trigSlots.insert(t.slot);
+                pr->eachSlot = t.slot;
+                t.slot->eachSubs.push_back(pr);
+                if (pr->triggers.size() > 1)
+                    diag.error(t.loc, "each no se puede combinar con otros triggers",
+                               "each corre una vez por cada valor publicado de '" + t.name + "'");
                 break;
             case TrigK::When: {
                 pushCtx(CtxK::Guard, pr);
@@ -1194,27 +1406,32 @@ void Sema::checkProcess(Process* pr) {
                          "usa 'write " + r.name + "'");
 }
 
-// Un solo escritor por dato; orden topológico por niveles; ciclos (permitidos solo con unsafe).
+// Orden topológico por niveles; ciclos (permitidos solo con unsafe).
+//
+// Un dato puede tener varios escritores: corren en orden fijo (el de declaración)
+// y nunca en paralelo entre sí. Si uno de ellos se activa con ese dato (changed o
+// each), debe correr después de los demás escritores, para ver lo que escribieron.
 void Sema::graph() {
     for (auto& pr : P.procs)
-        for (auto* L : {&pr->writes, &pr->updates})
-            for (auto& r : *L) {
-                if (!r.slot) continue;
-                if (r.slot->writer && r.slot->writer != pr.get())
-                    diag.error(r.loc, "el dato '" + r.name + "' ya lo escribe el proceso '" + r.slot->writer->name + "'",
-                               "cada dato tiene un solo escritor: junta esa lógica en un proceso o usa datos distintos");
-                else r.slot->writer = pr.get();
-            }
+        for (Slot* s : P.slots)
+            if (pr->writable.count(s)) s->writers.push_back(pr.get());
 
     size_t n = P.procs.size();
     auto pr = [&](size_t i) { return P.procs[i].get(); };
-    // why[i*n+j]: datos que i escribe y j lee  →  arista i → j (i corre antes)
+    // why[i*n+j]: datos que i escribe y j usa  →  arista i → j (i corre antes)
     std::vector<std::vector<Slot*>> why(n * n);
     for (size_t i = 0; i < n; i++)
         for (size_t j = 0; j < n; j++) {
             if (i == j) continue;
-            for (Slot* s : P.slots)
-                if (pr(i)->writable.count(s) && pr(j)->readable.count(s)) why[i * n + j].push_back(s);
+            for (Slot* s : P.slots) {
+                if (!pr(i)->writable.count(s)) continue;
+                if (pr(j)->writable.count(s)) {
+                    bool trigI = pr(i)->trigSlots.count(s), trigJ = pr(j)->trigSlots.count(s);
+                    if (trigJ || (!trigI && i < j)) why[i * n + j].push_back(s);
+                } else if (pr(j)->readable.count(s)) {
+                    why[i * n + j].push_back(s);
+                }
+            }
         }
     auto edge = [&](size_t i, size_t j) { return !why[i * n + j].empty(); };
 
@@ -1263,7 +1480,9 @@ void Sema::graph() {
                 size_t a = cyc[k], b = cyc[(k + 1) % cyc.size()];
                 chain += pr(a)->name + " → ";
                 if (!detail.empty()) detail += "; ";
-                detail += pr(a)->name + " escribe " + why[a * n + b][0]->name + " que lee " + pr(b)->name;
+                Slot* s = why[a * n + b][0];
+                bool reads = pr(b)->trigSlots.count(s) || !pr(b)->writable.count(s);
+                detail += pr(a)->name + " escribe " + s->name + (reads ? " que lee " : " antes que ") + pr(b)->name;
             }
             chain += pr(cyc[0])->name;
             diag.error(pr(cyc[0])->loc, "hay un ciclo entre procesos: " + chain,
@@ -1311,6 +1530,8 @@ void Sema::run() {
                            "los nombres de datos son únicos en todo el programa");
             slots[S->name] = S.get();
             S->ty = resolve(S->ann);
+            noFallible(S->ty, S->ann, "un dato");
+            if (S->ty.fallible) S->ty = ERR;
             S->id = (int)P.slots.size();
             P.slots.push_back(S.get());
         }
@@ -1329,6 +1550,8 @@ void Sema::run() {
         for (auto& p : F->params) {
             if (!seen.insert(p.name).second) diag.error(p.loc, "el parámetro '" + p.name + "' está repetido");
             p.ty = resolve(p.ann);
+            noFallible(p.ty, p.ann, "un parámetro");
+            if (p.ty.fallible) p.ty = ERR;
         }
         if (F->retAnn.present) F->ret = resolve(F->retAnn);
     }
@@ -1341,7 +1564,12 @@ void Sema::run() {
 
     // Valores iniciales de los datos
     for (Slot* s : P.slots) {
-        if (!s->init) continue;
+        if (!s->init) {
+            if (!s->ty.err())
+                diag.error(s->loc, "el dato '" + s->name + "' necesita un valor inicial",
+                           "por ejemplo: data " + s->name + ": " + typeName(s->ty) + " = " + zeroText(s->ty));
+            continue;
+        }
         pushCtx(CtxK::DataInit);
         Type t = ex(s->init.get(), &s->ty);
         if (!assignable(t, s->ty))
@@ -1365,10 +1593,22 @@ void Sema::run() {
     graph();
 
     if (P.init)
-        for (auto& pr : P.procs)
-            if (!pr->started)
+        for (auto& pr : P.procs) {
+            if (!pr->started) {
                 diag.warning(pr->loc, "el proceso '" + pr->name + "' nunca se inicia",
                              "agrega 'start " + pr->name + "' en el bloque init");
+                continue;
+            }
+            // Un proceso solo corre con sus arenas cargadas: si una nunca se carga, nunca corre.
+            std::set<Arena*> used;
+            for (auto* S : {&pr->readable, &pr->writable})
+                for (Slot* s : *S) used.insert(s->arena);
+            for (Arena* a : used)
+                if (!loadedSomewhere.count(a))
+                    diag.error(pr->loc, "el proceso '" + pr->name + "' usa datos de la arena '" + a->name +
+                                            "', pero esa arena nunca se carga, así que el proceso nunca correría",
+                               "agrega 'load " + a->name + "' en el bloque init");
+        }
 }
 
 }  // namespace

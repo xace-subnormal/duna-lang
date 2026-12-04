@@ -7,7 +7,7 @@
 static const std::set<std::string> KEYWORDS = {
     "arena", "data",  "fn",   "process", "on",    "read", "write", "update",
     "init",  "load",  "unload", "start", "stop",  "let",  "if",    "else",
-    "and",   "or",    "not",  "true",    "false", "unsafe", "type", "extern",
+    "and",   "or",    "not",  "true",    "false", "unsafe", "type", "extern", "var", "try",
 };
 
 std::string describe(const Token& t) {
@@ -37,7 +37,7 @@ static bool isPunct(const Token& t, std::initializer_list<const char*> set) {
 // La línea continúa si termina en uno de estos tokens...
 static bool continuesAfter(const Token& t) {
     return isPunct(t, {"+", "-", "*", "/", "%", "==", "!=", "<", "<=", ">", ">=", "=", ",",
-                       "|>", "=>", ".", ":", "(", "[", "{", "and", "or", "not"});
+                       "|>", "=>", ".", ":", "(", "[", "{", "and", "or", "not", "else", "try"});
 }
 // ...o si la siguiente empieza con uno de estos.
 static bool continuesBefore(const Token& t) {
@@ -181,15 +181,13 @@ std::vector<Token> lex(const std::string& src) {
         }
         if (matched) continue;
 
-        if (strchr("(){}[],:.=<>+-*/%;", c)) {
+        if (strchr("(){}[],:.=<>+-*/%;!", c)) {
             if (c == '(' || c == '[' || c == '{') stack.push_back(c);
             if ((c == ')' || c == ']' || c == '}') && !stack.empty()) stack.pop_back();
             push(Tk::Punct, std::string(1, c), loc);
             adv();
             continue;
         }
-        if (c == '!')
-            lexFail(loc, "carácter inesperado '!'", "para negar se escribe 'not', por ejemplo: not listo");
         if (c == '&' || c == '|')
             lexFail(loc, std::string("carácter inesperado '") + c + "'",
                     "los operadores lógicos se escriben 'and' y 'or'");

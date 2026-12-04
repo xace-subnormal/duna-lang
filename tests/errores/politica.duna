@@ -1,0 +1,9 @@
+// espera: qué hacer ante un error: se esperaba stop, continue o exit
+arena A {
+    data X: int = 0
+}
+process p
+    on   changed(X)
+    read X
+= print(X)
+init { load A; start p on error reintentar }

@@ -22,6 +22,7 @@ struct Type {
     const StructDecl* s = nullptr;       // struct (si k == Struct) o struct de e1
     const StructDecl* s2 = nullptr;      // struct de e2
     int width = 0;                       // valores por elemento de flujo (zip = 2)
+    bool fallible = false;               // !T: un T o un error
 
     static Type of(TK k) { Type t; t.k = k; return t; }
     static Type structOf(const StructDecl* d) { Type t; t.k = TK::Struct; t.s = d; return t; }
@@ -38,14 +39,17 @@ struct Type {
         t.s = i == 0 ? s : s2;
         return t;
     }
+    Type base() const { Type t = *this; t.fallible = false; return t; }
+    Type orError() const { Type t = *this; t.fallible = true; return t; }
     bool err() const { return k == TK::Error; }
     bool isVoid() const { return k == TK::Void; }
     bool isStruct() const { return k == TK::Struct; }
-    bool numeric() const { return k == TK::Int || k == TK::Float; }
-    bool scalar() const { return k == TK::Int || k == TK::Float || k == TK::Bool; }
+    bool numeric() const { return !fallible && (k == TK::Int || k == TK::Float); }
+    bool scalar() const { return !fallible && (k == TK::Int || k == TK::Float || k == TK::Bool); }
     bool element() const { return scalar() || isStruct(); }  // lo que puede ir en un slice
     bool operator==(const Type& o) const {
-        return k == o.k && e1 == o.e1 && e2 == o.e2 && s == o.s && s2 == o.s2 && width == o.width;
+        return k == o.k && e1 == o.e1 && e2 == o.e2 && s == o.s && s2 == o.s2 && width == o.width &&
+               fallible == o.fallible;
     }
     bool operator!=(const Type& o) const { return !(*this == o); }
 };
@@ -53,6 +57,7 @@ struct Type {
 struct TypeAnn {
     std::string name;
     bool slice = false;
+    bool fallible = false;  // !T
     bool present = false;
     Loc loc;
 };

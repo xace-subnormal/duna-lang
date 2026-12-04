@@ -1,0 +1,6 @@
+despacho 3 → quedan 7
+despacho 4 → quedan 3
+error en tiempo de ejecución (proceso 'despachar'): línea 11: no hay stock suficiente; el proceso sigue activo
+despacho 2 → quedan 1
+stock: 1  despachados: 3
+raíces: [2.0, -1.0, 3.0]

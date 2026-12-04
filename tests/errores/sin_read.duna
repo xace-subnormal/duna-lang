@@ -1,7 +1,7 @@
 // espera: el proceso 'p' no declara que lee 'B'
 arena X {
-    data A: int
-    data B: int
+    data A: int = 0
+    data B: int = 0
 }
 process p
     on changed(A)

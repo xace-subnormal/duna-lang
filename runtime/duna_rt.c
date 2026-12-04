@@ -14,9 +14,15 @@
 // La salida de los procesos que corren en paralelo se guarda en un buffer por
 // proceso y se imprime en el orden de la tabla: el resultado es determinista.
 // DUNA_HILOS=n fija la cantidad de hilos (1 = todo secuencial).
+//
+// Fallos: si un proceso falla (error(...), try o un pánico como un índice fuera de
+// rango), la activación se abandona con longjmp y sus escrituras no se publican.
+// El supervisor aplica lo que init indicó con start (stop por defecto). El programa
+// termina con código 101 si algún proceso se detuvo por un fallo.
 #define _GNU_SOURCE
 #include <math.h>
 #include <pthread.h>
+#include <setjmp.h>
 #include <stdatomic.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -45,9 +51,15 @@ extern const int64_t duna_slot_trig_off[];
 extern const int64_t duna_slot_trig[];
 extern const int64_t duna_narenas;
 extern const char *const duna_arena_names[];
+extern const int64_t duna_neach;
+extern const int64_t duna_each_slot[];
+extern const int64_t duna_each_proc[];
+extern const int64_t duna_each_size[];
+extern void *const duna_each_buf[];
 extern void duna_program_init(void);
 
 #define FLAG_EXCLUSIVE 1
+enum { ON_ERROR_STOP, ON_ERROR_CONTINUE, ON_ERROR_EXIT };
 
 // Con -DDUNA_HELGRIND la sincronización se describe a Helgrind mediante anotaciones
 // (útil con libcs como musl, cuyos mutex y condvars Helgrind no intercepta).
@@ -115,6 +127,29 @@ static void fatal(const char *msg) {
     if (current >= 0) fprintf(stderr, " (proceso '%s')", duna_proc_names[current]);
     fprintf(stderr, ": %s\n", msg);
     _exit(101);
+}
+
+// Dentro de un proceso, un fallo vuelve a run_once; fuera (init), termina el programa.
+static _Thread_local jmp_buf *fail_jmp;
+static _Thread_local char fail_msg[320];
+
+static void failure(const char *msg) {
+    if (fail_jmp) {
+        snprintf(fail_msg, sizeof fail_msg, "%s", msg);
+        longjmp(*fail_jmp, 1);
+    }
+    fatal(msg);
+}
+
+typedef struct {
+    const char *msg;
+    int64_t line;
+} DunaErr;
+
+void duna_fail(const DunaErr *e) {
+    char m[300];
+    snprintf(m, sizeof m, "línea %lld: %s", (long long)e->line, e->msg);
+    failure(m);
 }
 
 // ---------------------------------------------------------------- arenas
@@ -226,24 +261,50 @@ static bool grow_in_place(int64_t a, void *p, size_t old, size_t nw) {
     return true;
 }
 
-// Guarda un slice en un dato: reutiliza su memoria si cabe; si no, la agranda.
-// La capacidad se duplica (lo que queda abandonado en la arena suma menos que el
-// bloque actual) y, si el bloque es el último de la arena, crece en su lugar.
-void duna_slice_store(DunaSlice *slot, int64_t *cap, int64_t arena, void *data, int64_t len, int64_t esz) {
-    if (len > *cap || !slot->p) {
-        int64_t nc = *cap * 2;
-        if (nc < len) nc = len;
-        if (nc < 4) nc = 4;
-        // Todo con el mutex de la arena: otros procesos pueden estar reservando en ella.
-        mu_lock(&arena_mu[arena]);
-        bool inplace = slot->p && grow_in_place(arena, slot->p, round16(*cap * esz), round16(nc * esz));
-        // Si se mueve, el bloque viejo sigue válido: data puede apuntar a él.
-        if (!inplace) slot->p = bump(&arena_head[arena], round16(nc * esz));
-        note_reserved(arena);
-        mu_unlock(&arena_mu[arena]);
-        *cap = nc;
+// Asegura que un buffer de la arena tenga lugar para n elementos. La capacidad se
+// duplica (lo que queda abandonado en la arena suma menos que el bloque actual) y,
+// si el bloque es el último de la arena, crece en su lugar. No conserva el contenido
+// si se mueve.
+static void grow_buf(void **buf, int64_t *cap, int64_t arena, int64_t n, int64_t esz) {
+    if (n <= *cap && *buf) return;
+    int64_t nc = *cap * 2;
+    if (nc < n) nc = n;
+    if (nc < 4) nc = 4;
+    // Con el mutex de la arena: otros procesos pueden estar reservando en ella.
+    mu_lock(&arena_mu[arena]);
+    bool inplace = *buf && grow_in_place(arena, *buf, round16(*cap * esz), round16(nc * esz));
+    if (!inplace) *buf = bump(&arena_head[arena], round16(nc * esz));
+    note_reserved(arena);
+    mu_unlock(&arena_mu[arena]);
+    *cap = nc;
+}
+
+// Cada dato slice tiene dos buffers en su arena: el publicado y uno de trabajo.
+// Un proceso puede escribir su resultado directamente en el de trabajo.
+void *duna_slot_reserve(void **wbuf, int64_t *wcap, int64_t arena, int64_t n, int64_t esz) {
+    grow_buf(wbuf, wcap, arena, n, esz);
+    return *wbuf;
+}
+
+// Publica un slice: si no está ya en el buffer de trabajo, lo copia ahí; después
+// intercambia los buffers. El buffer publicado anterior no se toca hasta la próxima
+// escritura del dato, así que los valores que apuntan a él siguen siendo válidos.
+void duna_slot_commit(DunaSlice *slot, int64_t *cap, void **wbuf, int64_t *wcap, int64_t arena, void *data,
+                      int64_t len, int64_t esz) {
+    if (slot->p && data == slot->p) {  // el mismo valor que ya estaba publicado
+        slot->len = len;
+        return;
     }
-    if (data != slot->p && len > 0) memmove(slot->p, data, (size_t)(len * esz));
+    if (!*wbuf || data != *wbuf) {
+        grow_buf(wbuf, wcap, arena, len, esz);
+        if (len > 0) memmove(*wbuf, data, (size_t)(len * esz));
+    }
+    void *p = slot->p;
+    int64_t c = *cap;
+    slot->p = *wbuf;
+    *cap = *wcap;
+    *wbuf = p;
+    *wcap = c;
     slot->len = len;
 }
 
@@ -274,6 +335,10 @@ static void sleep_until(double t) {
 static bool *enabled, *last;
 static atomic_bool *pending;
 static double *next_tick;
+static int64_t *on_error;     // política del supervisor por proceso
+static int64_t *nfailed;      // fallos de la última ejecución
+static Buf *errbufs;          // mensajes de error de la última ejecución
+static bool any_failed, in_init;
 
 void duna_changed(int64_t slot) {
     for (int64_t k = duna_slot_trig_off[slot]; k < duna_slot_trig_off[slot + 1]; k++) {
@@ -283,7 +348,69 @@ void duna_changed(int64_t slot) {
     }
 }
 
-void duna_start(int64_t p) {
+// ---- colas de on each(Dato): una por proceso, con copias de los valores publicados
+typedef struct {
+    unsigned char *p;
+    size_t head, len, cap;  // bytes: [head, len) están pendientes
+    pthread_mutex_t mu;
+} Queue;
+
+static Queue *queues;          // por entrada de duna_each_*
+static int64_t *proc_each;     // por proceso: su cola, o -1
+
+static void queue_push(Queue *q, const void *v, size_t n) {
+    mu_lock(&q->mu);
+    if (q->len + n > q->cap) {
+        if (q->head > 0) {  // compacta antes de crecer
+            memmove(q->p, q->p + q->head, q->len - q->head);
+            q->len -= q->head;
+            q->head = 0;
+        }
+        if (q->len + n > q->cap) {
+            size_t c = q->cap ? q->cap * 2 : 64 * n;
+            while (c < q->len + n) c *= 2;
+            q->p = realloc(q->p, c);
+            if (!q->p) fatal("sin memoria");
+            q->cap = c;
+        }
+    }
+    memcpy(q->p + q->len, v, n);
+    q->len += n;
+    mu_unlock(&q->mu);
+}
+
+static bool queue_pop(Queue *q, void *v, size_t n) {
+    mu_lock(&q->mu);
+    bool ok = q->head < q->len;
+    if (ok) {
+        memcpy(v, q->p + q->head, n);
+        q->head += n;
+        if (q->head == q->len) q->head = q->len = 0;
+    }
+    mu_unlock(&q->mu);
+    return ok;
+}
+
+static void queue_clear(Queue *q) {
+    mu_lock(&q->mu);
+    q->head = q->len = 0;
+    mu_unlock(&q->mu);
+}
+
+// Un dato se publicó: cada proceso con on each(dato) recibe una copia del valor.
+// Reciben los procesos activos (y, durante init, todos: así ven los valores iniciales).
+void duna_publish(int64_t slot, const void *v, int64_t size) {
+    for (int64_t k = 0; k < duna_neach; k++) {
+        if (duna_each_slot[k] != slot) continue;
+        int64_t p = duna_each_proc[k];
+        if (p == current || !(enabled[p] || in_init)) continue;
+        queue_push(&queues[k], v, (size_t)size);
+        atomic_store_explicit(&pending[p], true, memory_order_relaxed);
+    }
+}
+
+void duna_start(int64_t p, int64_t policy) {
+    on_error[p] = policy;
     if (enabled[p]) return;
     enabled[p] = true;
     if (duna_tick_ms[p] > 0) next_tick[p] = now() + (double)duna_tick_ms[p] / 1000.0;
@@ -292,6 +419,7 @@ void duna_start(int64_t p) {
 void duna_stop(int64_t p) {
     enabled[p] = false;
     atomic_store(&pending[p], false);
+    if (proc_each[p] >= 0) queue_clear(&queues[proc_each[p]]);
 }
 
 void duna_exit(int64_t code) {
@@ -302,23 +430,66 @@ void duna_exit(int64_t code) {
 
 static bool arenas_ok(int64_t i) { return (duna_proc_arenas[i] & loaded_mask) == duna_proc_arenas[i]; }
 
+static void buf_printf(Buf *b, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
+
+// Una activación. Si falla, el proceso no publicó nada (publica al terminar):
+// se descarta la memoria temporal y se anota el error para el supervisor.
+static bool run_once(int64_t i) {
+    jmp_buf jb;
+    volatile bool ok = true;
+    fail_jmp = &jb;
+    if (setjmp(jb) == 0) {
+        bool run = true;
+        if (duna_guards[i]) {
+            // when(cond): solo se activa cuando la condición pasa de falsa a verdadera.
+            bool v = duna_guards[i]();
+            scratch_reset();
+            run = v && !last[i];
+            last[i] = v;
+        }
+        if (run) duna_procs[i]();
+    } else {
+        ok = false;
+        nfailed[i]++;
+        static const char *const what[] = {"el proceso se detiene", "el proceso sigue activo", "el programa termina"};
+        buf_printf(&errbufs[i], "error en tiempo de ejecución (proceso '%s'): %s; %s\n", duna_proc_names[i], fail_msg,
+                   what[on_error[i]]);
+    }
+    fail_jmp = NULL;
+    scratch_reset();
+    return ok;
+}
+
 static void run_proc(int64_t i, bool buffered) {
     current = i;
     tl_out = buffered ? &outbufs[i] : NULL;
-    bool run = true;
-    if (duna_guards[i]) {
-        // when(cond): solo se activa cuando la condición pasa de falsa a verdadera.
-        bool v = duna_guards[i]();
-        scratch_reset();
-        run = v && !last[i];
-        last[i] = v;
-    }
-    if (run) {
-        duna_procs[i]();
-        scratch_reset();
+    int64_t k = proc_each[i];
+    if (k < 0) {
+        run_once(i);
+    } else {
+        // on each: una activación por cada valor en la cola, en orden.
+        while (queue_pop(&queues[k], duna_each_buf[k], (size_t)duna_each_size[k]))
+            if (!run_once(i) && on_error[i] != ON_ERROR_CONTINUE) break;
     }
     current = -1;
     tl_out = NULL;
+}
+
+// Después de cada ejecución (en el hilo principal y en orden): imprime la salida y
+// los errores, y el supervisor aplica la política del proceso si falló.
+static void after_run(int64_t i) {
+    flush_buf(&outbufs[i]);
+    if (!nfailed[i]) return;
+    nfailed[i] = 0;
+    if (on_error[i] == ON_ERROR_STOP) any_failed = true;  // con continue, el fallo estaba previsto
+    fflush(stdout);
+    fwrite(errbufs[i].p, 1, errbufs[i].len, stderr);
+    errbufs[i].len = 0;
+    if (on_error[i] == ON_ERROR_EXIT) {
+        memory_report();
+        exit(101);
+    }
+    if (on_error[i] == ON_ERROR_STOP) duna_stop(i);
 }
 
 // ---------------------------------------------------------------- hilos
@@ -378,7 +549,7 @@ static void run_parallel(const int64_t *items, int64_t n) {
     mu_lock(&pool_mu);
     while (busy > 0) cond_wait(&done_cv, &pool_mu);
     mu_unlock(&pool_mu);
-    for (int64_t k = 0; k < n; k++) flush_buf(&outbufs[items[k]]);
+    for (int64_t k = 0; k < n; k++) after_run(items[k]);
 }
 
 // ---------------------------------------------------------------- planificador
@@ -399,8 +570,14 @@ static void run_waves(void) {
             }
             if (np >= 2 && nthreads > 1) run_parallel(par_items, np);
             else
-                for (int64_t k = 0; k < np; k++) run_proc(par_items[k], false);
-            for (int64_t k = 0; k < ne; k++) run_proc(exc_items[k], false);
+                for (int64_t k = 0; k < np; k++) {
+                    run_proc(par_items[k], false);
+                    after_run(par_items[k]);
+                }
+            for (int64_t k = 0; k < ne; k++) {
+                run_proc(exc_items[k], false);
+                after_run(exc_items[k]);
+            }
         }
         bool again = false;
         for (int64_t k = 0; k < duna_nprocs && !again; k++) again = atomic_load(&pending[k]) && enabled[k];
@@ -424,6 +601,16 @@ int main(void) {
 #endif
     next_tick = calloc(n, sizeof(double));
     outbufs = calloc(n, sizeof(Buf));
+    errbufs = calloc(n, sizeof(Buf));
+    on_error = calloc(n, sizeof(int64_t));
+    nfailed = calloc(n, sizeof(int64_t));
+    proc_each = malloc(n * sizeof(int64_t));
+    for (size_t i = 0; i < n; i++) proc_each[i] = -1;
+    queues = calloc(duna_neach > 0 ? (size_t)duna_neach : 1, sizeof(Queue));
+    for (int64_t k = 0; k < duna_neach; k++) {
+        pthread_mutex_init(&queues[k].mu, NULL);
+        proc_each[duna_each_proc[k]] = k;
+    }
     par_items = calloc(n, sizeof(int64_t));
     exc_items = calloc(n, sizeof(int64_t));
 
@@ -432,7 +619,9 @@ int main(void) {
     if (cores < 1) cores = 1;
     nthreads = (int)(cores < (long)n ? cores : (long)n);
 
+    in_init = true;
     duna_program_init();
+    in_init = false;
     scratch_reset();
     run_waves();
 
@@ -455,12 +644,27 @@ int main(void) {
     }
     fflush(stdout);
     memory_report();
-    return 0;
+    return any_failed ? 101 : 0;
 }
 
 // ---------------------------------------------------------------- impresión
 
 void duna_print_str(const char *s) { out(s, strlen(s)); }
+
+#include <stdarg.h>
+static void buf_printf(Buf *b, const char *fmt, ...) {
+    char m[512];
+    va_list ap;
+    va_start(ap, fmt);
+    int k = vsnprintf(m, sizeof m, fmt, ap);
+    va_end(ap);
+    if (k < 0) return;
+    if ((size_t)k >= sizeof m) k = sizeof m - 1;
+    Buf *saved = tl_out;
+    tl_out = b;
+    out(m, (size_t)k);
+    tl_out = saved;
+}
 
 void duna_print_int(int64_t v) {
     char buf[32];
@@ -493,17 +697,17 @@ void duna_panic_index(int64_t line, int64_t idx, int64_t len) {
     char m[160];
     snprintf(m, sizeof m, "línea %lld: índice %lld fuera de rango (el slice tiene %lld elementos)", (long long)line,
              (long long)idx, (long long)len);
-    fatal(m);
+    failure(m);
 }
 
 void duna_panic_div(int64_t line) {
     char m[96];
     snprintf(m, sizeof m, "línea %lld: división entre cero", (long long)line);
-    fatal(m);
+    failure(m);
 }
 
 void duna_panic_empty(int64_t line, const char *what) {
     char m[128];
     snprintf(m, sizeof m, "línea %lld: %s de un flujo vacío", (long long)line, what);
-    fatal(m);
+    failure(m);
 }

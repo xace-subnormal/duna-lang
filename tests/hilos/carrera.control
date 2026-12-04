@@ -3,7 +3,7 @@
 // y TSan debe detectar la carrera. No es un programa de prueba normal.
 arena X {
     data N: int = 3_000_000
-    data A: int
+    data A: int = 0
 }
 process w
     on changed(N)

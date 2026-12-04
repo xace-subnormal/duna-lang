@@ -3,11 +3,11 @@
 // varias oleadas con tick, y un proceso final que depende de todos.
 arena X {
     data N:  int = 300000
-    data A:  []float
-    data B:  []int
-    data C:  float
-    data D:  int
-    data R:  int
+    data A:  []float = []
+    data B:  []int = []
+    data C:  float = 0.0
+    data D:  int = 0
+    data R:  int = 0
 }
 process pa
     on tick(5ms)

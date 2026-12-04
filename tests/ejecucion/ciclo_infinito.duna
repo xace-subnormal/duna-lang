@@ -1,7 +1,7 @@
 // espera: un ciclo entre procesos (unsafe) no se estabiliza
 arena X {
-    data A: int
-    data B: int
+    data A: int = 0
+    data B: int = 0
 }
 unsafe process a
     on changed(B)

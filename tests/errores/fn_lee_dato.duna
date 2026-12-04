@@ -1,6 +1,6 @@
 // espera: las funciones fn son puras: no pueden leer el dato 'A'
 arena X {
-    data A: int
+    data A: int = 0
 }
 fn f() int = A + 1
 init { load X; print(f()) }

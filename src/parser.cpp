@@ -3,12 +3,13 @@
 //   programa  := (type | arena | fn | extern | process | init)*
 //   type      := 'type' Nombre '{' (campo ':' tipo)* '}'
 //   arena     := 'arena' Nombre '{' ('data' nombre ':' tipo ('=' expr)?)* '}'
-//   fn        := 'fn' nombre '(' params ')' tipo? '=' expr
+//   fn        := 'fn' nombre '(' params ')' tipo? '=' expr      (tipo: int, []int, !int...)
 //   extern    := 'extern' 'fn' nombre '(' params ')' tipo?
 //   process   := 'unsafe'? 'process' nombre (on | read | write | update)* '=' expr
 //   init      := 'init' bloque
 //
-// Precedencia de menor a mayor: or, and, not, comparación, |>, + -, * / %, unario, postfijo.
+// Precedencia de menor a mayor: else (alternativa a un error), or, and, not,
+// comparación, |>, + -, * / %, unario (- try), postfijo.
 // Así `xs |> count == 0` y `a + b |> f` se leen de forma natural.
 #include "parser.h"
 
@@ -127,6 +128,7 @@ TypeAnn Parser::type() {
     TypeAnn t;
     t.loc = cur().loc;
     t.present = true;
+    if (accept("!")) t.fallible = true;
     if (accept("[")) {
         expect("]", "en el tipo slice", "un slice se escribe []int");
         t.slice = true;
@@ -238,7 +240,7 @@ void Parser::nameList(std::vector<NameRef>& out) {
 Trigger Parser::trigger() {
     Trigger t;
     t.loc = cur().loc;
-    std::string k = ident("un trigger (changed, when o tick)");
+    std::string k = ident("un trigger (changed, each, when o tick)");
     if (k == "changed") {
         t.k = TrigK::Changed;
         expect("(", "después de changed");
@@ -247,6 +249,14 @@ Trigger Parser::trigger() {
         t.qual = r.qual;
         t.loc = r.loc;
         expect(")", "al final de changed(...)");
+    } else if (k == "each") {
+        t.k = TrigK::Each;
+        expect("(", "después de each");
+        NameRef r = nameRef();
+        t.name = r.name;
+        t.qual = r.qual;
+        t.loc = r.loc;
+        expect(")", "al final de each(...)");
     } else if (k == "when") {
         t.k = TrigK::When;
         expect("(", "después de when");
@@ -268,7 +278,7 @@ Trigger Parser::trigger() {
         expect(")", "al final de tick(...)");
     } else {
         fail(t.loc, "trigger desconocido '" + k + "'",
-             "los triggers son changed(Dato), when(condición) y tick(100ms)");
+             "los triggers son changed(Dato), each(Dato), when(condición) y tick(100ms)");
     }
     return t;
 }
@@ -299,7 +309,18 @@ void Parser::process(Program& P, bool isUnsafe) {
 
 // ---------------------------------------------------------------- expresiones
 
-ExprP Parser::expr() { return orE(); }
+ExprP Parser::expr() {
+    ExprP l = orE();
+    if (is("else")) {
+        // f(x) else 0: el valor de la derecha reemplaza a un error.
+        ExprP b = mk(EK::Binary, cur().loc);
+        b->s = T[p++].s;
+        b->a.push_back(std::move(l));
+        b->a.push_back(expr());
+        return b;
+    }
+    return l;
+}
 
 ExprP Parser::pipe() {
     ExprP l = add();
@@ -400,6 +421,12 @@ ExprP Parser::mul() {
 }
 
 ExprP Parser::unary() {
+    if (is("try")) {
+        ExprP u = mk(EK::Unary, cur().loc);
+        u->s = T[p++].s;
+        u->a.push_back(unary());
+        return u;
+    }
     if (is("-")) {
         Loc l = cur().loc;
         p++;
@@ -550,6 +577,7 @@ ExprP Parser::primary() {
     }
     if (is("{")) return block();
     if (is("if")) return ifExpr();
+    if (is("!")) fail(t.loc, "'!' solo se usa en tipos (!int)", "para negar se escribe 'not', por ejemplo: not listo");
     if (is("unsafe")) {
         p++;
         if (!is("{"))
@@ -599,11 +627,14 @@ ExprP Parser::ifExpr() {
 
 StmtP Parser::stmt() {
     Loc l = cur().loc;
-    if (accept("let")) {
-        StmtP s = std::make_unique<Stmt>(SK::Let, l);
+    if (is("let") || is("var")) {
+        bool isVar = is("var");
+        p++;
+        StmtP s = std::make_unique<Stmt>(isVar ? SK::Var : SK::Let, l);
         s->name = ident("el nombre de la variable");
         if (accept(":")) s->ann = type();
-        expect("=", "en la declaración let", "por ejemplo: let total = a + b");
+        expect("=", isVar ? "en la declaración var" : "en la declaración let",
+               isVar ? "por ejemplo: var total = 0" : "por ejemplo: let total = a + b");
         s->e = expr();
         return s;
     }
@@ -618,6 +649,20 @@ StmtP Parser::stmt() {
             if (cur().t == Tk::Ident && cur().s == "from")
                 fail(cur().loc, "'load ... from' todavía no está implementado en esta versión",
                      "por ahora los datos toman su valor inicial de la declaración 'data'");
+            if (sm.k == SK::Start && accept("on")) {
+                if (!(cur().t == Tk::Ident && cur().s == "error"))
+                    fail(cur().loc, "se esperaba 'error' después de 'start " + s->name + " on'",
+                         "por ejemplo: start " + s->name + " on error continue");
+                p++;
+                if (is("stop")) s->onError = OnError::Stop;
+                else if (cur().t == Tk::Ident && cur().s == "continue") s->onError = OnError::Continue;
+                else if (cur().t == Tk::Ident && cur().s == "exit") s->onError = OnError::Exit;
+                else
+                    fail(cur().loc, "qué hacer ante un error: se esperaba stop, continue o exit, pero encontré " +
+                                        describe(cur()),
+                         "stop detiene el proceso (por defecto), continue lo mantiene activo y exit termina el programa");
+                p++;
+            }
             return s;
         }
     }

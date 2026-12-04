@@ -1,0 +1,3 @@
+// espera: la función 'f' no devuelve !T, así que no puede producir un error
+fn f(x: int) int = if x < 0 { error("negativo") } else { x }
+init { print(f(1)) }

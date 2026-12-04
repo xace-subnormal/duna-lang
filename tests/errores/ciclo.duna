@@ -1,7 +1,7 @@
 // espera: hay un ciclo entre procesos: a → b → a
 arena X {
-    data A: int
-    data B: int
+    data A: int = 0
+    data B: int = 0
 }
 process a
     on changed(B)

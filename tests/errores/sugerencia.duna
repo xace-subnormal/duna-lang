@@ -1,6 +1,6 @@
 // espera: ¿quisiste decir 'Contador'?
 arena X {
-    data Contador: int
+    data Contador: int = 0
 }
 process p
     on changed(Contadr)

@@ -178,6 +178,7 @@ static std::string backend(const std::string& ir, int optLevel, const std::strin
 static std::string trigText(const Trigger& t) {
     switch (t.k) {
         case TrigK::Changed: return "changed(" + (t.qual.empty() ? "" : t.qual + ".") + t.name + ")";
+        case TrigK::Each: return "each(" + (t.qual.empty() ? "" : t.qual + ".") + t.name + ")";
         case TrigK::When: return "when(...)";
         case TrigK::Tick: return "tick(" + std::to_string(t.ms) + "ms)";
     }

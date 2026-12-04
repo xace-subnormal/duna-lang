@@ -1,0 +1,5 @@
+// espera: el dato 'Puntos' necesita un valor inicial
+arena A {
+    data Puntos: int
+}
+init { load A }

@@ -4,10 +4,10 @@
 
 arena Datos {
     data N: int = 30_000_000
-    data A: float
-    data B: float
-    data C: float
-    data D: float
+    data A: float = 0.0
+    data B: float = 0.0
+    data C: float = 0.0
+    data D: float = 0.0
 }
 
 process a

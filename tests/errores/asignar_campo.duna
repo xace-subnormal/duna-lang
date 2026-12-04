@@ -1,7 +1,7 @@
 // espera: no se puede asignar a un campo
 type Vec2 { x: float, y: float }
 arena X {
-    data P: Vec2
+    data P: Vec2 = Vec2()
 }
 init {
     load X

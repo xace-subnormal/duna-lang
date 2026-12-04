@@ -1,6 +1,6 @@
 // espera: no declara dónde guardarlo
 arena X {
-    data A: int
+    data A: int = 0
 }
 process p
     on changed(A)

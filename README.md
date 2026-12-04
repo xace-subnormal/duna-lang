@@ -27,8 +27,8 @@ Al ejecutar, `DUNA_HILOS=n` fija la cantidad de hilos (`1` = todo secuencial).
 // Comentarios con //. Las instrucciones se separan con saltos de línea (o ;).
 
 arena Estado {                       // datos con el mismo tiempo de vida
-    data Contador: int = 0           // slot con valor inicial
-    data Muestras: []float           // sin valor: 0, false o []
+    data Contador: int = 0           // todo dato lleva valor inicial
+    data Muestras: []float = []
 }
 
 fn doble(x: int) int = x * 2         // función pura, de una expresión
@@ -42,8 +42,10 @@ process contar                       // proceso: trigger + datos que usa + cuerp
 process mostrar
     on changed(Contador)             // los datos del trigger se pueden leer
 = {
-    let mitad = Contador / 2         // let: variable local inmutable
-    print("contador:", Contador, mitad)
+    let mitad = Contador / 2         // let: inmutable
+    var veces = 1                    // var: cambia (solo dentro de procesos)
+    if Contador > 3 { veces = 2 }
+    print("contador:", Contador, mitad, veces)
     if Contador >= 5 { exit() }
 }
 
@@ -54,8 +56,8 @@ init {                               // configuración inicial, no es un main
 }
 ```
 
-**Palabras clave (24):** `type arena data fn extern process on read write update
-init load unload start stop let if else and or not true false unsafe`.
+**Palabras clave (26):** `type arena data fn extern process on read write update
+init load unload start stop let var if else and or not true false try unsafe`.
 
 **Tipos:** `int` (i64), `float` (f64), `bool`, structs declarados con `type`, y
 slices de todos ellos: `[]int`, `[]Vec2`... También se aceptan `i64` y `f64`. Un entero literal se
@@ -84,9 +86,33 @@ Los structs pueden anidarse (`Particula { pos: Vec2, vel: Vec2 }`), pero sus
 campos todavía no pueden ser slices. Los `[]Struct` guardan los elementos uno tras
 otro (AoS). Un dato no se modifica campo a campo: se asigna un valor completo.
 
-**Triggers:** `changed(Dato)`, `when(condición)` (se activa cuando la condición
-pasa de falsa a verdadera) y `tick(100ms)` / `tick(1s)`. Se pueden combinar
-`changed` y `tick` separándolos con comas; `when` va solo.
+**Triggers:**
+
+| Trigger | Se activa |
+|---|---|
+| `changed(Dato)` | cuando el dato cambia. Si cambia varias veces antes de que el proceso corra, corre una sola vez y ve el último valor. |
+| `each(Dato)` | una vez por cada valor publicado, en orden, aunque se repita. Al leer `Dato`, el proceso ve ese valor. |
+| `when(condición)` | cuando la condición pasa de falsa a verdadera. |
+| `tick(100ms)`, `tick(1s)` | periódicamente. |
+
+`changed` y `tick` se pueden combinar separándolos con comas; `each` y `when` van
+solos. `each` todavía no admite datos de tipo slice. Ver `examples/eventos.duna`.
+
+**Errores como valores:**
+
+```
+fn raiz(x: float) !float =                 // !T: un T o un error
+    if x < 0.0 { error("raíz de un número negativo") } else { sqrt(x) }
+
+fn hipotenusa(a: float, b: float) !float =
+    try raiz(a * a + b * b)                // try: si falla, devuelve el error
+
+raiz(x) else 0.0                           // else: valor alternativo si falla
+```
+
+El compilador obliga a manejar todo `!T` con `try` o `else`: un `!T` no se puede
+guardar en un dato ni en una variable. En un proceso, `try` y `error("...")` hacen
+fallar la activación. Ver `examples/errores.duna`.
 
 **Tuberías:** `x |> f(a)` equivale a `f(x, a)`. La biblioteca incluye:
 
@@ -101,7 +127,7 @@ Las funciones se pasan por nombre (`map(doble)`) o como funciones anónimas
 sin slices intermedios; LLVM además suele vectorizarla. Puedes verlo con
 `dunac ir --opt`.
 
-Otras funciones: `print(...)`, `exit(código?)`, `len`, `abs`, `sqrt`,
+Otras funciones: `print(...)`, `exit(código?)`, `error("...")`, `len`, `abs`, `sqrt`,
 `min(a, b)`, `max(a, b)`, `int`, `float`. Dato del sistema: `Tiempo`
 (segundos desde el inicio; se declara con `read Tiempo`).
 
@@ -117,9 +143,38 @@ que se escriban, así que el runtime los ejecuta a la vez en un pool de hilos
 - cada hilo tiene su propia arena temporal, y las arenas de datos se protegen con
   un mutex al crecer;
 - los procesos con efectos globales (`load`, `unload`, `start`, `stop`, `exit`,
-  `unsafe`) corren solos, después de los paralelos de su nivel.
+  `unsafe`) corren solos, después de los paralelos de su nivel;
+- un dato puede tener varios escritores: corren en orden fijo (el de declaración)
+  y nunca en paralelo entre sí. Si uno de ellos se activa con ese dato, corre
+  después de los demás, para ver lo que escribieron.
+
+### Publicación atómica
+
+Un proceso trabaja sobre copias locales de los datos que escribe (y al leerlos ve
+sus propias escrituras). Al terminar, publica todos sus cambios juntos. Nadie ve un
+estado a medias, y si el proceso falla no publica nada.
+
+### Fallos y supervisor
+
+Un proceso falla con `error("...")`, con `try` sobre un error o con un pánico
+(índice fuera de rango, división entre cero, `min` de un flujo vacío). Sus
+escrituras se descartan; los `print` y los `start`/`stop` que ya hizo no. El
+bloque `init` actúa como supervisor e indica qué hacer con cada proceso:
+
+```
+start despachar                       // stop (por defecto): el proceso se detiene
+start despachar on error continue     // sigue activo: la próxima activación corre normal
+start despachar on error exit         // el programa termina
+```
+
+El error se informa con el proceso y la línea. Si algún proceso se detuvo por un
+fallo, el programa termina con código 101. Fuera de los procesos (en `init`), un
+fallo termina el programa.
 
 `examples/paralelo.duna`: 120 ms con `DUNA_HILOS=1`, 45 ms con 4 hilos.
+
+`tests/hilos/fallos.duna` hace fallar procesos en hilos trabajadores mientras
+reciben eventos con `each`, y debe dar la misma salida con 1 y con 4 hilos.
 
 ### Verificación de hilos
 
@@ -163,8 +218,18 @@ fn rapido(xs: []float, i: int) float = unsafe { xs[i] }  // sin comprobar rangos
 ## Memoria
 
 Cada arena reserva memoria avanzando un puntero y la libera completa al
-descargarse (`unload`) o recargarse (`load`). La arena temporal de cada hilo se
-vacía después de cada proceso. Cuando un dato de tipo slice necesita más espacio:
+descargarse (`unload`) o recargarse (`load`). Los valores intermedios (tuberías,
+`let`, resultados de `fn`) van a la arena temporal de cada hilo, que se vacía
+después de cada proceso. Los resultados que se guardan en un dato van a la arena
+de ese dato.
+
+Cada dato de tipo slice tiene dos buffers en su arena: el **publicado** y uno **de
+trabajo**. Si un proceso asigna el dato una sola vez desde una tubería
+(`Xs = Ys |> map(...)`), la tubería escribe directamente en el buffer de trabajo, y
+publicar es intercambiar los dos buffers, sin copiar. En los demás casos, el valor
+se copia al buffer de trabajo al publicar. El buffer publicado nunca se modifica en
+su lugar, así que si el proceso falla queda intacto. Cuando un buffer necesita más
+espacio:
 
 - su capacidad se **duplica**, así que lo que queda abandonado en la arena suma
   menos que el bloque actual;
@@ -177,17 +242,27 @@ de sus datos, aunque un proceso con `tick` corra durante horas. Con
 `DUNA_MEMORIA=1`, el programa informa al terminar cuánta memoria usó y reservó
 cada arena. `make test` incluye pruebas con límites (`tests/memoria/`).
 
-| `tests/memoria/`   | antes: reservada | ahora: reservada |
-|--------------------|-----------------:|-----------------:|
-| `crece.duna`       | 512 MiB          | 8 MiB            |
-| `intercalados.duna`| 1022 MiB         | 30 MiB           |
+| `tests/memoria/`   | sin duplicar | un buffer | dos buffers (actual) |
+|--------------------|-------------:|----------:|---------------------:|
+| `crece.duna`       | 512 MiB      | 8 MiB     | 32 MiB               |
+| `intercalados.duna`| 1022 MiB     | 30 MiB    | 30 MiB               |
+
+Con dos buffers que se alternan, solo uno puede crecer en su lugar, por eso
+`crece.duna` reserva más que con un solo buffer. A cambio, publicar no copia y un
+fallo nunca deja un dato a medias.
 
 ## Lo que revisa el compilador
 
 - Un proceso solo lee lo que declara en `read`/`update` (o en su trigger), y
   solo escribe lo que declara en `write`/`update`. `write` es solo escritura.
 - Las `fn` son puras: no leen ni escriben datos, ni usan `print`, `exit`, `load`...
-- **Un solo escritor por dato.**
+- **Valores iniciales y arranque:** todo dato lleva valor inicial. `init` no puede
+  usar un dato antes del `load` de su arena (una carga dentro de un `if` solo
+  cuenta dentro de ese `if`), y es un error que un proceso use una arena que
+  nunca se carga.
+- **Errores:** todo `!T` se maneja con `try` o `else`; `try` solo en funciones que
+  devuelven `!T` (o en procesos); `!T` no se guarda en datos ni variables.
+- `var` solo dentro de procesos; `let` no se reasigna.
 - **Ciclos:** si los procesos forman un ciclo de dependencias, es un error (salvo
   con `unsafe process`), y el mensaje indica qué dato causa cada paso del ciclo.
 - Structs: campos inexistentes (con sugerencia), cantidad de campos al construir,
@@ -197,21 +272,21 @@ cada arena. `make test` incluye pruebas con límites (`tests/memoria/`).
   descartados, `update` que podría ser `write`.
 - Sugerencias para nombres mal escritos (`¿quisiste decir 'Contador'?`).
 - En ejecución: índice fuera de rango, división entre cero y `min`/`max` de un
-  flujo vacío terminan con un mensaje que indica la línea y el proceso.
+  flujo vacío hacen fallar el proceso, con un mensaje que indica la línea y el
+  proceso (ver "Fallos y supervisor").
 
-## Respuestas provisionales a las preguntas abiertas
+## Respuestas a las preguntas abiertas
 
-Son decisiones de esta versión, pensadas para ser simples. Se pueden cambiar.
-
-| Pregunta | Decisión en v0 |
+| Pregunta | Decisión |
 |---|---|
-| Escritores múltiples | Prohibidos: error de compilación. |
-| Activaciones solapadas | Se fusionan: un proceso pendiente corre una sola vez por oleada. |
-| Lectura durante escritura | Las escrituras se aplican en el momento; el orden topológico asegura que quien lee corre después de quien escribe. |
+| Escritores múltiples | Permitidos, en orden fijo (el de declaración); nunca en paralelo entre sí. Con `changed` se ve el último valor; con `each`, todos. |
+| Activaciones solapadas | Se fusionan por defecto (`changed`); `each` encola los valores. |
+| Lectura durante escritura | Publicación atómica al terminar cada proceso. |
+| Fallos | Errores como valores (`!T`, `try`, `else`) e `init` como supervisor (`stop` por defecto). |
+| Memoria en fn | Arena implícita: los resultados van a la arena del dato que los guarda; los intermedios, a la arena temporal. |
+| Mutabilidad | Inmutable por defecto (`let`); `var` solo dentro de procesos. |
+| Orden de arranque | Valores iniciales obligatorios. Al cargar una arena, sus datos cuentan como publicados (despiertan a `changed` y a `each`). El compilador verifica el orden de `load` en `init`. |
 | Determinismo | Orden topológico fijo por niveles (el orden de declaración desempata). Los procesos paralelos de un nivel no comparten datos escritos y su salida se imprime en orden: el resultado es el mismo con 1 o con N hilos. |
-| Pureza y memoria | Una `fn` puede reservar memoria temporal (arena interna `temporal`, que se vacía después de cada proceso). |
-| Mutabilidad | Las variables `let` son inmutables. |
-| Orden de arranque | `load` inicializa cada dato con su valor por defecto y lo marca como cambiado; los procesos iniciados reaccionan después del `init`. Un proceso no corre si alguna arena que usa está descargada. |
 | Auto-activación | Un proceso no se reactiva por sus propias escrituras (`update X` con `on changed(X)` no hace un bucle infinito). |
 | Fin del programa | Cuando no queda nada pendiente ni ticks activos, o con `exit()`. |
 
@@ -220,10 +295,11 @@ Son decisiones de esta versión, pensadas para ser simples. Se pueden cambiar.
 ```
 src/lexer.cpp     tokens; saltos de línea significativos, como en Go
 src/parser.cpp    descenso recursivo → AST (src/ast.h)
-src/sema.cpp      nombres, tipos, structs, permisos read/write, escritor único, niveles y ciclos
+src/sema.cpp      nombres, tipos, structs, errores (!T), permisos read/write, arranque, niveles y ciclos
 src/codegen.cpp   AST → LLVM IR (texto); fusión de tuberías
 src/main.cpp      LLVM como biblioteca: verifica, optimiza (-O2), emite .o y enlaza
-runtime/duna_rt.c arenas, planificador por niveles con pool de hilos, ticks, print y errores
+runtime/duna_rt.c arenas, planificador por niveles con pool de hilos, ticks, colas de each,
+                  fallos (setjmp/longjmp) y supervisor, print
 ```
 
 Cada dato es una variable global; cada proceso es una función

@@ -1,0 +1,67 @@
+// changed fusiona: se activa con el último valor, y solo si cambió.
+// each encola: se activa una vez por cada valor publicado, aunque se repita.
+// Un dato puede tener varios escritores: corren en orden fijo (el de declaración).
+// var: variables que cambian, solo dentro de procesos.
+
+arena Cuenta {
+    data Movimiento: int = 0
+    data Saldo:      int = 100
+    data Rechazados: int = 0
+    data Paso:       int = 0
+}
+
+process cajero
+    on     tick(1ms)
+    update Paso
+    write  Movimiento
+= {
+    let movimientos = [5, 5, -200, 30]
+    Movimiento = movimientos[Paso]
+    Paso = Paso + 1
+    if Paso == len(movimientos) { stop cajero }
+}
+
+process ultimo
+    on   changed(Movimiento)
+    read Movimiento
+= print("  changed ve", Movimiento)
+
+process cada_uno
+    on   each(Movimiento)
+    read Movimiento
+= print("  each ve", Movimiento)
+
+// Primer escritor de Saldo: aplica cada movimiento, si alcanza el saldo.
+process aplicar
+    on     each(Movimiento)
+    update Saldo, Rechazados
+= {
+    var nuevo = Saldo + Movimiento
+    if nuevo < 0 {
+        Rechazados = Rechazados + 1
+        nuevo = Saldo
+    }
+    Saldo = nuevo
+}
+
+// Segundo escritor de Saldo: corre después de aplicar.
+process comision
+    on     changed(Paso)
+    read   Paso
+    update Saldo
+= if Paso > 0 { Saldo - 1 } else { Saldo }
+
+process informe
+    on   changed(Paso)
+    read Paso, Saldo, Rechazados
+= print("paso", Paso, "saldo", Saldo, "rechazados", Rechazados)
+
+init {
+    load Cuenta
+    start cajero
+    start ultimo
+    start cada_uno
+    start aplicar
+    start comision
+    start informe
+}

@@ -1,0 +1,55 @@
+// Errores como valores.
+//   - Una fn que puede fallar devuelve !T, y falla con error("...").
+//   - try propaga el error; else da un valor alternativo.
+//   - Si un proceso falla, no publica nada de lo que escribió en esa activación.
+//     El supervisor (init) decide qué hacer: stop (por defecto), continue o exit.
+
+fn raiz(x: float) !float =
+    if x < 0.0 { error("raíz de un número negativo") } else { sqrt(x) }
+
+fn retirar(stock: int, n: int) !int =
+    if n > stock { error("no hay stock suficiente") } else { stock - n }
+
+arena Almacen {
+    data Pedido:      int = 0
+    data Stock:       int = 10
+    data Despachados: int = 0
+    data Paso:        int = 0
+}
+
+// Un pedido por tick, desde una lista fija.
+process recibir
+    on     tick(1ms)
+    update Paso
+    write  Pedido
+= {
+    let pedidos = [3, 4, 50, 2]
+    Pedido = pedidos[Paso]
+    Paso = Paso + 1
+    if Paso == len(pedidos) { stop recibir }
+}
+
+// Si retirar falla, tampoco se publica Despachados: la activación es atómica.
+process despachar
+    on     each(Pedido)
+    update Stock, Despachados
+= if Pedido > 0 {
+    Despachados = Despachados + 1
+    Stock = try retirar(Stock, Pedido)
+    print("despacho", Pedido, "→ quedan", Stock)
+}
+
+process informe
+    on   changed(Paso)
+    read Paso, Stock, Despachados
+= if Paso == 4 {
+    print("stock:", Stock, " despachados:", Despachados)
+    print("raíces:", [4.0, -1.0, 9.0] |> map(x => raiz(x) else -1.0))
+}
+
+init {
+    load Almacen
+    start recibir
+    start despachar on error continue
+    start informe
+}

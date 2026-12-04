@@ -1,0 +1,14 @@
+  changed ve 0
+  each ve 0
+paso 0 saldo 100 rechazados 0
+  changed ve 5
+  each ve 5
+paso 1 saldo 104 rechazados 0
+  each ve 5
+paso 2 saldo 108 rechazados 0
+  changed ve -200
+  each ve -200
+paso 3 saldo 107 rechazados 1
+  changed ve 30
+  each ve 30
+paso 4 saldo 136 rechazados 1

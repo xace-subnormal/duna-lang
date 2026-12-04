@@ -2,9 +2,9 @@
 
 arena Tienda {
     data Precios: []float = [12.5, 3.0, 7.25, 100.0, 0.5]
-    data Stock:   []int   = [3, 0, 10, 1, 0]
-    data Valor:   float
-    data Agotados: int
+    data Stock:   []int = [3, 0, 10, 1, 0]
+    data Valor:   float = 0.0
+    data Agotados: int = 0
 }
 
 fn valorLinea(precio: float, cantidad: int) float = precio * float(cantidad)

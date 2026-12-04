@@ -1,0 +1,8 @@
+// espera: init usa 'Vidas' antes de cargar su arena 'Nivel'
+arena Nivel {
+    data Vidas: int = 3
+}
+init {
+    Vidas = 5
+    load Nivel
+}

@@ -1,0 +1,14 @@
+// espera: hay un ciclo entre procesos
+// Los dos escriben X y los dos se activan cuando X cambia: se reactivarían sin fin.
+arena A {
+    data X: int = 0
+}
+process uno
+    on     changed(X)
+    update X
+= X + 1
+process dos
+    on     changed(X)
+    update X
+= X * 2
+init { load A; start uno; start dos }

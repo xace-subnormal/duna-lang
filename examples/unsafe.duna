@@ -13,7 +13,7 @@ fn sumaRapida(xs: []float) float =
 arena Calculo {
     data Estimacion: float = 1.0
     data Error:      float = 1.0
-    data Vueltas:    int
+    data Vueltas:    int = 0
 }
 
 // Método de Newton para la raíz de 2 con un ciclo entre dos procesos:

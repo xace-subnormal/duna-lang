@@ -1,8 +1,15 @@
 // Generación de LLVM IR textual.
 //
 // Modelo de memoria del código generado:
-//   - Cada dato (slot) es una variable global. Un slice es { ptr, i64 } (datos, largo)
-//     y tiene además una capacidad en una global aparte.
+//   - Cada dato (slot) es una variable global con su valor publicado. Un slice es
+//     { ptr, i64 } (datos, largo); su buffer vive en la arena del dato, que además
+//     guarda un segundo buffer "de trabajo" (wbuf), con sus capacidades.
+//   - Un proceso trabaja sobre copias locales de los datos que escribe y los
+//     publica todos juntos al terminar. Si falla (error o pánico), no publica nada.
+//   - Si un proceso asigna un slice una sola vez desde una tubería, el resultado se
+//     escribe directamente en el buffer de trabajo y publicar es intercambiar los
+//     dos buffers, sin copiar.
+//   - !T es { T, ptr }: el puntero es null si no hay error, o apunta a { mensaje, línea }.
 //   - Un struct es un tipo con nombre de LLVM (%"struct.Vec2") y se maneja por valor.
 //     Los slices de structs guardan los elementos uno tras otro (AoS).
 //   - Los slices temporales viven en la arena temporal del hilo, que el runtime
@@ -22,6 +29,7 @@ namespace {
 struct Val {
     std::string r;  // referencia LLVM: %t3, 42, true, 0x..., zeroinitializer
     Type ty;
+    bool ref = false;  // r es un puntero a la variable (var), no el valor
 };
 
 const Type T_INT = Type::of(TK::Int);
@@ -30,6 +38,7 @@ const Type T_PTR = Type::of(TK::Str);
 const Type T_FLOAT = Type::of(TK::Float);
 
 std::string lty(const Type& t) {
+    if (t.fallible) return "{ " + lty(t.base()) + ", ptr }";
     switch (t.k) {
         case TK::Int: return "i64";
         case TK::Float: return "double";
@@ -77,6 +86,16 @@ private:
     int unsafeDepth = 0;  // dentro de unsafe { } no se comprueban rangos ni divisiones
     std::map<std::string, std::string> strCache;
     std::vector<std::map<std::string, Val>> scopes;
+    int errN = 0;
+
+    // Contexto de la función que se está generando.
+    FnDecl* curFn = nullptr;      // función fn (try y error devuelven el error)
+    Process* curProc = nullptr;   // cuerpo de un proceso (escribe en copias locales)
+    struct Work {
+        std::string val, dirty;   // allocas: valor local y "se escribió"
+        bool direct = false;      // se asigna una sola vez: tubería directo al buffer de trabajo
+    };
+    std::map<Slot*, Work> work;
 
     std::string t() { return "%t" + std::to_string(tmpN++); }
     std::string blk(const char* hint) { return std::string(hint) + std::to_string(blkN++); }
@@ -101,6 +120,9 @@ private:
         scopes.clear();
         scopes.emplace_back();
         unsafeDepth = 0;
+        curFn = nullptr;
+        curProc = nullptr;
+        work.clear();
     }
     void endFn(const std::string& header) { funcs += header + " {\nentry:\n" + allocas + body + "}\n\n"; }
 
@@ -156,7 +178,15 @@ private:
     void stmt(Stmt* s);
     void printVal(const Val& v);
     Val loadSlot(Slot* s);
-    void storeSlot(Slot* s, const Val& v, bool always);
+    void assignSlot(Slot* s, Expr* value);
+    void publish(Slot* s, const Val& v, bool always);
+    void syncWork(Arena* a, bool reload);
+    Val coerce(const Val& v, const Type& to);
+    Val errPart(const Val& v) { return op("extractvalue " + lty(v.ty) + " " + v.r + ", 1", T_PTR); }
+    Val okPart(const Val& v) { return op("extractvalue " + lty(v.ty) + " " + v.r + ", 0", v.ty.base()); }
+    std::string errConst(const std::string& msg, int line);
+    void raise(const std::string& errPtr);
+    Val collectInto(Expr* e, Slot* s);
     Val minmax(const std::string& n, const Val& a, const Val& b);
 
     void genFn(FnDecl* f);
@@ -186,16 +216,38 @@ std::string CG::str(const std::string& s) {
 
 // ---------------------------------------------------------------- datos
 
-Val CG::loadSlot(Slot* s) { return op("load " + lty(s->ty) + ", ptr " + g("slot.", s->name), s->ty); }
+// Lectura de un dato: dentro de un proceso, los que escribe se leen de su copia
+// local; con on each(Dato), el dato es el valor del evento que se está procesando.
+Val CG::loadSlot(Slot* s) {
+    if (curProc) {
+        auto w = work.find(s);
+        if (w != work.end()) return op("load " + lty(s->ty) + ", ptr " + w->second.val, s->ty);
+        if (curProc->eachSlot == s)
+            return op("load " + lty(s->ty) + ", ptr " + g("each." + curProc->name + ".", s->name), s->ty);
+    }
+    return op("load " + lty(s->ty) + ", ptr " + g("slot.", s->name), s->ty);
+}
 
-void CG::storeSlot(Slot* s, const Val& v, bool always) {
+void CG::assignSlot(Slot* s, Expr* value) {
+    if (!curProc) {  // init y valores iniciales: se publica en el momento
+        publish(s, expr(value), false);
+        return;
+    }
+    Work& w = work.at(s);
+    Val v = w.direct && value->ty.k == TK::Stream ? collectInto(value, s) : expr(value);
+    emit("store " + lty(s->ty) + " " + v.r + ", ptr " + w.val);
+    emit("store i1 true, ptr " + w.dirty);
+}
+
+// Publica un valor: lo guarda en el dato y avisa a los procesos que dependen de él.
+void CG::publish(Slot* s, const Val& v, bool always) {
     std::string gp = g("slot.", s->name);
     std::string id = std::to_string(s->id);
     if (s->ty.k == TK::Slice) {
         Val p = extract(v, 0), n = extract(v, 1);
-        emit("call void @duna_slice_store(ptr " + gp + ", ptr " + g("cap.", s->name) + ", i64 " +
-             std::to_string(s->arena->id) + ", ptr " + p.r + ", i64 " + n.r + ", i64 " +
-             std::to_string(sizeOf(s->ty.elem(0))) + ")");
+        emit("call void @duna_slot_commit(ptr " + gp + ", ptr " + g("cap.", s->name) + ", ptr " + g("wbuf.", s->name) +
+             ", ptr " + g("wcap.", s->name) + ", i64 " + std::to_string(s->arena->id) + ", ptr " + p.r + ", i64 " +
+             n.r + ", i64 " + std::to_string(sizeOf(s->ty.elem(0))) + ")");
         emit("call void @duna_changed(i64 " + id + ")");
         return;
     }
@@ -203,18 +255,65 @@ void CG::storeSlot(Slot* s, const Val& v, bool always) {
     if (always) {
         emit("store " + ty + " " + v.r + ", ptr " + gp);
         emit("call void @duna_changed(i64 " + id + ")");
-        return;
+    } else {
+        // changed solo se activa si el valor realmente cambió.
+        Val old = op("load " + ty + ", ptr " + gp, s->ty);
+        emit("store " + ty + " " + v.r + ", ptr " + gp);
+        Val same = equal(old, v);
+        std::string mk = blk("changed"), done = blk("same");
+        condBr(same.r, done, mk);
+        label(mk);
+        emit("call void @duna_changed(i64 " + id + ")");
+        br(done);
+        label(done);
     }
-    // Solo se avisa del cambio si el valor realmente cambió.
-    Val old = op("load " + ty + ", ptr " + gp, s->ty);
-    emit("store " + ty + " " + v.r + ", ptr " + gp);
-    Val same = equal(old, v);
-    std::string mk = blk("changed"), done = blk("same");
-    condBr(same.r, done, mk);
-    label(mk);
-    emit("call void @duna_changed(i64 " + id + ")");
-    br(done);
-    label(done);
+    // each recibe todos los valores publicados, aunque se repitan.
+    if (!s->eachSubs.empty())
+        emit("call void @duna_publish(i64 " + id + ", ptr " + gp + ", i64 " + std::to_string(sizeOf(s->ty)) + ")");
+}
+
+// Después de load/unload dentro de un proceso, las copias locales de los datos de
+// esa arena quedan obsoletas: se vuelven a leer (load) o se descartan (unload).
+void CG::syncWork(Arena* a, bool reload) {
+    for (auto& [s, w] : work) {
+        if (s->arena != a) continue;
+        if (reload) {
+            Val v = op("load " + lty(s->ty) + ", ptr " + g("slot.", s->name), s->ty);
+            emit("store " + lty(s->ty) + " " + v.r + ", ptr " + w.val);
+        }
+        emit("store i1 false, ptr " + w.dirty);
+    }
+}
+
+// Convierte un valor al tipo esperado: T en !T (sin error), o el "valor" de una
+// expresión que no termina (error(...)) en poison.
+Val CG::coerce(const Val& v, const Type& to) {
+    if (to.isVoid() || v.ty == to) return v;
+    if (v.ty.isVoid() || v.r == "poison") return {"poison", to};
+    if (to.fallible && !v.ty.fallible) {
+        Val r = op("insertvalue " + lty(to) + " poison, " + lty(v.ty) + " " + v.r + ", 0", to);
+        return op("insertvalue " + lty(to) + " " + r.r + ", ptr null, 1", to);
+    }
+    return v;
+}
+
+std::string CG::errConst(const std::string& msg, int line) {
+    std::string name = "@.err." + std::to_string(errN++);
+    globals += name + " = private unnamed_addr constant { ptr, i64 } { ptr " + str(msg) + ", i64 " +
+               std::to_string(line) + " }\n";
+    return name;
+}
+
+// Sale con un error: una fn lo devuelve; un proceso falla (el runtime lo atrapa).
+void CG::raise(const std::string& errPtr) {
+    if (curFn) {
+        Val r = op("insertvalue " + lty(curFn->ret) + " poison, ptr " + errPtr + ", 1", curFn->ret);
+        emit("ret " + lty(curFn->ret) + " " + r.r);
+    } else {
+        emit("call void @duna_fail(ptr " + errPtr + ")");
+        emit("unreachable");
+    }
+    label(blk("tras_error"));
 }
 
 // ---------------------------------------------------------------- expresiones
@@ -231,6 +330,17 @@ Val CG::expr(Expr* e) {
         case EK::Unary: {
             Val v = expr(e->a[0].get());
             if (e->s == "not") return op("xor i1 " + v.r + ", true", v.ty);
+            if (e->s == "try") {
+                Val err = errPart(v);
+                Val bad = op("icmp ne ptr " + err.r + ", null", T_BOOL);
+                std::string fail = blk("falla"), ok = blk("ok");
+                condBr(bad.r, fail, ok);
+                label(fail);
+                raise(err.r);
+                br(ok);
+                label(ok);
+                return okPart(v);
+            }
             return neg(v);
         }
         case EK::Binary: return binary(e);
@@ -277,7 +387,9 @@ Val CG::name(Expr* e) {
     if (e->slot) return loadSlot(e->slot);
     for (auto it = scopes.rbegin(); it != scopes.rend(); ++it) {
         auto f = it->find(e->s);
-        if (f != it->end()) return f->second;
+        if (f == it->end()) continue;
+        if (f->second.ref) return op("load " + lty(f->second.ty) + ", ptr " + f->second.r, f->second.ty);
+        return f->second;
     }
     return {"poison", e->ty};
 }
@@ -334,6 +446,23 @@ Val CG::equal(const Val& a, const Val& b) {
 
 Val CG::binary(Expr* e) {
     const std::string& o = e->s;
+    if (o == "else") {
+        Val v = expr(e->a[0].get());
+        Val err = errPart(v);
+        Val bad = op("icmp ne ptr " + err.r + ", null", T_BOOL);
+        std::string alt = blk("alternativa"), okb = blk("ok"), end = blk("fin_else");
+        condBr(bad.r, alt, okb);
+        label(okb);
+        Val ok = e->ty.fallible ? v : okPart(v);
+        std::string okEnd = curBlk;
+        br(end);
+        label(alt);
+        Val r = coerce(expr(e->a[1].get()), e->ty);
+        std::string altEnd = curBlk;
+        br(end);
+        label(end);
+        return op("phi " + lty(e->ty) + " [ " + ok.r + ", %" + okEnd + " ], [ " + r.r + ", %" + altEnd + " ]", e->ty);
+    }
     if (o == "and" || o == "or") {
         Val l = expr(e->a[0].get());
         std::string lb = curBlk, rhs = blk("rhs"), end = blk("logic");
@@ -383,6 +512,7 @@ Val CG::ifE(Expr* e) {
     condBr(c.r, th, hasElse ? el : end);
     label(th);
     Val a = expr(e->a[1].get());
+    if (e->hasValue) a = coerce(a, e->ty);
     std::string ab = curBlk;
     br(end);
     Val b;
@@ -390,6 +520,7 @@ Val CG::ifE(Expr* e) {
     if (hasElse) {
         label(el);
         b = expr(e->a[2].get());
+        if (e->hasValue) b = coerce(b, e->ty);
         bb = curBlk;
         br(end);
     }
@@ -418,6 +549,10 @@ Val CG::call(Expr* e) {
         Val acc{"zeroinitializer", e->ty};
         for (size_t i = 0; i < e->a.size(); i++) acc = insert(acc, expr(e->a[i].get()), e->fieldOf[i]);
         return acc;
+    }
+    if (!e->fn && e->s == "error") {
+        raise(errConst(e->a[0]->s, e->loc.line));
+        return e->ty.isVoid() ? Val{"", e->ty} : Val{"poison", e->ty};
     }
     if (!e->fn) return builtin(e);
     std::vector<Val> args;
@@ -521,7 +656,10 @@ void CG::stream(Expr* s, const Bound& onBound, const Body& body) {
 }
 
 // Materializa un flujo como slice en la arena temporal (reserva una sola vez).
-Val CG::collect(Expr* e) {
+Val CG::collect(Expr* e) { return collectInto(e, nullptr); }
+
+// Con un dato: escribe el flujo directamente en su buffer de trabajo, en su arena.
+Val CG::collectInto(Expr* e, Slot* s) {
     Type et = e->ty.elem(0);
     std::string elt = lty(et);
     std::string outLen = alloca("i64");
@@ -529,8 +667,16 @@ Val CG::collect(Expr* e) {
     stream(
         e,
         [&](const Val& n) {
-            Val bytes = op("mul i64 " + n.r + ", " + std::to_string(sizeOf(et)), T_INT);
-            buf = op("call ptr @duna_alloc(i64 0, i64 " + bytes.r + ")", T_PTR).r;
+            if (s) {
+                buf = op("call ptr @duna_slot_reserve(ptr " + g("wbuf.", s->name) + ", ptr " + g("wcap.", s->name) +
+                             ", i64 " + std::to_string(s->arena->id) + ", i64 " + n.r + ", i64 " +
+                             std::to_string(sizeOf(et)) + ")",
+                         T_PTR)
+                          .r;
+            } else {
+                Val bytes = op("mul i64 " + n.r + ", " + std::to_string(sizeOf(et)), T_INT);
+                buf = op("call ptr @duna_alloc(i64 0, i64 " + bytes.r + ")", T_PTR).r;
+            }
             emit("store i64 0, ptr " + outLen);
         },
         [&](std::vector<Val>& el, const std::string&) {
@@ -685,11 +831,40 @@ void CG::stmt(Stmt* s) {
             scopes.back()[s->name] = v;
             break;
         }
-        case SK::Assign: storeSlot(s->slot, expr(s->e.get()), false); break;
+        case SK::Var: {
+            Val v = expr(s->e.get());
+            std::string p = alloca(lty(v.ty));
+            emit("store " + lty(v.ty) + " " + v.r + ", ptr " + p);
+            Val r{p, v.ty, true};
+            scopes.back()[s->name] = r;
+            break;
+        }
+        case SK::Assign:
+            if (s->toVar) {
+                Val v = expr(s->e.get());
+                for (auto it = scopes.rbegin(); it != scopes.rend(); ++it) {
+                    auto f = it->find(s->name);
+                    if (f == it->end()) continue;
+                    emit("store " + lty(f->second.ty) + " " + coerce(v, f->second.ty).r + ", ptr " + f->second.r);
+                    break;
+                }
+            } else {
+                assignSlot(s->slot, s->e.get());
+            }
+            break;
         case SK::Expr: expr(s->e.get()); break;
-        case SK::Load: emit("call void " + g("load.", s->arena->name) + "()"); break;
-        case SK::Unload: emit("call void @duna_arena_unload(i64 " + std::to_string(s->arena->id) + ")"); break;
-        case SK::Start: emit("call void @duna_start(i64 " + std::to_string(s->proc->order) + ")"); break;
+        case SK::Load:
+            emit("call void " + g("load.", s->arena->name) + "()");
+            if (curProc) syncWork(s->arena, true);
+            break;
+        case SK::Unload:
+            emit("call void @duna_arena_unload(i64 " + std::to_string(s->arena->id) + ")");
+            if (curProc) syncWork(s->arena, false);
+            break;
+        case SK::Start:
+            emit("call void @duna_start(i64 " + std::to_string(s->proc->order) + ", i64 " +
+                 std::to_string((int)s->onError) + ")");
+            break;
         case SK::Stop: emit("call void @duna_stop(i64 " + std::to_string(s->proc->order) + ")"); break;
     }
 }
@@ -715,15 +890,59 @@ void CG::genFn(FnDecl* f) {
         params += lty(f->params[i].ty) + " " + r;
         scopes.back()[f->params[i].name] = {r, f->params[i].ty};
     }
-    Val v = expr(f->body.get());
+    curFn = f;
+    Val v = coerce(expr(f->body.get()), f->ret);
     emit("ret " + lty(f->ret) + " " + v.r);
     endFn("define internal " + lty(f->ret) + " " + g("fn.", f->name) + "(" + params + ")");
 }
 
+// Cuántas veces se puede asignar cada dato en un cuerpo (dentro de una función
+// anónima cuenta como muchas: puede ejecutarse una vez por elemento).
+static void countAssigns(Expr* e, std::map<Slot*, int>& n, int mult) {
+    if (!e) return;
+    if (e->k == EK::Lambda) mult = 2;
+    for (auto& a : e->a) countAssigns(a.get(), n, mult);
+    for (auto& s : e->stmts) {
+        if (s->k == SK::Assign && s->slot) n[s->slot] += mult;
+        countAssigns(s->e.get(), n, mult);
+    }
+}
+
 void CG::genProcess(Process* pr) {
     beginFn();
-    Val v = expr(pr->body.get());
-    if (pr->implicitTarget) storeSlot(pr->implicitTarget, v, false);
+    curProc = pr;
+    std::map<Slot*, int> nAssign;
+    countAssigns(pr->body.get(), nAssign, 1);
+    if (pr->implicitTarget) nAssign[pr->implicitTarget]++;
+    for (Slot* s : P.slots) {
+        if (!pr->writable.count(s)) continue;
+        Work w;
+        w.val = alloca(lty(s->ty));
+        w.dirty = alloca("i1");
+        w.direct = s->ty.k == TK::Slice && nAssign[s] == 1;
+        Val cur = op("load " + lty(s->ty) + ", ptr " + g("slot.", s->name), s->ty);
+        emit("store " + lty(s->ty) + " " + cur.r + ", ptr " + w.val);
+        emit("store i1 false, ptr " + w.dirty);
+        work[s] = w;
+    }
+    if (pr->implicitTarget) {
+        assignSlot(pr->implicitTarget, pr->body.get());
+    } else {
+        expr(pr->body.get());
+    }
+    // Publicación: todo lo que el proceso escribió, junto, al terminar.
+    for (Slot* s : P.slots) {
+        auto it = work.find(s);
+        if (it == work.end()) continue;
+        Val d = op("load i1, ptr " + it->second.dirty, T_BOOL);
+        std::string yes = blk("publica"), no = blk("sigue");
+        condBr(d.r, yes, no);
+        label(yes);
+        Val v = op("load " + lty(s->ty) + ", ptr " + it->second.val, s->ty);
+        publish(s, v, false);
+        br(no);
+        label(no);
+    }
     emit("ret void");
     endFn("define internal void " + g("proc.", pr->name) + "()");
 
@@ -742,11 +961,14 @@ void CG::genLoad(Arena* a) {
         if (s->ty.k == TK::Slice) {
             emit("store { ptr, i64 } zeroinitializer, ptr " + g("slot.", s->name));
             emit("store i64 0, ptr " + g("cap.", s->name));
+            emit("store ptr null, ptr " + g("wbuf.", s->name));
+            emit("store i64 0, ptr " + g("wcap.", s->name));
         }
     }
+    // Al cargar una arena, sus valores iniciales cuentan como publicados.
     for (auto& s : a->slots) {
         Val v = s->init ? expr(s->init.get()) : zeroOf(s->ty);
-        storeSlot(s.get(), v, true);
+        publish(s.get(), v, true);
     }
     emit("ret void");
     endFn("define internal void " + g("load.", a->name) + "()");
@@ -786,13 +1008,26 @@ void CG::genTables() {
     arr("duna_proc_level", "i64", levels);
     arr("duna_proc_flags", "i64", flags);
 
-    // Para cada dato: qué procesos se activan cuando cambia.
+    // Para cada dato: qué procesos se activan cuando cambia (each va aparte: con cola).
     std::vector<std::string> off, trig;
     for (Slot* s : P.slots) {
         off.push_back(std::to_string(trig.size()));
         for (Process* pr : P.order)
-            if (pr->trigSlots.count(s)) trig.push_back(std::to_string(pr->order));
+            if (pr->trigSlots.count(s) && pr->eachSlot != s) trig.push_back(std::to_string(pr->order));
     }
+    std::vector<std::string> eslot, eproc, esize, ebuf;
+    for (Process* pr : P.order) {
+        if (!pr->eachSlot) continue;
+        eslot.push_back(std::to_string(pr->eachSlot->id));
+        eproc.push_back(std::to_string(pr->order));
+        esize.push_back(std::to_string(sizeOf(pr->eachSlot->ty)));
+        ebuf.push_back(g("each." + pr->name + ".", pr->eachSlot->name));
+    }
+    globals += "@duna_neach = constant i64 " + std::to_string(eslot.size()) + "\n";
+    arr("duna_each_slot", "i64", eslot);
+    arr("duna_each_proc", "i64", eproc);
+    arr("duna_each_size", "i64", esize);
+    arr("duna_each_buf", "ptr", ebuf);
     off.push_back(std::to_string(trig.size()));
     globals += "@duna_nslots = constant i64 " + std::to_string(P.slots.size()) + "\n";
     arr("duna_slot_trig_off", "i64", off);
@@ -813,8 +1048,16 @@ std::string CG::run(const std::string& src) {
     }
     for (Slot* s : P.slots) {
         globals += g("slot.", s->name) + " = internal global " + lty(s->ty) + " zeroinitializer\n";
-        if (s->ty.k == TK::Slice) globals += g("cap.", s->name) + " = internal global i64 0\n";
+        if (s->ty.k == TK::Slice) {
+            globals += g("cap.", s->name) + " = internal global i64 0\n";
+            globals += g("wbuf.", s->name) + " = internal global ptr null\n";
+            globals += g("wcap.", s->name) + " = internal global i64 0\n";
+        }
     }
+    for (auto& pr : P.procs)
+        if (pr->eachSlot)
+            globals += g("each." + pr->name + ".", pr->eachSlot->name) + " = internal global " +
+                       lty(pr->eachSlot->ty) + " zeroinitializer\n";
     for (auto& f : P.fns) genFn(f.get());
     for (auto& pr : P.procs) genProcess(pr.get());
     for (auto& a : P.arenas) genLoad(a.get());
@@ -831,10 +1074,13 @@ std::string CG::run(const std::string& src) {
     out += types + "\n" + globals + "\n" + funcs;
     out += R"(declare ptr @duna_alloc(i64, i64)
 declare void @duna_changed(i64)
-declare void @duna_slice_store(ptr, ptr, i64, ptr, i64, i64)
+declare void @duna_slot_commit(ptr, ptr, ptr, ptr, i64, ptr, i64, i64)
+declare ptr @duna_slot_reserve(ptr, ptr, i64, i64, i64)
+declare void @duna_publish(i64, ptr, i64)
+declare void @duna_fail(ptr) noreturn
 declare void @duna_arena_load(i64)
 declare void @duna_arena_unload(i64)
-declare void @duna_start(i64)
+declare void @duna_start(i64, i64)
 declare void @duna_stop(i64)
 declare void @duna_exit(i64)
 declare double @duna_time()

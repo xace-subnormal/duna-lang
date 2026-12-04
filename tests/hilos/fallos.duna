@@ -1,0 +1,58 @@
+// Estrés de fallos y colas en paralelo: cuatro procesos del mismo nivel reciben cada
+// valor con each y fallan a veces (pánico o error) en hilos trabajadores. Sus
+// escrituras fallidas no se publican; la salida debe ser idéntica con 1 y 4 hilos.
+fn paso(x: int, k: int) !int =
+    if (x + k) % 7 == 0 { error("múltiplo de 7") } else { x * k % 1000 }
+
+arena A {
+    data Evento: int = 0
+    data N:      int = 0
+    data S1: int = 0
+    data S2: int = 0
+    data S3: int = 0
+    data S4: int = 0
+    data Ls: []int = [0, 1, 2]
+}
+
+process generar
+    on     tick(1ms)
+    update N
+    write  Evento
+= {
+    Evento = N * 37 % 101
+    N = N + 1
+    if N == 60 { stop generar }
+}
+
+process p1
+    on     each(Evento)
+    update S1
+    read   Ls
+= S1 + (range(20000) |> map(i => i % 3) |> sum) + Ls[Evento % 4]
+process p2
+    on     each(Evento)
+    update S2
+= S2 + (try paso(Evento, 2)) + (range(20000) |> count)
+process p3
+    on     each(Evento)
+    update S3
+= S3 + (try paso(Evento, 3)) + (range(20000) |> filter(i => i % 2 == 0) |> count)
+process p4
+    on     each(Evento)
+    update S4
+= S4 + 100 / (Evento % 5) + (range(20000) |> sum)
+
+process total
+    on   changed(N)
+    read N, S1, S2, S3, S4
+= if N == 60 { print("total", S1, S2, S3, S4) }
+
+init {
+    load A
+    start generar
+    start p1 on error continue
+    start p2 on error continue
+    start p3 on error continue
+    start p4 on error continue
+    start total
+}

@@ -42,7 +42,10 @@ struct Expr {
     Expr(EK k, Loc l) : k(k), loc(l) {}
 };
 
-enum class SK { Let, Assign, Expr, Load, Unload, Start, Stop };
+enum class SK { Let, Var, Assign, Expr, Load, Unload, Start, Stop };
+
+// Qué hace el supervisor (init) si falla un proceso: start p on error ...
+enum class OnError { Stop, Continue, Exit };
 
 struct Stmt {
     SK k;
@@ -53,6 +56,8 @@ struct Stmt {
     Slot* slot = nullptr;
     Arena* arena = nullptr;
     Process* proc = nullptr;
+    OnError onError = OnError::Stop;
+    bool toVar = false;  // asignación a una variable var
     Stmt(SK k, Loc l) : k(k), loc(l) {}
 };
 
@@ -64,7 +69,8 @@ struct Slot {
     ExprP init;
     Arena* arena = nullptr;
     int id = 0;
-    Process* writer = nullptr;
+    std::vector<Process*> writers;     // en orden de declaración
+    std::vector<Process*> eachSubs;    // procesos con on each(este dato)
 };
 
 struct Arena {
@@ -92,7 +98,7 @@ struct FnDecl {
     int state = 0;          // 0 sin revisar, 1 revisando, 2 lista
 };
 
-enum class TrigK { Changed, When, Tick };
+enum class TrigK { Changed, Each, When, Tick };
 
 struct Trigger {
     TrigK k;
@@ -126,6 +132,7 @@ struct Process {
     int declIdx = 0, order = 0, level = 0;
     std::string exclusive;           // si no es vacío: corre solo (no en paralelo) y por qué
     bool started = false;
+    Slot* eachSlot = nullptr;        // on each(Dato): corre una vez por cada valor publicado
 
     Trigger* whenTrigger() {
         for (auto& t : triggers)

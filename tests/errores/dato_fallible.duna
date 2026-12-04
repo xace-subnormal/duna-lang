@@ -1,0 +1,5 @@
+// espera: un dato no puede ser !int
+arena A {
+    data X: !int = 0
+}
+init { load A }
