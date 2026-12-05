@@ -4,18 +4,33 @@ Gracias por probar Duna. Lo que más sirve no es que todo funcione, sino saber
 **dónde te confundiste, qué te sorprendió y qué rompiste**. No hay preguntas tontas:
 si algo te costó, es un problema del lenguaje o de la documentación, no tuyo.
 
-Instalación en Windows: [WINDOWS.md](WINDOWS.md).
+Instalación en Windows: [WINDOWS.md](WINDOWS.md). Para la parte de gráficos hace
+falta un paquete más, SDL3, que ya está en la lista de `pacman` de esa guía (si
+instalaste antes, corre de nuevo
+`pacman -S --needed mingw-w64-ucrt-x86_64-sdl3`).
+
+**Novedad de esta versión:** Duna ahora abre ventanas y dibuja en 2D y 3D sin
+salir del lenguaje. Hay un capítulo nuevo en el tutorial (el 14) y un juego de
+disparos en 3D para probar, Bastión.
 
 ## Qué hacer
 
-Unas 3 o 4 horas, en el orden que quieras:
+Unas 4 o 5 horas, en el orden que quieras:
 
 1. **El tutorial** ([tutorial/README.md](tutorial/README.md)), al menos hasta el
    capítulo 10. Haz los ejercicios **antes** de mirar las soluciones, y anota cuánto
    tardaste en cada uno.
 2. **Un programa tuyo.** Algo pequeño que te interese: un juego en la terminal, un
    contador de palabras, una simulación, un chat... Sin seguir un ejemplo.
-3. **Intenta romperlo.** Programas raros, valores extremos, errores a propósito,
+3. **Gráficos.** Lee el capítulo 14 del tutorial y juega:
+   - `dunac run tutorial/ejemplos/atrapa.duna`: un juego mínimo (WASD, Esc sale).
+   - `dunac run examples/bastion/bastion.duna`: Bastión, estilo Quake. WASD y
+     ratón; clic o Ctrl dispara; espacio salta; shift corre; Esc pausa (y suelta
+     el ratón); R empieza de nuevo; X, en pausa, sale. Llega al portal de la
+     cripta. Arriba a la izquierda dice cuántos cuadros por segundo (cps) va.
+   - Después, hazle un cambio a Atrapa o a Bastión (otra velocidad, otro color,
+     una caja más en `nivel.duna`) o escribe tu propio programa con ventana.
+4. **Intenta romperlo.** Programas raros, valores extremos, errores a propósito,
    archivos enormes, muchos procesos. Si `dunac` se cuelga, se cae o dice algo
    incomprensible, es oro.
 
@@ -54,11 +69,24 @@ Cuando termines, responde en pocas líneas:
 4. ¿Echaste de menos los bucles (`for`, `while`)? ¿Las tuberías los reemplazaron
    bien?
 5. ¿Para qué tipo de programa usarías Duna? ¿Para cuál nunca?
-6. Del 1 al 10, ¿qué tan probable es que lo vuelvas a usar? ¿Por qué?
+6. Con gráficos: ¿te resultó natural que la pantalla sea un dato que escribe un
+   proceso (en vez de llamar a funciones de dibujo)? ¿Qué te faltó para hacer el
+   juego que te gustaría?
+7. Del 1 al 10, ¿qué tan probable es que lo vuelvas a usar? ¿Por qué?
 
 ## Windows en particular
 
-Duna se hizo en Linux y el port a Windows es nuevo, así que esto también cuenta:
+Duna se hizo en Linux y el port a Windows es nuevo, así que esto también cuenta.
+**Los gráficos en Windows no se probaron nunca** (ni siquiera en una máquina
+virtual): lo que pase ahí es lo más valioso de este playtest.
+
+- Si la ventana abre. Si no, copia el mensaje completo.
+- Si se ve nítida y del tamaño correcto, y qué pasa al agrandarla, achicarla o
+  pasarla a otro monitor.
+- En Bastión: los cps que marca, si el ratón gira bien y si al pausar (Esc) lo
+  suelta. Y si se siente bien de jugar: muy fácil, muy difícil, mareador.
+- Si las teclas responden igual en tu distribución de teclado (la ñ, por ejemplo,
+  en Atrapa con `Tecla`).
 
 - Que el teclado (`examples/pong.duna`, capítulo 11) responda bien, flechas
   incluidas, en la Terminal de Windows o PowerShell.
@@ -66,3 +94,6 @@ Duna se hizo en Linux y el port a Windows es nuevo, así que esto también cuent
   con tildes y ñ.
 - Que los programas con `tick` no vayan a tirones.
 - Cualquier diferencia con lo que dice el tutorial.
+
+`dunac run --vivo` (recarga en caliente, capítulo 14) todavía no funciona en
+Windows: es esperable que diga eso.
