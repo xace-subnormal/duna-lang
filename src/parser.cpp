@@ -98,6 +98,7 @@ Program Parser::program() {
     Program P;
     skipNL();
     while (!atEnd()) {
+      size_t start = p;
       try {
         Loc l = cur().loc;
         if (accept("use")) {
@@ -137,7 +138,7 @@ Program Parser::program() {
         // Recuperación: salta hasta la próxima declaración (una palabra clave al
         // principio de una línea) y sigue.
         if (diag.errors >= 20) throw;
-        if (!atEnd()) p++;
+        if (!atEnd() && p == start) p++;  // siempre avanza
         static const std::set<std::string> decl = {"use", "type", "arena", "fn", "extern", "process", "init", "unsafe"};
         while (!atEnd() && !(cur().loc.col == 1 && cur().t == Tk::Kw && decl.count(cur().s))) p++;
       }
