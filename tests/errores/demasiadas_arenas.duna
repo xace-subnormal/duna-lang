@@ -1,0 +1,130 @@
+// espera: el máximo es 62
+// 63 arenas propias: la máscara del runtime tiene 64 bits y dos son de la temporal y del sistema.
+arena A0 { data D0: int = 0 }
+arena A1 { data D1: int = 1 }
+arena A2 { data D2: int = 2 }
+arena A3 { data D3: int = 3 }
+arena A4 { data D4: int = 4 }
+arena A5 { data D5: int = 5 }
+arena A6 { data D6: int = 6 }
+arena A7 { data D7: int = 7 }
+arena A8 { data D8: int = 8 }
+arena A9 { data D9: int = 9 }
+arena A10 { data D10: int = 10 }
+arena A11 { data D11: int = 11 }
+arena A12 { data D12: int = 12 }
+arena A13 { data D13: int = 13 }
+arena A14 { data D14: int = 14 }
+arena A15 { data D15: int = 15 }
+arena A16 { data D16: int = 16 }
+arena A17 { data D17: int = 17 }
+arena A18 { data D18: int = 18 }
+arena A19 { data D19: int = 19 }
+arena A20 { data D20: int = 20 }
+arena A21 { data D21: int = 21 }
+arena A22 { data D22: int = 22 }
+arena A23 { data D23: int = 23 }
+arena A24 { data D24: int = 24 }
+arena A25 { data D25: int = 25 }
+arena A26 { data D26: int = 26 }
+arena A27 { data D27: int = 27 }
+arena A28 { data D28: int = 28 }
+arena A29 { data D29: int = 29 }
+arena A30 { data D30: int = 30 }
+arena A31 { data D31: int = 31 }
+arena A32 { data D32: int = 32 }
+arena A33 { data D33: int = 33 }
+arena A34 { data D34: int = 34 }
+arena A35 { data D35: int = 35 }
+arena A36 { data D36: int = 36 }
+arena A37 { data D37: int = 37 }
+arena A38 { data D38: int = 38 }
+arena A39 { data D39: int = 39 }
+arena A40 { data D40: int = 40 }
+arena A41 { data D41: int = 41 }
+arena A42 { data D42: int = 42 }
+arena A43 { data D43: int = 43 }
+arena A44 { data D44: int = 44 }
+arena A45 { data D45: int = 45 }
+arena A46 { data D46: int = 46 }
+arena A47 { data D47: int = 47 }
+arena A48 { data D48: int = 48 }
+arena A49 { data D49: int = 49 }
+arena A50 { data D50: int = 50 }
+arena A51 { data D51: int = 51 }
+arena A52 { data D52: int = 52 }
+arena A53 { data D53: int = 53 }
+arena A54 { data D54: int = 54 }
+arena A55 { data D55: int = 55 }
+arena A56 { data D56: int = 56 }
+arena A57 { data D57: int = 57 }
+arena A58 { data D58: int = 58 }
+arena A59 { data D59: int = 59 }
+arena A60 { data D60: int = 60 }
+arena A61 { data D61: int = 61 }
+arena A62 { data D62: int = 62 }
+init {
+    load A0
+    load A1
+    load A2
+    load A3
+    load A4
+    load A5
+    load A6
+    load A7
+    load A8
+    load A9
+    load A10
+    load A11
+    load A12
+    load A13
+    load A14
+    load A15
+    load A16
+    load A17
+    load A18
+    load A19
+    load A20
+    load A21
+    load A22
+    load A23
+    load A24
+    load A25
+    load A26
+    load A27
+    load A28
+    load A29
+    load A30
+    load A31
+    load A32
+    load A33
+    load A34
+    load A35
+    load A36
+    load A37
+    load A38
+    load A39
+    load A40
+    load A41
+    load A42
+    load A43
+    load A44
+    load A45
+    load A46
+    load A47
+    load A48
+    load A49
+    load A50
+    load A51
+    load A52
+    load A53
+    load A54
+    load A55
+    load A56
+    load A57
+    load A58
+    load A59
+    load A60
+    load A61
+    load A62
+}

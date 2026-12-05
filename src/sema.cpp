@@ -2047,15 +2047,24 @@ void Sema::run() {
     for (auto& [n, V] : variants)
         if (structs.count(n)) diag.error(V->loc, "ya existe un tipo llamado '" + n + "'");
     for (auto& S : P.structs) resolveStruct(S.get());
+    // El runtime anota las arenas cargadas en una máscara de 64 bits: el bit 0
+    // es la arena temporal y otro la arena Sistema, así que quedan 62.
+    constexpr int kMaxArenas = 62;
+    int propias = 0;
     for (auto& A : P.arenas) {
         if (arenas.count(A->name)) diag.error(A->loc, "ya existe una arena llamada '" + A->name + "'");
+        if (!A->isSystem && ++propias == kMaxArenas + 1)
+            diag.error(A->loc,
+                       "demasiadas arenas: el máximo es " + std::to_string(kMaxArenas) + ", y '" + A->name +
+                           "' es la número " + std::to_string(propias),
+                       "una arena agrupa datos con el mismo tiempo de vida; las entidades van en slices "
+                       "dentro de una arena, y los niveles pueden recargar una misma arena con load ... from");
         arenas[A->name] = A.get();
         A->id = (int)arenas.size();
         if (A->isSystem) {
             initLoaded.insert(A.get());
             loadedSomewhere.insert(A.get());
         }
-        if (A->id > 63) diag.error(A->loc, "demasiadas arenas (el máximo es 63)");
         for (auto& S : A->slots) {
             if (S->name == "Tiempo")
                 diag.error(S->loc, "'Tiempo' es un dato del sistema", "elige otro nombre");
