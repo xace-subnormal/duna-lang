@@ -112,6 +112,7 @@ Acostúmbrate a leer los mensajes enteros: casi siempre dicen qué hacer.
 | Comando | Qué hace |
 |---|---|
 | `dunac run prog.duna` | compila y ejecuta |
+| `dunac run --vivo prog.duna` | igual, y al guardar un cambio sigue con el código nuevo sin perder el estado (experimental, capítulo 14) |
 | `dunac build prog.duna -o prog` | genera un ejecutable que puedes copiar y correr sin `dunac` |
 | `dunac check prog.duna` | solo revisa errores y avisos, sin compilar (es lo más rápido) |
 | `dunac fmt -w prog.duna` | ordena la sangría del archivo (4 espacios por nivel) |

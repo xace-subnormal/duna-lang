@@ -10,7 +10,7 @@ make test                             # ejemplos + pruebas de errores
 ```
 
 ¿Primera vez con Duna? Empieza por el tutorial [Duna: de cero a experto](tutorial/README.md):
-14 capítulos con ejercicios, desde el primer `print` hasta un juego de la vida en paralelo.
+15 capítulos con ejercicios, desde el primer `print` hasta un juego de la vida en paralelo.
 
 ### Instalación
 

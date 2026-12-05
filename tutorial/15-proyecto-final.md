@@ -1,4 +1,4 @@
-# 14. Proyecto final: el juego de la vida
+# 15. Proyecto final: el juego de la vida
 
 El proyecto final junta todo el tutorial en un programa de unas cien líneas: el
 **juego de la vida** de John Conway. Es un tablero de celdas vivas o muertas
