@@ -17,9 +17,11 @@ fn rgb(r: int, g: int, b: int) i32 = i32(canal_color(r) * 65_536 + canal_color(g
 // Con canales entre 0.0 y 1.0 (lo que pasa de 1 se satura).
 fn rgbf(r: float, g: float, b: float) i32 = rgb(int(r * 255.0), int(g * 255.0), int(b * 255.0))
 
-fn rojo(c: i32) int = int(c) / 65_536 % 256
-fn verde(c: i32) int = int(c) / 256 % 256
-fn azul(c: i32) int = int(c) % 256
+// (Se suma 2^32 para que un color con transparencia, que como i32 es negativo, dé
+// lo mismo que sin ella.)
+fn rojo(c: i32) int = (int(c) + 4_294_967_296) / 65_536 % 256
+fn verde(c: i32) int = (int(c) + 4_294_967_296) / 256 % 256
+fn azul(c: i32) int = (int(c) + 4_294_967_296) % 256
 
 // a cuando t = 0, b cuando t = 1.
 fn mezclar_color(a: i32, b: i32, t: float) i32 = rgb(

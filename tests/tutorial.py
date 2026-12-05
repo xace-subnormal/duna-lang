@@ -8,8 +8,9 @@
                    Si lo hay, el programa se ejecuta y la salida debe coincidir.
 - ```duna-error    un programa que no compila; su primera línea es
                    "// espera: <texto>" y el error debe contener ese texto.
-- ```duna-fragmento un trozo de un programa de tutorial/proyecto/ o
-                   tutorial/ejemplos/: debe aparecer tal cual en uno de ellos.
+- ```duna-fragmento un trozo de un programa de tutorial/proyecto/,
+                   tutorial/ejemplos/ o examples/sandstorm/: debe aparecer tal
+                   cual en uno de ellos.
 
 Una línea "// args: ..." en un bloque duna da los argumentos del programa.
 Cada programa corre en una carpeta temporal propia, así que puede escribir archivos.
@@ -63,7 +64,7 @@ def main():
             print("    " + l)
 
     fuentes = []
-    for sub in ("proyecto", "ejemplos"):
+    for sub in ("proyecto", "ejemplos", os.path.join("..", "examples", "sandstorm")):
         d = os.path.join(carpeta, sub)
         if os.path.isdir(d):
             fuentes += [open(os.path.join(d, f), encoding="utf-8").read()
@@ -80,7 +81,7 @@ def main():
                 if any(texto in f for f in fuentes):
                     ok += 1
                 else:
-                    falla(donde, "el fragmento no aparece tal cual en tutorial/proyecto/ ni en tutorial/ejemplos/")
+                    falla(donde, "el fragmento no aparece tal cual en tutorial/proyecto/, tutorial/ejemplos/ ni examples/sandstorm/")
                 continue
             if tipo not in ("duna", "duna-error"):
                 continue

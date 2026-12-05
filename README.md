@@ -351,7 +351,8 @@ escribe dos datos del sistema.
 Malla       { datos: []f32, atributos: []int, indices: []i32 }   // atributos: f32 por vértice de cada uno
 Textura     { ancho: int, alto: int, px: []i32, suave: bool }    // suave: filtrado lineal y mipmaps
 Sombreador  { vertices: string, pixeles: string, uniformes: []string }   // GLSL 3.30
-Trazo       { sombreador: int, malla: int, texturas: []int, valores: []f32 }
+Trazo       { sombreador: int, malla: int, texturas: []int, valores: []f32,
+              mezcla: int, copias: []f32, por_copia: []int, una_cara: bool }
 ```
 
 Un `Trazo` se refiere a los recursos de `Gpu` por su posición. Cada atributo de la
@@ -361,6 +362,21 @@ malla llega al sombreador en `layout(location = 0)`, `1`...; las texturas, en
 cada uniforme lo dice el sombreador. Si el texto GLSL no empieza con `#version`, se
 agrega `#version 330 core`. Los sombreadores se escriben cómodos con texto crudo
 (`` `...` ``).
+
+Lo que vale cero en un `Trazo` es lo más simple (opaco, una sola copia, las dos caras),
+así que se puede escribir solo lo que hace falta: `Trazo(sombreador: 1, malla: 0,
+valores: cam)`.
+
+- **`mezcla`**: `0` opaco, `1` transparencia (vidrio, agua: según la opacidad que
+  da el sombreador) y `2` suma (fuego, chispas). Se dibuja primero todo lo opaco y
+  después lo demás, en el orden de la lista y sin escribir la profundidad: si dos
+  transparentes se tapan, conviene ponerlos del más lejano al más cercano.
+- **`copias`** y **`por_copia`**: la misma malla muchas veces en un solo trazo.
+  `copias` tiene los valores de todas, una tras otra, y `por_copia` cuántos tiene
+  cada atributo; llegan al sombreador desde `layout(location = 8)`, distintos en
+  cada copia. Con `por_copia` vacío hay una sola copia.
+- **`una_cara`**: no dibuja las caras de espaldas (las que en pantalla giran al
+  revés que el reloj). Las mallas de `tres` ya vienen orientadas.
 
 El runtime sube a la GPU solo lo que cambió de `Gpu` (compara el contenido de cada
 recurso) y borra lo que ya no está. Un sombreador que no compila se informa con el
@@ -373,9 +389,12 @@ en modo GPU si el programa escribe `Gpu` o `Dibujo`.
 La biblioteca trae matrices (`matriz_camara` con la `Camara` de `tres`,
 `matriz_traslacion`, `matriz_giro_y`, `matriz_por`...), mallas desde los triángulos
 y las cajas de `tres` (`malla_de_cajas`, `malla_cubo`), `textura_de(Imagen, suave)`,
-y un sombreador listo con textura y una luz: `sombreador_basico()` y `trazo_basico`.
-Ejemplo: `examples/sandstorm/cubos.duna` (49 cubos con textura, a 960 × 600 y al
-ritmo del monitor en una Intel Iris Xe).
+y un sombreador listo con textura, una luz, transparencia y copias:
+`sombreador_basico()`, `trazo_basico` y `trazo_copias` (con un `[]Copia`: posición,
+giro, escala y color de cada una). Los colores llevan la transparencia en el byte
+alto: `con_transparencia(c, 0.5)`, y un tinte transparente hace transparente el
+trazo. Ejemplo: `examples/sandstorm/cubos.duna` (400 cubos en un solo trazo, dentro
+de un agua transparente, a 960 × 600 y al ritmo del monitor en una Intel Iris Xe).
 
 `DUNA_CAPTURA=cuadro.ppm` guarda el último cuadro al terminar; `tests/gpu/` lo usa
 para revisar colores en una ventana de verdad (se omite si no hay pantalla).
@@ -765,8 +784,7 @@ Windows real la consola interactiva (`Tecla` y `Linea` escritas a mano) y
 - Probar en macOS y FreeBSD (`make test`).
 - Probar en un Windows real la consola interactiva, `dunac.exe` y los gráficos
   (también sandstorm).
-- sandstorm: transparencias y otras mezclas en los trazos, dibujar a una textura,
-  muchas copias de una malla de una vez, Bastión en la GPU y un segundo motor sobre
+- sandstorm: dibujar a una textura, Bastión en la GPU y un segundo motor sobre
   la API de GPU de SDL3 (Vulkan, Direct3D 12, Metal).
 - `dunac run --vivo` en Windows.
 - Ampliar el dialecto MLIR más allá de las tuberías puras sobre `range`.

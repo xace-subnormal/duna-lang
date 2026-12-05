@@ -40,8 +40,13 @@ typedef struct {
 } SsRecursos;
 typedef struct {
     int64_t sombreador, malla;
-    SsSlice texturas;  // []int: unidad 0, 1... (uniform sampler2D textura0, textura1...)
-    SsSlice valores;   // []f32: los uniformes, en el orden de Sombreador.uniformes
+    SsSlice texturas;   // []int: unidad 0, 1... (uniform sampler2D textura0, textura1...)
+    SsSlice valores;    // []f32: los uniformes, en el orden de Sombreador.uniformes
+    int64_t mezcla;     // 0 opaco, 1 transparencia (alfa), 2 suma (luces, fuego)
+    SsSlice copias;     // []f32: los datos de cada copia, una tras otra
+    SsSlice por_copia;  // []int: cuántos f32 tiene cada atributo de una copia
+                        // (location 8, 9...); vacío = una sola copia
+    bool una_cara;      // dibuja solo las caras de frente (las que giran como el reloj)
 } SsTrazo;
 typedef struct {
     int32_t fondo;

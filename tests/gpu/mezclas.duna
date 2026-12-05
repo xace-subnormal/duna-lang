@@ -1,0 +1,41 @@
+// Prueba de sandstorm con una ventana de verdad: transparencias, suma de luz y
+// copias. Un cubo rojo en el centro; delante, un panel azul a medias transparente
+// que tapa la izquierda; abajo, un cubo verde que suma su luz al fondo; a la
+// derecha, dos copias verdes de un cubo en un solo trazo.
+// píxel: 0.5 0.5 128 0 127
+// píxel: 0.2 0.5 5 10 142
+// píxel: 0.5 0.95 10 220 30
+// píxel: 0.846 0.245 0 255 0
+// píxel: 0.846 0.755 0 255 0
+// píxel: 0.98 0.98 10 20 30
+use sandstorm
+
+fn ancho() int = 64
+fn alto() int = 40
+
+fn escena(cam: []f32) []Trazo = {
+    let luz = v3(0.0, 0.0, -1.0)
+    let rojo = trazo_basico(0, 0, 0, cam, matriz_identidad(), luz, rgb(255, 0, 0))
+    let panel_m = matriz_por(matriz_traslacion(v3(-0.9, 0.0, -1.0)), matriz_escala(v3(2.0, 1.4, 0.1)))
+    let panel = trazo_basico(0, 0, 0, cam, panel_m, luz, con_transparencia(rgb(0, 0, 255), 0.5))
+    let brillo_m = matriz_por(matriz_traslacion(v3(0.0, -1.0, 0.0)), matriz_escala(v3(0.4, 0.4, 0.4)))
+    let brillo = trazo_basico(0, 0, 0, cam, brillo_m, luz, rgb(0, 200, 0)) with { mezcla: mezcla_suma() }
+    let verdes = [Copia(v3(1.3, 0.6, 0.0), 0.0, v3(0.5, 0.5, 0.5), rgb(0, 255, 0)), Copia(v3(1.3, -0.6, 0.0), 0.0, v3(0.5, 0.5, 0.5), rgb(0, 255, 0))]
+    [panel, brillo, rojo, trazo_copias(0, 0, 0, cam, matriz_identidad(), verdes, luz, blanco())]
+}
+
+process dibujar
+    on    changed(Cuadro)
+    read  Cuadro
+    write Dibujo
+= {
+    let cam = matriz_camara(Camara(v3(0.0, 0.0, -3.0), 0.0, 0.0, 1.2), float(ancho()) / float(alto()))
+    Dibujo = Lienzo(rgb(10, 20, 30), escena(cam))
+    if Cuadro.numero >= 3 { exit() }
+}
+
+init {
+    ventana("prueba de mezclas", ancho(), alto())
+    Gpu = RecursosGpu([malla_cubo()], [textura_color(blanco())], [sombreador_basico()])
+    start dibujar
+}
