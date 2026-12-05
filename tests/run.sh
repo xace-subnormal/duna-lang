@@ -32,6 +32,24 @@ for f in tests/ventana/*.duna; do
     if [ "$out" = "$(cat "${f%.duna}.txt")" ]; then pass; else bad "$f" "$out"; fi
 done
 
+# La GPU (sandstorm) necesita una pantalla de verdad con OpenGL 3.3: si no la hay
+# (o falta SDL3), se omite. El runtime guarda el último cuadro y se revisan colores.
+for f in tests/gpu/*.duna; do
+    if [ -z "$DISPLAY$WAYLAND_DISPLAY" ] || ! command -v python3 > /dev/null; then
+        echo "(sin pantalla: se omite $f)"
+        $DUNAC check "$f" > /dev/null 2>&1 && pass || bad "check $f"
+        continue
+    fi
+    t=$(mktemp)
+    out=$(DUNA_CAPTURA="$t" $DUNAC run "$f" 2>&1 < /dev/null)
+    case "$out" in
+        *"no se pudo abrir la ventana"*|*"no se pudo usar la GPU"*) echo "(sin OpenGL o SDL3: se omite $f)"; rm -f "$t"; continue ;;
+    esac
+    r=$(python3 -I tests/gpu/revisar.py "$t" 2>&1)
+    if [ -z "$out" ] && [ "$r" = "ok" ]; then pass; else bad "$f" "$out$r"; fi
+    rm -f "$t"
+done
+
 # Programas de prueba: la salida (stdout y stderr) debe coincidir con el .txt.
 # Si hay un .entrada, es la entrada estándar; "// args: ..." da los argumentos.
 for f in tests/programas/*.duna; do
@@ -105,9 +123,12 @@ if out=$(timeout 30 python3 tests/lsp_cliente.py ./build/dunac 2>&1); then pass;
 if [ "$(./build/dunac run -march=native tests/programas/soa_paralelo.duna 2>&1)" = "$(cat tests/programas/soa_paralelo.txt)" ]; then pass; else bad "-march=native" "distinta salida"; fi
 
 # Formateador: el código ya formateado no cambia, y sin sangría se reconstruye.
-for f in examples/*.duna examples/*/*.duna lib/*.duna tests/programas/*.duna tests/ventana/*.duna tests/vivo/*.duna tutorial/*/*.duna tutorial/*/*/*.duna; do
+# (Con textos crudos `...` de varias líneas solo se prueba lo primero: su contenido
+# va tal cual y no se puede reconstruir.)
+for f in examples/*.duna examples/*/*.duna lib/*.duna tests/programas/*.duna tests/ventana/*.duna tests/gpu/*.duna tests/vivo/*.duna tutorial/*/*.duna tutorial/*/*/*.duna; do
     t=$(mktemp)
     sed -e 's/^[ \t]*//' "$f" > "$t"
+    if grep -q '`' "$f"; then cp "$f" "$t"; fi
     if [ "$(./build/dunac fmt "$f")" = "$(cat "$f")" ] &&
         [ "$(./build/dunac fmt "$t" | grep -v '^$')" = "$(grep -v '^$' "$f")" ]; then pass; else bad "fmt $f" "$(./build/dunac fmt "$t" | diff "$f" - | head)"; fi
     rm -f "$t"

@@ -20,11 +20,24 @@ bool startsWord(const std::string& s, const std::string& w) {
 bool startsWith(const std::string& s, const std::string& p) { return s.compare(0, p.size(), p) == 0; }
 
 // El código de la línea sin comentario ni contenido de strings (para contar corchetes).
-std::string code(const std::string& s) {
+// crudo dice si la línea empieza dentro de un texto `...` de varias líneas, y al
+// volver, si termina dentro de uno.
+std::string code(const std::string& s, bool& crudo) {
     std::string out;
     bool str = false;
     for (size_t i = 0; i < s.size(); i++) {
         char c = s[i];
+        if (crudo) {
+            if (c == '`') {
+                crudo = false;
+                out += "``";
+            }
+            continue;
+        }
+        if (c == '`') {
+            crudo = true;
+            continue;
+        }
         if (str) {
             if (c == '\\') i++;
             else if (c == '"') str = false;
@@ -81,8 +94,22 @@ std::string formatSource(const std::string& src) {
     int depth = 0;
     bool prevOpen = false, inHeader = false;  // la anterior pide continuación; cabecera de process
     int blank = 0;
-    bool any = false;
+    bool any = false, crudo = false;  // dentro de un texto `...` de varias líneas
     for (auto& raw : lines) {
+        if (crudo) {
+            // La línea empieza dentro del texto: es parte de su valor, va tal cual.
+            out += raw + "\n";
+            std::string c = code(raw, crudo);
+            if (!crudo) {  // el texto se cerró en esta línea: lo que sigue es código
+                for (char ch : c) {
+                    if (ch == '{' || ch == '(' || ch == '[') depth++;
+                    if (ch == '}' || ch == ')' || ch == ']') depth--;
+                }
+                if (depth < 0) depth = 0;
+                prevOpen = endsOpen(c) && c.back() != '(' && c.back() != '[' && c.back() != '{' && c.back() != ',';
+            }
+            continue;
+        }
         std::string t = trim(raw);
         if (t.empty()) {
             blank++;
@@ -91,7 +118,10 @@ std::string formatSource(const std::string& src) {
         if (any && blank > 0) out += "\n";
         blank = 0;
         any = true;
-        std::string c = code(t);
+        std::string c = code(t, crudo);
+        // Si la línea abre un texto que sigue en la próxima, sus espacios del final son
+        // parte del texto: no se quitan.
+        if (crudo) t = raw.substr(raw.find_first_not_of(" \t"));
         // Corchetes que cierran al principio: esta línea ya va un nivel afuera.
         int lead = 0;
         while (lead < (int)c.size() && (c[lead] == '}' || c[lead] == ')' || c[lead] == ']')) lead++;

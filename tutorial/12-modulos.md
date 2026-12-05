@@ -14,6 +14,7 @@ suma a tu programa las declaraciones de otro.
 | `texto` | `repetir`, `rellenar_izq`, `rellenar_der`, `capitalizar`, `contar`, `invertir_texto`, `palabras` |
 | `grafico` | colores (`rgb`, `mezclar_color`...), imágenes y texto para dibujar (capítulo 14) |
 | `tres` | 3D por software: vectores, cámara, cajas y `dibujar3d` (capítulo 14) |
+| `sandstorm` | 3D en la tarjeta gráfica: mallas, texturas, sombreadores y matrices (capítulo 14) |
 
 ```duna
 use mate

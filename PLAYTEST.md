@@ -10,8 +10,8 @@ instalaste antes, corre de nuevo
 `pacman -S --needed mingw-w64-ucrt-x86_64-sdl3`).
 
 **Novedad de esta versión:** Duna ahora abre ventanas y dibuja en 2D y 3D sin
-salir del lenguaje. Hay un capítulo nuevo en el tutorial (el 14) y un juego de
-disparos en 3D para probar, Bastión.
+salir del lenguaje, también con la tarjeta gráfica (`sandstorm`). Hay un capítulo
+nuevo en el tutorial (el 14) y un juego de disparos en 3D para probar, Bastión.
 
 ## Qué hacer
 
@@ -28,6 +28,8 @@ Unas 4 o 5 horas, en el orden que quieras:
      ratón; clic o Ctrl dispara; espacio salta; shift corre; Esc pausa (y suelta
      el ratón); R empieza de nuevo; X, en pausa, sale. Llega al portal de la
      cripta. Arriba a la izquierda dice cuántos cuadros por segundo (cps) va.
+   - `dunac run examples/sandstorm/cubos.duna`: 49 cubos dibujados por la tarjeta
+     gráfica. WASD se mueve, las flechas giran. Arriba dice los cps.
    - Después, hazle un cambio a Atrapa o a Bastión (otra velocidad, otro color,
      una caja más en `nivel.duna`) o escribe tu propio programa con ventana.
 4. **Intenta romperlo.** Programas raros, valores extremos, errores a propósito,
@@ -85,6 +87,9 @@ virtual): lo que pase ahí es lo más valioso de este playtest.
   pasarla a otro monitor.
 - En Bastión: los cps que marca, si el ratón gira bien y si al pausar (Esc) lo
   suelta. Y si se siente bien de jugar: muy fácil, muy difícil, mareador.
+- Si `examples/sandstorm/cubos.duna` abre y se ve como debería: cubos de ladrillo
+  sobre un piso verde y un cielo azul. Si falla, copia el mensaje completo, y
+  también cuál es tu tarjeta gráfica.
 - Si las teclas responden igual en tu distribución de teclado: con
   `dunac run examples/ventana.duna`, cada tecla que pulsas se muestra en la
   terminal; prueba la ñ y los signos.

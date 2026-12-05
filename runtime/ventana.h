@@ -9,7 +9,9 @@
 
 // Abre la ventana con un cuadro de ancho × alto píxeles (la ventana se puede
 // agrandar; el cuadro se escala sin deformarse). Si falla, vt_error() dice por qué.
-bool vt_abrir(const char *titulo, int ancho, int alto);
+// Con gpu, la ventana tiene un contexto OpenGL 3.3 para sandstorm.c en vez del
+// renderizador de SDL, y vt_presentar no se usa.
+bool vt_abrir(const char *titulo, int ancho, int alto, bool gpu);
 const char *vt_error(void);
 bool vt_abierta(void);
 
@@ -40,3 +42,10 @@ void vt_presentar(const int32_t *px);
 double vt_hz(void);
 
 void vt_cerrar(void);
+
+// ---- modo gpu: lo que sandstorm.c necesita de la ventana
+void *vt_gl_funcion(const char *nombre);  // una función de OpenGL, o NULL
+// La zona donde va el cuadro, en píxeles reales de la ventana (con franjas negras a
+// los costados si la ventana no tiene la misma forma), y el tamaño total.
+void vt_gl_zona(int *x, int *y, int *w, int *h, int *total_w, int *total_h);
+void vt_gl_mostrar(void);  // muestra lo dibujado (espera la sincronía vertical)

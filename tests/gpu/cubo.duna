@@ -1,0 +1,24 @@
+// Prueba de sandstorm con una ventana de verdad (tests/run.sh la corre si hay
+// pantalla): un cubo rojo de frente, el fondo y un cuadrado blanco de Pantalla
+// arriba a la izquierda. El runtime guarda el último cuadro en DUNA_CAPTURA.
+use sandstorm
+
+fn ancho() int = 64
+fn alto() int = 40
+
+process dibujar
+    on    changed(Cuadro)
+    read  Cuadro
+    write Dibujo, Pantalla
+= {
+    let cam = matriz_camara(Camara(v3(0.0, 0.0, -3.0), 0.0, 0.0, 1.2), float(ancho()) / float(alto()))
+    Dibujo = Lienzo(rgb(10, 20, 30), [trazo_basico(0, 0, 0, cam, matriz_identidad(), v3(0.0, 0.0, -1.0), blanco())])
+    Pantalla = range(ancho() * alto()) |> map(i => if i % ancho() < 8 and i / ancho() < 8 { blanco() } else { transparente() })
+    if Cuadro.numero >= 3 { exit() }
+}
+
+init {
+    ventana("prueba de sandstorm", ancho(), alto())
+    Gpu = RecursosGpu([malla_cubo()], [textura_color(rgb(255, 0, 0))], [sombreador_basico()])
+    start dibujar
+}

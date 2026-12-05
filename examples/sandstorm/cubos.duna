@@ -1,0 +1,81 @@
+// Cubos en la GPU con sandstorm: dunac run examples/sandstorm/cubos.duna
+//
+// W/S avanzan, A/D se mueven de costado, las flechas giran, Esc sale. Arriba a la
+// izquierda, los cuadros por segundo: el 3D lo dibuja la GPU (Dibujo) y el texto,
+// la CPU (Pantalla, encima).
+
+use sandstorm
+
+fn ancho() int = 320
+fn alto() int = 200
+
+fn ladrillo(x: int, y: int) i32 = {
+    let fila = y / 8
+    let desfase = if fila % 2 == 0 { 0 } else { 8 }
+    let junta = y % 8 == 0 or (x + desfase) % 16 == 0
+    if junta { rgb(90, 80, 70) } else { rgb(160 + (x * 7 + y * 13) % 40, 70, 50) }
+}
+
+type Juego { cam: Camara, t: float, cps: float }
+
+arena Escena {
+    data J: Juego = Juego(Camara(v3(0.0, 2.0, -8.0), 0.0, -0.15, 1.3), 0.0, 60.0)
+}
+
+fn eje(ts: []string, mas: string, menos: string) float =
+    (if contains(join(ts, " "), mas) { 1.0 } else { 0.0 }) - (if contains(join(ts, " "), menos) { 1.0 } else { 0.0 })
+
+fn mover(j: Juego, ts: []string, dt: float) Juego = {
+    let yaw = j.cam.yaw + eje(ts, "derecha", "izquierda") * 2.0 * dt
+    let c = j.cam with { yaw: yaw }
+    let paso = mas(por(adelante_plano(c), eje(ts, "w", "s")), por(derecha(c), eje(ts, "d", "a")))
+    Juego(c with { pos: mas(c.pos, por(paso, 6.0 * dt)) }, j.t + dt, j.cps * 0.95 + 0.05 / max(dt, 0.001))
+}
+
+fn cubo(i: int, t: float, cam: []f32, luz: V3) Trazo = {
+    let pos = v3(float(i % 7 - 3) * 2.5, 0.0, float(i / 7) * 2.5)
+    let modelo = matriz_por(matriz_traslacion(pos), matriz_giro_y(t + float(i)))
+    trazo_basico(0, 0, 0, cam, modelo, luz, blanco())
+}
+
+process jugar
+    on     changed(Cuadro)
+    read   Cuadro, Teclas
+    update J
+= {
+    J = mover(J, Teclas, Cuadro.dt)
+}
+
+process dibujar
+    on    changed(J)
+    read  J
+    write Dibujo, Pantalla
+= {
+    let cam = matriz_camara(J.cam, float(ancho()) / float(alto()))
+    let luz = v3(0.5, 1.0, -0.3)
+    let piso = trazo_basico(0, 1, 1, cam, matriz_identidad(), luz, rgb(110, 150, 90))
+    Dibujo = Lienzo(rgb(40, 50, 80), [piso] + (range(49) |> map(i => cubo(i, J.t, cam, luz))))
+    let cps = texto("{int(J.cps)} cps", 4, 4, 1, blanco())
+    Pantalla = range(ancho() * alto()) |> map(i => sobre_texto(cps, i % ancho(), i / ancho(), transparente()))
+}
+
+process salir
+    on   each(Tecla)
+    read Tecla
+= {
+    if Tecla == "esc" { exit() }
+}
+
+init {
+    ventana("sandstorm: cubos", ancho(), alto())
+    let piso = Caja(v3(-20.0, -1.0, -20.0), v3(20.0, -0.9, 30.0), 0, 2.0)
+    Gpu = RecursosGpu(
+        [malla_cubo(), malla_de_cajas([piso])],
+        [textura_de(imagen(32, 32, ladrillo), false), textura_color(blanco())],
+        [sombreador_basico()],
+    )
+    load Escena
+    start jugar
+    start dibujar
+    start salir
+}

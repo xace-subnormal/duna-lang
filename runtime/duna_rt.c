@@ -48,6 +48,7 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "sandstorm.h"
 #include "ventana.h"
 #ifndef _WIN32
 #include <arpa/inet.h>
@@ -437,12 +438,15 @@ static bool any_failed, in_init;
 
 // Datos del sistema, en el orden de SYS_SLOTS (src/ast.h).
 enum { SYS_ARGUMENTOS, SYS_LINEA, SYS_FIN, SYS_TECLA, SYS_MENSAJE, SYS_CONEXIONES,
-       SYS_PANTALLA, SYS_CUADRO, SYS_TECLAS, SYS_RATON, N_SYS };
+       SYS_PANTALLA, SYS_CUADRO, SYS_TECLAS, SYS_RATON, SYS_GPU, SYS_DIBUJO, N_SYS };
 extern const int64_t duna_sys_slot[];
 static bool pantalla_nueva;  // un proceso escribió Pantalla: hay que mostrarla
+static bool gpu_nueva, dibujo_nuevo;  // lo mismo con Gpu y Dibujo (sandstorm)
 
 void duna_changed(int64_t slot) {
     if (slot == duna_sys_slot[SYS_PANTALLA]) pantalla_nueva = true;
+    else if (slot == duna_sys_slot[SYS_GPU]) gpu_nueva = true;
+    else if (slot == duna_sys_slot[SYS_DIBUJO]) dibujo_nuevo = true;
     for (int64_t k = duna_slot_trig_off[slot]; k < duna_slot_trig_off[slot + 1]; k++) {
         int64_t p = duna_slot_trig[k];
         // un proceso no se reactiva a sí mismo
@@ -824,7 +828,7 @@ static void run_waves(void) {
 //   Tecla (entrada en modo raw, tecla por tecla), Mensaje y Conexiones (red TCP).
 // El bucle principal espera con poll() a la vez los ticks, la entrada y los sockets.
 
-extern const int64_t duna_sys_arena, duna_sys_used;
+extern const int64_t duna_sys_arena, duna_sys_used, duna_sys_escrito;
 extern const int64_t duna_sys_slot[];
 extern void *const duna_sys_ptr[];
 #define USED(k) (duna_sys_used & (1ll << (k)))
@@ -1288,6 +1292,7 @@ static void read_client(int i) {
 static double proximo_cuadro, ultimo_cuadro;
 static int64_t cuadros;
 static int64_t ventana_w, ventana_h;
+static bool modo_gpu;  // el programa escribe Gpu o Dibujo: la ventana dibuja con sandstorm
 static SysStr teclas_buf[2][64];  // las dos últimas listas publicadas (como kept)
 static int teclas_ix, nteclas_antes;
 static VtRaton raton_antes;
@@ -1295,10 +1300,21 @@ static VtRaton raton_antes;
 void duna_ventana(const char *p, int64_t n, int64_t w, int64_t h, int64_t line) {
     char titulo[256];
     snprintf(titulo, sizeof titulo, "%.*s", (int)(n < 255 ? n : 255), p);
-    if (!vt_abrir(titulo, (int)w, (int)h)) {
+    modo_gpu = duna_sys_escrito & (1ll << SYS_GPU | 1ll << SYS_DIBUJO);
+    if (!vt_abrir(titulo, (int)w, (int)h, modo_gpu)) {
         char m[400];
         snprintf(m, sizeof m, "línea %lld: no se pudo abrir la ventana: %s", (long long)line, vt_error());
         failure(m);
+    }
+    if (modo_gpu) {
+        char e[300];
+        if (!ss_iniciar((int)w, (int)h, e, sizeof e)) {
+            char m[400];
+            snprintf(m, sizeof m, "línea %lld: no se pudo usar la GPU: %s", (long long)line, e);
+            vt_cerrar();
+            failure(m);
+        }
+        gpu_nueva = dibujo_nuevo = true;  // lo que se escribió antes de abrir la ventana
     }
     static bool registrado;
     if (!registrado) atexit(vt_cerrar);  // al terminar, SDL devuelve el ratón y cierra la ventana
@@ -1343,7 +1359,30 @@ static void publicar_raton(void) {
     duna_publish(duna_sys_slot[SYS_RATON], &r, (int64_t)sizeof r);
 }
 
+static void mostrar_gpu(void) {
+    if (!pantalla_nueva && !gpu_nueva && !dibujo_nuevo) return;
+    char e[300];
+    if (gpu_nueva) {
+        gpu_nueva = false;
+        if (!ss_recursos(duna_sys_ptr[SYS_GPU], e, sizeof e)) fatal(e);
+    }
+    pantalla_nueva = dibujo_nuevo = false;
+    DunaSlice *s = duna_sys_ptr[SYS_PANTALLA];
+    // Pantalla es opcional en modo gpu: si el programa no la escribe, no hay capa.
+    if (s->len != 0 && s->len != ventana_w * ventana_h) {
+        char m[200];
+        snprintf(m, sizeof m, "Pantalla tiene %lld píxeles, pero la ventana es de %lld × %lld = %lld",
+                 (long long)s->len, (long long)ventana_w, (long long)ventana_h, (long long)(ventana_w * ventana_h));
+        fatal(m);
+    }
+    if (!ss_cuadro(duna_sys_ptr[SYS_DIBUJO], s->len ? s->p : NULL, e, sizeof e)) fatal(e);
+}
+
 static void mostrar_pantalla(void) {
+    if (modo_gpu) {
+        mostrar_gpu();
+        return;
+    }
     if (!pantalla_nueva) return;
     pantalla_nueva = false;
     DunaSlice *s = duna_sys_ptr[SYS_PANTALLA];

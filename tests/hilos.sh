@@ -17,14 +17,15 @@ tsan_warnings() { DUNA_HILOS=4 timeout 300 $G "$1" < /dev/null 2>&1 >/dev/null |
 # Runtime normal y runtime roto a propósito (sin los mutex de las arenas).
 sed -e '/^ *mu_lock(&arena_mu\[[a-z]*\]);$/d' -e '/^ *mu_unlock(&arena_mu\[[a-z]*\]);$/d' runtime/duna_rt.c > "$tmp/roto.c"
 [ "$(grep -c 'mu_lock(&arena_mu' "$tmp/roto.c")" = 0 ] || { echo "el control no pudo quitar los mutex de las arenas"; exit 1; }
-# El runtime es el núcleo más la ventana (ver el Makefile), unidos en un objeto.
+# El runtime es el núcleo más la ventana y la GPU (ver el Makefile), unidos en un objeto.
 for v in tsan:-fsanitize=thread hg:-DDUNA_HELGRIND; do
     f=${v#*:} k=${v%%:*}
     $G gcc -O1 -g -std=c11 $f -c runtime/ventana.c -o "$tmp/ventana_$k.o" || exit 1
+    $G gcc -O1 -g -std=c11 $f -c runtime/sandstorm.c -o "$tmp/sandstorm_$k.o" || exit 1
     $G gcc -O1 -g -std=c11 $f -Iruntime -c runtime/duna_rt.c -o "$tmp/nucleo_$k.o" || exit 1
     $G gcc -O1 -g -std=c11 $f -Iruntime -c "$tmp/roto.c" -o "$tmp/nroto_$k.o" || exit 1
-    $G gcc -r -nostdlib "$tmp/nucleo_$k.o" "$tmp/ventana_$k.o" -o "$tmp/rt_$k.o" || exit 1
-    $G gcc -r -nostdlib "$tmp/nroto_$k.o" "$tmp/ventana_$k.o" -o "$tmp/roto_$k.o" || exit 1
+    $G gcc -r -nostdlib "$tmp/nucleo_$k.o" "$tmp/ventana_$k.o" "$tmp/sandstorm_$k.o" -o "$tmp/rt_$k.o" || exit 1
+    $G gcc -r -nostdlib "$tmp/nroto_$k.o" "$tmp/ventana_$k.o" "$tmp/sandstorm_$k.o" -o "$tmp/roto_$k.o" || exit 1
 done
 
 echo "ThreadSanitizer (runtime y código generado instrumentados, 4 hilos):"

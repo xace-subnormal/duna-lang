@@ -142,6 +142,21 @@ static std::vector<Token> lexRaw(const std::string& src, int line0, int col0) {
             continue;
         }
 
+        // Texto crudo, como en Go: `...` puede ocupar varias líneas y se toma tal cual,
+        // sin secuencias de escape ni interpolación (para sombreadores, por ejemplo).
+        if (c == '`') {
+            adv();
+            std::string s;
+            while (true) {
+                if (i >= n) lexFail(loc, "texto sin cerrar", "agrega '`' al final del texto");
+                if (src[i] == '`') { adv(); break; }
+                if (src[i] != '\r') s += src[i];
+                adv();
+            }
+            push(Tk::Str, s, loc);
+            continue;
+        }
+
         if (c == '"') {
             adv();
             std::string s;

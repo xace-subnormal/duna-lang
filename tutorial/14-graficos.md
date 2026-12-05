@@ -5,6 +5,8 @@ veces por segundo. En Duna todo eso son **datos del sistema**, como `Tecla` y
 `Linea` (capítulo 11): el programa no llama a ninguna biblioteca de C ni usa
 `unsafe`.
 
+Al final del capítulo verás cómo usar la tarjeta gráfica con `sandstorm`.
+
 Para abrir una ventana hace falta tener instalada **SDL3**: el runtime la carga
 recién al abrirla, así que compilar no la necesita y los programas sin ventana
 tampoco. En Void: `xbps-install SDL3`; en Debian y Ubuntu: `libsdl3-0`; en
@@ -240,6 +242,140 @@ triángulo más cercano. Todo son `map`, así que corre en todos los núcleos. C
 eso se puede hacer bastante: [`examples/bastion/`](../examples/bastion/) es un
 juego de disparos estilo Quake con texturas, luces con sombras, enemigos y HUD.
 
+## 3D en la tarjeta gráfica: sandstorm
+
+`tres` dibuja con el procesador: cada píxel lo calcula una función tuya, repartida
+entre los núcleos. Es simple y se puede probar sin ventana, pero el costo crece con
+la cantidad de píxeles, y por eso Bastión usa una resolución baja.
+
+`use sandstorm` dibuja con la **tarjeta gráfica** (la GPU), que está hecha para eso:
+la ventana se ve a su resolución real y con miles de triángulos. Tu programa sigue
+siendo solo Duna, y la idea es la misma que con `Pantalla`: no llamas a funciones de
+dibujo, escribes datos. Son dos:
+
+- **`Gpu`**: lo que la tarjeta tiene que conocer. Las **mallas** (las formas, hechas
+  de triángulos), las **texturas** (las imágenes que se pegan sobre ellas) y los
+  **sombreadores** (los programas que deciden el color de cada píxel). Se escribe
+  pocas veces, por ejemplo en `init`.
+- **`Dibujo`**: lo que se dibuja en este cuadro. Un color de fondo y una lista de
+  **trazos**; cada trazo es «esta malla, con esta textura y este sombreador, en esta
+  posición».
+
+Un cubo que gira:
+
+```duna
+use sandstorm
+
+fn ancho() int = 320
+fn alto() int = 200
+
+fn ajedrez(x: int, y: int) i32 = if (x / 8 + y / 8) % 2 == 0 { rgb(230, 180, 60) } else { rgb(120, 60, 30) }
+
+arena Escena {
+    data Angulo: float = 0.0
+}
+
+process girar
+    on     changed(Cuadro)
+    read   Cuadro
+    update Angulo
+= {
+    Angulo = Angulo + Cuadro.dt
+}
+
+process dibujar
+    on    changed(Angulo)
+    read  Angulo
+    write Dibujo
+= {
+    let cam = matriz_camara(Camara(v3(0.0, 1.5, -3.0), 0.0, -0.4, 1.2), float(ancho()) / float(alto()))
+    let modelo = matriz_giro_y(Angulo)
+    Dibujo = Lienzo(rgb(30, 40, 70), [trazo_basico(0, 0, 0, cam, modelo, v3(0.3, 1.0, -0.5), blanco())])
+}
+
+process salir
+    on   each(Tecla)
+    read Tecla
+= {
+    if Tecla == "esc" { exit() }
+}
+
+init {
+    ventana("Un cubo en la GPU", ancho(), alto())
+    Gpu = RecursosGpu([malla_cubo()], [textura_de(imagen(32, 32, ajedrez), false)], [sombreador_basico()])
+    load Escena
+    start girar
+    start dibujar
+    start salir
+}
+```
+
+Las piezas:
+
+- `RecursosGpu(mallas, texturas, sombreadores)` son tres listas. Aquí, un cubo, una
+  textura de ajedrez hecha con `imagen` (como en `grafico`) y el sombreador que trae
+  la biblioteca, con textura y una luz.
+- `trazo_basico(0, 0, 0, ...)` usa el sombreador 0, la malla 0 y la textura 0: los
+  trazos se refieren a lo que hay en `Gpu` por su **posición** en cada lista. Después
+  van la cámara, el **modelo** (dónde está y cómo está girado el objeto), de dónde
+  viene la luz y un color que tiñe la textura.
+- Las posiciones y los giros son **matrices**, listas de 16 números. No hace falta
+  entenderlas para usarlas: `matriz_camara` sale de una `Camara` de `tres`, y
+  `matriz_traslacion`, `matriz_giro_y` y `matriz_escala` mueven, giran y agrandan.
+  `matriz_por(a, b)` junta dos: primero `b`, después `a`.
+- `ancho()` y `alto()` siguen siendo el tamaño de `Pantalla`, pero la tarjeta dibuja
+  con todos los píxeles de la ventana. Si además escribes `Pantalla`, se dibuja
+  encima, y los píxeles `transparente()` dejan ver el 3D: así se hace el marcador.
+
+Para mallas más grandes, `malla_de_cajas` arma una sola malla con muchas cajas de
+`tres`, como los niveles de Bastión. [`examples/sandstorm/cubos.duna`](../examples/sandstorm/cubos.duna)
+mueve la cámara con WASD entre 49 cubos y muestra los cuadros por segundo con
+`Pantalla`.
+
+### Tus propios sombreadores
+
+Un sombreador son dos programas cortos que corren en la tarjeta: uno ubica cada
+vértice en la pantalla y el otro da el color de cada píxel. Se escriben en **GLSL**,
+el lenguaje de OpenGL, dentro de un texto entre comillas invertidas `` `...` ``, que
+puede ocupar varias líneas (capítulo 2). Este pinta cada cara según hacia dónde mira:
+
+```duna-fragmento
+fn colores() Sombreador = Sombreador(`
+layout(location = 0) in vec3 pos;
+layout(location = 1) in vec3 normal;
+uniform mat4 camara;
+uniform mat4 modelo;
+out vec3 n;
+
+void main() {
+    n = mat3(modelo) * normal;
+    gl_Position = camara * modelo * vec4(pos, 1.0);
+}
+`, `
+in vec3 n;
+out vec4 color;
+
+void main() {
+    color = vec4(normalize(n) * 0.5 + 0.5, 1.0);
+}
+`, ["camara", "modelo"])
+```
+
+La lista del final dice en qué orden llegan los valores de cada trazo. Si
+`colores()` es el segundo sombreador de `Gpu`, un trazo que lo usa es
+`Trazo(1, 0, [], cam + modelo)`: el sombreador 1, la malla 0, ninguna textura, y los
+16 números de la cámara seguidos de los 16 del modelo (`+` une dos listas).
+[`ejemplos/cubos_gpu.duna`](ejemplos/cubos_gpu.duna) dibuja un cubo con cada
+sombreador. Las
+mallas de `tres` traen en cada vértice la posición (`location = 0`), la normal (`1`),
+las coordenadas de textura (`2`), el segundo par de coordenadas (`3`) y el material
+(`4`).
+
+El compilador de Duna no revisa el GLSL: lo compila la tarjeta cuando el programa
+escribe `Gpu`.
+Si tiene un error, el programa sigue, muestra el mensaje de OpenGL y no dibuja lo
+que usa ese sombreador. Con `--vivo` puedes corregirlo y guardar.
+
 ## Cómo organizar un juego
 
 Con gráficos es fácil terminar con todo mezclado en un proceso enorme. Lo que
@@ -343,7 +479,10 @@ Es una función experimental: puede cambiar, y por ahora no funciona en Windows.
    ([solución](soluciones/14-anillo.duna))
 2. Agrega a la escena 3D una segunda caja, más chica, encima de la primera, y
    mueve la cámara para verla desde el otro lado. ([solución](soluciones/14-torre.duna))
-3. Con ventana: agrega a Atrapa un tiempo límite de 30 segundos que se vea en el
+3. Con sandstorm: agrega al cubo que gira un piso hecho con `malla_de_cajas` y una
+   segunda textura, y un marcador con `Pantalla` que diga cuántas vueltas dio.
+   (Sin solución.)
+4. Con ventana: agrega a Atrapa un tiempo límite de 30 segundos que se vea en el
    marcador, y que al terminar el cuadrado no se mueva más. Pruébalo primero con
    `atrapa_prueba.duna`, sin ventana, y después juega con `--vivo` para ajustar
    el tiempo. (Sin solución: hay muchas formas.)

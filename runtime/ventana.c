@@ -40,6 +40,16 @@ enum {
     SDL_EVENT_QUIT = 0x100,
     SDL_EVENT_KEY_DOWN = 0x300,
     SDL_EVENT_MOUSE_WHEEL = 0x403,
+    SDL_WINDOW_OPENGL = 0x2,
+    SDL_WINDOW_HIGH_PIXEL_DENSITY = 0x2000,
+    SDL_GL_DOUBLEBUFFER = 5,
+    SDL_GL_DEPTH_SIZE = 6,
+    SDL_GL_CONTEXT_MAJOR_VERSION = 17,
+    SDL_GL_CONTEXT_MINOR_VERSION = 18,
+    SDL_GL_CONTEXT_FLAGS = 19,
+    SDL_GL_CONTEXT_PROFILE_MASK = 20,
+    SDL_GL_CONTEXT_PROFILE_CORE = 1,
+    SDL_GL_CONTEXT_FORWARD_COMPATIBLE_FLAG = 2,
 };
 
 // SDL_Event es una unión de 128 bytes; se leen los campos por su posición.
@@ -79,12 +89,21 @@ typedef struct {
     F(const bool *, SDL_GetKeyboardState, (int *))                                         \
     F(uint32_t, SDL_GetMouseState, (float *, float *))                                     \
     F(uint32_t, SDL_GetRelativeMouseState, (float *, float *))                             \
-    F(bool, SDL_SetWindowRelativeMouseMode, (void *, bool))
+    F(bool, SDL_SetWindowRelativeMouseMode, (void *, bool))                                \
+    F(bool, SDL_GL_SetAttribute, (int, int))                                               \
+    F(void *, SDL_GL_CreateContext, (void *))                                              \
+    F(bool, SDL_GL_MakeCurrent, (void *, void *))                                          \
+    F(bool, SDL_GL_SetSwapInterval, (int))                                                 \
+    F(bool, SDL_GL_SwapWindow, (void *))                                                   \
+    F(void *, SDL_GL_GetProcAddress, (const char *))                                       \
+    F(bool, SDL_GL_DestroyContext, (void *))                                               \
+    F(bool, SDL_GetWindowSize, (void *, int *, int *))                                     \
+    F(bool, SDL_GetWindowSizeInPixels, (void *, int *, int *))
 
 #define DECLARAR(r, n, a) static r(*n) a;
 FUNCIONES(DECLARAR)
 
-static void *lib, *ventana, *render, *textura;
+static void *lib, *ventana, *render, *textura, *contexto_gl;
 static int ancho, alto;
 static double hz = 60.0;
 static float rueda;  // fracciones de paso acumuladas (los touchpads dan menos de 1)
@@ -118,7 +137,7 @@ static bool fallo(const char *que) {
     return false;
 }
 
-bool vt_abrir(const char *titulo, int w, int h) {
+bool vt_abrir(const char *titulo, int w, int h, bool gpu) {
     if (ventana) {
         snprintf(error, sizeof error, "ya hay una ventana abierta");
         return false;
@@ -137,6 +156,28 @@ bool vt_abrir(const char *titulo, int w, int h) {
     if (m) {
         while (w * (escala + 1) <= m->w * 85 / 100 && h * (escala + 1) <= m->h * 85 / 100) escala++;
         if (m->hz > 1.0f) hz = m->hz;
+    }
+    if (gpu) {
+        // OpenGL 3.3 núcleo: lo tienen Linux (Mesa), Windows y macOS (que pide
+        // "forward compatible").
+        SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
+        SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 3);
+        SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE);
+        SDL_GL_SetAttribute(SDL_GL_CONTEXT_FLAGS, SDL_GL_CONTEXT_FORWARD_COMPATIBLE_FLAG);
+        SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
+        SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 24);
+        ventana = SDL_CreateWindow(titulo, w * escala, h * escala,
+                                   SDL_WINDOW_RESIZABLE | SDL_WINDOW_OPENGL | SDL_WINDOW_HIGH_PIXEL_DENSITY);
+        if (!ventana) return fallo("no se pudo crear la ventana con OpenGL");
+        contexto_gl = SDL_GL_CreateContext(ventana);
+        if (!contexto_gl) return fallo("no se pudo usar OpenGL 3.3");
+        SDL_GL_MakeCurrent(ventana, contexto_gl);
+        SDL_GL_SetSwapInterval(1);  // si no se puede, el runtime marca el ritmo con su reloj
+        ancho = w;
+        alto = h;
+        float x, y;
+        SDL_GetRelativeMouseState(&x, &y);
+        return true;
     }
     ventana = SDL_CreateWindow(titulo, w * escala, h * escala, SDL_WINDOW_RESIZABLE);
     if (!ventana) return fallo("no se pudo crear la ventana");
@@ -157,8 +198,9 @@ bool vt_abrir(const char *titulo, int w, int h) {
 void vt_cerrar(void) {
     if (!lib || !SDL_Quit) return;
     if (ventana) SDL_SetWindowRelativeMouseMode(ventana, false);
+    if (contexto_gl) SDL_GL_DestroyContext(contexto_gl);
     SDL_Quit();  // destruye la ventana, el renderizador y la textura
-    ventana = render = textura = NULL;
+    ventana = render = textura = contexto_gl = NULL;
 }
 
 // ---------------------------------------------------------------- teclas
@@ -275,7 +317,15 @@ void vt_raton(VtRaton *r) {
     float wx, wy, x, y, dx, dy;
     uint32_t b = SDL_GetMouseState(&wx, &wy);
     SDL_GetRelativeMouseState(&dx, &dy);
-    SDL_RenderCoordinatesFromWindow(render, wx, wy, &x, &y);
+    if (render) SDL_RenderCoordinatesFromWindow(render, wx, wy, &x, &y);
+    else {  // modo gpu: de la ventana a la zona del cuadro, a mano
+        int zx, zy, zw, zh, tw, th, vw = 1, vh = 1;
+        vt_gl_zona(&zx, &zy, &zw, &zh, &tw, &th);
+        SDL_GetWindowSize(ventana, &vw, &vh);
+        float kx = (float)tw / (float)(vw > 0 ? vw : 1), ky = (float)th / (float)(vh > 0 ? vh : 1);
+        x = (wx * kx - (float)zx) * (float)ancho / (float)(zw > 0 ? zw : 1);
+        y = (wy * ky - (float)zy) * (float)alto / (float)(zh > 0 ? zh : 1);
+    }
     r->x = x;
     r->y = y;
     r->dx = dx;
@@ -298,4 +348,31 @@ void vt_presentar(const int32_t *px) {
     SDL_RenderClear(render);  // las franjas del costado, si la ventana no tiene la misma forma
     SDL_RenderTexture(render, textura, NULL, NULL);
     SDL_RenderPresent(render);
+}
+
+// ---------------------------------------------------------------- modo gpu
+
+void *vt_gl_funcion(const char *nombre) { return contexto_gl ? SDL_GL_GetProcAddress(nombre) : NULL; }
+
+void vt_gl_zona(int *x, int *y, int *w, int *h, int *total_w, int *total_h) {
+    int tw = ancho, th = alto;
+    if (ventana) SDL_GetWindowSizeInPixels(ventana, &tw, &th);
+    if (tw < 1) tw = 1;
+    if (th < 1) th = 1;
+    // El mayor rectángulo con la forma del cuadro que entra en la ventana, centrado.
+    int zw = tw, zh = (int)((long long)tw * alto / ancho);
+    if (zh > th) {
+        zh = th;
+        zw = (int)((long long)th * ancho / alto);
+    }
+    *x = (tw - zw) / 2;
+    *y = (th - zh) / 2;
+    *w = zw;
+    *h = zh;
+    *total_w = tw;
+    *total_h = th;
+}
+
+void vt_gl_mostrar(void) {
+    if (contexto_gl) SDL_GL_SwapWindow(ventana);
 }

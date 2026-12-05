@@ -150,6 +150,23 @@ Ana tiene 30 años; en 5 años tendrá 35
 las llaves se escriben así: { y }
 ```
 
+Un texto entre comillas invertidas, `` `...` ``, es **crudo**: se toma tal cual,
+sin interpolación ni secuencias como `\n`, y puede ocupar varias líneas. Sirve para
+textos largos con llaves o comillas:
+
+```duna
+init {
+    let poema = `Arena y viento,
+la duna {cambia} de forma.`
+    print(poema)
+}
+```
+
+```salida
+Arena y viento,
+la duna {cambia} de forma.
+```
+
 Las posiciones y los largos cuentan caracteres, no bytes, así que la ñ y las
 tildes no dan sorpresas:
 

@@ -17,6 +17,7 @@ syn match   dunaDuration  "\<\d\+\(ms\|s\)\>"
 syn region  dunaInterp    contained matchgroup=dunaSpecial start="{" end="}" contains=TOP
 syn match   dunaEscape    contained "\\[nte\"\\]\|{{\|}}"
 syn region  dunaString    start=+"+ skip=+\\"+ end=+"+ contains=dunaEscape,dunaInterp
+syn region  dunaRawString start=+`+ end=+`+
 syn match   dunaComment   "//.*$" contains=@Spell
 syn match   dunaOp        "|>\|=>\|!"
 
@@ -33,6 +34,7 @@ hi def link dunaSystem   Constant
 hi def link dunaNumber   Number
 hi def link dunaDuration Number
 hi def link dunaString   String
+hi def link dunaRawString String
 hi def link dunaEscape   SpecialChar
 hi def link dunaSpecial  Special
 hi def link dunaComment  Comment

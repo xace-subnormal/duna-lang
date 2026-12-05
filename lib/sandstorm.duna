@@ -1,0 +1,170 @@
+// Biblioteca estándar de Duna: la GPU.  Uso: use sandstorm
+//
+// Con sandstorm, la tarjeta gráfica dibuja en 3D. El programa no llama a funciones
+// de dibujo: escribe dos datos del sistema, como escribe Pantalla.
+//
+//   Gpu: RecursosGpu   las mallas, texturas y sombreadores. Se escribe pocas veces
+//                      (al empezar, al cambiar de nivel); el runtime sube a la GPU
+//                      solo lo que cambió.
+//   Dibujo: Lienzo     lo que se dibuja en este cuadro: un color de fondo y una lista
+//                      de trazos. Cada trazo dice qué sombreador, qué malla y qué
+//                      texturas usa (por su posición en Gpu) y los valores de sus
+//                      uniformes.
+//
+// Si el programa también escribe Pantalla, va encima, como una capa: los píxeles
+// transparente() dejan ver el 3D. Así se hace el HUD con lib/grafico.
+//
+// Los tipos son del sistema (el runtime los lee):
+//   Malla       { datos: []f32, atributos: []int, indices: []i32 }
+//   Textura     { ancho: int, alto: int, px: []i32, suave: bool }
+//   Sombreador  { vertices: string, pixeles: string, uniformes: []string }
+//   RecursosGpu { mallas: []Malla, texturas: []Textura, sombreadores: []Sombreador }
+//   Trazo       { sombreador: int, malla: int, texturas: []int, valores: []f32 }
+//   Lienzo      { fondo: i32, trazos: []Trazo }
+//
+// Los sombreadores son GLSL 3.30 (el lenguaje de OpenGL), escritos entre comillas
+// invertidas `...`, que admiten varias líneas. Cada atributo de la malla
+// llega en layout(location = 0), 1, 2...; las texturas del trazo, en los uniformes
+// sampler2D textura0, textura1...; y los valores del trazo, en los uniformes que
+// nombra Sombreador.uniformes, en ese orden (un mat4 consume 16 valores; un vec3,
+// 3). Esta biblioteca trae uno listo, sombreador_basico().
+//
+// Las coordenadas son las de lib/tres: y hacia arriba, y la cámara (Camara) mira
+// hacia +z con yaw = 0. Las mallas se pueden armar con las cajas de tres.
+
+use tres
+use grafico
+
+// ------------------------------------------------------------------ matrices
+
+// Una matriz 4 × 4 es un []f32 de 16 valores, por columnas (como en OpenGL).
+
+fn matriz_identidad() []f32 = range(16) |> map(i => if i % 5 == 0 { f32(1.0) } else { f32(0.0) })
+
+fn celda_por(a: []f32, b: []f32, f: int, c: int) f32 =
+    a[f] * b[c * 4] + a[4 + f] * b[c * 4 + 1] + a[8 + f] * b[c * 4 + 2] + a[12 + f] * b[c * 4 + 3]
+
+// a * b: aplica primero b y después a.
+fn matriz_por(a: []f32, b: []f32) []f32 = range(16) |> map(i => celda_por(a, b, i % 4, i / 4))
+
+fn a_f32(xs: []float) []f32 = xs |> map(x => f32(x))
+
+fn matriz_traslacion(v: V3) []f32 = a_f32([1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, v.x, v.y, v.z, 1.0])
+
+fn matriz_escala(v: V3) []f32 = a_f32([v.x, 0.0, 0.0, 0.0, 0.0, v.y, 0.0, 0.0, 0.0, 0.0, v.z, 0.0, 0.0, 0.0, 0.0, 1.0])
+
+// Giros en radianes, con el mismo sentido que yaw y pitch de una Camara.
+fn matriz_giro_y(a: float) []f32 =
+    a_f32([cos(a), 0.0, -sin(a), 0.0, 0.0, 1.0, 0.0, 0.0, sin(a), 0.0, cos(a), 0.0, 0.0, 0.0, 0.0, 1.0])
+
+fn matriz_giro_x(a: float) []f32 =
+    a_f32([1.0, 0.0, 0.0, 0.0, 0.0, cos(a), -sin(a), 0.0, 0.0, sin(a), cos(a), 0.0, 0.0, 0.0, 0.0, 1.0])
+
+// Lo que ve la cámara: del mundo a la pantalla. aspecto es ancho / alto; se ve de
+// 0.05 a 1000 metros.
+fn matriz_camara(c: Camara, aspecto: float) []f32 = {
+    let de = derecha(c)
+    let ar = arriba(c)
+    let ad = adelante(c)
+    let f = 1.0 / tan(c.fov / 2.0)
+    let fy = f * aspecto
+    let a = (1000.0 + 0.05) / (1000.0 - 0.05)
+    let b = -2.0 * 1000.0 * 0.05 / (1000.0 - 0.05)
+    let m = [
+        f * de.x, fy * ar.x, a * ad.x, ad.x,
+        f * de.y, fy * ar.y, a * ad.y, ad.y,
+        f * de.z, fy * ar.z, a * ad.z, ad.z,
+        -f * punto(de, c.pos), -fy * punto(ar, c.pos), b - a * punto(ad, c.pos), -punto(ad, c.pos),
+    ]
+    a_f32(m)
+}
+
+// ------------------------------------------------------------------ mallas
+
+// Los triángulos de tres como malla. Cada vértice tiene 11 valores: posición (3),
+// normal (3), textura u, v (2), el segundo par s, t (2) y el material (1).
+fn malla_de_triangulos(ts: []Triangulo) Malla = {
+    let sin_indices: []i32 = []
+    Malla(range(len(ts) * 33) |> map(k => valor_de_vertice(ts, k)), [3, 3, 2, 2, 1], sin_indices)
+}
+
+fn vertice_n(t: Triangulo, i: int) Vertice = if i == 0 { t.a } else if i == 1 { t.b } else { t.c }
+
+fn valor_de_vertice(ts: []Triangulo, k: int) f32 = {
+    let t = ts[k / 33]
+    let v = vertice_n(t, k % 33 / 11)
+    let x = match k % 11 {
+        0 => v.p.x
+        1 => v.p.y
+        2 => v.p.z
+        3 => t.normal.x
+        4 => t.normal.y
+        5 => t.normal.z
+        6 => v.u
+        7 => v.v
+        8 => v.s
+        9 => v.t
+        else => float(t.material)
+    }
+    f32(x)
+}
+
+fn malla_de_cajas(cs: []Caja) Malla = malla_de_triangulos(triangulos_de_cajas(cs))
+
+// Un cubo de 1 × 1 × 1 con el centro en el origen.
+fn malla_cubo() Malla = malla_de_cajas([Caja(v3(-0.5, -0.5, -0.5), v3(0.5, 0.5, 0.5), 0, 1.0)])
+
+// ------------------------------------------------------------------ texturas y colores
+
+fn textura_de(img: Imagen, suave: bool) Textura = Textura(img.ancho, img.alto, img.px, suave)
+
+fn textura_color(c: i32) Textura = Textura(1, 1, [c], false)
+
+// Para Pantalla encima del 3D: lo transparente deja ver lo de abajo.
+fn transparente() i32 = i32(-16_777_216)
+
+// Un color como tres valores de 0 a 1 (para un uniforme vec3).
+fn color_f32(c: i32) []f32 = a_f32([float(rojo(c)) / 255.0, float(verde(c)) / 255.0, float(azul(c)) / 255.0])
+
+fn v3_f32(v: V3) []f32 = a_f32([v.x, v.y, v.z])
+
+// ------------------------------------------------------------------ el sombreador básico
+
+// Textura, un color que la tiñe y una luz que viene de una dirección, más un poco
+// de luz ambiente para que nada quede negro del todo. Sus uniformes: camara (mat4),
+// modelo (mat4), luz (vec3) y tinte (vec3): 38 valores.
+fn sombreador_basico() Sombreador = Sombreador(basico_vertices(), basico_pixeles(), ["camara", "modelo", "luz", "tinte"])
+
+fn basico_vertices() string = `
+layout(location = 0) in vec3 pos;
+layout(location = 1) in vec3 normal;
+layout(location = 2) in vec2 uv;
+uniform mat4 camara;
+uniform mat4 modelo;
+out vec3 normal_mundo;
+out vec2 coord;
+
+void main() {
+    normal_mundo = mat3(modelo) * normal;
+    coord = uv;
+    gl_Position = camara * modelo * vec4(pos, 1.0);
+}
+`
+
+fn basico_pixeles() string = `
+in vec3 normal_mundo;
+in vec2 coord;
+uniform vec3 luz;
+uniform vec3 tinte;
+uniform sampler2D textura0;
+out vec4 color;
+
+void main() {
+    float k = 0.3 + 0.7 * max(dot(normalize(normal_mundo), luz), 0.0);
+    color = vec4(texture(textura0, coord).rgb * tinte * k, 1.0);
+}
+`
+
+// Un trazo con el sombreador básico. luz es la dirección hacia la luz.
+fn trazo_basico(sombreador: int, malla: int, textura: int, camara: []f32, modelo: []f32, luz: V3, tinte: i32) Trazo =
+    Trazo(sombreador, malla, [textura], camara + modelo + v3_f32(unitario(luz)) + color_f32(tinte))

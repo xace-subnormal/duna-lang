@@ -13,7 +13,8 @@ command -v wine > /dev/null || { echo "falta wine"; exit 1; }
 mkdir -p build/win
 "$MINGW-gcc" -O2 -std=c11 -Wall -Wextra -Iruntime -c runtime/duna_rt.c -o build/win/rt_nucleo.o || exit 1
 "$MINGW-gcc" -O2 -std=c11 -Wall -Wextra -Iruntime -c runtime/ventana.c -o build/win/rt_ventana.o || exit 1
-"$MINGW-gcc" -r -nostdlib build/win/rt_nucleo.o build/win/rt_ventana.o -o build/win/duna_rt.o || exit 1
+"$MINGW-gcc" -O2 -std=c11 -Wall -Wextra -Iruntime -c runtime/sandstorm.c -o build/win/rt_sandstorm.o || exit 1
+"$MINGW-gcc" -r -nostdlib build/win/rt_nucleo.o build/win/rt_ventana.o build/win/rt_sandstorm.o -o build/win/duna_rt.o || exit 1
 
 # dunac que genera para Windows y ejecuta con wine.
 raiz=$PWD
