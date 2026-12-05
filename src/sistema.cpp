@@ -62,6 +62,7 @@ std::vector<std::string> setup(int argc, char** argv) {
     SetConsoleOutputCP(CP_UTF8);
     _setmode(0, _O_BINARY);  // el LSP cuenta bytes (Content-Length)
     _setmode(1, _O_BINARY);  // dunac fmt escribe \n, no \r\n
+    _setmode(2, _O_BINARY);  // y los mensajes, igual que en Linux
     for (DWORD h : {STD_OUTPUT_HANDLE, STD_ERROR_HANDLE}) {
         DWORD m;
         HANDLE hh = GetStdHandle(h);
