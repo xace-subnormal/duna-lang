@@ -23,7 +23,7 @@ Son unos 20 minutos, casi todos de descarga.
 4. Instala lo que necesita Duna:
 
    ```sh
-   pacman -S --needed make mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-llvm mingw-w64-ucrt-x86_64-python
+   pacman -S --needed make mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-llvm mingw-w64-ucrt-x86_64-llvm-tools mingw-w64-ucrt-x86_64-python
    ```
 
    (Python solo hace falta para `make test`).
@@ -100,7 +100,7 @@ Para VS Code hay resaltado y diagnósticos en `editores/`. El servidor LSP es
 | Mensaje | Qué hacer |
 |---|---|
 | `make: command not found` | Falta el paso 1.4, o la ventana no es **MSYS2 UCRT64**. |
-| `llvm-config: command not found` | Falta `mingw-w64-ucrt-x86_64-llvm`, o la ventana es MSYS2 MSYS (la morada) en vez de UCRT64. |
+| `llvm-config: command not found` | Falta `mingw-w64-ucrt-x86_64-llvm-tools`, o la ventana es MSYS2 MSYS (la morada) en vez de UCRT64. |
 | `falló el enlazado` | Falta `mingw-w64-ucrt-x86_64-gcc`. Si usas PowerShell, revisa el `PATH`. |
 | Falta `libLLVM-23.dll` al abrir `dunac.exe` | `C:\msys64\ucrt64\bin` no está en el `PATH`. |
 | Errores de compilación de C++ en `src/main.cpp` | Cambió la versión de LLVM de MSYS2: avísale al autor con el mensaje completo. |
