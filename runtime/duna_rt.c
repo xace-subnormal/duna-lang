@@ -530,6 +530,114 @@ static void after_run(int64_t i) {
     if (on_error[i] == ON_ERROR_STOP) duna_stop(i);
 }
 
+
+// ---------------------------------------------------------------- paralelismo dentro de un proceso
+// Una tubería de map grande se reparte en tramos [lo, hi) entre hilos auxiliares
+// (aparte de los que corren procesos). Cada elemento i va a la posición i, así que el
+// resultado no depende del reparto. Un fallo en un tramo se vuelve a lanzar en el
+// hilo que llamó, después de que terminan todos.
+
+typedef void (*ParFn)(void *, int64_t, int64_t);
+static pthread_mutex_t par_busy = PTHREAD_MUTEX_INITIALIZER;
+static pthread_mutex_t par_mu = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t par_cv = PTHREAD_COND_INITIALIZER, par_done = PTHREAD_COND_INITIALIZER;
+static int par_helpers = -1;  // -1: todavía sin crear
+static ParFn par_fn;
+static void *par_ctx;
+static int64_t par_n, par_chunk;
+static atomic_long par_next;
+static unsigned long par_gen;
+static int par_active;
+static bool par_failed;
+static char par_msg[320];
+static int64_t par_min = 10000;
+
+static void par_run(bool helper) {
+    for (;;) {
+        int64_t lo = atomic_fetch_add(&par_next, par_chunk);
+        if (lo >= par_n) break;
+        int64_t hi = lo + par_chunk < par_n ? lo + par_chunk : par_n;
+        jmp_buf jb, *saved = fail_jmp;
+        fail_jmp = &jb;
+        if (setjmp(jb) == 0) {
+            par_fn(par_ctx, lo, hi);
+        } else {
+            mu_lock(&par_mu);
+            if (!par_failed) snprintf(par_msg, sizeof par_msg, "%s", fail_msg);
+            par_failed = true;
+            mu_unlock(&par_mu);
+            atomic_store(&par_next, par_n);  // los demás tramos no hace falta calcularlos
+        }
+        fail_jmp = saved;
+        if (helper) scratch_reset();  // el resultado no apunta a la memoria temporal
+    }
+}
+
+static void *par_helper(void *arg) {
+    (void)arg;
+    unsigned long seen = 0;
+    for (;;) {
+        mu_lock(&par_mu);
+        while (par_gen == seen) pthread_cond_wait(&par_cv, &par_mu);
+        seen = par_gen;
+        mu_unlock(&par_mu);
+        par_run(true);
+        mu_lock(&par_mu);
+        if (--par_active == 0) pthread_cond_signal(&par_done);
+        mu_unlock(&par_mu);
+    }
+    return NULL;
+}
+
+void duna_parallel_for(ParFn fn, void *ctx, int64_t n) {
+    if (par_helpers < 0) {  // la primera vez (con par_busy tomado nadie más llega aquí a la vez)
+        if (pthread_mutex_trylock(&par_busy) != 0) {
+            fn(ctx, 0, n);
+            return;
+        }
+        if (par_helpers < 0) {
+            const char *h = getenv("DUNA_HILOS"), *m = getenv("DUNA_PAR_MIN");
+            long cores = h ? atol(h) : sysconf(_SC_NPROCESSORS_ONLN);
+            if (m) par_min = atol(m);
+            int k = cores > 1 ? (int)cores - 1 : 0;
+            for (int i = 0; i < k; i++) {
+                pthread_t th;
+                if (pthread_create(&th, NULL, par_helper, NULL) != 0) break;
+                pthread_detach(th);
+                par_helpers = par_helpers < 0 ? 1 : par_helpers + 1;
+            }
+            if (par_helpers < 0) par_helpers = 0;
+        }
+        pthread_mutex_unlock(&par_busy);
+    }
+    // Sin ayudantes, con pocos elementos o si otro proceso los está usando: en este hilo.
+    if (par_helpers == 0 || n < par_min || pthread_mutex_trylock(&par_busy) != 0) {
+        fn(ctx, 0, n);
+        return;
+    }
+    mu_lock(&par_mu);
+    par_fn = fn;
+    par_ctx = ctx;
+    par_n = n;
+    int64_t c = n / (4 * (par_helpers + 1));
+    par_chunk = c < 256 ? 256 : c;
+    atomic_store(&par_next, 0);
+    par_failed = false;
+    par_active = par_helpers;
+    par_gen++;
+    pthread_cond_broadcast(&par_cv);
+    mu_unlock(&par_mu);
+    par_run(false);
+    mu_lock(&par_mu);
+    while (par_active > 0) pthread_cond_wait(&par_done, &par_mu);
+    bool failed = par_failed;
+    char msg[320];
+    snprintf(msg, sizeof msg, "%s", par_msg);
+    mu_unlock(&par_mu);
+    pthread_mutex_unlock(&par_busy);
+    if (failed) failure(msg);
+}
+
 // ---------------------------------------------------------------- hilos
 
 static int nthreads = 1;  // incluye el hilo principal

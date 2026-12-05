@@ -310,6 +310,16 @@ en `~/.cache/duna-glibc`. Después se usa con bwrap mediante `tests/glibc/en-gli
   las arenas, y un programa cuyo IR se edita para forzar al mismo nivel dos
   procesos que comparten un dato. Si algún control no se detecta, el script falla.
 
+**Dentro de un proceso:** una tubería de `map` sobre un slice, un `range` o un dato
+`soa` (por ejemplo `range(n) |> map(i => pesado(i))`) se compila en una función que
+calcula un tramo, y el runtime reparte los tramos entre hilos auxiliares cuando hay
+al menos 10 000 elementos (`DUNA_PAR_MIN` cambia el umbral). Cada elemento va a su
+posición, así que el resultado es el mismo con cualquier cantidad de hilos. Se
+reparte solo si las funciones no tienen efectos (`print`, `error`...) y el
+resultado no contiene strings ni slices; si un tramo falla (un índice fuera de
+rango), el fallo se lanza en el proceso cuando terminan todos. Si otro proceso ya
+está usando los hilos auxiliares, la tubería corre en el hilo propio.
+
 ## unsafe
 
 `unsafe` habilita, de forma explícita y localizada, lo que el compilador prohíbe:
@@ -479,7 +489,6 @@ necesita cada proceso y cuáles deben correr solos) que el runtime recorre. Las 
 
 ## Pendiente (siguientes pasos sugeridos)
 
-2. Paralelismo dentro de un proceso: repartir una tubería grande entre hilos.
 5. Un dialecto MLIR `duna` para procesos y tuberías, con pases propios de fusión
    y paralelización antes de bajar a LLVM.
 14. Herramientas: información de depuración (DWARF), recuperación de errores en el

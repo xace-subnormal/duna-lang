@@ -301,6 +301,8 @@ private:
     void stmt(Stmt* s);
     void printVal(const Val& v, bool quoted = false);
     Val convert(const Val& v, const Type& to);
+    int parN = 0;
+    Val parallelMap(Expr* e, Slot* s);
     std::vector<std::string> tailParams;
     std::string tailStart;
     static void markTail(Expr* e) {
@@ -1355,7 +1357,152 @@ void CG::stream(Expr* s, const Bound& onBound, const Body& body) {
 Val CG::collect(Expr* e) { return collectInto(e, nullptr); }
 
 // Con un dato: escribe el flujo directamente en su buffer de trabajo, en su arena.
+// ¿Se puede calcular esta expresión en otro hilo? Sin efectos ni fallos posibles
+// que dependan del orden (los fallos de índice se vuelven a lanzar al terminar).
+static bool parSafe(Expr* e) {
+    if (!e) return true;
+    if (e->callParam) return false;
+    if (e->k == EK::Call && !e->fn && !e->st) {
+        static const std::set<std::string> bad = {"print", "exit", "error", "escuchar", "enviar", "difundir"};
+        if (bad.count(e->s)) return false;
+    }
+    if (e->k == EK::Unary && e->s == "try") return false;
+    for (auto& a : e->a)
+        if (!parSafe(a.get())) return false;
+    for (auto& st : e->stmts) {
+        if (st->k != SK::Let && st->k != SK::Expr) return false;
+        if (!parSafe(st->e.get())) return false;
+    }
+    for (auto& pt : e->pats)
+        if (!parSafe(pt.lit.get())) return false;
+    return true;
+}
+
+// Una tubería de map sobre un slice, range o dato soa: se compila el cuerpo en una
+// función que calcula un tramo [lo, hi) y el runtime reparte los tramos entre hilos.
+Val CG::parallelMap(Expr* e, Slot* s) {
+    const Val none{"", Type::of(TK::Void)};
+    if (!binds.empty() || (s && s->soa)) return none;
+    std::vector<Expr*> maps;
+    Expr* src = e;
+    while (src->k == EK::Call && !src->fn && !src->st && src->s == "map") {
+        Expr* f = src->a[1].get();
+        if (!(f->k == EK::Lambda || (f->k == EK::Name && f->fn && !f->fn->isInline))) return none;
+        if (f->k == EK::Lambda && !parSafe(f->a[0].get())) return none;
+        maps.insert(maps.begin(), f);
+        src = src->a[0].get();
+    }
+    if (maps.empty()) return none;
+    Type et = e->ty.elem(0);
+    if (outOfLine(et) || et.k == TK::Enum) return none;
+    bool isRange = src->k == EK::Call && !src->fn && !src->st && src->s == "range";
+    bool isSoa = src->k == EK::Name && src->slot && src->slot->soa;
+    if (!isRange && !isSoa && (src->ty.k != TK::Slice || outOfLine(src->ty.elem(0)))) return none;
+    if (src->k == EK::Call && !isRange) {
+        static const std::set<std::string> streams = {"filter", "zip", "map"};
+        if (!src->fn && streams.count(src->s)) return none;
+    }
+
+    // La fuente y el tamaño, en el hilo que llama.
+    Val sv, rlo, n;
+    Type st;
+    if (isRange) {
+        rlo = src->a.size() == 1 ? intV(0) : expr(src->a[0].get());
+        Val hi = expr(src->a[src->a.size() == 1 ? 0 : 1].get());
+        Val d = op("sub i64 " + hi.r + ", " + rlo.r, T_INT);
+        n = op("call i64 @llvm.smax.i64(i64 " + d.r + ", i64 0)", T_INT);
+    } else {
+        sv = isSoa ? loadSlotRaw(src->slot) : expr(src);
+        st = sv.ty.elem(0);
+        n = extract(sv, 1);
+    }
+    std::string buf;
+    if (s)
+        buf = op("call ptr @duna_slot_reserve(ptr " + g("wbuf.", s->name) + ", ptr " + g("wcap.", s->name) + ", i64 " +
+                     std::to_string(s->arena->id) + ", i64 " + n.r + ", i64 " + std::to_string(sizeOf(et)) + ")",
+                 T_PTR).r;
+    else
+        buf = op("call ptr @duna_alloc(i64 0, i64 " + op("mul i64 " + n.r + ", " + std::to_string(sizeOf(et)), T_INT).r + ")",
+                 T_PTR).r;
+
+    // Contexto: las variables visibles, las copias de trabajo del proceso, la fuente y el destino.
+    std::map<std::string, Val> vars;
+    for (auto& sc : scopes)
+        for (auto& [k, v] : sc)
+            if (!v.ty.isVoid() && !v.r.empty()) vars[k] = v;
+    std::vector<std::pair<std::string, Type>> fields;  // valor, tipo
+    auto add = [&](const std::string& r, const Type& t) {
+        fields.push_back({r, t});
+        return (int)fields.size() - 1;
+    };
+    std::map<std::string, int> varIdx;
+    for (auto& [k, v] : vars) varIdx[k] = add(v.r, v.ref ? T_PTR : v.ty);
+    std::map<Slot*, std::pair<int, int>> workIdx;
+    for (auto& [sl, w] : work) workIdx[sl] = {add(w.val, T_PTR), add(w.dirty, T_PTR)};
+    int iBuf = add(buf, T_PTR), iN = add(n.r, T_INT);
+    int iSrc = isRange ? add(rlo.r, T_INT) : add(sv.r, sv.ty);
+    std::string cty = "{ ";
+    for (size_t i = 0; i < fields.size(); i++) cty += (i ? ", " : "") + lty(fields[i].second);
+    cty += " }";
+    std::string ctx = alloca(cty);
+    for (size_t i = 0; i < fields.size(); i++) {
+        Val fp = op("getelementptr " + cty + ", ptr " + ctx + ", i32 0, i32 " + std::to_string(i), T_PTR);
+        emit("store " + lty(fields[i].second) + " " + fields[i].first + ", ptr " + fp.r);
+    }
+
+    // La función del tramo (se genera aparte y se vuelve al estado actual).
+    std::string name = "@\"par." + std::to_string(parN++) + "\"";
+    auto sBody = body, sAllocas = allocas, sBlk = curBlk;
+    auto sScopes = std::move(scopes);  // con move: las referencias a sus nodos siguen valiendo
+    auto sWork = std::move(work);
+    int sUnsafe = unsafeDepth;
+    FnDecl* sFn = curFn;
+    Process* sProc = curProc;
+    beginFn();
+    curProc = sProc;
+    unsafeDepth = sUnsafe;
+    auto ld = [&](int i) {
+        Val fp = op("getelementptr " + cty + ", ptr %ctx, i32 0, i32 " + std::to_string(i), T_PTR);
+        return op("load " + lty(fields[i].second) + ", ptr " + fp.r, fields[i].second);
+    };
+    for (auto& [k, v] : vars) {
+        Val x = ld(varIdx[k]);
+        scopes.back()[k] = {x.r, v.ty, v.ref};
+    }
+    for (auto& [sl, ix] : workIdx) {
+        Work w = sWork.at(sl);
+        w.val = ld(ix.first).r;
+        w.dirty = ld(ix.second).r;
+        work[sl] = w;
+    }
+    Val obuf = ld(iBuf), on = ld(iN), osrc = ld(iSrc);
+    loop({"%lo", T_INT}, {"%hi", T_INT}, [](const Val& i) { return std::vector<Val>{i}; },
+         [&](std::vector<Val>& el, const std::string&) {
+             const Val& i = el[0];
+             Val x;
+             if (isRange) x = op("add i64 " + osrc.r + ", " + i.r, T_INT);
+             else if (isSoa) x = soaLoad(st, extract(osrc, 0).r, on.r, i.r);
+             else x = op("load " + lty(st) + ", ptr " + elemPtr(st, extract(osrc, 0).r, i.r).r, st);
+             for (Expr* f : maps) x = apply(f, {x});
+             emit("store " + lty(et) + " " + coerce(x, et).r + ", ptr " + elemPtr(et, obuf.r, i.r).r);
+         });
+    emit("ret void");
+    endFn("define internal void " + name + "(ptr %ctx, i64 %lo, i64 %hi)");
+    body = sBody;
+    allocas = sAllocas;
+    curBlk = sBlk;
+    scopes = std::move(sScopes);
+    work = std::move(sWork);
+    unsafeDepth = sUnsafe;
+    curFn = sFn;
+    curProc = sProc;
+
+    emit("call void @duna_parallel_for(ptr " + name + ", ptr " + ctx + ", i64 " + n.r + ")");
+    return makeSlice(buf, n.r, et);
+}
+
 Val CG::collectInto(Expr* e, Slot* s) {
+    if (Val v = parallelMap(e, s); !v.ty.isVoid()) return v;
     Type et = e->ty.elem(0);
     std::string elt = lty(et);
     std::string outLen = alloca("i64");
@@ -2051,6 +2198,7 @@ declare ptr @duna_parse_int(ptr, i64, i64, ptr)
 declare ptr @duna_parse_float(ptr, i64, i64, ptr)
 declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 declare void @llvm.memmove.p0.p0.i64(ptr, ptr, i64, i1)
+declare void @duna_parallel_for(ptr, ptr, i64)
 declare void @duna_arena_load(i64)
 declare void @duna_arena_unload(i64)
 declare void @duna_start(i64, i64)
