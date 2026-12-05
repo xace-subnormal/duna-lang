@@ -24,6 +24,9 @@
 // de entrada y LLVM los convierte en registros (mem2reg).
 #include "codegen.h"
 
+#include <filesystem>
+#include <tuple>
+
 #include <cstring>
 #include <algorithm>
 #include <functional>
@@ -103,6 +106,13 @@ using Bound = std::function<void(const Val& n)>;
 class CG {
 public:
     CG(Program& p) : P(p) {}
+    void enableDebug() {
+        debug = true;
+        metaAdd("");  // !0: la unidad de compilación (se completa al final)
+        metaAdd("!{i32 2, !\"Debug Info Version\", i32 3}");
+        metaAdd("!DISubroutineType(types: !{})");
+        metaAdd("!{i32 7, !\"Dwarf Version\", i32 5}");
+    }
     std::string run(const std::string& src);
 
 private:
@@ -169,7 +179,69 @@ private:
 
     std::string t() { return "%t" + std::to_string(tmpN++); }
     std::string blk(const char* hint) { return std::string(hint) + std::to_string(blkN++); }
-    void emit(const std::string& s) { body += "  " + s + "\n"; }
+    void emit(const std::string& s) {
+        body += "  " + s;
+        if (dbgSP >= 0 && dbgLoc.line > 0) body += ", !dbg !" + std::to_string(dbgLocId());
+        body += "\n";
+    }
+
+    // Información de depuración (DWARF, con -g): un DISubprogram por fn, proceso e
+    // init, y la línea de origen en cada instrucción.
+    bool debug = false;
+    int dbgSP = -1;  // metadato del subprograma actual (-1: sin información)
+    int dbgFileIdx = 0;
+    Loc dbgLoc;
+    std::vector<std::string> meta;  // metadatos numerados: !i = meta[i]
+    std::map<int, int> dbgFiles;
+    std::map<std::tuple<int, int, int>, int> dbgLocs;
+    int metaAdd(const std::string& m) {
+        meta.push_back(m);
+        return (int)meta.size() - 1;
+    }
+    static std::string quoted(const std::string& s) {
+        std::string r = "\"";
+        for (unsigned char c : s) {
+            if (c == '"' || c == '\\' || c < 32) {
+                char b[4];
+                snprintf(b, sizeof b, "\\%02X", c);
+                r += b;
+            } else {
+                r += (char)c;
+            }
+        }
+        return r + "\"";
+    }
+    int dbgFile(int f) {
+        auto it = dbgFiles.find(f);
+        if (it != dbgFiles.end()) return it->second;
+        std::string path = f < (int)diag.files.size() ? diag.files[f] : "?";
+        std::error_code ec;
+        std::filesystem::path abs = std::filesystem::absolute(path, ec);
+        if (ec) abs = path;
+        return dbgFiles[f] = metaAdd("!DIFile(filename: " + quoted(abs.filename().string()) +
+                                     ", directory: " + quoted(abs.parent_path().string()) + ")");
+    }
+    int dbgLocId() {
+        auto key = std::make_tuple(dbgSP, dbgLoc.line, dbgLoc.col);
+        auto it = dbgLocs.find(key);
+        if (it != dbgLocs.end()) return it->second;
+        return dbgLocs[key] = metaAdd("!DILocation(line: " + std::to_string(dbgLoc.line) + ", column: " +
+                                      std::to_string(dbgLoc.col) + ", scope: !" + std::to_string(dbgSP) + ")");
+    }
+    void dbgBegin(const std::string& name, const std::string& linkage, Loc l) {
+        if (!debug) return;
+        int f = dbgFile(l.file);
+        dbgFileIdx = l.file;
+        dbgLoc = l;
+        std::string line = std::to_string(l.line);
+        dbgSP = metaAdd("distinct !DISubprogram(name: " + quoted(name) + ", linkageName: " + quoted(linkage) +
+                        ", scope: !" + std::to_string(f) + ", file: !" + std::to_string(f) + ", line: " + line +
+                        ", type: !2, scopeLine: " + line +
+                        ", spFlags: DISPFlagDefinition | DISPFlagOptimized, unit: !0)");
+    }
+    void dbgAt(Loc l) {
+        if (dbgSP >= 0 && l.line > 0 && l.file == dbgFileIdx) dbgLoc = l;
+    }
     void label(const std::string& b) {
         body += b + ":\n";
         curBlk = b;
@@ -193,8 +265,13 @@ private:
         curFn = nullptr;
         curProc = nullptr;
         work.clear();
+        dbgSP = -1;
+        dbgLoc = Loc{};
     }
-    void endFn(const std::string& header) { funcs += header + " {\nentry:\n" + allocas + body + "}\n\n"; }
+    void endFn(const std::string& header) {
+        funcs += header + (dbgSP >= 0 ? " !dbg !" + std::to_string(dbgSP) : "") + " {\nentry:\n" + allocas + body + "}\n\n";
+        dbgSP = -1;
+    }
 
     std::string str(const std::string& s);
     Val op(const std::string& ins, const Type& ty) {
@@ -229,7 +306,14 @@ private:
         label(ok);
     }
 
-    Val expr(Expr* e);
+    Val expr(Expr* e) {
+        Loc saved = dbgLoc;
+        dbgAt(e->loc);
+        Val v = expr0(e);
+        dbgLoc = saved;
+        return v;
+    }
+    Val expr0(Expr* e);
     Val name(Expr* e);
     Val binary(Expr* e);
     Val arith(const std::string& o, const Val& l, const Val& r, int line);
@@ -298,7 +382,11 @@ private:
     Val reduce(Expr* src, const Val& init, const std::function<Val(const Val& acc, std::vector<Val>& el)>& step);
     void stream(Expr* s, const Bound& onBound, const Body& body);
     void loop(const Val& lo, const Val& hi, const std::function<std::vector<Val>(const Val&)>& gen, const Body& b);
-    void stmt(Stmt* s);
+    void stmt(Stmt* s) {
+        dbgAt(s->loc);
+        stmt0(s);
+    }
+    void stmt0(Stmt* s);
     void printVal(const Val& v, bool quoted = false);
     Val convert(const Val& v, const Type& to);
     int parN = 0;
@@ -829,7 +917,7 @@ void CG::raise(const std::string& errPtr) {
 
 // ---------------------------------------------------------------- expresiones
 
-Val CG::expr(Expr* e) {
+Val CG::expr0(Expr* e) {
     if (e->ty.k == TK::Stream) return collect(e);
     switch (e->k) {
         case EK::Int: return {std::to_string(e->ival), e->ty.isInt() ? Type::of(e->ty.k) : T_INT};
@@ -1458,6 +1546,8 @@ Val CG::parallelMap(Expr* e, Slot* s) {
     int sUnsafe = unsafeDepth;
     FnDecl* sFn = curFn;
     Process* sProc = curProc;
+    int sSP = dbgSP, sFileIdx = dbgFileIdx;
+    Loc sLoc = dbgLoc;
     beginFn();
     curProc = sProc;
     unsafeDepth = sUnsafe;
@@ -1493,6 +1583,9 @@ Val CG::parallelMap(Expr* e, Slot* s) {
     curBlk = sBlk;
     scopes = std::move(sScopes);
     work = std::move(sWork);
+    dbgSP = sSP;
+    dbgFileIdx = sFileIdx;
+    dbgLoc = sLoc;
     unsafeDepth = sUnsafe;
     curFn = sFn;
     curProc = sProc;
@@ -1778,7 +1871,7 @@ Val CG::stringBuiltin(Expr* e) {
 
 // ---------------------------------------------------------------- instrucciones
 
-void CG::stmt(Stmt* s) {
+void CG::stmt0(Stmt* s) {
     switch (s->k) {
         case SK::Let: {
             Val v = expr(s->e.get());
@@ -1867,6 +1960,7 @@ void CG::genFn(FnDecl* f) {
         return;
     }
     beginFn();
+    dbgBegin(f->name, "fn." + f->name, f->loc);
     // Los parámetros viven en variables: una llamada a sí misma en posición de cola
     // los reemplaza y vuelve al principio (recursión de cola garantizada, sin pila).
     std::string params;
@@ -1904,6 +1998,7 @@ static void countAssigns(Expr* e, std::map<Slot*, int>& n, int mult) {
 
 void CG::genProcess(Process* pr) {
     beginFn();
+    dbgBegin(pr->name, "proc." + pr->name, pr->loc);
     curProc = pr;
     std::map<Slot*, int> nAssign;
     countAssigns(pr->body.get(), nAssign, 1);
@@ -2157,6 +2252,7 @@ std::string CG::run(const std::string& src) {
         if (!a->isSystem) genLoad(a.get());
 
     beginFn();
+    if (P.init) dbgBegin("init", "duna_program_init", P.init->loc);
     if (P.init) expr(P.init.get());
     emit("ret void");
     endFn("define void @duna_program_init()");
@@ -2166,6 +2262,13 @@ std::string CG::run(const std::string& src) {
     std::string out = "; Módulo generado por dunac a partir de " + src + "\n";
     out += "source_filename = \"" + src + "\"\n\n";
     out += types + "\n" + globals + "\n" + funcs;
+    if (debug) {
+        meta[0] = "distinct !DICompileUnit(language: DW_LANG_C, file: !" + std::to_string(dbgFile(0)) +
+                  ", producer: \"dunac\", isOptimized: true, runtimeVersion: 0, emissionKind: FullDebug)";
+        out += "!llvm.dbg.cu = !{!0}\n!llvm.module.flags = !{!1, !3}\n";
+        for (size_t i = 0; i < meta.size(); i++) out += "!" + std::to_string(i) + " = " + meta[i] + "\n";
+        out += "\n";
+    }
     out += R"(declare ptr @duna_alloc(i64, i64)
 declare void @duna_changed(i64)
 declare void @duna_slot_commit(ptr, ptr, ptr, ptr, i64, ptr, i64, i64)
@@ -2246,7 +2349,8 @@ declare i8 @llvm.umax.i8(i8, i8)
 
 }  // namespace
 
-std::string codegen(Program& P, const std::string& sourceName) {
+std::string codegen(Program& P, const std::string& sourceName, bool debug) {
     CG cg(P);
+    if (debug) cg.enableDebug();
     return cg.run(sourceName);
 }

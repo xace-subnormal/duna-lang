@@ -63,6 +63,7 @@ static int usage() {
             "opciones:\n"
             "  -o <archivo>   nombre del ejecutable\n"
             "  -O0            sin optimizaciones\n"
+            "  -g             información de depuración (DWARF) con las líneas del programa\n"
             "  -l<lib>        enlaza una biblioteca de C (para extern fn)\n"
             "  -- args...     (run) argumentos para el programa: dato Argumentos\n"
             "  --tsan         instrumenta con ThreadSanitizer para buscar carreras de datos\n\n"
@@ -229,7 +230,7 @@ int main(int argc, char** argv) {
     std::string cmd = argv[1], file, out;
     std::vector<std::string> libs, progArgs;
     int opt = 2;
-    bool showOpt = false, tsan = false, write = false;
+    bool showOpt = false, tsan = false, write = false, debug = false;
     for (int i = 2; i < argc; i++) {
         std::string a = argv[i];
         if (a == "--") {  // lo que sigue son los argumentos del programa (run)
@@ -240,6 +241,7 @@ int main(int argc, char** argv) {
         else if (a == "-O0") opt = 0;
         else if (a == "--opt") showOpt = true;
         else if (a == "-w") write = true;
+        else if (a == "-g") debug = true;
         else if (a == "--tsan") tsan = true;
         else if (a.size() > 2 && a.compare(0, 2, "-l") == 0) libs.push_back(a);
         else if (!a.empty() && a[0] == '-') return usage();
@@ -332,7 +334,7 @@ int main(int argc, char** argv) {
         return 0;
     }
 
-    std::string ir = codegen(P, file);
+    std::string ir = codegen(P, file, debug);
     if (cmd == "ir") {
         std::cout << (showOpt ? backend(ir, opt, "") : ir);
         return 0;

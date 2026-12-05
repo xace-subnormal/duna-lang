@@ -472,6 +472,10 @@ fallo nunca deja un dato a medias.
 
 ## Herramientas
 
+- `dunac build -g` agrega información de depuración DWARF: cada `fn`, proceso e
+  `init` es un subprograma, y cada instrucción lleva su línea y columna en el
+  archivo `.duna`, así que un depurador o `llvm-symbolizer` muestran las líneas
+  del programa.
 - `dunac fmt programa.duna` muestra el código formateado; con `-w` reescribe el
   archivo. Ajusta la sangría (4 espacios por bloque, corchete abierto o línea que
   continúa la anterior), quita los espacios del final y deja como mucho una línea

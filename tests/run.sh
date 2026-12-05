@@ -43,6 +43,18 @@ for f in tests/memoria/*.duna; do
     if [ $? -eq 0 ] && [ "$kib" -gt 0 ] && [ "$kib" -le "$max" ]; then pass; else bad "$f (reservó $kib KiB, máximo $max)" "$out"; fi
 done
 
+# Depuración: con -g, cada fn apunta a su línea en el archivo.
+if command -v llvm-symbolizer >/dev/null && command -v llvm-nm >/dev/null; then
+    t=$(mktemp)
+    for O in -O0 -O2; do
+        ./build/dunac build -g $O tests/mlir/tuberias.duna -o "$t" >/dev/null 2>&1
+        addr=$(llvm-nm "$t" | awk '$3 == "fn.caso4" {print "0x"$1}')
+        where=$(llvm-symbolizer --obj="$t" "$addr" | sed -n 2p)
+        case "$where" in */tests/mlir/tuberias.duna:7:*) pass ;; *) bad "dwarf $O" "fn.caso4 está en '$where'" ;; esac
+    done
+    rm -f "$t"
+fi
+
 # Formateador: el código ya formateado no cambia, y sin sangría se reconstruye.
 for f in examples/*.duna lib/*.duna tests/programas/*.duna; do
     t=$(mktemp)
