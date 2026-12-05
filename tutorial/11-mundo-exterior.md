@@ -134,7 +134,8 @@ ddaq
 
 Un programa no puede leer `Linea` y `Tecla` a la vez: son dos formas de leer la
 misma entrada. Para un juego completo con teclado, física y dibujo en la
-terminal, mira `examples/pong.duna`.
+terminal, mira `examples/pong.duna`. Con una ventana (capítulo 14), `Tecla` trae
+las teclas de la ventana.
 
 ## Archivos
 

@@ -42,6 +42,13 @@ for f in tests/programas/*.duna; do
     if [ "$out" = "$(cat "${f%.duna}.txt")" ]; then pass; else bad "$f" "$out"; fi
 done
 
+# Ejemplos del tutorial sin salida esperada (los de ventana): que compilen.
+for f in tutorial/ejemplos/*.duna; do
+    [ -f "${f%.duna}.txt" ] && continue
+    out=$($DUNAC ir --opt "$f" 2>&1 > /dev/null)
+    if [ $? -eq 0 ]; then pass; else bad "ir --opt $f" "$out"; fi
+done
+
 # Tutorial: soluciones, ejemplos y proyecto final, con su salida en el .txt.
 # Corren en una carpeta temporal porque algunos escriben archivos.
 for f in tutorial/soluciones/*.duna tutorial/ejemplos/*.duna tutorial/proyecto/*.duna; do

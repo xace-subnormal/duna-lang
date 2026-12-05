@@ -5,6 +5,9 @@ comprueban, no hay punteros. A veces hace falta saltarse una regla, por
 rendimiento o para usar una biblioteca de C. Para eso está `unsafe`: un permiso
 explícito, escrito en el código y limitado a un bloque o a un proceso.
 
+Para gráficos no hace falta: la ventana, el teclado y el ratón son datos del
+sistema (capítulo 14).
+
 La regla de oro: **todo lo que no está dentro de `unsafe` conserva las garantías
 del lenguaje**. Si algo raro pasa con la memoria, se empieza buscando esa
 palabra.
@@ -167,4 +170,4 @@ del programa.
    la estimación siguiente es `(2 * e + 10 / (e * e)) / 3`.
    ([solución](soluciones/13-raiz-cubica.duna))
 
-Siguiente: [Proyecto final: el juego de la vida](14-proyecto-final.md).
+Siguiente: [Gráficos](14-graficos.md).

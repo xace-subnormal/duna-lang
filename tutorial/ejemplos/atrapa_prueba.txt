@@ -1,0 +1,2 @@
+x 25, y 16, puntos 1, próximo punto en 63, 41
+16000 píxeles; el centro del jugador es amarillo: true

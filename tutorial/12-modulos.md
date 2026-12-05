@@ -12,6 +12,8 @@ suma a tu programa las declaraciones de otro.
 | `mate` | `pi`, `tau`, `limitar`, `mezclar`, `signo`, `radianes`, `grados`, `potencia`, `potencia_int`, `mcd`, `mcm`, `factorial`, `es_primo`, `promedio` |
 | `listas` | para `[]int`: `todos`, `alguno`, `contar_si`, `posicion`, `indice`, `contiene`, `invertir`, `tomar`, `saltar`, `de_a` |
 | `texto` | `repetir`, `rellenar_izq`, `rellenar_der`, `capitalizar`, `contar`, `invertir_texto`, `palabras` |
+| `grafico` | colores (`rgb`, `mezclar_color`...), imágenes y texto para dibujar (capítulo 14) |
+| `tres` | 3D por software: vectores, cámara, cajas y `dibujar3d` (capítulo 14) |
 
 ```duna
 use mate

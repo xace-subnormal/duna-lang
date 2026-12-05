@@ -1,0 +1,29 @@
+// Capítulo 14, ejercicio 2: dos cajas apiladas, vistas desde el otro lado.
+use tres
+use grafico
+
+fn ancho() int = 48
+fn alto() int = 20
+
+fn sombrear(f: Fragmento) i32 = if f.tri < 0 { negro() } else {
+    let luz = unitario(v3(-0.8, 0.5, -0.6))
+    let k = 0.15 + 0.85 * max(punto(f.normal, luz), 0.0)
+    rgbf(k, k, k)
+}
+
+fn caracter(c: i32) string = {
+    let tonos = " .:-=+*#%@"
+    tonos[min(rojo(c) * len(tonos) / 256, len(tonos) - 1)]
+}
+
+fn fila(px: []i32, y: int) string = range(ancho()) |> map(x => caracter(px[y * ancho() + x])) |> join("")
+
+init {
+    let caja = Caja(v3(-1.0, 0.0, -1.0), v3(1.0, 2.0, 1.0), 1, 1.0)
+    let arriba = Caja(v3(-0.5, 2.0, -0.5), v3(0.5, 3.0, 0.5), 1, 1.0)
+    let piso = Caja(v3(-4.0, -0.2, -4.0), v3(4.0, 0.0, 4.0), 1, 1.0)
+    // Del lado opuesto: la cámara en -x, +z, mirando hacia el centro (yaw de unos 140°).
+    let cam = Camara(v3(-4.5, 4.5, 6.5), 2.5, -0.45, 1.2)
+    let px = dibujar3d(triangulos_de_cajas([caja, arriba, piso]), cam, ancho(), alto(), sombrear)
+    print(range(alto()) |> map(y => fila(px, y)) |> join("\n"))
+}

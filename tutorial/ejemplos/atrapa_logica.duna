@@ -1,0 +1,48 @@
+// Atrapa: mueve el cuadrado amarillo con WASD y atrapa el punto verde.
+// Esta es la lógica, sin ventana: funciones puras que se pueden probar en la
+// terminal (atrapa_prueba.duna). La ventana está en atrapa.duna.
+
+use grafico
+
+fn ancho() int = 160
+fn alto() int = 100
+fn velocidad() float = 80.0     // píxeles por segundo
+
+type Juego { x: float, y: float, puntos: int, ox: int, oy: int }
+
+fn juego_inicial() Juego = Juego(76.0, 46.0, 0, 30, 20)
+
+// -------------------------------------------------- simulación
+
+fn apretada(ts: []string, t: string) bool = ts |> filter(x => x == t) |> count > 0
+fn uno_si(b: bool) float = if b { 1.0 } else { 0.0 }
+fn eje(ts: []string, mas: string, menos: string) float = uno_si(apretada(ts, mas)) - uno_si(apretada(ts, menos))
+
+// Dónde aparece el punto número n: lejos del anterior, sin azar (así se puede probar).
+fn punto_x(n: int) int = 10 + n * 53 % (ancho() - 20)
+fn punto_y(n: int) int = 10 + n * 31 % (alto() - 20)
+
+fn mover(j: Juego, teclas: []string, dt: float) Juego = {
+    let x = min(max(j.x + eje(teclas, "d", "a") * velocidad() * dt, 0.0), float(ancho() - 8))
+    let y = min(max(j.y + eje(teclas, "s", "w") * velocidad() * dt, 0.0), float(alto() - 8))
+    let atrapo = abs(x + 4.0 - float(j.ox)) < 6.0 and abs(y + 4.0 - float(j.oy)) < 6.0
+    if atrapo { Juego(x, y, j.puntos + 1, punto_x(j.puntos + 1), punto_y(j.puntos + 1)) } else { j with { x: x, y: y } }
+}
+
+// -------------------------------------------------- dibujo
+
+fn amarillo() i32 = rgb(240, 200, 80)
+
+fn pixel(j: Juego, marcador: Texto, x: int, y: int) i32 = {
+    let jugador = float(x) >= j.x and float(x) < j.x + 8.0 and float(y) >= j.y and float(y) < j.y + 8.0
+    let dx = x - j.ox
+    let dy = y - j.oy
+    let fondo = rgb(20, 24, 40 + y)
+    let c = if jugador { amarillo() } else if dx * dx + dy * dy <= 9 { rgb(90, 220, 120) } else { fondo }
+    sobre_texto(marcador, x, y, c)
+}
+
+fn cuadro(j: Juego) []i32 = {
+    let marcador = texto("puntos: {j.puntos}", 4, 4, 1, blanco())
+    range(ancho() * alto()) |> map(i => pixel(j, marcador, i % ancho(), i / ancho()))
+}
