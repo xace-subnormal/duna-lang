@@ -458,6 +458,7 @@ void Sema::writeSlot(Slot* s, Loc l) {
         case CtxK::DataInit: diag.error(l, "el valor inicial de un dato no puede escribir otros datos"); break;
         case CtxK::Init:
             if (s->arena->isSystem && !s->sysOut) diag.error(l, "'" + s->name + "' lo escribe el sistema");
+            s->escrito = true;
             checkInitLoaded(s, l);
             break;
         case CtxK::Proc: {
@@ -1818,6 +1819,7 @@ void Sema::checkProcess(Process* pr) {
                            "usa 'read " + r.name + "'");
                 continue;
             }
+            if (std::string(kind) != "read") r.slot->escrito = true;
             auto prev = seen.find(r.slot);
             if (prev != seen.end()) {
                 if (prev->second == kind)
@@ -2040,7 +2042,9 @@ static void addSystem(Program& P) {
         for (auto [n, t] : campos) {
             Field f;
             f.name = n;
-            f.ann.name = t;
+            std::string ts = t;
+            f.ann.slice = ts.rfind("[]", 0) == 0;
+            f.ann.name = f.ann.slice ? ts.substr(2) : ts;
             f.ann.present = true;
             m->fields.push_back(f);
         }
@@ -2056,6 +2060,14 @@ static void addSystem(Program& P) {
                          {"derecho", "bool"},
                          {"medio", "bool"},
                          {"rueda", "int"}});
+    // GPU (sandstorm). Lienzo primero: tipo() inserta al principio, y así cada
+    // struct queda después de los que usa.
+    tipo("Lienzo", {{"fondo", "i32"}, {"trazos", "[]Trazo"}});
+    tipo("Trazo", {{"sombreador", "int"}, {"malla", "int"}, {"texturas", "[]int"}, {"valores", "[]f32"}});
+    tipo("RecursosGpu", {{"mallas", "[]Malla"}, {"texturas", "[]Textura"}, {"sombreadores", "[]Sombreador"}});
+    tipo("Sombreador", {{"vertices", "string"}, {"pixeles", "string"}, {"uniformes", "[]string"}});
+    tipo("Textura", {{"ancho", "int"}, {"alto", "int"}, {"px", "[]i32"}, {"suave", "bool"}});
+    tipo("Malla", {{"datos", "[]f32"}, {"atributos", "[]int"}, {"indices", "[]i32"}});
     auto a = std::make_unique<Arena>();
     a->name = "Sistema";
     a->isSystem = true;
@@ -2067,7 +2079,7 @@ static void addSystem(Program& P) {
         s->ann.slice = t.rfind("[]", 0) == 0;
         s->ann.name = s->ann.slice ? t.substr(2) : t;
         s->arena = a.get();
-        s->sysOut = i == SYS_PANTALLA;
+        s->sysOut = i == SYS_PANTALLA || i == SYS_GPU || i == SYS_DIBUJO;
         a->slots.push_back(std::move(s));
     }
     P.arenas.push_back(std::move(a));

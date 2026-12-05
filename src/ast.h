@@ -89,7 +89,8 @@ struct Slot {
     std::vector<Process*> writers;     // en orden de declaración
     std::vector<Process*> eachSubs;    // procesos con on each(este dato)
     bool soa = false;                  // soa []Struct: una columna por campo en la arena
-    bool sysOut = false;               // dato del sistema que escribe el programa (Pantalla)
+    bool sysOut = false;               // dato del sistema que escribe el programa (Pantalla, Gpu, Dibujo)
+    bool escrito = false;              // algún proceso o init lo escribe
 };
 
 struct Arena {
@@ -102,13 +103,17 @@ struct Arena {
 
 // Datos del sistema, en este orden (el runtime los ubica por posición). Los de la
 // ventana: Pantalla la escribe el programa y el runtime la muestra; Cuadro, Teclas
-// y Raton los publica el runtime en cada cuadro.
-inline const char* const SYS_SLOTS[] = {"Argumentos", "Linea", "FinEntrada", "Tecla", "Mensaje",
-                                        "Conexiones", "Pantalla", "Cuadro", "Teclas", "Raton"};
-inline const char* const SYS_TYPES[] = {"[]string", "string", "bool",     "string",   "MensajeRed",
-                                        "int",      "[]i32",  "Fotograma", "[]string", "EstadoRaton"};
-constexpr int N_SYS = 10;
+// y Raton los publica el runtime en cada cuadro. Los de la GPU (sandstorm): Gpu
+// (mallas, texturas y sombreadores) y Dibujo (lo que se dibuja en este cuadro) los
+// escribe el programa.
+inline const char* const SYS_SLOTS[] = {"Argumentos", "Linea",  "FinEntrada", "Tecla", "Mensaje", "Conexiones",
+                                        "Pantalla",   "Cuadro", "Teclas",     "Raton", "Gpu",     "Dibujo"};
+inline const char* const SYS_TYPES[] = {"[]string", "string",    "bool",     "string",      "MensajeRed", "int",
+                                        "[]i32",    "Fotograma", "[]string", "EstadoRaton", "RecursosGpu", "Lienzo"};
+constexpr int N_SYS = 12;
 constexpr int SYS_PANTALLA = 6;
+constexpr int SYS_GPU = 10;
+constexpr int SYS_DIBUJO = 11;
 
 struct Param {
     std::string name;

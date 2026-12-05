@@ -29,16 +29,19 @@ build/dunac$(EXE): $(OBJ)
 build/obj/%.o: src/%.cpp src/*.h | build/obj
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 
-# El runtime son dos archivos (el núcleo y la ventana) unidos en un solo objeto.
-RT_OBJ := build/obj/rt_nucleo.o build/obj/rt_ventana.o
+# El runtime son tres archivos (el núcleo, la ventana y la GPU) unidos en un solo objeto.
+RT_OBJ := build/obj/rt_nucleo.o build/obj/rt_ventana.o build/obj/rt_sandstorm.o
 
 build/duna_rt.o: $(RT_OBJ)
 	$(CC) -r -nostdlib $(RT_OBJ) -o $@
 
-build/obj/rt_nucleo.o: runtime/duna_rt.c runtime/ventana.h | build/obj
+build/obj/rt_nucleo.o: runtime/duna_rt.c runtime/ventana.h runtime/sandstorm.h | build/obj
 	$(CC) $(CFLAGS) -std=c11 -Wall -Wextra $(RTFLAGS) -c $< -o $@
 
 build/obj/rt_ventana.o: runtime/ventana.c runtime/ventana.h | build/obj
+	$(CC) $(CFLAGS) -std=c11 -Wall -Wextra $(RTFLAGS) -c $< -o $@
+
+build/obj/rt_sandstorm.o: runtime/sandstorm.c runtime/sandstorm.h runtime/ventana.h | build/obj
 	$(CC) $(CFLAGS) -std=c11 -Wall -Wextra $(RTFLAGS) -c $< -o $@
 
 build build/obj:

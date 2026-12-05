@@ -2317,16 +2317,18 @@ void CG::genTables() {
     {
         Arena* sys = P.arenas.back().get();
         std::vector<std::string> ids, ptrs;
-        int64_t used = 0;
+        int64_t used = 0, escrito = 0;
         for (int i = 0; i < N_SYS; i++) {
             Slot* s = sys->slots[i].get();
             ids.push_back(std::to_string(s->id));
             ptrs.push_back(g("slot.", s->name));
             for (Process* pr : P.order)
                 if (pr->readable.count(s) && pr->started) used |= 1ll << i;
+            if (s->escrito) escrito |= 1ll << i;
         }
         globals += "@duna_sys_arena = constant i64 " + std::to_string(sys->id) + "\n";
         globals += "@duna_sys_used = constant i64 " + std::to_string(used) + "\n";
+        globals += "@duna_sys_escrito = constant i64 " + std::to_string(escrito) + "\n";
         arr("duna_sys_slot", "i64", ids);
         arr("duna_sys_ptr", "ptr", ptrs);
     }

@@ -1,0 +1,6 @@
+[2.0, 0.0, 0.0, 0.0, 0.0, 2.0, 0.0, 0.0, 0.0, 0.0, 2.0, 0.0, 1.0, 2.0, 3.0, 1.0]
+true true
+1.0 0.0 0.0
+0.0 0.0 5.0
+396 valores, 36 vértices [3, 3, 2, 2, 1] 0
+38 valores en el trazo; sin ventana, Gpu y Dibujo no dibujan nada

@@ -1,0 +1,24 @@
+// sandstorm sin ventana: las matrices, las mallas y los trazos son datos comunes.
+use sandstorm
+
+fn redondear(x: f32) float = floor(float(x) * 1000.0 + 0.5) / 1000.0
+
+fn ver(m: []f32) []float = m |> map(x => redondear(x))
+
+init {
+    let a = matriz_por(matriz_traslacion(v3(1.0, 2.0, 3.0)), matriz_escala(v3(2.0, 2.0, 2.0)))
+    print(ver(a))
+    print(ver(matriz_por(matriz_identidad(), a)) == ver(a), ver(matriz_por(a, matriz_identidad())) == ver(a))
+    // Un giro de 90° lleva +z a +x, como el yaw de una cámara.
+    let g = matriz_giro_y(1.5707963267948966)
+    print(redondear(g[8]), redondear(g[9]), redondear(g[10]))
+    // Un punto 5 m delante de la cámara cae en el centro de la pantalla.
+    let cam = matriz_camara(Camara(v3(0.0, 0.0, 0.0), 0.0, 0.0, 1.5), 1.6)
+    let w = cam[11] * f32(5.0) + cam[15]
+    print(redondear(cam[8] * f32(5.0) / w), redondear(cam[9] * f32(5.0) / w), redondear(w))
+    let cubo = malla_cubo()
+    print(len(cubo.datos), "valores,", len(cubo.datos) / 11, "vértices", cubo.atributos, len(cubo.indices))
+    Gpu = RecursosGpu([cubo], [textura_color(rgb(255, 0, 0))], [sombreador_basico()])
+    Dibujo = Lienzo(rgb(1, 2, 3), [trazo_basico(0, 0, 0, cam, matriz_identidad(), v3(0.0, 1.0, 0.0), blanco())])
+    print(len(Dibujo.trazos[0].valores), "valores en el trazo; sin ventana, Gpu y Dibujo no dibujan nada")
+}

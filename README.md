@@ -103,6 +103,8 @@ expresión, e `if c { a } else { b }` como expresión.
 let nombre = "Ana"
 "hola {nombre}, tienes {edad + 1} años"   // interpolación; {{ y }} escriben llaves
 "\e[2J"                                   // \n, \t, \", \\ y \e (ESC, para códigos ANSI de la terminal)
+`varias
+líneas {sin} \interpolar`                // texto crudo, como en Go: tal cual, sin escapes
 "a" + "b"                                 // concatenación
 a == b, a < b                             // comparación (orden lexicográfico)
 str(x)                                    // cualquier valor, con el formato de print
@@ -309,7 +311,8 @@ Dos bibliotecas, escritas en Duna:
 - **`use grafico`**: colores (`rgb`, `rgbf`, `rojo`, `mezclar_color`,
   `escalar_color`...), imágenes y texturas (`Imagen`, `muestrear`) y texto con una
   fuente propia de 5 × 7 con acentos, ñ, ¿ y ¡ (`texto`, `sobre_texto`).
-- **`use tres`**: 3D por software. `dibujar3d(triangulos, camara, ancho, alto,
+- **`use tres`**: 3D por software (para 3D en la tarjeta gráfica, ver
+  [GPU: sandstorm](#gpu-sandstorm)). `dibujar3d(triangulos, camara, ancho, alto,
   sombrear)` recorta contra el plano cercano, descarta las caras de espaldas, parte
   la pantalla en bloques de 32 × 32 y, en cada píxel, se queda con el triángulo más
   cercano y llama a `sombrear(Fragmento)`: el sombreador es una función tuya que
@@ -332,6 +335,50 @@ programa sin ventana tampoco. Si no está, `ventana` falla con un mensaje claro.
 Void: `xbps-install SDL3`; en Debian y Ubuntu: `libsdl3-0`; en MSYS2:
 `mingw-w64-ucrt-x86_64-sdl3`. Las pruebas usan `SDL_VIDEODRIVER=dummy`, que no
 necesita pantalla.
+
+## GPU: sandstorm
+
+`use sandstorm` dibuja con la tarjeta gráfica (OpenGL 3.3), a la resolución real de
+la ventana. Igual que con `Pantalla`, el programa no llama a funciones de dibujo:
+escribe dos datos del sistema.
+
+| Dato | Contenido | Se escribe |
+|---|---|---|
+| `Gpu: RecursosGpu` | `{ mallas: []Malla, texturas: []Textura, sombreadores: []Sombreador }` | pocas veces (al empezar, al cambiar de nivel) |
+| `Dibujo: Lienzo` | `{ fondo: i32, trazos: []Trazo }`: lo que se dibuja en este cuadro | en cada cuadro |
+
+```
+Malla       { datos: []f32, atributos: []int, indices: []i32 }   // atributos: f32 por vértice de cada uno
+Textura     { ancho: int, alto: int, px: []i32, suave: bool }    // suave: filtrado lineal y mipmaps
+Sombreador  { vertices: string, pixeles: string, uniformes: []string }   // GLSL 3.30
+Trazo       { sombreador: int, malla: int, texturas: []int, valores: []f32 }
+```
+
+Un `Trazo` se refiere a los recursos de `Gpu` por su posición. Cada atributo de la
+malla llega al sombreador en `layout(location = 0)`, `1`...; las texturas, en
+`sampler2D textura0`, `textura1`...; y `valores`, en los uniformes que nombra
+`Sombreador.uniformes`, en ese orden (un `mat4` consume 16, un `vec3` 3). El tipo de
+cada uniforme lo dice el sombreador. Si el texto GLSL no empieza con `#version`, se
+agrega `#version 330 core`. Los sombreadores se escriben cómodos con texto crudo
+(`` `...` ``).
+
+El runtime sube a la GPU solo lo que cambió de `Gpu` (compara el contenido de cada
+recurso) y borra lo que ya no está. Un sombreador que no compila se informa con el
+mensaje de OpenGL y no dibuja; un trazo que se refiere a un recurso que no existe, o
+que da otra cantidad de valores, es un fallo que lo dice. Si el programa también
+escribe `Pantalla`, se dibuja encima, como una capa: el byte alto del color es la
+transparencia, y `transparente()` deja ver el 3D (para el HUD). La ventana se abre
+en modo GPU si el programa escribe `Gpu` o `Dibujo`.
+
+La biblioteca trae matrices (`matriz_camara` con la `Camara` de `tres`,
+`matriz_traslacion`, `matriz_giro_y`, `matriz_por`...), mallas desde los triángulos
+y las cajas de `tres` (`malla_de_cajas`, `malla_cubo`), `textura_de(Imagen, suave)`,
+y un sombreador listo con textura y una luz: `sombreador_basico()` y `trazo_basico`.
+Ejemplo: `examples/sandstorm/cubos.duna` (49 cubos con textura, a 960 × 600 y al
+ritmo del monitor en una Intel Iris Xe).
+
+`DUNA_CAPTURA=cuadro.ppm` guarda el último cuadro al terminar; `tests/gpu/` lo usa
+para revisar colores en una ventana de verdad (se omite si no hay pantalla).
 
 ## Recarga en caliente (experimental)
 
@@ -671,6 +718,7 @@ src/sistema.cpp   lo que cambia entre sistemas: procesos, rutas y argumentos
 runtime/duna_rt.c arenas, planificador por niveles con pool de hilos, ticks, colas de each,
                   fallos (setjmp/longjmp) y supervisor, print, archivos y recarga en caliente
 runtime/ventana.c la ventana: carga SDL3 al abrirla y publica Cuadro, Teclas y Raton
+runtime/sandstorm.c la GPU con OpenGL 3.3: sube Gpu y dibuja Dibujo (y Pantalla encima)
 ```
 
 Cada dato es una variable global; cada proceso es una función
@@ -682,7 +730,8 @@ necesita cada proceso y cuáles deben correr solos) que el runtime recorre. Las 
 
 En Linux, macOS y los BSD, Duna usa solo POSIX (hilos, `poll`, `termios`, sockets)
 y LLVM, que genera código para el sistema donde corre `dunac`. La ventana usa
-SDL3, que el runtime carga recién al abrirla. Lo que cambia según el sistema está resuelto
+SDL3, que el runtime carga recién al abrirla, y en modo GPU, OpenGL 3.3 a través de
+SDL3. Lo que cambia según el sistema está resuelto
 en el código:
 
 - La carpeta de `dunac` (para encontrar `duna_rt.o` y `lib/`): `/proc/self/exe` en
@@ -714,6 +763,10 @@ Windows real la consola interactiva (`Tecla` y `Linea` escritas a mano) y
 ## Pendiente
 
 - Probar en macOS y FreeBSD (`make test`).
-- Probar en un Windows real la consola interactiva, `dunac.exe` y los gráficos.
+- Probar en un Windows real la consola interactiva, `dunac.exe` y los gráficos
+  (también sandstorm).
+- sandstorm: transparencias y otras mezclas en los trazos, dibujar a una textura,
+  muchas copias de una malla de una vez, Bastión en la GPU y un segundo motor sobre
+  la API de GPU de SDL3 (Vulkan, Direct3D 12, Metal).
 - `dunac run --vivo` en Windows.
 - Ampliar el dialecto MLIR más allá de las tuberías puras sobre `range`.

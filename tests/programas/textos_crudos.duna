@@ -1,0 +1,14 @@
+// Textos crudos: `...` puede ocupar varias líneas y se toma tal cual, sin
+// secuencias de escape ni interpolación.
+
+fn glsl() string = `void main() {
+    color = vec4(1.0);
+}`
+
+init {
+    let s = `a {x} \n "comillas"
+  segunda`
+    print(s)
+    print(glsl())
+    print(len(``), len(`ñandú`), `uno` + "dos", `x` == "x")
+}

@@ -1,0 +1,5 @@
+// espera: texto sin cerrar
+init {
+    let s = `abc
+    print(s)
+}

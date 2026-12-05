@@ -50,7 +50,7 @@ Al final de cada capítulo hay ejercicios. Sus soluciones están en
 11. [El mundo exterior](11-mundo-exterior.md): argumentos, entrada, teclado, archivos y red
 12. [Módulos y biblioteca estándar](12-modulos.md): `use`
 13. [unsafe y C](13-unsafe.md): la salida de emergencia
-14. [Gráficos](14-graficos.md): una ventana, teclado y ratón, 2D y 3D
+14. [Gráficos](14-graficos.md): una ventana, teclado y ratón, 2D y 3D, y la tarjeta gráfica
 15. [Proyecto final: el juego de la vida](15-proyecto-final.md): todo junto
 
 ## Referencia
