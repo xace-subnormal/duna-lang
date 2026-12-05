@@ -145,20 +145,20 @@ fn abierta(orbes: []Orbe) bool = orbes |> filter(o => not o.tomado) |> count == 
 
 process salir
     on     changed(Jugador)
-    read   Jugador, Orbes, Puerta, Tiempo, Empezo
+    read   Jugador, Orbes, Puerta, Time, Empezo
     update Ganaste
 = if Ganaste == 0.0 and abierta(Orbes) and distancia(Jugador, Puerta.x, Puerta.y) < 0.9 {
-    Ganaste = Tiempo
-    print("¡Saliste de la cripta en {int(Tiempo - Empezo)} segundos! (Esc para salir)")
+    Ganaste = Time
+    print("¡Saliste de la cripta en {int(Time - Empezo)} segundos! (Esc para salir)")
 }
 
 process dibujar
     on    changed(Control)
-    read  Control, Mapa, Jugador, Orbes, Texturas, Ganaste, Tiempo
+    read  Control, Mapa, Jugador, Orbes, Texturas, Ganaste, Time
     write Pixeles
 = {
-    let brillo = if Ganaste > 0.0 { (Tiempo - Ganaste) * 0.8 + 0.01 } else { 0.0 }
-    cuadro(Escena(Mapa, Jugador, Orbes, abierta(Orbes), Tiempo, brillo), Texturas)
+    let brillo = if Ganaste > 0.0 { (Time - Ganaste) * 0.8 + 0.01 } else { 0.0 }
+    cuadro(Escena(Mapa, Jugador, Orbes, abierta(Orbes), Time, brillo), Texturas)
 }
 
 // Copia el cuadro a la ventana, agrandándolo.
@@ -175,16 +175,16 @@ process mostrar
 
 process empezar
     on     changed(Control)
-    read  Control, Tiempo
+    read  Control, Time
     write Empezo
-= if Control.n == 1 { Empezo = Tiempo }
+= if Control.n == 1 { Empezo = Time }
 
 // En modo bench: cuenta desde el primer cuadro hasta el último.
 process medir
     on   changed(Pixeles)
-    read Control, Tiempo, Empezo
+    read Control, Time, Empezo
 = if Control.n == cuadros_bench() + 1 {
-    let s = Tiempo - Empezo
+    let s = Time - Empezo
     print("{cuadros_bench()} cuadros de {ancho()}×{alto()} en {s} s: {float(cuadros_bench()) / s} cuadros por segundo")
     exit()
 }
@@ -197,7 +197,7 @@ init {
     start salir
     start dibujar
     start empezar
-    if Argumentos |> filter(a => a == "bench") |> count > 0 {
+    if Args |> filter(a => a == "bench") |> count > 0 {
         start automatico
         start medir
     } else {
@@ -207,7 +207,7 @@ init {
                 exit()
             }
             let v = SDL_CreateWindow(ptr(titulo()), 805_240_832, 805_240_832, ventana_ancho(), ventana_alto(), 0)
-            if es_nulo(v) {
+            if is_null(v) {
                 print("no se pudo crear la ventana")
                 exit()
             }

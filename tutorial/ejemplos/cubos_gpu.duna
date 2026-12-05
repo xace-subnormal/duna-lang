@@ -8,7 +8,7 @@ fn alto() int = 200
 
 fn ajedrez(x: int, y: int) i32 = if (x / 8 + y / 8) % 2 == 0 { rgb(230, 180, 60) } else { rgb(120, 60, 30) }
 
-fn colores() Sombreador = Sombreador(`
+fn colores() Shader = Shader(`
 layout(location = 0) in vec3 pos;
 layout(location = 1) in vec3 normal;
 uniform mat4 camara;
@@ -33,35 +33,35 @@ arena Escena {
 }
 
 process girar
-    on     changed(Cuadro)
-    read   Cuadro
+    on     changed(Frame)
+    read   Frame
     update Angulo
 = {
-    Angulo = Angulo + Cuadro.dt
+    Angulo = Angulo + Frame.dt
 }
 
 process dibujar
     on    changed(Angulo)
     read  Angulo
-    write Dibujo
+    write Drawing
 = {
-    let cam = matriz_camara(Camara(v3(0.0, 1.5, -3.0), 0.0, -0.4, 1.2), float(ancho()) / float(alto()))
-    let izq = matriz_por(matriz_traslacion(v3(-0.8, 0.0, 0.0)), matriz_giro_y(Angulo))
-    let der = matriz_por(matriz_traslacion(v3(0.8, 0.0, 0.0)), matriz_giro_y(-Angulo))
-    let basico = trazo_basico(0, 0, 0, cam, izq, v3(0.3, 1.0, -0.5), blanco())
-    Dibujo = Lienzo(rgb(30, 40, 70), [basico, Trazo(sombreador: 1, malla: 0, valores: cam + der)])
+    let cam = camera_matrix(Camera(v3(0.0, 1.5, -3.0), 0.0, -0.4, 1.2), float(ancho()) / float(alto()))
+    let izq = matrix_mul(translation_matrix(v3(-0.8, 0.0, 0.0)), rotation_y(Angulo))
+    let der = matrix_mul(translation_matrix(v3(0.8, 0.0, 0.0)), rotation_y(-Angulo))
+    let basico = basic_draw(0, 0, 0, cam, izq, v3(0.3, 1.0, -0.5), white())
+    Drawing = Canvas(rgb(30, 40, 70), [basico, Draw(shader: 1, mesh: 0, values: cam + der)])
 }
 
 process salir
-    on   each(Tecla)
-    read Tecla
+    on   each(Key)
+    read Key
 = {
-    if Tecla == "esc" { exit() }
+    if Key == "esc" { exit() }
 }
 
 init {
-    ventana("Un cubo en la GPU", ancho(), alto())
-    Gpu = RecursosGpu([malla_cubo()], [textura_de(imagen(32, 32, ajedrez), false)], [sombreador_basico(), colores()])
+    window("Un cubo en la GPU", ancho(), alto())
+    Gpu = GpuResources([cube_mesh()], [texture_of(image(32, 32, ajedrez), false)], [basic_shader(), colores()])
     load Escena
     start girar
     start dibujar

@@ -41,7 +41,7 @@ for f in tests/gpu/*.duna; do
         continue
     fi
     t=$(mktemp)
-    out=$(DUNA_CAPTURA="$t" $DUNAC run "$f" 2>&1 < /dev/null)
+    out=$(DUNA_CAPTURE="$t" $DUNAC run "$f" 2>&1 < /dev/null)
     case "$out" in
         *"no se pudo abrir la ventana"*|*"no se pudo usar la GPU"*) echo "(sin OpenGL o SDL3: se omite $f)"; rm -f "$t"; continue ;;
     esac
@@ -99,7 +99,7 @@ done
 # Memoria: la arena no debe reservar más que el límite indicado en el archivo.
 for f in tests/memoria/*.duna; do
     max=$(sed -n 's|^// max-kib: ||p' "$f")
-    out=$(DUNA_MEMORIA=1 $DUNAC run "$f" 2>&1)
+    out=$(DUNA_MEMORY=1 $DUNAC run "$f" 2>&1)
     kib=$(printf '%s\n' "$out" | awk '/^  [^ ]/ && $1 != "arena" {if ($3 > m) m = $3} END {print m + 0}')
     if [ $? -eq 0 ] && [ "$kib" -gt 0 ] && [ "$kib" -le "$max" ]; then pass; else bad "$f (reservó $kib KiB, máximo $max)" "$out"; fi
 done
@@ -134,7 +134,7 @@ for f in examples/*.duna examples/*/*.duna lib/*.duna tests/programas/*.duna tes
     rm -f "$t"
 done
 
-# Recarga en caliente (dunac run --vivo): cambia un programa mientras corre.
+# Recarga en caliente (dunac run --live): cambia un programa mientras corre.
 out=$(sh tests/vivo.sh 2>&1)
 if [ "$out" = "ok" ]; then pass; else bad "vivo (tests/vivo.sh)" "$out"; fi
 

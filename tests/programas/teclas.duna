@@ -2,15 +2,15 @@ arena J {
     data X: int = 0
 }
 process mover
-    on     each(Tecla)
-    read   Tecla
+    on     each(Key)
+    read   Key
     update X
 = {
     var dx = 0
-    if Tecla == "derecha" { dx = 1 }
-    if Tecla == "izquierda" { dx = -1 }
-    if Tecla == "q" { exit() }
-    print("tecla {Tecla} → x = {X + dx}")
+    if Key == "right" { dx = 1 }
+    if Key == "left" { dx = -1 }
+    if Key == "q" { exit() }
+    print("tecla {Key} → x = {X + dx}")
     X = X + dx
 }
 init { load J; start mover }

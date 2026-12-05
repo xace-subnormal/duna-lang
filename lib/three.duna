@@ -1,0 +1,348 @@
+// Duna standard library: software 3D.  Usage: use three
+//
+// draw3d turns world triangles into a frame, seen from a camera. The color of each
+// pixel is decided by a function of yours, the shader, which receives a Fragment:
+// which triangle is seen at that pixel, at what point of the world, with what
+// normal and texture coordinates. So the library knows nothing about materials or
+// lights: that belongs to the program.
+//
+// How it works (a "gathering" rasterizer, like mobile GPUs):
+//   1. Each triangle goes to camera coordinates; back-facing ones are discarded and
+//      the rest are clipped against the near plane.
+//   2. They are projected onto the screen and their equations are prepared: edges,
+//      1/z and the attributes divided by z (so interpolation respects perspective).
+//   3. The screen is split into 32 × 32 blocks, noting which triangles touch each
+//      block.
+//   4. Each pixel tests only the triangles of its block and keeps the nearest one;
+//      then it calls the shader.
+// No step writes to shared memory: they are all maps, and the runtime splits them
+// among the cores.
+//
+// Coordinates: y points up. With yaw = 0 and pitch = 0 the camera looks towards +z
+// and +x is to its right. Positive yaw turns right; positive pitch, up.
+
+// ------------------------------------------------------------------ vectors
+
+type V3 { x: float, y: float, z: float }
+
+fn v3(x: float, y: float, z: float) V3 = V3(x, y, z)
+fn add(a: V3, b: V3) V3 = V3(a.x + b.x, a.y + b.y, a.z + b.z)
+fn sub(a: V3, b: V3) V3 = V3(a.x - b.x, a.y - b.y, a.z - b.z)
+fn mul(a: V3, k: float) V3 = V3(a.x * k, a.y * k, a.z * k)
+fn dot(a: V3, b: V3) float = a.x * b.x + a.y * b.y + a.z * b.z
+fn cross(a: V3, b: V3) V3 = V3(a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x)
+fn length(a: V3) float = sqrt(dot(a, a))
+fn normalize(a: V3) V3 = {
+    let l = length(a)
+    if l > 0.0 { mul(a, 1.0 / l) } else { a }
+}
+fn lerp_v3(a: V3, b: V3, t: float) V3 = add(a, mul(sub(b, a), t))
+
+// ------------------------------------------------------------------ camera
+
+type Camera { pos: V3, yaw: float, pitch: float, fov: float }   // fov: horizontal angle in radians
+
+fn forward(c: Camera) V3 = V3(sin(c.yaw) * cos(c.pitch), sin(c.pitch), cos(c.yaw) * cos(c.pitch))
+fn right(c: Camera) V3 = V3(cos(c.yaw), 0.0, -sin(c.yaw))
+fn up(c: Camera) V3 = cross(forward(c), right(c))
+
+// Where the horizontal plane faces (to walk without flying).
+fn forward_flat(c: Camera) V3 = V3(sin(c.yaw), 0.0, cos(c.yaw))
+
+// ------------------------------------------------------------------ triangles
+
+// A vertex: position, texture coordinates (u, v) and a free second pair (s, t)
+// (for a light map, for example).
+type Vertex { p: V3, u: float, v: float, s: float, t: float }
+
+// The normal says where the face looks: from behind it isn't drawn, unless double_sided.
+type Triangle { a: Vertex, b: Vertex, c: Vertex, normal: V3, material: int, double_sided: bool }
+
+fn vertex(p: V3, u: float, v: float) Vertex = Vertex(p, u, v, 0.0, 0.0)
+
+// What is seen at a pixel. tri is -1 if nothing is seen (the sky): then only x, y
+// and dir are valid.
+type Fragment {
+    x: int,
+    y: int,
+    tri: int,
+    material: int,
+    depth: float,      // distance along the line of sight
+    pos: V3,           // point of the world
+    normal: V3,
+    dir: V3,           // direction of sight at this pixel (unit length)
+    u: float,
+    v: float,
+    s: float,
+    t: float,
+}
+
+// ------------------------------------------------------------------ 1. camera and clipping
+
+fn near_plane() float = 0.05
+
+// A vertex in camera coordinates, with what has to be interpolated.
+type CamVertex { c: V3, w: V3, u: float, v: float, s: float, t: float }
+
+type ViewP { pos: V3, fw: V3, rt: V3, upv: V3, f: float, cx: float, cy: float }
+
+fn view_of(cam: Camera, width: int, height: int) ViewP =
+    ViewP(cam.pos, forward(cam), right(cam), up(cam), float(width) / 2.0 / tan(cam.fov / 2.0), float(width) / 2.0,
+    float(height) / 2.0)
+
+fn to_camera(vi: ViewP, x: Vertex) CamVertex = {
+    let d = sub(x.p, vi.pos)
+    CamVertex(V3(dot(d, vi.rt), dot(d, vi.upv), dot(d, vi.fw)), x.p, x.u, x.v, x.s, x.t)
+}
+
+fn lerp_float(x: float, y: float, k: float) float = x + (y - x) * k
+
+// The point of the segment a–b that lies on the near plane.
+fn near_cut(a: CamVertex, b: CamVertex) CamVertex = {
+    let k = (near_plane() - a.c.z) / (b.c.z - a.c.z)
+    CamVertex(lerp_v3(a.c, b.c, k), lerp_v3(a.w, b.w, k), lerp_float(a.u, b.u, k), lerp_float(a.v, b.v, k), lerp_float(a.s, b.s, k),
+        lerp_float(a.t, b.t, k))
+}
+
+// A triangle in camera coordinates, already clipped. valid = false: it doesn't exist.
+type CamTriangle { a: CamVertex, b: CamVertex, c: CamVertex, tri: int, valid: bool }
+
+// Clips the triangle against the near plane. It can become 0, 1 or 2 triangles:
+// part says which of the two is wanted (0 or 1).
+fn clip_near(a: CamVertex, b: CamVertex, c: CamVertex, tri: int, part: int) CamTriangle = {
+    let ia = a.c.z >= near_plane()
+    let ib = b.c.z >= near_plane()
+    let ic = c.c.z >= near_plane()
+    let inside = (if ia { 1 } else { 0 }) + (if ib { 1 } else { 0 }) + (if ic { 1 } else { 0 })
+    if inside == 3 {
+        CamTriangle(a, b, c, tri, part == 0)
+    } else if inside == 0 {
+        CamTriangle(a, b, c, tri, false)
+    } else if inside == 1 {
+        // The inside vertex remains, with the two cuts (in the same order).
+        if ia { CamTriangle(a, near_cut(a, b), near_cut(a, c), tri, part == 0) }
+            else if ib { CamTriangle(near_cut(b, a), b, near_cut(b, c), tri, part == 0) }
+            else { CamTriangle(near_cut(c, a), near_cut(c, b), c, tri, part == 0) }
+    } else {
+        // Two inside: a quadrilateral, as two triangles.
+        if not ia {
+            let ab = near_cut(b, a)
+            let ac = near_cut(c, a)
+            if part == 0 { CamTriangle(ab, b, c, tri, true) } else { CamTriangle(ab, c, ac, tri, true) }
+        } else if not ib {
+            let ba = near_cut(a, b)
+            let bc = near_cut(c, b)
+            if part == 0 { CamTriangle(a, ba, c, tri, true) } else { CamTriangle(ba, bc, c, tri, true) }
+        } else {
+            let ca = near_cut(a, c)
+            let cb = near_cut(b, c)
+            if part == 0 { CamTriangle(a, b, cb, tri, true) } else { CamTriangle(a, cb, ca, tri, true) }
+        }
+    }
+}
+
+fn faces(vi: ViewP, t: Triangle) bool = t.double_sided or dot(t.normal, sub(vi.pos, t.a.p)) > 0.0
+
+// ------------------------------------------------------------------ 2. setup
+
+// A linear function of the screen: value(x, y) = a x + b y + c.
+type PlaneP { a: float, b: float, c: float }
+
+fn on_plane(p: PlaneP, x: float, y: float) float = p.a * x + p.b * y + p.c
+
+// What is tested at each pixel: the three edges and 1/z.
+type EdgeP { e0: PlaneP, e1: PlaneP, e2: PlaneP, iz: PlaneP, x0: int, y0: int, x1: int, y1: int }
+
+// What is interpolated only for the winning triangle: attributes divided by z.
+type AttribsP { tri: int, u: PlaneP, v: PlaneP, s: PlaneP, t: PlaneP, wx: PlaneP, wy: PlaneP, wz: PlaneP }
+
+type PointP { x: float, y: float, iz: float }
+
+fn project_cv(vi: ViewP, p: CamVertex) PointP = {
+    let iz = 1.0 / p.c.z
+    PointP(vi.cx + p.c.x * iz * vi.f, vi.cy - p.c.y * iz * vi.f, iz)
+}
+
+// The plane whose value is q0, q1, q2 at the three vertices.
+fn plane_through(a: PointP, b: PointP, c: PointP, d: float, q0: float, q1: float, q2: float) PlaneP = {
+    let dx = ((q1 - q0) * (c.y - a.y) - (q2 - q0) * (b.y - a.y)) / d
+    let dy = ((q2 - q0) * (b.x - a.x) - (q1 - q0) * (c.x - a.x)) / d
+    PlaneP(dx, dy, q0 - dx * a.x - dy * a.y)
+}
+
+// Edge from p to q: positive on one side. s = 1 or -1 leaves the inside positive.
+fn edge_plane(p: PointP, q: PointP, s: float) PlaneP = PlaneP((p.y - q.y) * s, (q.x - p.x) * s, (p.x * q.y - p.y * q.x) * s)
+
+fn screen_area(a: PointP, b: PointP, c: PointP) float = (b.x - a.x) * (c.y - a.y) - (c.x - a.x) * (b.y - a.y)
+
+fn prepare_edges(vi: ViewP, t: CamTriangle, width: int, height: int) EdgeP = {
+    let a = project_cv(vi, t.a)
+    let b = project_cv(vi, t.b)
+    let c = project_cv(vi, t.c)
+    let d = screen_area(a, b, c)
+    let s = if d < 0.0 { -1.0 } else { 1.0 }
+    let x0 = max(int(floor(min(a.x, min(b.x, c.x)))), 0)
+    let y0 = max(int(floor(min(a.y, min(b.y, c.y)))), 0)
+    let x1 = min(int(floor(max(a.x, max(b.x, c.x)))), width - 1)
+    let y1 = min(int(floor(max(a.y, max(b.y, c.y)))), height - 1)
+    // No area or off screen: an empty rectangle.
+    let empty = abs(d) < 0.000001 or x0 > x1 or y0 > y1
+    EdgeP(edge_plane(b, c, s), edge_plane(c, a, s), edge_plane(a, b, s), plane_through(a, b, c, if empty { 1.0 } else { d }, a.iz, b.iz, c.iz),
+        if empty { 1 } else { x0 }, if empty { 1 } else { y0 }, if empty { 0 } else { x1 }, if empty { 0 } else { y1 })
+}
+
+fn prepare_attribs(vi: ViewP, t: CamTriangle) AttribsP = {
+    let a = project_cv(vi, t.a)
+    let b = project_cv(vi, t.b)
+    let c = project_cv(vi, t.c)
+    let d0 = screen_area(a, b, c)
+    let d = if abs(d0) < 0.000001 { 1.0 } else { d0 }
+    AttribsP(t.tri, attribute_plane(t, a, b, c, d, p => p.u), attribute_plane(t, a, b, c, d, p => p.v),
+        attribute_plane(t, a, b, c, d, p => p.s), attribute_plane(t, a, b, c, d, p => p.t), attribute_plane(t, a, b, c, d, p => p.w.x),
+        attribute_plane(t, a, b, c, d, p => p.w.y), attribute_plane(t, a, b, c, d, p => p.w.z))
+}
+
+// The plane of f(vertex) / z: interpolated this way, it respects perspective.
+fn attribute_plane(t: CamTriangle, a: PointP, b: PointP, c: PointP, d: float, f: fn(CamVertex) float) PlaneP =
+    plane_through(a, b, c, d, f(t.a) * a.iz, f(t.b) * b.iz, f(t.c) * c.iz)
+
+// ------------------------------------------------------------------ 3. blocks
+
+fn block_side() int = 32
+
+// Can the triangle touch the block? First its rectangle; then, if some edge leaves
+// the four corners of the block outside, it can't.
+fn touches_block(b: EdgeP, bx: int, by: int) bool = {
+    let x0 = bx * block_side()
+    let y0 = by * block_side()
+    let x1 = x0 + block_side()
+    let y1 = y0 + block_side()
+    b.x0 < x1 and b.x1 >= x0 and b.y0 < y1 and b.y1 >= y0
+        and not corners_outside(b.e0, x0, y0, x1, y1) and not corners_outside(b.e1, x0, y0, x1, y1) and not corners_outside(b.e2, x0, y0, x1, y1)
+}
+
+// Are the four corners of the rectangle on the negative side of the edge?
+fn corners_outside(e: PlaneP, x0: int, y0: int, x1: int, y1: int) bool =
+    on_plane(e, float(x0), float(y0)) < 0.0 and on_plane(e, float(x1), float(y0)) < 0.0 and on_plane(e, float(x0), float(y1)) < 0.0
+    and on_plane(e, float(x1), float(y1)) < 0.0
+
+// First position of xs (sorted) with a value >= v, between lo and hi.
+fn first_position(xs: []int, v: int, lo: int, hi: int) int = if lo >= hi { lo } else {
+    let m = (lo + hi) / 2
+    if xs[m] < v { first_position(xs, v, m + 1, hi) } else { first_position(xs, v, lo, m) }
+}
+
+// ------------------------------------------------------------------ 4. pixels
+
+type WinnerP { k: int, iz: float }
+
+fn nearest_in(bs: []EdgeP, list: []int, first: int, last: int, n: int, x: float, y: float) WinnerP =
+    range(last - first) |> fold(WinnerP(-1, 0.0), (g, j) => try_triangle(bs[list[first + j] % n], list[first + j] % n, x, y, g))
+
+// Triangle k, if it covers (x, y) and is nearer than g.
+fn try_triangle(b: EdgeP, k: int, x: float, y: float, g: WinnerP) WinnerP = {
+    let iz = on_plane(b.iz, x, y)
+    if iz > g.iz and on_plane(b.e0, x, y) >= 0.0 and on_plane(b.e1, x, y) >= 0.0 and on_plane(b.e2, x, y) >= 0.0 { WinnerP(k, iz) } else { g }
+}
+
+fn fragment_of(vi: ViewP, tris: []Triangle, ats: []AttribsP, g: WinnerP, px: int, py: int) Fragment = {
+    let x = float(px) + 0.5
+    let y = float(py) + 0.5
+    let dir = normalize(add(vi.fw, add(mul(vi.rt, (x - vi.cx) / vi.f), mul(vi.upv, (vi.cy - y) / vi.f))))
+    if g.k < 0 {
+        Fragment(px, py, -1, 0, 0.0, vi.pos, V3(0.0, 0.0, 0.0), dir, 0.0, 0.0, 0.0, 0.0)
+    } else {
+        let at = ats[g.k]
+        let tri = tris[at.tri]
+        let z = 1.0 / g.iz
+        Fragment(px, py, at.tri, tri.material, z,
+            V3(on_plane(at.wx, x, y) * z, on_plane(at.wy, x, y) * z, on_plane(at.wz, x, y) * z), tri.normal, dir,
+            on_plane(at.u, x, y) * z, on_plane(at.v, x, y) * z, on_plane(at.s, x, y) * z, on_plane(at.t, x, y) * z)
+    }
+}
+
+// A triangle of the list, already in the camera and clipped (k / 2 is which; k % 2, which part).
+fn in_camera_of(vi: ViewP, tris: []Triangle, visible: []int, k: int) CamTriangle = {
+    let t = tris[visible[k / 2]]
+    clip_near(to_camera(vi, t.a), to_camera(vi, t.b), to_camera(vi, t.c), visible[k / 2], k % 2)
+}
+
+// The width × height frame: shade gives the color of each pixel.
+fn draw3d(tris: []Triangle, cam: Camera, width: int, height: int, shade: fn(Fragment) i32) []i32 = {
+    let vi = view_of(cam, width, height)
+    // 1. Front-facing, in the camera, clipped.
+    let visible = range(len(tris)) |> filter(i => faces(vi, tris[i]))
+    let tcs = range(len(visible) * 2) |> map(k => in_camera_of(vi, tris, visible, k)) |> filter(t => t.valid)
+    // 2. Projected, without those that fall off screen.
+    let bs0 = tcs |> map(t => prepare_edges(vi, t, width, height))
+    let on_screen = range(len(tcs)) |> filter(i => bs0[i].x0 <= bs0[i].x1)
+    let bs = on_screen |> map(i => bs0[i])
+    let ats = on_screen |> map(i => prepare_attribs(vi, tcs[i]))
+    let n = len(bs)
+    // 3. Which triangles touch each block: (block, triangle) pairs sorted by block.
+    let bx = (width + block_side() - 1) / block_side()
+    let by = (height + block_side() - 1) / block_side()
+    let list = range(bx * by * n) |> filter(k => touches_block(bs[k % n], k / n % bx, k / n / bx))
+    let starts = range(bx * by + 1) |> map(b => first_position(list, b * n, 0, len(list)))
+    // 4. Each pixel, with the triangles of its block.
+    range(width * height) |> map(i => shade(pixel_3d(vi, tris, ats, bs, list, starts, n, bx, width, i)))
+}
+
+// What is seen at pixel i.
+fn pixel_3d(vi: ViewP, tris: []Triangle, ats: []AttribsP, bs: []EdgeP, list: []int, starts: []int, n: int, bx: int, width: int, i: int) Fragment = {
+    let x = i % width
+    let y = i / width
+    let b = y / block_side() * bx + x / block_side()
+    fragment_of(vi, tris, ats, nearest_in(bs, list, starts[b], starts[b + 1], n, float(x) + 0.5, float(y) + 0.5), x, y)
+}
+
+// ------------------------------------------------------------------ shapes
+
+// An axis-aligned box, from lo to hi. The texture repeats every 'scale' world
+// units.
+type Box { lo: V3, hi: V3, material: int, scale: float }
+
+// The six faces: 0 -x, 1 +x, 2 -y, 3 +y, 4 -z, 5 +z.
+fn face_normal(face: int) V3 = {
+    let s = if face % 2 == 0 { -1.0 } else { 1.0 }
+    if face / 2 == 0 { V3(s, 0.0, 0.0) } else if face / 2 == 1 { V3(0.0, s, 0.0) } else { V3(0.0, 0.0, s) }
+}
+
+// Corner j (0..3, in order around) of a face. The texture is projected from the
+// face's axis: (z, -y) on the x faces, (x, z) on the y faces, (x, -y) on the z faces.
+fn corner(c: Box, face: int, j: int) Vertex = {
+    let axis = face / 2
+    let height = face % 2 == 1
+    let i0 = j == 1 or j == 2
+    let i1 = j >= 2
+    let k = 1.0 / c.scale
+    if axis == 0 {
+        let x = if height { c.hi.x } else { c.lo.x }
+        let z = if i0 { c.hi.z } else { c.lo.z }
+        let y = if i1 { c.hi.y } else { c.lo.y }
+        Vertex(V3(x, y, z), z * k, -y * k, 0.0, 0.0)
+    } else if axis == 1 {
+        let y = if height { c.hi.y } else { c.lo.y }
+        let x = if i0 { c.hi.x } else { c.lo.x }
+        let z = if i1 { c.hi.z } else { c.lo.z }
+        Vertex(V3(x, y, z), x * k, z * k, 0.0, 0.0)
+    } else {
+        let z = if height { c.hi.z } else { c.lo.z }
+        let x = if i0 { c.hi.x } else { c.lo.x }
+        let y = if i1 { c.hi.y } else { c.lo.y }
+        Vertex(V3(x, y, z), x * k, -y * k, 0.0, 0.0)
+    }
+}
+
+// Triangle k (0..11) of a box: two per face.
+fn box_triangle(c: Box, k: int) Triangle = {
+    let face = k / 2
+    let n = face_normal(face)
+    if k % 2 == 0 {
+        Triangle(corner(c, face, 0), corner(c, face, 1), corner(c, face, 2), n, c.material, false)
+    } else {
+        Triangle(corner(c, face, 0), corner(c, face, 2), corner(c, face, 3), n, c.material, false)
+    }
+}
+
+fn box_triangles(cs: []Box) []Triangle = range(len(cs) * 12) |> map(k => box_triangle(cs[k / 12], k % 12))

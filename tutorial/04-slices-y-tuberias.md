@@ -142,7 +142,7 @@ código que genera, si tienes curiosidad.
 1. Dadas las temperaturas de una semana `[18.5, 21.0, 19.5, 25.0, 23.5, 17.0, 20.0]`,
    muestra la máxima, la mínima, el promedio y cuántos días pasaron de 20 grados.
    ([solución](soluciones/04-temperaturas.duna))
-2. Muestra los números primos menores que 50. Escribe `fn es_primo(n: int) bool`
+2. Muestra los números primos menores que 50. Escribe `fn is_prime(n: int) bool`
    con recursión de cola o con una tubería (pista: `n` es primo si es mayor que 1 y
    ningún `d` de `range(2, n)` lo divide).
    ([solución](soluciones/04-primos.duna))

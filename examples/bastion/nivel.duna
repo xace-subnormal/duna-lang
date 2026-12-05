@@ -9,7 +9,7 @@
 //   D  Cripta, un piso más arriba, con
 //      el portal de salida               x 19..30, z 30..42
 
-use tres
+use three
 
 // Materiales (índices de textura; ver texturas.duna)
 fn m_piedra() int = 1
@@ -21,9 +21,9 @@ fn m_lava() int = 6
 fn m_portal() int = 7
 fn m_musgo() int = 8
 
-fn b(x0: float, y0: float, z0: float, x1: float, y1: float, z1: float, m: int) Caja = Caja(v3(x0, y0, z0), v3(x1, y1, z1), m, 2.0)
+fn b(x0: float, y0: float, z0: float, x1: float, y1: float, z1: float, m: int) Box = Box(v3(x0, y0, z0), v3(x1, y1, z1), m, 2.0)
 
-fn cajas() []Caja = [
+fn cajas() []Box = [
     // A: Entrada
     b(0.0, -1.0, 0.0, 12.0, 0.0, 12.0, m_losa()),
     b(0.0, 4.5, 0.0, 12.0, 5.5, 12.0, m_madera()),
@@ -100,14 +100,14 @@ fn cajas() []Caja = [
     b(29.5, 2.0, 34.0, 30.0, 6.0, 34.5, m_metal()),
     b(29.5, 2.0, 37.5, 30.0, 6.0, 38.0, m_metal()),
     b(29.5, 5.5, 34.5, 30.0, 6.0, 37.5, m_metal()),
-    Caja(v3(29.8, 2.0, 34.5), v3(30.0, 5.5, 37.5), m_portal(), 3.5),
+    Box(v3(29.8, 2.0, 34.5), v3(30.0, 5.5, 37.5), m_portal(), 3.5),
 ]
 
 // El portal: donde hay que llegar al final.
 fn portal() V3 = v3(29.4, 3.5, 36.0)
 
 // ¿Se puede atravesar esta caja? (El portal se cruza para ganar.)
-fn solida(c: Caja) bool = c.material != m_portal()
+fn solida(c: Box) bool = c.material != m_portal()
 
 type Luz { pos: V3, r: float, g: float, b: float, radio: float }
 

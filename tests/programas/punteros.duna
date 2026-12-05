@@ -19,7 +19,7 @@ init {
     print(suma_cruda([1, 2, 3, 4]), medio([Vec2(1.0, 2.0), Vec2(3.0, 4.0)]))
     unsafe {
         let buf = malloc(6)
-        print(es_nulo(buf))
+        print(is_null(buf))
         let texto = [104, 111, 108, 97, 33]
         buf[0] = 104
         buf[1] = 111

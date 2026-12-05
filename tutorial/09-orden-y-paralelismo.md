@@ -111,8 +111,8 @@ Que corran a la vez no cambia el resultado:
 - lo que imprimen los procesos de un nivel se guarda aparte y se muestra en el
   orden del plan.
 
-La variable de entorno `DUNA_HILOS` fija la cantidad de hilos. Con
-`DUNA_HILOS=1` todo corre en secuencia, y la salida es idéntica. Es la mejor
+La variable de entorno `DUNA_THREADS` fija la cantidad de hilos. Con
+`DUNA_THREADS=1` todo corre en secuencia, y la salida es idéntica. Es la mejor
 forma de convencerse: prueba el programa de arriba con 1 y con 8 hilos.
 
 ## Paralelismo dentro de un proceso
@@ -202,9 +202,9 @@ paso a paso a una solución. Para eso existe `unsafe process` (capítulo 13).
 
 ## Ejercicios
 
-1. Agrega al programa de este capítulo un proceso `minimo` y otro `promedio`.
-   Mira con `dunac plan` en qué nivel quedan, y comprueba con `DUNA_HILOS=1` y
-   `DUNA_HILOS=8` que la salida no cambia.
+1. Agrega al programa de este capítulo un proceso `minimo` y otro `mean`.
+   Mira con `dunac plan` en qué nivel quedan, y comprueba con `DUNA_THREADS=1` y
+   `DUNA_THREADS=8` que la salida no cambia.
    ([solución](soluciones/09-estadisticas.duna))
 2. Haz que `informe` escriba un dato `Resumen: string` y que un sexto proceso lo
    imprima. ¿Cuántos niveles tiene ahora el plan?

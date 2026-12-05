@@ -1,4 +1,4 @@
-// espera: un programa no puede leer Linea y Tecla a la vez
-process a on each(Linea) read Linea = print(Linea)
-process b on each(Tecla) read Tecla = print(Tecla)
+// espera: un programa no puede leer Line y Key a la vez
+process a on each(Line) read Line = print(Line)
+process b on each(Key) read Key = print(Key)
 init { start a; start b }

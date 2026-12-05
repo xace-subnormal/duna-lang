@@ -4,22 +4,22 @@ arena Sala {
     data Total: int = 0
 }
 process recibir
-    on     each(Mensaje)
-    read   Mensaje
+    on     each(Message)
+    read   Message
     update Total
 = {
     Total = Total + 1
-    if Mensaje.texto == "salir" { exit() }
-    enviar(Mensaje.cliente, "recibido #{Total}")
-    difundir("[{Mensaje.cliente}] {Mensaje.texto}")
+    if Message.text == "salir" { exit() }
+    send(Message.client, "recibido #{Total}")
+    broadcast("[{Message.client}] {Message.text}")
 }
 process conexiones
-    on   changed(Conexiones)
-    read Conexiones
-= print("conectados: {Conexiones}")
+    on   changed(Connections)
+    read Connections
+= print("conectados: {Connections}")
 init {
     load Sala
-    escuchar(47123)
+    listen(47123)
     start recibir
     start conexiones
 }

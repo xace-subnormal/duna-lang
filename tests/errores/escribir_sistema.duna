@@ -1,9 +1,9 @@
-// espera: 'Linea' lo escribe el sistema; los procesos solo pueden leerlo
+// espera: 'Line' lo escribe el sistema; los procesos solo pueden leerlo
 arena A {
     data X: int = 0
 }
 process p
     on    tick(1s)
-    write Linea
+    write Line
 = "hola"
 init { load A; start p }

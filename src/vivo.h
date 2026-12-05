@@ -1,4 +1,4 @@
-// dunac run --vivo: recarga en caliente (experimental).
+// dunac run --live: recarga en caliente (experimental).
 #pragma once
 #include <string>
 #include <vector>

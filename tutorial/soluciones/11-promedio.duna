@@ -5,20 +5,20 @@ arena Numeros {
 }
 
 process leer
-    on     each(Linea)
-    read   Linea
+    on     each(Line)
+    read   Line
     update Cantidad, Suma
 = {
-    let n = float(trim(Linea)) else -1.0
-    if n != -1.0 or trim(Linea) == "-1" {
+    let n = float(trim(Line)) else -1.0
+    if n != -1.0 or trim(Line) == "-1" {
         Cantidad = Cantidad + 1
         Suma = Suma + n
     }
 }
 
 process final
-    on   when(FinEntrada)
-    read FinEntrada, Cantidad, Suma
+    on   when(InputEnd)
+    read InputEnd, Cantidad, Suma
 = if Cantidad == 0 { print("no hubo números") } else {
     print("cantidad {Cantidad}, suma {Suma}, promedio {Suma / float(Cantidad)}")
 }

@@ -26,7 +26,7 @@ arena Estado {
     data Contador: int = 0
 }
 
-process contar
+process count_of
     on     tick(10ms)
     update Contador
 = Contador + 1
@@ -41,7 +41,7 @@ process mostrar
 
 init {
     load Estado
-    start contar
+    start count_of
     start mostrar
 }
 ```
@@ -61,7 +61,7 @@ verás por qué eso importa). Cada `data` tiene un nombre, un tipo y un valor
 inicial obligatorio, así que un dato nunca está sin valor. Por convención, los
 datos se escriben con mayúscula.
 
-**`process contar`** declara un proceso:
+**`process count_of`** declara un proceso:
 
 - `on tick(10ms)`: el **trigger**, lo que lo activa. Aquí, cada 10 milisegundos.
 - `update Contador`: lee y escribe `Contador`.

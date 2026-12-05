@@ -81,15 +81,15 @@ static int usage() {
             "  -march=native  usa todas las instrucciones de este procesador (el ejecutable\n"
             "                 puede no andar en otro)\n"
             "  -l<lib>        enlaza una biblioteca de C (para extern fn)\n"
-            "  -- args...     (run) argumentos para el programa: dato Argumentos\n"
+            "  -- args...     (run) argumentos para el programa: dato Args\n"
             "  --tsan         instrumenta con ThreadSanitizer para buscar carreras de datos\n"
-            "  --vivo         (run, experimental) recarga en caliente: al guardar un archivo,\n"
+            "  --live         (run, experimental) recarga en caliente: al guardar un archivo,\n"
             "                 recompila y sigue con el código nuevo, conservando las arenas\n"
             "                 que escriben los procesos\n"
             "  --target=<t>   genera para otro sistema de la misma arquitectura, por ejemplo\n"
             "                 x86_64-w64-windows-gnu (enlaza con DUNA_CC y el runtime de DUNA_RT;\n"
             "                 run lo ejecuta con DUNA_RUNNER, por ejemplo wine)\n\n"
-            "al ejecutar, DUNA_HILOS=n fija la cantidad de hilos (1 = secuencial)\n");
+            "al ejecutar, DUNA_THREADS=n fija la cantidad de hilos (1 = secuencial)\n");
     return 2;
 }
 
@@ -301,7 +301,7 @@ static int realMain(int argc, char** argv) {
         else if (a == "-g") debug = true;
         else if (a == "-march=native") native = true;
         else if (a == "--tsan") tsan = true;
-        else if (a == "--vivo") vivoMode = true;
+        else if (a == "--live") vivoMode = true;
         else if (a.compare(0, 9, "--target=") == 0) targetTriple = a.substr(9);
         else if (a.size() > 2 && a.compare(0, 2, "-l") == 0) libs.push_back(a);
         else if (!a.empty() && a[0] == '-') return usage();

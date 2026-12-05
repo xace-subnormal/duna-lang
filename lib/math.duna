@@ -1,0 +1,36 @@
+// Duna standard library: math.  Usage: use math
+
+fn pi() float = 3.141592653589793
+fn tau() float = 6.283185307179586
+
+// x clamped to the range [a, b]
+fn clamp(x: float, a: float, b: float) float = min(max(x, a), b)
+fn clamp_int(x: int, a: int, b: int) int = min(max(x, a), b)
+
+// Linear interpolation: t = 0 gives a, t = 1 gives b
+fn lerp(a: float, b: float, t: float) float = a + (b - a) * t
+
+fn sign(x: float) float = if x > 0.0 { 1.0 } else if x < 0.0 { -1.0 } else { 0.0 }
+fn radians(degrees: float) float = degrees * pi() / 180.0
+fn degrees(rad: float) float = rad * 180.0 / pi()
+
+// base raised to n (n >= 0), by repeated squaring
+fn pow(base: float, n: int) float = pow_acc(base, n, 1.0)
+fn pow_acc(b: float, n: int, acc: float) float =
+    if n <= 0 { acc } else if n % 2 == 1 { pow_acc(b * b, n / 2, acc * b) } else { pow_acc(b * b, n / 2, acc) }
+
+fn pow_int(base: int, n: int) int = pow_int_acc(base, n, 1)
+fn pow_int_acc(b: int, n: int, acc: int) int =
+    if n <= 0 { acc } else if n % 2 == 1 { pow_int_acc(b * b, n / 2, acc * b) } else { pow_int_acc(b * b, n / 2, acc) }
+
+// Greatest common divisor and least common multiple
+fn gcd(a: int, b: int) int = if b == 0 { abs(a) } else { gcd(b, a % b) }
+fn lcm(a: int, b: int) int = if a == 0 or b == 0 { 0 } else { abs(a / gcd(a, b) * b) }
+
+fn factorial(n: int) int = factorial_acc(n, 1)
+fn factorial_acc(n: int, acc: int) int = if n <= 1 { acc } else { factorial_acc(n - 1, acc * n) }
+
+fn is_prime(n: int) bool = n >= 2 and prime_from(n, 2)
+fn prime_from(n: int, d: int) bool = if d * d > n { true } else if n % d == 0 { false } else { prime_from(n, d + 1) }
+
+fn mean(xs: []float) float = if len(xs) == 0 { 0.0 } else { sum(xs) / float(len(xs)) }

@@ -91,7 +91,7 @@ virtual): lo que pase ahí es lo más valioso de este playtest.
   sobre un piso verde y un cielo azul. Si falla, copia el mensaje completo, y
   también cuál es tu tarjeta gráfica.
 - Si las teclas responden igual en tu distribución de teclado: con
-  `dunac run examples/ventana.duna`, cada tecla que pulsas se muestra en la
+  `dunac run examples/window.duna`, cada tecla que pulsas se muestra en la
   terminal; prueba la ñ y los signos.
 
 Y en la terminal, sin ventana:
@@ -103,5 +103,5 @@ Y en la terminal, sin ventana:
 - Que los programas con `tick` no vayan a tirones.
 - Cualquier diferencia con lo que dice el tutorial.
 
-`dunac run --vivo` (recarga en caliente, capítulo 14) todavía no funciona en
+`dunac run --live` (recarga en caliente, capítulo 14) todavía no funciona en
 Windows: es esperable que diga eso.

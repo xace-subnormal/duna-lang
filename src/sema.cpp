@@ -16,8 +16,8 @@ const std::set<std::string> BUILTINS = {"print", "exit", "len",   "int",   "floa
                                         "filter", "sum", "count", "fold", "error",
                                         "str", "contains", "starts_with", "ends_with", "split", "join",
                                         "trim", "upper", "lower", "replace", "find",
-                                        "escuchar", "enviar", "difundir", "ptr", "as_slice", "es_nulo",
-                                        "sin", "cos", "tan", "atan2", "floor", "ventana", "capturar_raton"};
+                                        "listen", "send", "broadcast", "ptr", "as_slice", "is_null",
+                                        "sin", "cos", "tan", "atan2", "floor", "window", "capture_mouse"};
 const std::set<std::string> SCALARS = {"int", "i64", "float", "f64", "bool", "string", "i32", "u8", "f32"};
 const Type STR = Type::of(TK::Str);
 
@@ -433,17 +433,17 @@ void Sema::readSlot(Slot* s, Loc l) {
 
 void Sema::readTime(Loc l) {
     switch (C().k) {
-        case CtxK::Fn: diag.error(l, "las funciones fn son puras: no pueden leer Tiempo", "pásalo como parámetro"); break;
-        case CtxK::DataInit: diag.error(l, "el valor inicial de un dato no puede leer Tiempo"); break;
+        case CtxK::Fn: diag.error(l, "las funciones fn son puras: no pueden leer Time", "pásalo como parámetro"); break;
+        case CtxK::DataInit: diag.error(l, "el valor inicial de un dato no puede leer Time"); break;
         case CtxK::Guard:
-            diag.error(l, "when no puede depender de Tiempo", "usa on tick(100ms) para activarte con el tiempo");
+            diag.error(l, "when no puede depender de Time", "usa on tick(100ms) para activarte con el tiempo");
             break;
         case CtxK::Init: break;
         case CtxK::Proc:
             if (C().proc->readsTime) C().proc->usedTime = true;
             else
-                diag.error(l, "el proceso '" + C().proc->name + "' no declara que lee 'Tiempo'",
-                           "agrega 'read Tiempo' en la cabecera del proceso");
+                diag.error(l, "el proceso '" + C().proc->name + "' no declara que lee 'Time'",
+                           "agrega 'read Time' en la cabecera del proceso");
             break;
     }
 }
@@ -604,7 +604,7 @@ Type Sema::name(Expr* e) {
     }
     if (e->qual.empty()) {
         if (const Type* t = local(e->s)) return *t;
-        if (e->s == "Tiempo") {
+        if (e->s == "Time") {
             e->isTime = true;
             readTime(e->loc);
             return FLOAT;
@@ -1362,7 +1362,7 @@ Type Sema::builtin(Expr* e) {
         }
         return VOID;
     }
-    if (n == "ptr" || n == "as_slice" || n == "es_nulo") {
+    if (n == "ptr" || n == "as_slice" || n == "is_null") {
         if (!inUnsafe()) diag.error(l, "'" + n + "' solo se puede usar dentro de unsafe");
         if (!arity(n == "as_slice" ? 2 : 1, n == "as_slice" ? 2 : 1)) return ERR;
         Type t = ex(A[0].get());
@@ -1378,15 +1378,15 @@ Type Sema::builtin(Expr* e) {
             diag.error(A[0]->loc, "'" + n + "' necesita un puntero, pero recibió " + typeName(t));
             return ERR;
         }
-        if (n == "es_nulo") return BOOL;
+        if (n == "is_null") return BOOL;
         Type c = ex(A[1].get());
         if (!c.err() && c.k != TK::Int) diag.error(A[1]->loc, "la cantidad debe ser int, pero es " + typeName(c));
         return Type::sliceOf(t.elem(0));
     }
-    if (n == "escuchar" || n == "enviar" || n == "difundir") {
+    if (n == "listen" || n == "send" || n == "broadcast") {
         effects(l, n);
-        std::vector<TK> want = n == "escuchar" ? std::vector<TK>{TK::Int}
-                               : n == "enviar" ? std::vector<TK>{TK::Int, TK::Str}
+        std::vector<TK> want = n == "listen" ? std::vector<TK>{TK::Int}
+                               : n == "send" ? std::vector<TK>{TK::Int, TK::Str}
                                                : std::vector<TK>{TK::Str};
         if (!arity(want.size(), want.size())) return ERR;
         for (size_t i = 0; i < want.size(); i++) {
@@ -1473,8 +1473,8 @@ Type Sema::builtin(Expr* e) {
         }
         return FLOAT;
     }
-    if (n == "ventana") {
-        effects(l, "ventana");
+    if (n == "window") {
+        effects(l, "window");
         if (!arity(3, 3)) return ERR;
         Type t = ex(A[0].get());
         if (!t.err() && !t.isStr()) diag.error(A[0]->loc, "el título de la ventana debe ser string, pero es " + typeName(t));
@@ -1486,11 +1486,11 @@ Type Sema::builtin(Expr* e) {
         }
         return VOID;
     }
-    if (n == "capturar_raton") {
-        effects(l, "capturar_raton");
+    if (n == "capture_mouse") {
+        effects(l, "capture_mouse");
         if (!arity(1, 1)) return ERR;
         Type t = ex(A[0].get());
-        if (!t.err() && t.k != TK::Bool) diag.error(A[0]->loc, "'capturar_raton' espera true o false, pero recibió " + typeName(t));
+        if (!t.err() && t.k != TK::Bool) diag.error(A[0]->loc, "'capture_mouse' espera true o false, pero recibió " + typeName(t));
         return VOID;
     }
     if (n == "int" || n == "float" || n == "abs" || n == "sqrt" || n == "i32" || n == "u8" || n == "f32" || n == "sin" ||
@@ -1713,7 +1713,7 @@ void Sema::stmt(Stmt* s) {
             }
             s->arena = it->second;
             if (s->arena->isSystem) {
-                diag.error(s->loc, "la arena Sistema siempre está cargada; no se puede cargar ni descargar");
+                diag.error(s->loc, "la arena System siempre está cargada; no se puede cargar ni descargar");
                 break;
             }
             if (C().k == CtxK::Proc) C().proc->loads.insert(s->arena);
@@ -1804,11 +1804,11 @@ void Sema::checkProcess(Process* pr) {
     std::map<Slot*, std::string> seen;
     auto list = [&](std::vector<NameRef>& L, const char* kind) {
         for (auto& r : L) {
-            if (r.qual.empty() && r.name == "Tiempo") {
+            if (r.qual.empty() && r.name == "Time") {
                 r.isTime = true;
                 if (std::string(kind) != "read")
-                    diag.error(r.loc, "Tiempo lo escribe el sistema; los procesos solo pueden leerlo",
-                               "usa 'read Tiempo'");
+                    diag.error(r.loc, "Time lo escribe el sistema; los procesos solo pueden leerlo",
+                               "usa 'read Time'");
                 else pr->readsTime = true;
                 continue;
             }
@@ -1845,18 +1845,18 @@ void Sema::checkProcess(Process* pr) {
     for (auto& t : pr->triggers) {
         switch (t.k) {
             case TrigK::Changed:
-                if (t.qual.empty() && t.name == "Tiempo") {
-                    diag.error(t.loc, "Tiempo cambia continuamente y no puede ser un trigger",
-                               "usa 'on tick(16ms)' y lee el tiempo con 'read Tiempo'");
+                if (t.qual.empty() && t.name == "Time") {
+                    diag.error(t.loc, "Time cambia continuamente y no puede ser un trigger",
+                               "usa 'on tick(16ms)' y lee el tiempo con 'read Time'");
                     break;
                 }
                 t.slot = findSlot(t.name, t.qual, t.loc, true);
                 if (t.slot) pr->trigSlots.insert(t.slot);
                 break;
             case TrigK::Each:
-                if (t.qual.empty() && t.name == "Tiempo") {
-                    diag.error(t.loc, "Tiempo cambia continuamente y no puede ser un trigger",
-                               "usa 'on tick(16ms)' y lee el tiempo con 'read Tiempo'");
+                if (t.qual.empty() && t.name == "Time") {
+                    diag.error(t.loc, "Time cambia continuamente y no puede ser un trigger",
+                               "usa 'on tick(16ms)' y lee el tiempo con 'read Time'");
                     break;
                 }
                 t.slot = findSlot(t.name, t.qual, t.loc, true);
@@ -1914,7 +1914,7 @@ void Sema::checkProcess(Process* pr) {
 
     for (auto& r : pr->reads) {
         if (r.isTime && !pr->usedTime)
-            diag.warning(r.loc, "el proceso '" + pr->name + "' declara 'read Tiempo' pero no lo usa");
+            diag.warning(r.loc, "el proceso '" + pr->name + "' declara 'read Time' pero no lo usa");
         if (r.slot && !pr->usedRead.count(r.slot) && !pr->trigSlots.count(r.slot))
             diag.warning(r.loc, "el proceso '" + pr->name + "' declara 'read " + r.name + "' pero no lo usa");
     }
@@ -2050,33 +2050,33 @@ static void addSystem(Program& P) {
         }
         P.structs.insert(P.structs.begin(), std::move(m));
     };
-    tipo("MensajeRed", {{"cliente", "int"}, {"texto", "string"}});
-    tipo("Fotograma", {{"numero", "int"}, {"dt", "float"}});
-    tipo("EstadoRaton", {{"x", "float"},
+    tipo("NetMessage", {{"client", "int"}, {"text", "string"}});
+    tipo("FrameInfo", {{"number", "int"}, {"dt", "float"}});
+    tipo("MouseState", {{"x", "float"},
                          {"y", "float"},
                          {"dx", "float"},
                          {"dy", "float"},
-                         {"izquierdo", "bool"},
-                         {"derecho", "bool"},
-                         {"medio", "bool"},
-                         {"rueda", "int"}});
+                         {"left", "bool"},
+                         {"right", "bool"},
+                         {"middle", "bool"},
+                         {"wheel", "int"}});
     // GPU (sandstorm). Lienzo primero: tipo() inserta al principio, y así cada
     // struct queda después de los que usa.
-    tipo("Lienzo", {{"fondo", "i32"}, {"trazos", "[]Trazo"}});
-    tipo("Trazo", {{"sombreador", "int"},
-                   {"malla", "int"},
-                   {"texturas", "[]int"},
-                   {"valores", "[]f32"},
-                   {"mezcla", "int"},
-                   {"copias", "[]f32"},
-                   {"por_copia", "[]int"},
-                   {"una_cara", "bool"}});
-    tipo("RecursosGpu", {{"mallas", "[]Malla"}, {"texturas", "[]Textura"}, {"sombreadores", "[]Sombreador"}});
-    tipo("Sombreador", {{"vertices", "string"}, {"pixeles", "string"}, {"uniformes", "[]string"}});
-    tipo("Textura", {{"ancho", "int"}, {"alto", "int"}, {"px", "[]i32"}, {"suave", "bool"}});
-    tipo("Malla", {{"datos", "[]f32"}, {"atributos", "[]int"}, {"indices", "[]i32"}});
+    tipo("Canvas", {{"background", "i32"}, {"draws", "[]Draw"}});
+    tipo("Draw", {{"shader", "int"},
+                   {"mesh", "int"},
+                   {"textures", "[]int"},
+                   {"values", "[]f32"},
+                   {"blend", "int"},
+                   {"instances", "[]f32"},
+                   {"per_instance", "[]int"},
+                   {"one_sided", "bool"}});
+    tipo("GpuResources", {{"meshes", "[]Mesh"}, {"textures", "[]Texture"}, {"shaders", "[]Shader"}});
+    tipo("Shader", {{"vertex", "string"}, {"fragment", "string"}, {"uniforms", "[]string"}});
+    tipo("Texture", {{"width", "int"}, {"height", "int"}, {"px", "[]i32"}, {"smooth", "bool"}});
+    tipo("Mesh", {{"vertices", "[]f32"}, {"attributes", "[]int"}, {"indices", "[]i32"}});
     auto a = std::make_unique<Arena>();
-    a->name = "Sistema";
+    a->name = "System";
     a->isSystem = true;
     for (int i = 0; i < N_SYS; i++) {
         auto s = std::make_unique<Slot>();
@@ -2130,8 +2130,8 @@ void Sema::run() {
             loadedSomewhere.insert(A.get());
         }
         for (auto& S : A->slots) {
-            if (S->name == "Tiempo")
-                diag.error(S->loc, "'Tiempo' es un dato del sistema", "elige otro nombre");
+            if (S->name == "Time")
+                diag.error(S->loc, "'Time' es un dato del sistema", "elige otro nombre");
             auto prev = slots.find(S->name);
             bool clash = prev != slots.end() && A->isSystem;
             if (clash)
@@ -2238,8 +2238,8 @@ void Sema::run() {
             if (pr->readable.count(tecla) && !usaT) usaT = pr.get();
         }
         if (usaL && usaT && linea->arena->isSystem && tecla->arena->isSystem)
-            diag.error(usaT->loc, "un programa no puede leer Linea y Tecla a la vez",
-                       "Linea lee la entrada línea por línea; Tecla, tecla por tecla ('" + usaL->name + "' usa Linea)");
+            diag.error(usaT->loc, "un programa no puede leer Line y Key a la vez",
+                       "Line lee la entrada línea por línea; Key, tecla por tecla ('" + usaL->name + "' usa Line)");
     }
 
     if (P.init)

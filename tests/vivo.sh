@@ -1,10 +1,10 @@
 #!/bin/sh
-# dunac run --vivo: cambia el programa mientras corre y comprueba que sigue con
+# dunac run --live: cambia el programa mientras corre y comprueba que sigue con
 # el código nuevo y conserva el estado. Imprime "ok" o lo que salió mal.
 cd "$(dirname "$0")/.." || exit 1
 d=$(mktemp -d) || exit 1
 cp tests/vivo/contador.duna "$d/c.duna"
-./build/dunac run --vivo "$d/c.duna" > "$d/salida" 2> "$d/errores" &
+./build/dunac run --live "$d/c.duna" > "$d/salida" 2> "$d/errores" &
 pid=$!
 esperar() {  # hasta que aparezca el texto en el archivo (como mucho 20 s)
     i=0

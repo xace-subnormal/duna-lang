@@ -308,7 +308,7 @@ static void armar_prog(Prog *p, const SsSombreador *s, int64_t cual) {
     glUseProgram(pr);
     for (int k = 0; k < 8; k++) {
         char n[16];
-        snprintf(n, sizeof n, "textura%d", k);
+        snprintf(n, sizeof n, "texture%d", k);
         GLint l = glGetUniformLocation(pr, n);
         if (l >= 0) glUniform1i(l, k);
     }
@@ -467,7 +467,7 @@ static const char *CAPA_PIXELES =
 
 // ---------------------------------------------------------------- captura
 
-// DUNA_CAPTURA=archivo.ppm guarda el último cuadro al terminar (para pruebas).
+// DUNA_CAPTURE=archivo.ppm guarda el último cuadro al terminar (para pruebas).
 static const char *captura;
 static unsigned char *captura_px;
 static int captura_w, captura_h;
@@ -517,7 +517,7 @@ bool ss_iniciar(int w, int h, char *error, size_t n) {
     // frente gira en la pantalla como el reloj.
     glFrontFace(GL_CW);
     glCullFace(GL_BACK);
-    captura = getenv("DUNA_CAPTURA");
+    captura = getenv("DUNA_CAPTURE");
     if (captura && *captura) atexit(guardar_captura);
     else captura = NULL;
     listo = true;

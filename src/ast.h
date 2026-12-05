@@ -106,10 +106,10 @@ struct Arena {
 // y Raton los publica el runtime en cada cuadro. Los de la GPU (sandstorm): Gpu
 // (mallas, texturas y sombreadores) y Dibujo (lo que se dibuja en este cuadro) los
 // escribe el programa.
-inline const char* const SYS_SLOTS[] = {"Argumentos", "Linea",  "FinEntrada", "Tecla", "Mensaje", "Conexiones",
-                                        "Pantalla",   "Cuadro", "Teclas",     "Raton", "Gpu",     "Dibujo"};
-inline const char* const SYS_TYPES[] = {"[]string", "string",    "bool",     "string",      "MensajeRed", "int",
-                                        "[]i32",    "Fotograma", "[]string", "EstadoRaton", "RecursosGpu", "Lienzo"};
+inline const char* const SYS_SLOTS[] = {"Args", "Line",  "InputEnd", "Key", "Message", "Connections",
+                                        "Screen",   "Frame", "Keys",     "Mouse", "Gpu",     "Drawing"};
+inline const char* const SYS_TYPES[] = {"[]string", "string",    "bool",     "string",      "NetMessage", "int",
+                                        "[]i32",    "FrameInfo", "[]string", "MouseState", "GpuResources", "Canvas"};
 constexpr int N_SYS = 12;
 constexpr int SYS_PANTALLA = 6;
 constexpr int SYS_GPU = 10;

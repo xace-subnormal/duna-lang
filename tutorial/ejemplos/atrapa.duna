@@ -8,30 +8,30 @@ arena Partida {
 }
 
 process jugar
-    on     changed(Cuadro)
-    read   Cuadro, Teclas
+    on     changed(Frame)
+    read   Frame, Keys
     update J
 = {
-    J = mover(J, Teclas, Cuadro.dt)
+    J = mover(J, Keys, Frame.dt)
 }
 
 process dibujar
     on    changed(J)
     read  J
-    write Pantalla
+    write Screen
 = {
-    Pantalla = cuadro(J)
+    Screen = cuadro(J)
 }
 
 process salir
-    on   each(Tecla)
-    read Tecla
+    on   each(Key)
+    read Key
 = {
-    if Tecla == "esc" { exit() }
+    if Key == "esc" { exit() }
 }
 
 init {
-    ventana("Atrapa", ancho(), alto())
+    window("Atrapa", ancho(), alto())
     load Partida
     start jugar
     start dibujar

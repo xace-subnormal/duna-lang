@@ -217,9 +217,9 @@ static const char *nombre_scancode(uint32_t sc) {
     switch (sc) {
         case 40: return "enter";
         case 41: return "esc";
-        case 42: return "borrar";
+        case 42: return "backspace";
         case 43: return "tab";
-        case 44: return "espacio";
+        case 44: return "space";
         case 45: return "-";
         case 46: return "=";
         case 47: return "[";
@@ -231,15 +231,15 @@ static const char *nombre_scancode(uint32_t sc) {
         case 54: return ",";
         case 55: return ".";
         case 56: return "/";
-        case 74: return "inicio";
-        case 75: return "repag";
-        case 76: return "suprimir";
-        case 77: return "fin";
-        case 78: return "avpag";
-        case 79: return "derecha";
-        case 80: return "izquierda";
-        case 81: return "abajo";
-        case 82: return "arriba";
+        case 74: return "home";
+        case 75: return "pageup";
+        case 76: return "delete";
+        case 77: return "end";
+        case 78: return "pagedown";
+        case 79: return "right";
+        case 80: return "left";
+        case 81: return "down";
+        case 82: return "up";
         case 224: case 228: return "ctrl";
         case 225: case 229: return "shift";
         case 226: case 230: return "alt";

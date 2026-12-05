@@ -13,7 +13,7 @@
 //
 // La salida de los procesos que corren en paralelo se guarda en un buffer por
 // proceso y se imprime en el orden de la tabla: el resultado es determinista.
-// DUNA_HILOS=n fija la cantidad de hilos (1 = todo secuencial).
+// DUNA_THREADS=n fija la cantidad de hilos (1 = todo secuencial).
 //
 // Fallos: si un proceso falla (error(...), try o un pánico como un índice fuera de
 // rango), la activación se abandona con longjmp y sus escrituras no se publican.
@@ -297,7 +297,7 @@ void duna_arena_unload(int64_t a) {
     loaded_mask &= ~(1ull << a);
 }
 
-// Con DUNA_MEMORIA=1, al terminar se informa cuánta memoria reservó cada arena.
+// Con DUNA_MEMORY=1, al terminar se informa cuánta memoria reservó cada arena.
 static size_t peak_reserved[MAX_ARENAS];
 
 static void note_reserved(int64_t a) {
@@ -307,7 +307,7 @@ static void note_reserved(int64_t a) {
 }
 
 static void memory_report(void) {
-    if (!getenv("DUNA_MEMORIA")) return;
+    if (!getenv("DUNA_MEMORY")) return;
     fprintf(stderr, "memoria por arena (KiB):\n  %-16s %12s %12s %12s\n", "arena", "en uso", "reservada", "pico");
     for (int64_t a = 1; a <= duna_narenas; a++) {
         size_t used = 0, res = 0;
@@ -684,7 +684,7 @@ void duna_parallel_for(ParFn fn, void *ctx, int64_t n) {
             return;
         }
         if (par_helpers < 0) {
-            const char *h = getenv("DUNA_HILOS"), *m = getenv("DUNA_PAR_MIN");
+            const char *h = getenv("DUNA_THREADS"), *m = getenv("DUNA_PAR_MIN");
             long cores = h ? atol(h) : num_cores();
             if (m) par_min = atol(m);
             int k = cores > 1 ? (int)cores - 1 : 0;
@@ -1080,9 +1080,9 @@ static void end_input(void) {
 static size_t key_name(const unsigned char *p, size_t n, const char **name, size_t *len) {
     static const struct {
         const char *seq, *name;
-    } esc[] = {{"\x1b[A", "arriba"}, {"\x1b[B", "abajo"},   {"\x1b[C", "derecha"}, {"\x1b[D", "izquierda"},
-               {"\x1bOA", "arriba"}, {"\x1bOB", "abajo"},   {"\x1bOC", "derecha"}, {"\x1bOD", "izquierda"},
-               {"\x1b[H", "inicio"}, {"\x1b[F", "fin"},     {"\x1b[3~", "suprimir"}};
+    } esc[] = {{"\x1b[A", "up"}, {"\x1b[B", "down"},   {"\x1b[C", "right"}, {"\x1b[D", "left"},
+               {"\x1bOA", "up"}, {"\x1bOB", "down"},   {"\x1bOC", "right"}, {"\x1bOD", "left"},
+               {"\x1b[H", "home"}, {"\x1b[F", "end"},     {"\x1b[3~", "delete"}};
     if (p[0] == 0x1b) {
         for (size_t k = 0; k < sizeof esc / sizeof esc[0]; k++) {
             size_t l = strlen(esc[k].seq);
@@ -1100,9 +1100,9 @@ static size_t key_name(const unsigned char *p, size_t n, const char **name, size
         case '\r':
         case '\n': *name = "enter"; *len = 5; return 1;
         case '\t': *name = "tab"; *len = 3; return 1;
-        case ' ': *name = "espacio"; *len = 7; return 1;
+        case ' ': *name = "space"; *len = 5; return 1;
         case 127:
-        case 8: *name = "borrar"; *len = 6; return 1;
+        case 8: *name = "backspace"; *len = 9; return 1;
     }
     size_t l = 1;  // un carácter UTF-8 completo
     while (l < n && (p[l] & 0xC0) == 0x80) l++;
@@ -1421,7 +1421,7 @@ static void paso_ventana(void) {
 
 // ---- bucle principal
 // ---------------------------------------------------------------- recarga en caliente
-// Con `dunac run --vivo`, DUNA_VIVO es una carpeta. Cuando dunac recompila manda
+// Con `dunac run --live`, DUNA_LIVE es una carpeta. Cuando dunac recompila manda
 // SIGUSR1; el programa termina la onda en curso y, entre ondas (cuando ningún
 // proceso corre), guarda en esa carpeta las arenas que escriben sus procesos (con
 // el formato de unload ... to) y sale. El programa nuevo, al cargar cada una de
@@ -1442,7 +1442,7 @@ static void vivo_senal(int sig) {
 #endif
 
 static void vivo_iniciar(void) {
-    const char *d = getenv("DUNA_VIVO");
+    const char *d = getenv("DUNA_LIVE");
     if (!d || !*d) return;
 #ifndef _WIN32
     if (pipe(vivo_pipe) != 0) return;
@@ -2149,7 +2149,7 @@ int main(int argc, char **argv) {
     par_items = calloc(n, sizeof(int64_t));
     exc_items = calloc(n, sizeof(int64_t));
 
-    const char *h = getenv("DUNA_HILOS");
+    const char *h = getenv("DUNA_THREADS");
     long cores = h ? atol(h) : num_cores();
     if (cores < 1) cores = 1;
     nthreads = (int)(cores < (long)n ? cores : (long)n);

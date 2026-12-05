@@ -104,14 +104,14 @@ arena Mundo {
 
 El programa son cuatro procesos, y cada uno hace una sola cosa.
 
-`leer` junta las líneas del patrón con `each(Linea)`, para no perder ninguna:
+`leer` junta las líneas del patrón con `each(Line)`, para no perder ninguna:
 
 ```duna-fragmento
 process leer
-    on     each(Linea)
-    read   Linea
+    on     each(Line)
+    read   Line
     update Filas
-= if len(trim(Linea)) > 0 { Filas + [trim(Linea)] } else { Filas }
+= if len(trim(Line)) > 0 { Filas + [trim(Line)] } else { Filas }
 ```
 
 `preparar` arma el tablero cuando se acaba la entrada. Escribe tres datos, y
@@ -120,8 +120,8 @@ viejas:
 
 ```duna-fragmento
 process preparar
-    on    when(FinEntrada)
-    read  FinEntrada, Filas
+    on    when(InputEnd)
+    read  InputEnd, Filas
     write Celdas, Ancho, Alto
 = {
     Ancho = len(Filas[0])
@@ -150,12 +150,12 @@ generación pedida en los argumentos:
 ```duna-fragmento
 process dibujar
     on   changed(Celdas)
-    read Celdas, Ancho, Alto, Generacion, Argumentos
+    read Celdas, Ancho, Alto, Generacion, Args
 = if len(Celdas) > 0 {
     let vivas = Celdas |> filter(c => c) |> count
     print("generación {Generacion}: {vivas} vivas")
     print(join(range(Alto) |> map(y => fila(Celdas, Ancho, y)), "\n"))
-    let ultima = if len(Argumentos) > 0 { int(Argumentos[0]) else 4 } else { 4 }
+    let ultima = if len(Args) > 0 { int(Args[0]) else 4 } else { 4 }
     if Generacion >= ultima { exit() }
 }
 ```
@@ -197,10 +197,10 @@ proyecto.
    "vida.guardado"` (capítulo 11). No uses `vida.txt`: es la salida esperada que
    comprueba `make test`.
 3. Genera un tablero de 300×300 al azar (con un script o a mano) y mide cuánto
-   tarda con `DUNA_HILOS=1` y con `DUNA_HILOS=8`. Para que el tiempo lo domine el
+   tarda con `DUNA_THREADS=1` y con `DUNA_THREADS=8`. Para que el tiempo lo domine el
    cálculo y no la espera, baja el tick a `1ms`. ¿La salida cambia?
 4. Haz que se pueda pausar con la tecla espacio y salir con `q` (capítulo 11).
-   Recuerda que no se puede leer `Linea` y `Tecla` a la vez: el patrón tendrá que
+   Recuerda que no se puede leer `Line` y `Key` a la vez: el patrón tendrá que
    venir de un archivo, con `load ... from`, o de los argumentos.
 
 ## ¿Y ahora?
@@ -208,7 +208,7 @@ proyecto.
 Ya conoces todo el lenguaje y su biblioteca. Para seguir:
 
 - `examples/` tiene programas más grandes: un pong en la terminal, un chat por
-  red, una simulación de partículas y, con ventana, `ventana.duna` y Bastión
+  red, una simulación de partículas y, con ventana, `window.duna` y Bastión
   (`bastion/`), un juego de disparos en 3D.
 - `lib/` es la biblioteca estándar, escrita en Duna.
 - El `README.md` del proyecto es la referencia completa del lenguaje.
