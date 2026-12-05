@@ -1,7 +1,7 @@
 # Duna v0: compilador con LLVM
 
 Primera implementación del lenguaje descrito en [duna.md](duna.md). Compila a
-código nativo usando LLVM 21.
+código nativo usando LLVM (probado con las versiones 21 y 23).
 
 ```sh
 make                                  # genera build/dunac y build/duna_rt.o
@@ -14,10 +14,11 @@ make test                             # ejemplos + pruebas de errores
 
 ### Instalación
 
-Hace falta LLVM 21 con sus archivos de desarrollo (`llvm-config` en el PATH), un
+Hace falta LLVM 21 o 23 con sus archivos de desarrollo (`llvm-config` en el PATH), un
 compilador de C++17 y uno de C (`cc`, que también enlaza los programas). En Void
 Linux: `sudo xbps-install llvm21 llvm21-devel clang make`. Para el dialecto MLIR
-(opcional): `mlir21 mlir21-devel libomp21`.
+(opcional): `mlir21 mlir21-devel libomp21`. En Windows, MSYS2 trae LLVM 23: ver
+[WINDOWS.md](WINDOWS.md).
 
 ```sh
 make install PREFIX=~/.local          # solo para tu usuario (~/.local/bin en el PATH)
