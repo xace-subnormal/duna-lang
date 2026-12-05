@@ -50,10 +50,22 @@
 
 static std::string exeDir();
 
-// Biblioteca estándar: DUNA_LIB o lib/ junto al compilador (build/../lib).
+// Los archivos de Duna: junto al compilador en el proyecto (build/dunac,
+// build/duna_rt.o, lib/) o instalados (PREFIX/bin/dunac, PREFIX/lib/duna/).
+static bool exists(const std::string& p) { return access(p.c_str(), R_OK) == 0; }
+
+// Biblioteca estándar: DUNA_LIB, PREFIX/lib/duna/std o lib/ del proyecto.
 static std::string libDir() {
     if (const char* l = getenv("DUNA_LIB")) return l;
-    return exeDir() + "/../lib";
+    std::string inst = exeDir() + "/../lib/duna/std";
+    return exists(inst) ? inst : exeDir() + "/../lib";
+}
+
+// Runtime: DUNA_RT, build/duna_rt.o o PREFIX/lib/duna/duna_rt.o.
+static std::string rtPath() {
+    if (const char* r = getenv("DUNA_RT")) return r;
+    std::string local = exeDir() + "/duna_rt.o";
+    return exists(local) ? local : exeDir() + "/../lib/duna/duna_rt.o";
 }
 
 static int usage() {
@@ -401,7 +413,7 @@ int main(int argc, char** argv) {
     std::string obj = tempPath(".o");
     backend(ir, opt, obj, tsan);
 
-    std::string rt = getenv("DUNA_RT") ? getenv("DUNA_RT") : exeDir() + "/duna_rt.o";
+    std::string rt = rtPath();
     std::string cc = getenv("DUNA_CC") ? getenv("DUNA_CC") : "cc";
     bool run = cmd == "run";
     if (out.empty()) {

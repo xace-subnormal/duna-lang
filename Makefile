@@ -52,7 +52,23 @@ mlir/duna-opt: mlir/duna-opt.cpp $(MLIR_INC)
 mlir: all mlir/duna-opt
 	./tests/mlir.sh
 
+# Instalación: PREFIX/bin/dunac y PREFIX/lib/duna/ (runtime y biblioteca estándar).
+#   make install                      en /usr/local (con sudo)
+#   make install PREFIX=~/.local      solo para el usuario
+PREFIX ?= /usr/local
+DESTDIR ?=
+
+install: all
+	install -d $(DESTDIR)$(PREFIX)/bin $(DESTDIR)$(PREFIX)/lib/duna/std
+	install -m 755 build/dunac $(DESTDIR)$(PREFIX)/bin/dunac
+	install -m 644 build/duna_rt.o $(DESTDIR)$(PREFIX)/lib/duna/duna_rt.o
+	install -m 644 lib/*.duna $(DESTDIR)$(PREFIX)/lib/duna/std/
+
+uninstall:
+	rm -f $(DESTDIR)$(PREFIX)/bin/dunac
+	rm -rf $(DESTDIR)$(PREFIX)/lib/duna
+
 clean:
 	rm -rf build mlir/duna-opt mlir/*.inc
 
-.PHONY: all test hilos mlir clean
+.PHONY: all test hilos mlir install uninstall clean
