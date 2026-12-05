@@ -13,6 +13,8 @@
 // Así `xs |> count == 0` y `a + b |> f` se leen de forma natural.
 #include "parser.h"
 
+#include <set>
+
 namespace {
 
 class Parser {
@@ -96,6 +98,7 @@ Program Parser::program() {
     Program P;
     skipNL();
     while (!atEnd()) {
+      try {
         Loc l = cur().loc;
         if (accept("use")) {
             Use u;
@@ -130,6 +133,14 @@ Program Parser::program() {
         }
         if (!atEnd() && cur().t != Tk::NL)
             fail(cur().loc, "sobra " + describe(cur()) + " al final de la declaración");
+      } catch (CompileError&) {
+        // Recuperación: salta hasta la próxima declaración (una palabra clave al
+        // principio de una línea) y sigue.
+        if (diag.errors >= 20) throw;
+        if (!atEnd()) p++;
+        static const std::set<std::string> decl = {"use", "type", "arena", "fn", "extern", "process", "init", "unsafe"};
+        while (!atEnd() && !(cur().loc.col == 1 && cur().t == Tk::Kw && decl.count(cur().s))) p++;
+      }
         skipNL();
     }
     return P;
@@ -684,11 +695,25 @@ ExprP Parser::block() {
     skipSep();
     while (!is("}")) {
         if (atEnd()) fail(b->loc, "falta '}' para cerrar este bloque");
-        b->stmts.push_back(stmt());
-        if (is("}")) break;
-        if (!isSep())
-            fail(cur().loc, "se esperaba un salto de línea o '}' después de la instrucción, pero encontré " +
-                                describe(cur()));
+        try {
+            b->stmts.push_back(stmt());
+            if (is("}")) break;
+            if (!isSep())
+                fail(cur().loc, "se esperaba un salto de línea o '}' después de la instrucción, pero encontré " +
+                                    describe(cur()));
+        } catch (CompileError&) {
+            // Recuperación: se descarta la instrucción hasta el fin de la línea (o del
+            // bloque) y se sigue, para informar varios errores de una vez.
+            if (diag.errors >= 20) throw;
+            int depth = 0;
+            while (!atEnd()) {
+                if (depth == 0 && (cur().t == Tk::NL || is("}"))) break;
+                if (is("(") || is("[") || is("{")) depth++;
+                if (is(")") || is("]") || is("}")) depth--;
+                p++;
+            }
+            if (is("}")) break;
+        }
         skipSep();
     }
     p++;

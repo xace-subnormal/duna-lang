@@ -1,0 +1,5 @@
+// espera: se esperaba el nombre de un dato, pero encontré '='
+// (el primer error es el de la línea 3: el parser sigue y encuentra el segundo)
+fn a(x: int) int = x +
+process p on tick(1s) read = 3
+init { print(1) }

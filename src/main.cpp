@@ -291,9 +291,8 @@ int main(int argc, char** argv) {
             for (auto& x : Q.procs) P.procs.push_back(std::move(x));
         }
     } catch (CompileError&) {
-        return 1;
     }
-    analyze(P);
+    if (diag.errors == 0) analyze(P);  // con errores de sintaxis, el AST está incompleto
     if (diag.errors > 0) {
         fprintf(stderr, "%d %s", diag.errors, diag.errors == 1 ? "error" : "errores");
         if (diag.warnings) fprintf(stderr, ", %d %s", diag.warnings, diag.warnings == 1 ? "aviso" : "avisos");
