@@ -1,0 +1,9 @@
+mapa 24×24, 10 orbes, salida en (23.5, 17.5)
+orbes alcanzables: 10
+salida alcanzable: true
+rayo central: 1 0 3.5
+al sur: 0 1000 4500
+vuelta completa: true true
+contra la pared: x = 4800 y = 1500
+en diagonal: x = 7579 y = 5375
+cuadro: 256000 píxeles, huella 382049106

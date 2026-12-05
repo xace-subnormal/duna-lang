@@ -2,6 +2,8 @@ type Vec2 { x: float, y: float }
 extern fn malloc(n: int) *u8
 extern fn calloc(n: int, size: int) *u8
 extern fn free(p: *u8)
+// Un resultado bool (en C, int que vale 0 o 1): el IR lleva zeroext antes del tipo.
+extern fn isatty(fd: int) bool
 
 // Suma recorriendo con un puntero (sin comprobar rangos)
 fn suma_cruda(xs: []int) int = unsafe {
@@ -29,5 +31,6 @@ init {
         ns[3] = 42
         print(as_slice(ns, 4), ptr(texto)[4])
         free(ns)
+        print(isatty(-1))
     }
 }

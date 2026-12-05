@@ -4,5 +4,8 @@
 # Ejecutables generados por "dunac build" junto a los ejemplos
 /examples/*
 !/examples/*.duna
+!/examples/*/
+/examples/*/*
+!/examples/*/*.duna
 mlir/duna-opt
 mlir/*.inc
