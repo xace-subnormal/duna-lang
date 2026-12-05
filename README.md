@@ -34,6 +34,7 @@ el editor, ver `editores/` (Vim y VS Code) y `dunac lsp`.
 | `dunac ir prog.duna [--opt]`     | muestra el LLVM IR, sin o con optimizar     |
 | `dunac plan prog.duna`           | muestra el orden de los procesos y cuáles corren en paralelo |
 | `-O0`                            | desactiva las optimizaciones                |
+| `-march=native`                  | usa todas las instrucciones de este procesador (AVX2, AVX-512...) |
 | `-lfoo`                          | enlaza una biblioteca de C (para `extern fn`) |
 
 Al ejecutar, `DUNA_HILOS=n` fija la cantidad de hilos (`1` = todo secuencial).
@@ -511,7 +512,8 @@ En un i7-1165G7 (4 núcleos, 8 hilos), con 3 millones de cubos:
 | `f32` (24 bytes por cubo)   | 119 FPS | 216 FPS | 243 FPS |
 
 Desde 2 hilos el límite es la memoria: cada cuadro lee y escribe todos los cubos
-(288 MB con `float`, unos 38 GB/s a 133 FPS), por eso `f32` casi duplica.
+(288 MB con `float`, unos 38 GB/s a 133 FPS), por eso `f32` casi duplica. Con
+`-march=native` da lo mismo (±5 %): ya con un hilo se mueven unos 27 GB/s.
 
 ## Herramientas
 

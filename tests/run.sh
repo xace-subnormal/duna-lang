@@ -58,6 +58,9 @@ fi
 # Servidor LSP: diagnósticos, formato y cierre por el protocolo.
 if out=$(timeout 30 python3 tests/lsp_cliente.py ./build/dunac 2>&1); then pass; else bad "lsp" "$out"; fi
 
+# -march=native: el programa compilado para este procesador da lo mismo.
+if [ "$(./build/dunac run -march=native tests/programas/soa_paralelo.duna 2>&1)" = "$(cat tests/programas/soa_paralelo.txt)" ]; then pass; else bad "-march=native" "distinta salida"; fi
+
 # Formateador: el código ya formateado no cambia, y sin sangría se reconstruye.
 for f in examples/*.duna lib/*.duna tests/programas/*.duna; do
     t=$(mktemp)

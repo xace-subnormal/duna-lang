@@ -84,6 +84,8 @@ static int usage() {
             "  -o <archivo>   nombre del ejecutable\n"
             "  -O0            sin optimizaciones\n"
             "  -g             información de depuración (DWARF) con las líneas del programa\n"
+            "  -march=native  usa todas las instrucciones de este procesador (el ejecutable\n"
+            "                 puede no andar en otro)\n"
             "  -l<lib>        enlaza una biblioteca de C (para extern fn)\n"
             "  -- args...     (run) argumentos para el programa: dato Argumentos\n"
             "  --tsan         instrumenta con ThreadSanitizer para buscar carreras de datos\n\n"
@@ -168,6 +170,8 @@ static std::string tempPath(const char* suffix) {
 
 // Parsea el IR, lo verifica, lo optimiza y (si objPath no es vacío) emite el objeto.
 // Con tsan, el código se instrumenta con ThreadSanitizer para detectar carreras de datos.
+static bool native = false;  // -march=native: el procesador de esta máquina, con todas sus extensiones
+
 static std::string backend(const std::string& ir, int optLevel, const std::string& objPath, bool tsan = false) {
     llvm::InitializeNativeTarget();
     llvm::InitializeNativeTargetAsmPrinter();
@@ -193,8 +197,14 @@ static std::string backend(const std::string& ir, int optLevel, const std::strin
     const llvm::Target* target = llvm::TargetRegistry::lookupTarget(triple.str(), terr);
     if (!target) internal("no encontré el target nativo: " + terr);
     llvm::TargetOptions opts;
+    std::string cpu = "generic", features;
+    if (native) {
+        cpu = llvm::sys::getHostCPUName().str();
+        for (auto& f : llvm::sys::getHostCPUFeatures())
+            features += std::string(features.empty() ? "" : ",") + (f.second ? "+" : "-") + f.first().str();
+    }
     std::unique_ptr<llvm::TargetMachine> TM(target->createTargetMachine(
-        triple, "generic", "", opts, llvm::Reloc::PIC_, std::nullopt,
+        triple, cpu, features, opts, llvm::Reloc::PIC_, std::nullopt,
         optLevel > 0 ? llvm::CodeGenOptLevel::Default : llvm::CodeGenOptLevel::None));
     M->setTargetTriple(triple);
     M->setDataLayout(TM->createDataLayout());
@@ -350,6 +360,7 @@ int main(int argc, char** argv) {
         else if (a == "--opt") showOpt = true;
         else if (a == "-w") write = true;
         else if (a == "-g") debug = true;
+        else if (a == "-march=native") native = true;
         else if (a == "--tsan") tsan = true;
         else if (a.size() > 2 && a.compare(0, 2, "-l") == 0) libs.push_back(a);
         else if (!a.empty() && a[0] == '-') return usage();
