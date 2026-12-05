@@ -78,6 +78,7 @@ expresión, e `if c { a } else { b }` como expresión.
 ```
 let nombre = "Ana"
 "hola {nombre}, tienes {edad + 1} años"   // interpolación; {{ y }} escriben llaves
+"\e[2J"                                   // \n, \t, \", \\ y \e (ESC, para códigos ANSI de la terminal)
 "a" + "b"                                 // concatenación
 a == b, a < b                             // comparación (orden lexicográfico)
 str(x)                                    // cualquier valor, con el formato de print
@@ -245,7 +246,8 @@ sin slices intermedios; LLVM además suele vectorizarla. Puedes verlo con
 todos. Un programa no puede leer `Linea` y `Tecla` a la vez. Mientras haya
 entrada por leer, un puerto abierto o ticks activos, el programa sigue corriendo.
 Con `Tecla`, la terminal pasa a modo raw y se restaura al terminar. Ver
-`examples/chat.duna`.
+`examples/chat.duna` y `examples/pong.duna` (un pong en la terminal: teclado,
+física por ticks y dibujo con códigos ANSI, cada uno en su proceso).
 
 Otras funciones: `print(...)`, `exit(código?)`, `error("...")`, `len`, `abs`, `sqrt`,
 `min(a, b)`, `max(a, b)`, `int`, `float`, `i32`, `u8`, `f32`, `escuchar`, `enviar`, `difundir`.

@@ -13,7 +13,7 @@
       "name": "string.quoted.double.duna",
       "begin": "\"", "end": "\"",
       "patterns": [
-        { "name": "constant.character.escape.duna", "match": "\\\\[nt\"\\\\]|\\{\\{|\\}\\}" },
+        { "name": "constant.character.escape.duna", "match": "\\\\[nte\"\\\\]|\\{\\{|\\}\\}" },
         {
           "name": "meta.interpolation.duna",
           "begin": "\\{", "end": "\\}",

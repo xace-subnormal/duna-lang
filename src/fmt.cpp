@@ -57,6 +57,8 @@ bool endsOpen(const std::string& c) {
 bool startsCont(const std::string& c) {
     for (const char* o : {"|>", "==", "!=", "<=", ">=", "+", "*", "/", "%", "=>", "."})
         if (startsWith(c, o)) return true;
+    // else continúa un if de la línea anterior; "else =>" es el caso por defecto de match.
+    if (startsWord(c, "else")) return trim(c.substr(4)).compare(0, 2, "=>") != 0;
     return startsWord(c, "and") || startsWord(c, "or");
 }
 
