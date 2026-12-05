@@ -1,0 +1,58 @@
+// El motor de examples/cripta sin ventana: mapa, rayos, choques, giros y un cuadro.
+use "../../examples/cripta/motor.duna"
+
+// Casillas a las que se llega caminando desde el inicio (relleno por inundación:
+// se agregan los vecinos libres hasta que el conjunto deja de crecer).
+fn visto(m: Mapa, vistas: []bool, x: int, y: int) bool = celda(m, x, y) == 0 and vistas[y * m.ancho + x]
+
+fn vecino_visto(m: Mapa, vistas: []bool, i: int) bool = {
+    let x = i % m.ancho
+    let y = i / m.ancho
+    visto(m, vistas, x - 1, y) or visto(m, vistas, x + 1, y) or visto(m, vistas, x, y - 1) or visto(m, vistas, x, y + 1)
+}
+
+fn inundar(m: Mapa, vistas: []bool) []bool = {
+    let nuevas = range(len(vistas)) |> map(i => vistas[i] or (m.celdas[i] == 0 and vecino_visto(m, vistas, i)))
+    if (nuevas |> filter(v => v) |> count) == (vistas |> filter(v => v) |> count) { nuevas } else { inundar(m, nuevas) }
+}
+
+fn llega(m: Mapa, vistas: []bool, x: float, y: float) bool = vistas[int(y) * m.ancho + int(x)]
+
+// Una pared (la salida) se alcanza si alguna casilla vecina se alcanza.
+fn junto_a(m: Mapa, vistas: []bool, x: int, y: int) bool =
+    vistas[y * m.ancho + x - 1] or vistas[(y - 1) * m.ancho + x] or vistas[(y + 1) * m.ancho + x]
+
+init {
+    let filas = plano()
+    let m = cargar_mapa(filas)
+    let j = inicio(filas)
+    let orbes = cargar_orbes(filas)
+    let s = salida(filas)
+    print("mapa {m.ancho}×{m.alto}, {len(orbes)} orbes, salida en ({s.x}, {s.y})")
+
+    let inicial = range(m.ancho * m.alto) |> map(i => i == int(j.y) * m.ancho + int(j.x))
+    let vistas = inundar(m, inicial)
+    print("orbes alcanzables:", orbes |> filter(o => llega(m, vistas, o.x, o.y)) |> count)
+    print("salida alcanzable:", junto_a(m, vistas, int(s.x), int(s.y)))
+
+    // Rayos desde el inicio, mirando al este: la pared está a 3.5 casillas.
+    let g = rayo(m, j, ancho() / 2)
+    print("rayo central:", g.tile, g.lado, g.dist)
+    let sur = girar(j, 1.5707963267948966)
+    print("al sur:", int(sur.dx * 1000.0 + 0.5), int(sur.dy * 1000.0 + 0.5), int(rayo(m, sur, ancho() / 2).dist * 1000.0 + 0.5))
+
+    // Un giro completo en pasos chicos vuelve a la dirección de partida.
+    let vuelta = range(100) |> fold(j, (a, _) => girar(a, 0.06283185307179587))
+    print("vuelta completa:", abs(vuelta.dx - 1.0) < 0.000001, abs(vuelta.dy) < 0.000001)
+
+    // Caminar contra la pared no la atraviesa; al costado se desliza.
+    let contra = range(200) |> fold(j, (a, _) => mover(m, a, 0.05, 0.0))
+    print("contra la pared: x =", int(contra.x * 1000.0 + 0.5), "y =", int(contra.y * 1000.0 + 0.5))
+    let diagonal = range(200) |> fold(girar(j, 0.4), (a, _) => mover(m, a, 0.05, 0.0))
+    print("en diagonal: x =", int(diagonal.x * 1000.0 + 0.5), "y =", int(diagonal.y * 1000.0 + 0.5))
+
+    // Un cuadro completo: tamaño y huella (detecta cambios en el dibujo).
+    let tex = generar_texturas()
+    let px = cuadro(Escena(m, j, orbes, false, 0.0, 0.0), tex)
+    print("cuadro:", len(px), "píxeles, huella", px |> fold(0, (h, p) => (h * 31 + int(p)) % 1_000_000_007))
+}

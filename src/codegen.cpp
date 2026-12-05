@@ -1985,7 +1985,8 @@ void CG::genFn(FnDecl* f) {
             if (i) ps += ", ";
             ps += lty(f->params[i].ty) + (f->params[i].ty.k == TK::Bool || f->params[i].ty.k == TK::U8 ? " zeroext" : "");
         }
-        std::string ret = lty(f->ret) + (f->ret.k == TK::Bool || f->ret.k == TK::U8 ? " zeroext" : "");
+        // El atributo del resultado va antes del tipo: declare zeroext i1 @f(...)
+        std::string ret = (f->ret.k == TK::Bool || f->ret.k == TK::U8 ? "zeroext " : "") + lty(f->ret);
         funcs += "declare " + ret + " @\"" + f->name + "\"(" + ps + ")\n\n";
         return;
     }

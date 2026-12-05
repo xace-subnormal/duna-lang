@@ -1,0 +1,220 @@
+// Cripta: recorre el laberinto, junta los 10 orbes y sal por la puerta.
+//
+//   dunac run examples/cripta/cripta.duna -lSDL2
+//   (si no tienes el paquete de desarrollo de SDL2: -l:libSDL2-2.0.so.0)
+//
+// W/S o ↑/↓: avanzar y retroceder · A/D: paso al costado · ←/→ o el ratón: girar
+// Shift: correr · Esc: salir
+//
+//   dunac run examples/cripta/cripta.duna -- bench
+//
+// dibuja 300 cuadros sin ventana, lo más rápido posible, y dice cuántos por segundo.
+//
+// El motor (motor.duna) es Duna puro. Este archivo lo conecta con el mundo: la
+// ventana y el teclado son funciones de SDL2, una biblioteca de C. Los procesos que
+// llaman a SDL son unsafe, y por eso corren solos y en el hilo principal, como pide
+// SDL; los demás (mover, recoger, dibujar) son seguros y el cuadro se calcula en
+// todos los núcleos.
+
+use "motor.duna"
+
+// ------------------------------------------------------------------ SDL2
+extern fn SDL_Init(flags: int) i32
+extern fn SDL_Quit()
+extern fn SDL_CreateWindow(titulo: *u8, x: int, y: int, w: int, h: int, flags: int) *u8
+extern fn SDL_GetWindowFromID(id: int) *u8
+extern fn SDL_GetWindowSurface(ventana: *u8) *u8
+extern fn SDL_UpdateWindowSurface(ventana: *u8)
+extern fn SDL_CreateRGBSurfaceFrom(px: *i32, w: int, h: int, bits: int, pitch: int, r: int, g: int, b: int, a: int) *u8
+extern fn SDL_UpperBlitScaled(origen: *u8, rect_o: int, destino: *u8, rect_d: int)
+extern fn SDL_FreeSurface(s: *u8)
+extern fn SDL_PumpEvents()
+extern fn SDL_HasEvent(tipo: int) bool
+extern fn SDL_FlushEvents(desde: int, hasta: int)
+extern fn SDL_GetKeyboardState(n: int) *u8
+extern fn SDL_GetRelativeMouseState(x: *i32, y: *i32)
+extern fn SDL_SetRelativeMouseMode(activo: int) i32
+extern fn malloc(n: int) *u8
+extern fn free(p: *u8)
+
+fn evento_salir() int = 256    // SDL_QUIT
+// La ventana mide 960 × 600; el cuadro (640 × 400) se agranda al copiarlo.
+fn ventana_ancho() int = 960
+fn ventana_alto() int = 600
+
+// Teclas (códigos de SDL_Scancode)
+fn t_w() int = 26
+fn t_s() int = 22
+fn t_a() int = 4
+fn t_d() int = 7
+fn t_arriba() int = 82
+fn t_abajo() int = 81
+fn t_izq() int = 80
+fn t_der() int = 79
+fn t_shift() int = 225
+fn t_esc() int = 41
+
+// "Cripta" en bytes, terminado en 0 como espera C.
+fn titulo() []u8 = [67, 114, 105, 112, 116, 97, 0] |> map(c => u8(c))
+
+// ------------------------------------------------------------------ juego
+
+type Controles { adelante: float, derecha: float, giro: float, n: int }
+
+fn cuadros_bench() int = 300
+
+arena Motor {
+    data Texturas: []i32 = generar_texturas()
+}
+
+arena Nivel {
+    data Mapa: Mapa = cargar_mapa(plano())
+    data Puerta: Orbe = salida(plano())
+    data Jugador: Jugador = inicio(plano())
+    data Orbes: []Orbe = cargar_orbes(plano())
+    data Control: Controles = Controles(0.0, 0.0, 0.0, 0)
+    data Ganaste: float = 0.0       // cuándo ganaste (0: todavía no)
+    data Empezo: float = 0.0
+    data Pixeles: []i32 = []
+}
+
+// 1.0 si la tecla está apretada; k es el estado del teclado que da SDL.
+fn tecla(k: *u8, c: int) float = unsafe { if k[c] != u8(0) { 1.0 } else { 0.0 } }
+
+// Lee el teclado y el ratón en cada tick. El contador n cambia siempre, así que
+// los que dependen de Control se activan una vez por cuadro.
+process entrada
+    on     tick(16ms)
+    update Control
+= unsafe {
+    SDL_PumpEvents()
+    let k = SDL_GetKeyboardState(0)
+    if SDL_HasEvent(evento_salir()) or k[t_esc()] != u8(0) {
+        SDL_Quit()
+        exit()
+    }
+    SDL_FlushEvents(0, 65_535)
+    let m: *i32 = malloc(8)
+    SDL_GetRelativeMouseState(m, m + 1)
+    let raton = float(m[0])
+    free(m)
+    let vel = 0.055 * (1.0 + 0.8 * tecla(k, t_shift()))
+    Control = Controles(
+        adelante: (tecla(k, t_w()) + tecla(k, t_arriba()) - tecla(k, t_s()) - tecla(k, t_abajo())) * vel,
+        derecha: (tecla(k, t_d()) - tecla(k, t_a())) * vel * 0.8,
+        giro: (tecla(k, t_der()) - tecla(k, t_izq())) * 0.045 + raton * 0.003,
+        n: Control.n + 1,
+    )
+}
+
+// En modo bench, la cámara gira y avanza sola.
+process automatico
+    on     tick(1ms)
+    update Control
+= {
+    Control = Controles(if Control.n % 120 < 60 { 0.03 } else { -0.03 }, 0.0, 0.02, Control.n + 1)
+}
+
+process mover
+    on     changed(Control)
+    read   Control, Mapa
+    update Jugador
+= {
+    Jugador = mover(Mapa, girar(Jugador, Control.giro), Control.adelante, Control.derecha)
+}
+
+fn cerca(j: Jugador, o: Orbe) bool = not o.tomado and distancia(j, o.x, o.y) < 0.55
+
+process recoger
+    on     changed(Jugador)
+    read   Jugador
+    update Orbes
+= {
+    if Orbes |> filter(o => cerca(Jugador, o)) |> count > 0 {
+        Orbes = Orbes |> map(o => if cerca(Jugador, o) { o with { tomado: true } } else { o })
+        let n = Orbes |> filter(o => o.tomado) |> count
+        if n == len(Orbes) {
+            print("¡{n} de {len(Orbes)}! La salida está abierta: busca la luz verde.")
+        } else {
+            print("orbe {n} de {len(Orbes)}")
+        }
+    }
+}
+
+fn abierta(orbes: []Orbe) bool = orbes |> filter(o => not o.tomado) |> count == 0
+
+process salir
+    on     changed(Jugador)
+    read   Jugador, Orbes, Puerta, Tiempo, Empezo
+    update Ganaste
+= if Ganaste == 0.0 and abierta(Orbes) and distancia(Jugador, Puerta.x, Puerta.y) < 0.9 {
+    Ganaste = Tiempo
+    print("¡Saliste de la cripta en {int(Tiempo - Empezo)} segundos! (Esc para salir)")
+}
+
+process dibujar
+    on    changed(Control)
+    read  Control, Mapa, Jugador, Orbes, Texturas, Ganaste, Tiempo
+    write Pixeles
+= {
+    let brillo = if Ganaste > 0.0 { (Tiempo - Ganaste) * 0.8 + 0.01 } else { 0.0 }
+    cuadro(Escena(Mapa, Jugador, Orbes, abierta(Orbes), Tiempo, brillo), Texturas)
+}
+
+// Copia el cuadro a la ventana, agrandándolo.
+process mostrar
+    on   changed(Pixeles)
+    read Pixeles
+= unsafe {
+    let v = SDL_GetWindowFromID(1)
+    let s = SDL_CreateRGBSurfaceFrom(ptr(Pixeles), ancho(), alto(), 32, ancho() * 4, 16_711_680, 65_280, 255, 0)
+    SDL_UpperBlitScaled(s, 0, SDL_GetWindowSurface(v), 0)
+    SDL_FreeSurface(s)
+    SDL_UpdateWindowSurface(v)
+}
+
+process empezar
+    on     changed(Control)
+    read  Control, Tiempo
+    write Empezo
+= if Control.n == 1 { Empezo = Tiempo }
+
+// En modo bench: cuenta desde el primer cuadro hasta el último.
+process medir
+    on   changed(Pixeles)
+    read Control, Tiempo, Empezo
+= if Control.n == cuadros_bench() + 1 {
+    let s = Tiempo - Empezo
+    print("{cuadros_bench()} cuadros de {ancho()}×{alto()} en {s} s: {float(cuadros_bench()) / s} cuadros por segundo")
+    exit()
+}
+
+init {
+    load Motor
+    load Nivel
+    start mover
+    start recoger
+    start salir
+    start dibujar
+    start empezar
+    if Argumentos |> filter(a => a == "bench") |> count > 0 {
+        start automatico
+        start medir
+    } else {
+        unsafe {
+            if SDL_Init(32) != i32(0) {     // SDL_INIT_VIDEO
+                print("no se pudo iniciar SDL (¿hay pantalla?)")
+                exit()
+            }
+            let v = SDL_CreateWindow(ptr(titulo()), 805_240_832, 805_240_832, ventana_ancho(), ventana_alto(), 0)
+            if es_nulo(v) {
+                print("no se pudo crear la ventana")
+                exit()
+            }
+            SDL_SetRelativeMouseMode(1)
+        }
+        print("Cripta: junta los 10 orbes y sal por la puerta. WASD, flechas o ratón; Shift corre; Esc sale.")
+        start entrada
+        start mostrar
+    }
+}

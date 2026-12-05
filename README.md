@@ -369,6 +369,13 @@ fn rapido(xs: []float, i: int) float = unsafe { xs[i] }  // sin comprobar rangos
 - **extern fn:** declara una función de C. Los parámetros y el retorno son
   números (`int` es `int64_t`, `i32` es `int32_t`, `u8` es `uint8_t`, `f32` es
   `float`...), `bool` o punteros; sin tipo de retorno, devuelve nada.
+- **Bibliotecas de C:** `examples/cripta/` es un juego en 3D estilo raycaster
+  (texturas, piso y techo, orbes con halo, minimapa) que abre su ventana con SDL2
+  sin una línea de C. El motor (`motor.duna`) es Duna puro y calcula cada cuadro
+  en todos los núcleos (640×400: unos 600 cuadros por segundo con 8 hilos, 150
+  con uno); los procesos que llaman a SDL son `unsafe` y corren solos, en el hilo
+  principal. `dunac run examples/cripta/cripta.duna -lSDL2` (o `-- bench` para
+  medir sin ventana).
 - **`unsafe { ... }`:** dentro no se comprueban índices ni divisiones entre cero,
   y se pueden llamar funciones extern. Un proceso que usa `unsafe` corre solo.
 - **Punteros crudos** (`*T`), solo dentro de `unsafe`:

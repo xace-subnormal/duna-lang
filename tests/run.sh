@@ -13,6 +13,13 @@ for f in examples/*.duna; do
     if [ "$out" = "$(cat "$exp")" ]; then pass; else bad "$f" "$out"; fi
 done
 
+# Ejemplos en carpetas, como examples/cripta (usa SDL2, no se ejecuta aquí): que
+# compilen y que LLVM acepte su IR optimizado.
+for f in examples/*/*.duna; do
+    out=$($DUNAC ir --opt "$f" 2>&1 > /dev/null)
+    if [ $? -eq 0 ]; then pass; else bad "ir --opt $f" "$out"; fi
+done
+
 # Programas de prueba: la salida (stdout y stderr) debe coincidir con el .txt.
 # Si hay un .entrada, es la entrada estándar; "// args: ..." da los argumentos.
 for f in tests/programas/*.duna; do
@@ -79,7 +86,7 @@ if out=$(timeout 30 python3 tests/lsp_cliente.py ./build/dunac 2>&1); then pass;
 if [ "$(./build/dunac run -march=native tests/programas/soa_paralelo.duna 2>&1)" = "$(cat tests/programas/soa_paralelo.txt)" ]; then pass; else bad "-march=native" "distinta salida"; fi
 
 # Formateador: el código ya formateado no cambia, y sin sangría se reconstruye.
-for f in examples/*.duna lib/*.duna tests/programas/*.duna tutorial/*/*.duna tutorial/*/*/*.duna; do
+for f in examples/*.duna examples/*/*.duna lib/*.duna tests/programas/*.duna tutorial/*/*.duna tutorial/*/*/*.duna; do
     t=$(mktemp)
     sed -e 's/^[ \t]*//' "$f" > "$t"
     if [ "$(./build/dunac fmt "$f")" = "$(cat "$f")" ] &&
