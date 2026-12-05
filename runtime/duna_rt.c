@@ -39,6 +39,15 @@
 #include <signal.h>
 #include <sys/socket.h>
 #include <sys/uio.h>
+
+// Escribir a un cliente que se fue no debe matar el programa con SIGPIPE: en Linux
+// y los BSD, MSG_NOSIGNAL en cada envío; en macOS, SO_NOSIGPIPE en cada socket; si
+// no hay ninguna de las dos, se ignora SIGPIPE al empezar a escuchar.
+#ifdef MSG_NOSIGNAL
+#define DUNA_NOSIGNAL MSG_NOSIGNAL
+#else
+#define DUNA_NOSIGNAL 0
+#endif
 #include <termios.h>
 
 typedef struct {
@@ -962,6 +971,9 @@ void duna_escuchar(int64_t port, int64_t line) {
         failure(m);
     }
     listen_fd = fd;
+#if !defined(MSG_NOSIGNAL) && !defined(SO_NOSIGPIPE)
+    signal(SIGPIPE, SIG_IGN);
+#endif
 }
 
 static int find_client_fd(int fd) {
@@ -981,7 +993,7 @@ static void send_line(int fd, const char *p, int64_t n) {
     struct msghdr mh = {0};
     mh.msg_iov = v;
     mh.msg_iovlen = 2;
-    (void)sendmsg(fd, &mh, MSG_NOSIGNAL);
+    (void)sendmsg(fd, &mh, DUNA_NOSIGNAL);
 }
 
 void duna_enviar(int64_t id, const char *p, int64_t n) {
@@ -996,6 +1008,10 @@ void duna_difundir(const char *p, int64_t n) {
 static void accept_client(void) {
     int fd = accept(listen_fd, NULL, NULL);
     if (fd < 0) return;
+#if !defined(MSG_NOSIGNAL) && defined(SO_NOSIGPIPE)
+    int nosig = 1;
+    setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &nosig, sizeof nosig);
+#endif
     if (nclients == MAX_CLIENTS) {
         close(fd);
         return;

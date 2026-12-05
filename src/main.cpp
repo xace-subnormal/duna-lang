@@ -25,6 +25,12 @@
 #include <llvm/TargetParser/Host.h>
 #include <llvm/Transforms/Instrumentation/ThreadSanitizer.h>
 #include <sys/wait.h>
+#if defined(__APPLE__)
+#include <mach-o/dyld.h>
+#elif defined(__FreeBSD__) || defined(__DragonFly__)
+#include <sys/sysctl.h>
+#include <sys/types.h>
+#endif
 #include <unistd.h>
 
 #include <cstdio>
@@ -73,13 +79,42 @@ static int usage() {
     return 2;
 }
 
+static const char* argv0 = "dunac";
+
+// Carpeta del ejecutable de dunac (ahí están duna_rt.o y ../lib).
 static std::string exeDir() {
     char buf[4096];
-    ssize_t n = readlink("/proc/self/exe", buf, sizeof buf - 1);
-    if (n <= 0) return ".";
-    buf[n] = 0;
-    std::string s(buf);
-    return s.substr(0, s.rfind('/'));
+    std::string s;
+#if defined(__APPLE__)
+    uint32_t size = sizeof buf;
+    if (_NSGetExecutablePath(buf, &size) == 0) s = buf;
+#elif defined(__FreeBSD__) || defined(__DragonFly__)
+    int mib[4] = {CTL_KERN, KERN_PROC, KERN_PROC_PATHNAME, -1};
+    size_t size = sizeof buf;
+    if (sysctl(mib, 4, buf, &size, nullptr, 0) == 0) s = buf;
+#else
+    // Linux (/proc/self/exe), NetBSD (/proc/curproc/exe) y otros con procfs.
+    for (const char* link : {"/proc/self/exe", "/proc/curproc/exe", "/proc/curproc/file"}) {
+        ssize_t n = readlink(link, buf, sizeof buf - 1);
+        if (n > 0) {
+            buf[n] = 0;
+            s = buf;
+            break;
+        }
+    }
+#endif
+    if (s.empty()) {  // sin forma del sistema: la ruta con que se lo llamó
+        if (char* r = realpath(argv0, nullptr)) {
+            s = r;
+            free(r);
+        }
+    }
+    if (char* r = s.empty() ? nullptr : realpath(s.c_str(), nullptr)) {
+        s = r;
+        free(r);
+    }
+    auto slash = s.rfind('/');
+    return slash == std::string::npos ? "." : s.substr(0, slash);
 }
 
 static int runCmd(const std::vector<std::string>& argv) {
@@ -277,6 +312,7 @@ static Program frontend(const std::string& file, const std::string& src) {
 }
 
 int main(int argc, char** argv) {
+    argv0 = argv[0];
     if (argc == 2 && std::string(argv[1]) == "lsp")
         return lspMain([](const std::string& path, const std::string& src) {
             auto* sink = diag.sink;

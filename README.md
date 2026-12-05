@@ -517,6 +517,9 @@ src/parser.cpp    descenso recursivo → AST (src/ast.h)
 src/sema.cpp      nombres, tipos, structs, errores (!T), permisos read/write, arranque, niveles y ciclos
 src/codegen.cpp   AST → LLVM IR (texto); fusión de tuberías
 src/main.cpp      LLVM como biblioteca: verifica, optimiza (-O2), emite .o y enlaza
+src/mlir.cpp      dunac mlir: fn numéricas → dialecto duna (mlir/: ODS, pases, duna-opt)
+src/fmt.cpp       dunac fmt: sangría y espacios
+src/lsp.cpp       dunac lsp: diagnósticos y formato por JSON-RPC
 runtime/duna_rt.c arenas, planificador por niveles con pool de hilos, ticks, colas de each,
                   fallos (setjmp/longjmp) y supervisor, print
 ```
@@ -526,8 +529,26 @@ Cada dato es una variable global; cada proceso es una función
 tablas (procesos ordenados por nivel, qué procesos despierta cada dato, qué arenas
 necesita cada proceso y cuáles deben correr solos) que el runtime recorre. Las arenas reservan memoria avanzando un puntero y se liberan de una vez.
 
-## Pendiente (siguientes pasos sugeridos)
+## Plataformas
 
-14. Herramientas: información de depuración (DWARF), recuperación de errores en el
-    parser, resaltado de sintaxis, formateador y LSP.
-15. Soporte para otros sistemas operativos (hoy solo Linux).
+Duna usa solo POSIX (hilos, `poll`, `termios`, sockets) y LLVM, que genera código
+para el sistema donde corre `dunac`. Lo que cambia según el sistema está resuelto
+en el código:
+
+- La carpeta de `dunac` (para encontrar `duna_rt.o` y `lib/`): `/proc/self/exe` en
+  Linux, `_NSGetExecutablePath` en macOS, `sysctl` en FreeBSD, `/proc/curproc` en
+  NetBSD y, si nada de eso existe, la ruta con que se lo llamó.
+- Escribir a un cliente que se desconectó no debe matar el programa: `MSG_NOSIGNAL`
+  en Linux y los BSD, `SO_NOSIGPIPE` en macOS y, si no hay ninguno, `SIGPIPE`
+  ignorada.
+
+Probado en Linux x86-64 con musl y con glibc, más la variante del runtime sin
+`MSG_NOSIGNAL` (la de macOS). En macOS y FreeBSD no está probado de verdad: el
+código está, pero falta correr ahí `make test` (que necesita `timeout`, de
+coreutils). Windows no está soportado: haría falta otra capa para hilos,
+sockets y la consola.
+
+## Pendiente
+
+Todo lo de la lista anterior está hecho. Lo próximo sería probar en macOS y
+FreeBSD y ampliar el dialecto MLIR más allá de las tuberías puras sobre `range`.
