@@ -1,0 +1,8 @@
+// Capítulo 3, ejercicio 1: algoritmo de Euclides.
+// Sí es recursión de cola: la llamada a mcd es lo último que se hace,
+// así que no usa pila aunque los números sean enormes.
+fn mcd(a: int, b: int) int = if b == 0 { a } else { mcd(b, a % b) }
+
+init {
+    print(mcd(84, 36), mcd(17, 5), mcd(1071, 462))
+}

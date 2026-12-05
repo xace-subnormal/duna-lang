@@ -1,0 +1,1 @@
+["no existe", "lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo", "no existe"]

@@ -1,0 +1,2 @@
+perímetro: 12.0
+circunferencia de radio 1: 6.283185307179586

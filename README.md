@@ -9,6 +9,9 @@ make                                  # genera build/dunac y build/duna_rt.o
 make test                             # ejemplos + pruebas de errores
 ```
 
+¿Primera vez con Duna? Empieza por el tutorial [Duna: de cero a experto](tutorial/README.md):
+14 capítulos con ejercicios, desde el primer `print` hasta un juego de la vida en paralelo.
+
 ### Instalación
 
 Hace falta LLVM 21 con sus archivos de desarrollo (`llvm-config` en el PATH), un

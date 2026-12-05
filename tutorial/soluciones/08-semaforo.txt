@@ -1,0 +1,8 @@
+cambio 0: verde (rojos: 0)
+cambio 1: amarillo (rojos: 0)
+cambio 2: rojo (rojos: 1)
+cambio 3: verde (rojos: 1)
+cambio 4: amarillo (rojos: 1)
+cambio 5: rojo (rojos: 2)
+cambio 6: verde (rojos: 2)
+cambio 7: amarillo (rojos: 2)

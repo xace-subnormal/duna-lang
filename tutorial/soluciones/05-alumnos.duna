@@ -1,0 +1,18 @@
+// Capítulo 5, ejercicio 1.
+type Alumno { nombre: string, nota: int }
+
+init {
+    let curso = [
+        Alumno("Ana", 9),
+        Alumno("Luis", 5),
+        Alumno("Marta", 7),
+        Alumno("Pedro", 4),
+        Alumno("Sofía", 10),
+    ]
+    let aprobados = curso |> filter(a => a.nota >= 6) |> map(a => a.nombre)
+    let promedio = float(curso |> map(a => a.nota) |> sum) / float(len(curso))
+    let mejor = curso |> fold(curso[0], (m, a) => if a.nota > m.nota { a } else { m })
+    print("aprobados:", aprobados)
+    print("promedio:", promedio)
+    print("mejor nota:", mejor)
+}

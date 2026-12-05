@@ -1,0 +1,7 @@
+// Capítulo 12, ejercicio 1.
+use "modulos/temperaturas.duna"
+
+init {
+    print(range(6) |> map(i => float(i * 20)) |> map(c => "{c} °C = {a_fahrenheit(c)} °F") |> join("\n"))
+    print("ida y vuelta:", a_celsius(a_fahrenheit(37.0)))
+}

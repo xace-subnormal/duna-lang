@@ -1,0 +1,58 @@
+// Capítulo 9, ejercicio 2. El plan pasa a tener 4 niveles:
+// generar → sumar, maximo, pares → informe → mostrar.
+fn pesado(i: int) int = range(i % 100) |> fold(i, (a, k) => (a * 31 + k) % 1000003)
+
+arena Datos {
+    data Muestras: []int = []
+    data Suma:     int = 0
+    data Maximo:   int = 0
+    data Pares:    int = 0
+    data Resumen:  string = ""
+}
+
+process generar
+    on    tick(10ms)
+    write Muestras
+= {
+    stop generar
+    range(1000000) |> map(pesado)
+}
+
+process sumar
+    on    changed(Muestras)
+    read  Muestras
+    write Suma
+= Muestras |> sum
+
+process maximo
+    on    changed(Muestras)
+    read  Muestras
+    write Maximo
+= if len(Muestras) == 0 { 0 } else { Muestras |> max }
+
+process pares
+    on    changed(Muestras)
+    read  Muestras
+    write Pares
+= Muestras |> filter(x => x % 2 == 0) |> count
+
+process informe
+    on    changed(Suma), changed(Maximo), changed(Pares)
+    read  Suma, Maximo, Pares
+    write Resumen
+= "suma {Suma}, máximo {Maximo}, pares {Pares}"
+
+process mostrar
+    on   changed(Resumen)
+    read Resumen, Suma
+= if Suma > 0 { print(Resumen) }
+
+init {
+    load Datos
+    start generar
+    start sumar
+    start maximo
+    start pares
+    start informe
+    start mostrar
+}

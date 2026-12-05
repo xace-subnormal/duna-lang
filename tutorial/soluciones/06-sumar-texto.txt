@@ -1,0 +1,2 @@
+suma: 130
+no se pudieron leer: 2

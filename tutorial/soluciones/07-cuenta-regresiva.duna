@@ -1,0 +1,23 @@
+// Capítulo 7, ejercicio 1.
+arena Cohete {
+    data Quedan: int = 5
+}
+
+process bajar
+    on     tick(10ms)
+    update Quedan
+= Quedan - 1
+
+process mostrar
+    on   changed(Quedan)
+    read Quedan
+= if Quedan > 0 { print(Quedan) } else {
+    print("¡despegue!")
+    exit()
+}
+
+init {
+    load Cohete
+    start bajar
+    start mostrar
+}

@@ -1,0 +1,68 @@
+// Capítulo 9, ejercicio 1. minimo y promedio quedan en el nivel 1, junto a
+// sumar, maximo y pares: leen Muestras y cada uno escribe lo suyo.
+fn pesado(i: int) int = range(i % 100) |> fold(i, (a, k) => (a * 31 + k) % 1000003)
+
+arena Datos {
+    data Muestras: []int = []
+    data Suma:     int = 0
+    data Maximo:   int = 0
+    data Minimo:   int = 0
+    data Promedio: float = 0.0
+    data Pares:    int = 0
+}
+
+process generar
+    on    tick(10ms)
+    write Muestras
+= {
+    stop generar
+    range(1000000) |> map(pesado)
+}
+
+process sumar
+    on    changed(Muestras)
+    read  Muestras
+    write Suma
+= Muestras |> sum
+
+process maximo
+    on    changed(Muestras)
+    read  Muestras
+    write Maximo
+= if len(Muestras) == 0 { 0 } else { Muestras |> max }
+
+process minimo
+    on    changed(Muestras)
+    read  Muestras
+    write Minimo
+= if len(Muestras) == 0 { 0 } else { Muestras |> min }
+
+process promedio
+    on    changed(Muestras)
+    read  Muestras
+    write Promedio
+= if len(Muestras) == 0 { 0.0 } else { float(Muestras |> sum) / float(len(Muestras)) }
+
+process pares
+    on    changed(Muestras)
+    read  Muestras
+    write Pares
+= Muestras |> filter(x => x % 2 == 0) |> count
+
+process informe
+    on   changed(Suma), changed(Maximo), changed(Minimo), changed(Promedio), changed(Pares)
+    read Suma, Maximo, Minimo, Promedio, Pares
+= if Suma > 0 {
+    print("suma {Suma}, máximo {Maximo}, mínimo {Minimo}, promedio {Promedio}, pares {Pares}")
+}
+
+init {
+    load Datos
+    start generar
+    start sumar
+    start maximo
+    start minimo
+    start promedio
+    start pares
+    start informe
+}

@@ -1,0 +1,15 @@
+// Capítulo 3, ejercicio 2.
+fn dia(n: int) string = match n {
+    1 => "lunes"
+    2 => "martes"
+    3 => "miércoles"
+    4 => "jueves"
+    5 => "viernes"
+    6 => "sábado"
+    7 => "domingo"
+    else => "no existe"
+}
+
+init {
+    print(range(9) |> map(dia))
+}

@@ -1,0 +1,30 @@
+// Capítulo 11, ejercicio 1: dunac run 11-promedio.duna < 11-promedio.entrada
+arena Numeros {
+    data Cantidad: int = 0
+    data Suma:     float = 0.0
+}
+
+process leer
+    on     each(Linea)
+    read   Linea
+    update Cantidad, Suma
+= {
+    let n = float(trim(Linea)) else -1.0
+    if n != -1.0 or trim(Linea) == "-1" {
+        Cantidad = Cantidad + 1
+        Suma = Suma + n
+    }
+}
+
+process final
+    on   when(FinEntrada)
+    read FinEntrada, Cantidad, Suma
+= if Cantidad == 0 { print("no hubo números") } else {
+    print("cantidad {Cantidad}, suma {Suma}, promedio {Suma / float(Cantidad)}")
+}
+
+init {
+    load Numeros
+    start leer
+    start final
+}

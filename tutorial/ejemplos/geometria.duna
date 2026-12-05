@@ -1,0 +1,14 @@
+// Un módulo: tipos y funciones que otros archivos usan con
+//   use "geometria.duna"
+// Un módulo no tiene init.
+
+type Punto { x: float, y: float }
+
+fn distancia(a: Punto, b: Punto) float = {
+    let dx = b.x - a.x
+    let dy = b.y - a.y
+    sqrt(dx * dx + dy * dy)
+}
+
+fn perimetro(puntos: []Punto) float =
+    range(len(puntos)) |> map(i => distancia(puntos[i], puntos[(i + 1) % len(puntos)])) |> sum

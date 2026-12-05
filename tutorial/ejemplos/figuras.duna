@@ -1,0 +1,9 @@
+// Usa el módulo geometria.duna, que está en la misma carpeta.
+use "geometria.duna"
+use mate
+
+init {
+    let triangulo = [Punto(0.0, 0.0), Punto(3.0, 0.0), Punto(3.0, 4.0)]
+    print("perímetro:", perimetro(triangulo))
+    print("circunferencia de radio 1:", 2.0 * pi())
+}

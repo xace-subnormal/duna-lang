@@ -1,0 +1,20 @@
+// Capítulo 5, ejercicio 2. Las tasas son inventadas.
+type Moneda {
+    Peso
+    Dolar
+    Euro
+}
+
+type Monto { moneda: Moneda, cantidad: float }
+
+fn a_pesos(m: Monto) float = match m.moneda {
+    Peso => m.cantidad
+    Dolar => m.cantidad * 950.0
+    Euro => m.cantidad * 1030.0
+}
+
+init {
+    let montos = [Monto(Peso, 5000.0), Monto(Dolar, 10.0), Monto(Euro, 2.0)]
+    print(montos |> map(a_pesos))
+    print("total en pesos:", montos |> map(a_pesos) |> sum)
+}
