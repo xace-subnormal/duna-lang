@@ -1473,22 +1473,27 @@ Val CG::collect(Expr* e) { return collectInto(e, nullptr); }
 // Con un dato: escribe el flujo directamente en su buffer de trabajo, en su arena.
 // ¿Se puede calcular esta expresión en otro hilo? Sin efectos ni fallos posibles
 // que dependan del orden (los fallos de índice se vuelven a lanzar al terminar).
-static bool parSafe(Expr* e) {
+// resolver da la lambda a la que está ligado un parámetro función (o null si es
+// una fn con nombre, que siempre es pura).
+static bool parSafe(Expr* e, const std::function<Expr*(const std::string&)>& resolver) {
     if (!e) return true;
-    if (e->callParam) return false;
+    if (e->callParam) {
+        Expr* f = resolver(e->s);
+        if (f && f->k == EK::Lambda && !parSafe(f->a[0].get(), [](const std::string&) { return nullptr; })) return false;
+    }
     if (e->k == EK::Call && !e->fn && !e->st) {
         static const std::set<std::string> bad = {"print", "exit", "error", "escuchar", "enviar", "difundir"};
         if (bad.count(e->s)) return false;
     }
     if (e->k == EK::Unary && e->s == "try") return false;
     for (auto& a : e->a)
-        if (!parSafe(a.get())) return false;
+        if (!parSafe(a.get(), resolver)) return false;
     for (auto& st : e->stmts) {
         if (st->k != SK::Let && st->k != SK::Expr) return false;
-        if (!parSafe(st->e.get())) return false;
+        if (!parSafe(st->e.get(), resolver)) return false;
     }
     for (auto& pt : e->pats)
-        if (!parSafe(pt.lit.get())) return false;
+        if (!parSafe(pt.lit.get(), resolver)) return false;
     return true;
 }
 
@@ -1497,13 +1502,24 @@ static bool parSafe(Expr* e) {
 // Con soaOut, el resultado se escribe por columnas (para un dato soa o un temporal soa).
 Val CG::parallelMap(Expr* e, Slot* s, bool soaOut) {
     const Val none{"", Type::of(TK::Void)};
-    if (!binds.empty() || (s && s->soa != soaOut)) return none;
+    if (s && s->soa != soaOut) return none;
+    // Una lambda ligada a un parámetro función de una fn expandida: sin efectos, por
+    // lo mismo que el cuerpo del map. (Si no tiene ligadura, no sabemos: no se reparte.)
+    bool unbound = false;
+    auto resolver = [&](const std::string& n) -> Expr* {
+        auto it = binds.find(n);
+        if (it == binds.end()) {
+            unbound = true;
+            return nullptr;
+        }
+        return it->second->f;
+    };
     std::vector<Expr*> maps;
     Expr* src = e;
     while (src->k == EK::Call && !src->fn && !src->st && src->s == "map") {
         Expr* f = src->a[1].get();
         if (!(f->k == EK::Lambda || (f->k == EK::Name && f->fn && !f->fn->isInline))) return none;
-        if (f->k == EK::Lambda && !parSafe(f->a[0].get())) return none;
+        if (f->k == EK::Lambda && (!parSafe(f->a[0].get(), resolver) || unbound)) return none;
         maps.insert(maps.begin(), f);
         src = src->a[0].get();
     }
@@ -1553,6 +1569,23 @@ Val CG::parallelMap(Expr* e, Slot* s, bool soaOut) {
     };
     std::map<std::string, int> varIdx;
     for (auto& [k, v] : vars) varIdx[k] = add(v.r, v.ref ? T_PTR : v.ty);
+    // Los parámetros función ligados guardan el entorno donde se escribió cada lambda:
+    // sus valores también pasan por el contexto (cada registro, una vez).
+    std::vector<Binding*> allB;
+    std::function<void(const BindMap&)> collectB = [&](const BindMap& bm) {
+        for (auto& [k, b] : bm)
+            if (std::find(allB.begin(), allB.end(), b.get()) == allB.end()) {
+                allB.push_back(b.get());
+                collectB(b->binds);
+            }
+    };
+    collectB(binds);
+    std::map<std::string, int> regIdx;  // registro (o valor) + tipo → campo
+    auto regKey = [](const Val& v) { return v.r + "|" + lty(v.ref ? T_PTR : v.ty) + (v.ref ? "&" : ""); };
+    for (Binding* b : allB)
+        for (auto& sc : b->scopes)
+            for (auto& [k, v] : sc)
+                if (!v.ty.isVoid() && !v.r.empty() && !regIdx.count(regKey(v))) regIdx[regKey(v)] = add(v.r, v.ref ? T_PTR : v.ty);
     std::map<Slot*, std::pair<int, int>> workIdx;
     for (auto& [sl, w] : work) workIdx[sl] = {add(w.val, T_PTR), add(w.dirty, T_PTR)};
     int iBuf = add(buf, T_PTR), iN = add(n.r, T_INT);
@@ -1593,6 +1626,26 @@ Val CG::parallelMap(Expr* e, Slot* s, bool soaOut) {
         w.dirty = ld(ix.second).r;
         work[sl] = w;
     }
+    // Las ligaduras, con sus entornos apuntando a los valores cargados del contexto.
+    std::map<std::string, std::string> regNew;
+    for (auto& [k, i] : regIdx) regNew[k] = ld(i).r;
+    std::map<Binding*, std::shared_ptr<Binding>> clones;
+    std::function<std::shared_ptr<Binding>(const std::shared_ptr<Binding>&)> clone =
+        [&](const std::shared_ptr<Binding>& b) -> std::shared_ptr<Binding> {
+        if (auto it = clones.find(b.get()); it != clones.end()) return it->second;
+        auto nb = std::make_shared<Binding>(*b);
+        clones[b.get()] = nb;
+        for (auto& sc : nb->scopes)
+            for (auto& [k, v] : sc)
+                if (!v.ty.isVoid() && !v.r.empty()) v.r = regNew.at(regKey(v));
+        nb->binds.clear();
+        for (auto& [k, bb] : b->binds) nb->binds[k] = clone(bb);
+        return nb;
+    };
+    BindMap sBinds = binds;
+    BindMap pBinds;
+    for (auto& [k, b] : sBinds) pBinds[k] = clone(b);
+    binds = pBinds;
     Val obuf = ld(iBuf), on = ld(iN), osrc = ld(iSrc);
     loop({"%lo", T_INT}, {"%hi", T_INT}, [](const Val& i) { return std::vector<Val>{i}; },
          [&](std::vector<Val>& el, const std::string&) {
@@ -1607,6 +1660,7 @@ Val CG::parallelMap(Expr* e, Slot* s, bool soaOut) {
          });
     emit("ret void");
     endFn("define internal void " + name + "(ptr %ctx, i64 %lo, i64 %hi)");
+    binds = sBinds;
     body = sBody;
     allocas = sAllocas;
     curBlk = sBlk;
@@ -1807,7 +1861,23 @@ Val CG::builtin(Expr* e) {
         return extract(v, 1);
     }
     if (Val r = stringBuiltin(e); !r.ty.isVoid() || n == "str") return r;
-    if ((n == "int" || n == "float" || n == "abs" || n == "sqrt" || n == "i32" || n == "u8" || n == "f32") &&
+    if (n == "atan2") {
+        Val y = convert(expr(A[0].get()), T_FLOAT), x = convert(expr(A[1].get()), T_FLOAT);
+        return op("call double @llvm.atan2.f64(double " + y.r + ", double " + x.r + ")", T_FLOAT);
+    }
+    if (n == "ventana") {
+        Val t = expr(A[0].get());
+        Val w = expr(A[1].get()), h = expr(A[2].get());
+        emit("call void @duna_ventana(" + strArgs(t) + ", i64 " + w.r + ", i64 " + h.r + ", i64 " +
+             std::to_string(e->loc.line) + ")");
+        return none;
+    }
+    if (n == "capturar_raton") {
+        emit("call void @duna_capturar_raton(i1 zeroext " + expr(A[0].get()).r + ")");
+        return none;
+    }
+    if ((n == "int" || n == "float" || n == "abs" || n == "sqrt" || n == "i32" || n == "u8" || n == "f32" || n == "sin" ||
+         n == "cos" || n == "tan" || n == "floor") &&
         !e->ty.fallible) {
         Val v = expr(A[0].get());
         if (n == "abs") {
@@ -1816,9 +1886,9 @@ Val CG::builtin(Expr* e) {
             return v.ty.isFloat() ? op("call " + t + " @llvm.fabs." + isuf(v.ty) + "(" + t + " " + v.r + ")", T)
                                   : op("call " + t + " @llvm.abs." + isuf(v.ty) + "(" + t + " " + v.r + ", i1 false)", T);
         }
-        if (n == "sqrt") {
+        if (n == "sqrt" || n == "sin" || n == "cos" || n == "tan" || n == "floor") {
             v = convert(v, T);
-            return op("call " + lty(T) + " @llvm.sqrt." + isuf(T) + "(" + lty(T) + " " + v.r + ")", T);
+            return op("call " + lty(T) + " @llvm." + n + "." + isuf(T) + "(" + lty(T) + " " + v.r + ")", T);
         }
         return convert(v, T);
     }
@@ -2359,6 +2429,17 @@ declare void @duna_panic_index(i64, i64, i64) noreturn
 declare void @duna_panic_div(i64) noreturn
 declare void @duna_panic_empty(i64, ptr) noreturn
 declare double @llvm.sqrt.f64(double)
+declare double @llvm.sin.f64(double)
+declare double @llvm.cos.f64(double)
+declare double @llvm.tan.f64(double)
+declare double @llvm.floor.f64(double)
+declare double @llvm.atan2.f64(double, double)
+declare float @llvm.sin.f32(float)
+declare float @llvm.cos.f32(float)
+declare float @llvm.tan.f32(float)
+declare float @llvm.floor.f32(float)
+declare void @duna_ventana(ptr, i64, i64, i64, i64)
+declare void @duna_capturar_raton(i1 zeroext)
 declare double @llvm.fabs.f64(double)
 declare double @llvm.minnum.f64(double, double)
 declare double @llvm.maxnum.f64(double, double)

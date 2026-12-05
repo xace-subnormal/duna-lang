@@ -384,6 +384,8 @@ static int realMain(int argc, char** argv) {
     for (auto& l : libs) link.push_back(l);
     link.push_back("-lm");
     link.push_back("-pthread");
+    // La ventana carga SDL3 con dlopen (en glibc anterior a 2.34 está en libdl).
+    if (tt.isOSLinux()) link.push_back("-ldl");
     if (windows) {
         // Un .exe que no necesita DLLs de MinGW, con pila de 8 MiB (como en Linux;
         // la de Windows es de 1 MiB) y con Winsock y los temporizadores de 1 ms.

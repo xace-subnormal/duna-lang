@@ -16,13 +16,13 @@ números, `bool` o punteros. Llamarla requiere `unsafe`, porque el compilador no
 puede saber qué hace:
 
 ```duna
-extern fn cos(x: float) float
+extern fn exp(x: float) float
 extern fn pow(base: float, exp: float) float
 
-fn coseno(x: float) float = unsafe { cos(x) }
+fn exponencial(x: float) float = unsafe { exp(x) }
 
 init {
-    print(coseno(0.0), unsafe { pow(2.0, 10.0) })
+    print(exponencial(0.0), unsafe { pow(2.0, 10.0) })
 }
 ```
 
@@ -31,11 +31,11 @@ init {
 ```
 
 ```duna-error
-// espera: 'cos' es una función extern (escrita en C): llamarla requiere unsafe
-extern fn cos(x: float) float
+// espera: 'exp' es una función extern (escrita en C): llamarla requiere unsafe
+extern fn exp(x: float) float
 
 init {
-    print(cos(0.0))
+    print(exp(0.0))
 }
 ```
 
@@ -159,10 +159,10 @@ del programa.
 
 ## Ejercicios
 
-1. Declara `extern fn atan2(y: float, x: float) float` y escribe una función que
-   devuelva el ángulo en grados de un punto `(x, y)`. Pruébala con `(1, 1)` y
-   `(-1, 0)`.
-   ([solución](soluciones/13-angulo.duna))
+1. Declara `extern fn hypot(x: float, y: float) float` (de libm) y escribe una
+   función que devuelva la distancia entre los puntos `(x1, y1)` y `(x2, y2)`.
+   Pruébala con `(0, 0)`–`(3, 4)` y `(1, 1)`–`(4, 5)`.
+   ([solución](soluciones/13-distancia.duna))
 2. Con un `unsafe process`, calcula la raíz cúbica de 10 por el método de Newton:
    la estimación siguiente es `(2 * e + 10 / (e * e)) / 3`.
    ([solución](soluciones/13-raiz-cubica.duna))

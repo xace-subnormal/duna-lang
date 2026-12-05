@@ -206,10 +206,10 @@ public:
             if (isF(v.ty)) return op("math.absf " + v.r + " : " + v.ty, v.ty, ind);
             return op("math.absi " + v.r + " : " + v.ty, v.ty, ind);
         }
-        if (n == "sqrt") {
+        if (n == "sqrt" || n == "sin" || n == "cos" || n == "tan" || n == "floor") {
             V v = expr(e->a[0].get(), ind);
             if (!isF(v.ty)) v = op("arith.sitofp " + v.r + " : " + v.ty + " to f64", "f64", ind);
-            return op("math.sqrt " + v.r + " : " + v.ty, v.ty, ind);
+            return op("math." + n + " " + v.r + " : " + v.ty, v.ty, ind);
         }
         throw Unsupported{"usa '" + n + "'"};
     }

@@ -1,10 +1,10 @@
 // unsafe: ciclos intencionales, funciones de C y acceso sin comprobaciones.
 
 // Funciones de la biblioteca de C (libm). Llamarlas requiere unsafe.
-extern fn cos(x: float) float
+extern fn exp(x: float) float
 extern fn pow(base: float, exp: float) float
 
-fn coseno(x: float) float = unsafe { cos(x) }
+fn exponencial(x: float) float = unsafe { exp(x) }
 
 // Suma sin comprobación de rangos: el programador garantiza que i < len(xs).
 fn sumaRapida(xs: []float) float =
@@ -39,7 +39,7 @@ process informar
 = print("vuelta", Vueltas, "estimación", Estimacion, "error", Error)
 
 init {
-    print("cos(0) =", coseno(0.0), "2^10 =", unsafe { pow(2.0, 10.0) })
+    print("exp(0) =", exponencial(0.0), "2^10 =", unsafe { pow(2.0, 10.0) })
     print("suma:", sumaRapida([1.5, 2.5, 3.0]))
     load Calculo
     start mejorar

@@ -1,0 +1,25 @@
+// La ventana con el driver dummy de SDL: tres cuadros, Pantalla escrita en cada
+// uno, y los datos del sistema en reposo (sin teclas, ratón quieto).
+use grafico
+
+arena Estado {
+    data Vistos: int = 0
+}
+
+process cuadro
+    on     changed(Cuadro)
+    read   Cuadro, Teclas, Raton
+    update Vistos
+    write  Pantalla
+= {
+    Vistos = Vistos + 1
+    print("cuadro {Cuadro.numero}: dt > 0 {Cuadro.dt > 0.0}, teclas {len(Teclas)}, botón {Raton.izquierdo}")
+    Pantalla = range(64 * 48) |> map(i => rgb(i % 64 * 4, i / 64 * 5, Vistos * 60))
+    if Vistos == 3 { exit() }
+}
+
+init {
+    ventana("prueba", 64, 48)
+    load Estado
+    start cuadro
+}

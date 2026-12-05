@@ -1,0 +1,2 @@
+salud 65, centinelas 7, balas 0, disparos 12
+cuadro: 49544438

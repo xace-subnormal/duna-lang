@@ -275,7 +275,62 @@ Con `Tecla`, la terminal pasa a modo raw y se restaura al terminar. Ver
 física por ticks y dibujo con códigos ANSI, cada uno en su proceso).
 
 Otras funciones: `print(...)`, `exit(código?)`, `error("...")`, `len`, `abs`, `sqrt`,
-`min(a, b)`, `max(a, b)`, `int`, `float`, `i32`, `u8`, `f32`, `escuchar`, `enviar`, `difundir`.
+`sin`, `cos`, `tan`, `atan2(y, x)`, `floor`, `min(a, b)`, `max(a, b)`, `int`, `float`,
+`i32`, `u8`, `f32`, `escuchar`, `enviar`, `difundir`, `ventana` y `capturar_raton`.
+
+## Gráficos
+
+Una ventana es otra fuente de datos del sistema, como `Tecla`: el programa no
+llama a ninguna biblioteca de C ni usa `unsafe`.
+
+| Dato | Contenido | Uso típico |
+|---|---|---|
+| `Cuadro: Fotograma` | `{ numero: int, dt: float }`, una vez por cuadro del monitor | `on changed(Cuadro)` |
+| `Pantalla: []i32` | la escribe el programa: ancho × alto colores `0xRRGGBB` | `write Pantalla` |
+| `Teclas: []string` | las teclas apretadas ahora, por posición física (`"w"`, `"espacio"`, `"shift"`, `"ctrl"`...) | `read Teclas` |
+| `Raton: EstadoRaton` | `{ x, y, dx, dy: float, izquierdo, derecho, medio: bool, rueda: int }`, en píxeles de `Pantalla` | `read Raton` |
+
+`ventana(titulo, ancho, alto)` (en `init` o en un proceso) abre la ventana con ese
+tamaño lógico, escalada al mayor múltiplo entero que entre en el monitor. Con la
+ventana abierta, `Tecla` trae las teclas de la ventana (con la distribución del
+teclado: `"ñ"`, `"?"`). `capturar_raton(true)` esconde el cursor y lo deja fijo,
+para mirar con el ratón (entonces solo valen `dx` y `dy`). Cerrar la ventana
+termina el programa.
+
+Un proceso que escribe `Pantalla` en cada `Cuadro` es todo el bucle de dibujo; el
+runtime muestra `Pantalla` cuando cambia y espera el próximo cuadro del monitor
+(sincronización vertical). Como `Pantalla` se calcula con un `map`, cada cuadro se
+reparte entre todos los núcleos. El tamaño de `Pantalla` tiene que ser ancho × alto:
+si no, es un fallo que lo dice.
+
+Dos bibliotecas, escritas en Duna:
+
+- **`use grafico`**: colores (`rgb`, `rgbf`, `rojo`, `mezclar_color`,
+  `escalar_color`...), imágenes y texturas (`Imagen`, `muestrear`) y texto con una
+  fuente propia de 5 × 7 con acentos, ñ, ¿ y ¡ (`texto`, `sobre_texto`).
+- **`use tres`**: 3D por software. `dibujar3d(triangulos, camara, ancho, alto,
+  sombrear)` recorta contra el plano cercano, descarta las caras de espaldas, parte
+  la pantalla en bloques de 32 × 32 y, en cada píxel, se queda con el triángulo más
+  cercano y llama a `sombrear(Fragmento)`: el sombreador es una función tuya que
+  recibe el punto, la normal, la textura (`u`, `v`) y una segunda coordenada (`s`,
+  `t`) para mapas de luz, con corrección de perspectiva. `triangulos_de_cajas`
+  arma mundos con cajas.
+
+Ejemplos: `examples/ventana.duna` (fondo animado, el ratón y las teclas, en 80
+líneas) y **`examples/bastion/`**, un juego de disparos en primera persona al
+estilo de Quake: nivel de cajas con mapas de luz horneados con sombras al cargar,
+luces dinámicas, centinelas que te persiguen y disparan, botiquines, lava, HUD,
+pausa y reinicio (`load Partida`). La simulación son funciones puras
+(`simulacion.duna`) y el dibujo también (`dibujo.duna`); `bastion.duna` solo
+tiene los procesos. A 480 × 300 un cuadro tarda unos 6 ms con 8 hilos.
+`dunac run examples/bastion/bastion.duna` (o `-- bench` sin ventana).
+
+La ventana la abre el runtime con **SDL3**, que se carga al abrirla
+(`libSDL3.so.0`, `SDL3.dll` o `libSDL3.0.dylib`): compilar no la necesita, y un
+programa sin ventana tampoco. Si no está, `ventana` falla con un mensaje claro. En
+Void: `xbps-install SDL3`; en Debian y Ubuntu: `libsdl3-0`; en MSYS2:
+`mingw-w64-ucrt-x86_64-sdl3`. Las pruebas usan `SDL_VIDEODRIVER=dummy`, que no
+necesita pantalla.
 
 ## Paralelismo
 
@@ -355,9 +410,9 @@ está usando los hilos auxiliares, la tubería corre en el hilo propio.
 unsafe process mejorar           // puede formar parte de un ciclo de procesos
     on changed(Error) ...
 
-extern fn cos(x: float) float    // función de C (libc, libm o -lmibiblioteca)
+extern fn exp(x: float) float    // función de C (libc, libm o -lmibiblioteca)
 
-fn coseno(x: float) float = unsafe { cos(x) }       // llamar extern requiere unsafe
+fn exponencial(x: float) float = unsafe { exp(x) }  // llamar extern requiere unsafe
 fn rapido(xs: []float, i: int) float = unsafe { xs[i] }  // sin comprobar rangos
 ```
 
@@ -375,7 +430,7 @@ fn rapido(xs: []float, i: int) float = unsafe { xs[i] }  // sin comprobar rangos
   en todos los núcleos (640×400: unos 600 cuadros por segundo con 8 hilos, 150
   con uno); los procesos que llaman a SDL son `unsafe` y corren solos, en el hilo
   principal. `dunac run examples/cripta/cripta.duna -lSDL2` (o `-- bench` para
-  medir sin ventana).
+  medir sin ventana). Para gráficos ya no hace falta: ver [Gráficos](#gráficos).
 - **`unsafe { ... }`:** dentro no se comprueban índices ni divisiones entre cero,
   y se pueden llamar funciones extern. Un proceso que usa `unsafe` corre solo.
 - **Punteros crudos** (`*T`), solo dentro de `unsafe`:

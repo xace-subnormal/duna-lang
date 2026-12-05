@@ -14,10 +14,22 @@ for f in examples/*.duna; do
 done
 
 # Ejemplos en carpetas, como examples/cripta (usa SDL2, no se ejecuta aquí): que
-# compilen y que LLVM acepte su IR optimizado.
+# compilen y que LLVM acepte su IR optimizado. Bastión, además, en modo bench.
 for f in examples/*/*.duna; do
     out=$($DUNAC ir --opt "$f" 2>&1 > /dev/null)
     if [ $? -eq 0 ]; then pass; else bad "ir --opt $f" "$out"; fi
+done
+
+out=$($DUNAC run examples/bastion/bastion.duna -- bench 2>&1 < /dev/null)
+if [ "$out" = "$(cat tests/salidas/bastion.txt)" ]; then pass; else bad "bastion bench" "$out"; fi
+
+# Ventanas, con el driver dummy de SDL3 (sin pantalla). Sin SDL3 se omiten.
+for f in tests/ventana/*.duna; do
+    out=$(SDL_VIDEODRIVER=dummy $DUNAC run "$f" 2>&1 < /dev/null)
+    case "$out" in
+        *"no se pudo abrir la ventana"*) echo "(sin SDL3: se omite $f)"; continue ;;
+    esac
+    if [ "$out" = "$(cat "${f%.duna}.txt")" ]; then pass; else bad "$f" "$out"; fi
 done
 
 # Programas de prueba: la salida (stdout y stderr) debe coincidir con el .txt.
@@ -86,7 +98,7 @@ if out=$(timeout 30 python3 tests/lsp_cliente.py ./build/dunac 2>&1); then pass;
 if [ "$(./build/dunac run -march=native tests/programas/soa_paralelo.duna 2>&1)" = "$(cat tests/programas/soa_paralelo.txt)" ]; then pass; else bad "-march=native" "distinta salida"; fi
 
 # Formateador: el código ya formateado no cambia, y sin sangría se reconstruye.
-for f in examples/*.duna examples/*/*.duna lib/*.duna tests/programas/*.duna tutorial/*/*.duna tutorial/*/*/*.duna; do
+for f in examples/*.duna examples/*/*.duna lib/*.duna tests/programas/*.duna tests/ventana/*.duna tutorial/*/*.duna tutorial/*/*/*.duna; do
     t=$(mktemp)
     sed -e 's/^[ \t]*//' "$f" > "$t"
     if [ "$(./build/dunac fmt "$f")" = "$(cat "$f")" ] &&

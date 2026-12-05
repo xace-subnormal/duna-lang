@@ -1,0 +1,117 @@
+// Bastión: un juego de disparos en primera persona al estilo de Quake, escrito en
+// Duna sin una línea de C: la ventana, el teclado y el ratón son datos del sistema
+// (Pantalla, Cuadro, Teclas, Raton), y el 3D lo hace lib/tres en software, en
+// paralelo.
+//
+//   dunac run examples/bastion/bastion.duna            (necesita SDL3)
+//   dunac run examples/bastion/bastion.duna -- bench   (300 cuadros sin ventana)
+//
+// WASD o flechas: moverse · ratón: mirar · clic o ctrl: disparar · espacio: saltar
+// shift: correr · Q/E: girar · Esc: pausa · R: empezar otra vez · X (en pausa): salir
+//
+// Cruza el gran salón, sube a la cripta y entra al portal. Los centinelas (los
+// octaedros rojos) despiertan cuando te ven y disparan bolas de fuego. Los
+// botiquines blancos curan.
+//
+// Los archivos:
+//   nivel.duna        las cajas del mapa, las luces y dónde empieza cada cosa
+//   texturas.duna     las texturas, generadas con código
+//   luz.duna          los mapas de luz con sombras, horneados al cargar
+//   simulacion.duna   el juego: funciones puras de un cuadro al siguiente
+//   dibujo.duna       el mundo en 3D y el HUD: del estado a los píxeles
+//   bastion.duna      este: los procesos que unen todo
+
+use "luz.duna"
+use "simulacion.duna"
+use "dibujo.duna"
+
+// ------------------------------------------------------------------ procesos
+
+arena Recursos {
+    data Mundo: Nivel = construir_nivel()
+    data Tex: []i32 = generar_texturas()
+}
+
+arena Partida {
+    data Juego: Sim = sim_inicial()
+}
+
+arena Control {
+    data Pausa: bool = false
+    data Fps: int = 0
+}
+
+process simular
+    on     changed(Cuadro)
+    read   Cuadro, Teclas, Raton, Mundo, Pausa
+    update Juego
+= if not Pausa {
+    Juego = paso(Mundo.cajas, Juego, leer_entrada(Cuadro.dt, Teclas, Raton))
+}
+
+process medir
+    on     changed(Cuadro)
+    read   Cuadro
+    update Fps
+= {
+    // Promedio móvil de cuadros por segundo.
+    let ahora = if Cuadro.dt > 0.0 { 1.0 / Cuadro.dt } else { 60.0 }
+    Fps = int(float(Fps) * 0.9 + ahora * 0.1)
+}
+
+process dibujar
+    on    changed(Juego), changed(Pausa)
+    read  Juego, Mundo, Tex, Pausa, Fps
+    write Pantalla
+= {
+    Pantalla = cuadro_final(Juego, Mundo, Tex, Pausa, Fps)
+}
+
+process teclas
+    on     each(Tecla)
+    read   Tecla
+    update Pausa
+= {
+    if Tecla == "esc" {
+        Pausa = not Pausa
+        capturar_raton(not Pausa)
+    } else if Tecla == "r" {
+        load Partida
+        Pausa = false
+        capturar_raton(true)
+    } else if Tecla == "x" and Pausa {
+        exit()
+    }
+}
+
+// ------------------------------------------------------------------ bench
+
+// Sin ventana: 300 cuadros con una entrada fija, para medir y para las pruebas.
+fn cuadros_bench() int = 300
+
+fn entrada_bench(k: int) Entrada =
+    Entrada(1.0 / 60.0, if k % 200 < 140 { 1.0 } else { 0.0 }, 0.0, if k % 200 >= 140 { 1.0 } else { 0.0 }, 0.0, 0.0, k % 90 == 0, false, k % 25 == 0)
+
+fn simular_bench(n: Nivel) Sim = range(cuadros_bench()) |> fold(sim_inicial(), (s, k) => paso(n.cajas, s, entrada_bench(k)))
+
+init {
+    if len(Argumentos) > 0 and Argumentos[0] == "bench" {
+        let n = construir_nivel()
+        let tex = generar_texturas()
+        let s = simular_bench(n)
+        let px = cuadro_final(s, n, tex, false, 60)
+        print("salud {int(s.j.salud)}, centinelas {len(s.cents)}, balas {len(s.balas)}, disparos {s.arma.disparos}")
+        print("cuadro: {px |> map(c => int(c) % 1_000) |> sum}")
+        exit()     // Tecla queda escuchando la entrada: sin esto, esperaría su fin
+    } else {
+        ventana("Bastión", ancho(), alto())
+        capturar_raton(true)
+        load Recursos
+        load Partida
+        load Control
+        start simular
+        start medir
+        start dibujar
+        start teclas
+    }
+}

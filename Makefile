@@ -29,7 +29,16 @@ build/dunac$(EXE): $(OBJ)
 build/obj/%.o: src/%.cpp src/*.h | build/obj
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 
-build/duna_rt.o: runtime/duna_rt.c | build
+# El runtime son dos archivos (el núcleo y la ventana) unidos en un solo objeto.
+RT_OBJ := build/obj/rt_nucleo.o build/obj/rt_ventana.o
+
+build/duna_rt.o: $(RT_OBJ)
+	$(CC) -r -nostdlib $(RT_OBJ) -o $@
+
+build/obj/rt_nucleo.o: runtime/duna_rt.c runtime/ventana.h | build/obj
+	$(CC) $(CFLAGS) -std=c11 -Wall -Wextra $(RTFLAGS) -c $< -o $@
+
+build/obj/rt_ventana.o: runtime/ventana.c runtime/ventana.h | build/obj
 	$(CC) $(CFLAGS) -std=c11 -Wall -Wextra $(RTFLAGS) -c $< -o $@
 
 build build/obj:

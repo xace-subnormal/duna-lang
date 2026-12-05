@@ -17,9 +17,14 @@ tsan_warnings() { DUNA_HILOS=4 timeout 300 $G "$1" < /dev/null 2>&1 >/dev/null |
 # Runtime normal y runtime roto a propósito (sin los mutex de las arenas).
 sed -e '/^ *mu_lock(&arena_mu\[[a-z]*\]);$/d' -e '/^ *mu_unlock(&arena_mu\[[a-z]*\]);$/d' runtime/duna_rt.c > "$tmp/roto.c"
 [ "$(grep -c 'mu_lock(&arena_mu' "$tmp/roto.c")" = 0 ] || { echo "el control no pudo quitar los mutex de las arenas"; exit 1; }
+# El runtime es el núcleo más la ventana (ver el Makefile), unidos en un objeto.
 for v in tsan:-fsanitize=thread hg:-DDUNA_HELGRIND; do
-    $G gcc -O1 -g -std=c11 "${v#*:}" -c runtime/duna_rt.c -o "$tmp/rt_${v%%:*}.o" || exit 1
-    $G gcc -O1 -g -std=c11 "${v#*:}" -c "$tmp/roto.c" -o "$tmp/roto_${v%%:*}.o" || exit 1
+    f=${v#*:} k=${v%%:*}
+    $G gcc -O1 -g -std=c11 $f -c runtime/ventana.c -o "$tmp/ventana_$k.o" || exit 1
+    $G gcc -O1 -g -std=c11 $f -Iruntime -c runtime/duna_rt.c -o "$tmp/nucleo_$k.o" || exit 1
+    $G gcc -O1 -g -std=c11 $f -Iruntime -c "$tmp/roto.c" -o "$tmp/nroto_$k.o" || exit 1
+    $G gcc -r -nostdlib "$tmp/nucleo_$k.o" "$tmp/ventana_$k.o" -o "$tmp/rt_$k.o" || exit 1
+    $G gcc -r -nostdlib "$tmp/nroto_$k.o" "$tmp/ventana_$k.o" -o "$tmp/roto_$k.o" || exit 1
 done
 
 echo "ThreadSanitizer (runtime y código generado instrumentados, 4 hilos):"
@@ -41,7 +46,7 @@ sed -i -e 's/^@duna_proc_level = constant \[2 x i64\] \[i64 0, i64 1\]/@duna_pro
        -e 's/^\(define .*\)) {$/\1) sanitize_thread {/' "$tmp/c.ll"
 "$LLVM_BIN/opt" -O2 "$tmp/c.ll" | "$LLVM_BIN/opt" -passes='tsan-module,function(tsan)' -o "$tmp/c.bc" &&
     "$LLVM_BIN/llc" -filetype=obj -relocation-model=pic "$tmp/c.bc" -o "$tmp/c.o" &&
-    "$tmp/cc" "$tmp/c.o" "$tmp/rt_tsan.o" -o "$tmp/carrera" -pthread -lm -fsanitize=thread || exit 1
+    "$tmp/cc" "$tmp/c.o" "$tmp/rt_tsan.o" -o "$tmp/carrera" -pthread -lm -ldl -fsanitize=thread || exit 1
 w=$(tsan_warnings "$tmp/carrera")
 [ "$w" != 0 ] && ok "control: procesos mal planificados detectados ($w avisos)" || bad "control: no detectó la carrera entre procesos"
 
