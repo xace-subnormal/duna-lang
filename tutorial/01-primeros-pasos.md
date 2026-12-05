@@ -95,15 +95,17 @@ init {
 }
 ```
 
-La respuesta completa se ve así:
+Si `hola.duna` tiene ese error en la línea 2, la respuesta completa se ve así:
 
 ```text
 error: no existe la función 'prnt'
- --> hola.duna:3:5
+ --> hola.duna:2:5
   |
-3 |     prnt("hola")
+2 |     prnt("hola")
   |     ^
   = ayuda: ¿quisiste decir 'print'?
+
+1 error
 ```
 
 Acostúmbrate a leer los mensajes enteros: casi siempre dicen qué hacer.

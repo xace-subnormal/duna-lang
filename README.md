@@ -188,7 +188,7 @@ procesos, pero no `init`.
 
 | Módulo | Contenido |
 |---|---|
-| `mate` | `pi`, `tau`, `limitar`, `mezclar`, `signo`, `radianes`, `grados`, `potencia`, `potencia_int`, `mcd`, `mcm`, `factorial`, `es_primo`, `promedio` |
+| `mate` | `pi`, `tau`, `limitar`, `limitar_int`, `mezclar`, `signo`, `radianes`, `grados`, `potencia`, `potencia_int`, `mcd`, `mcm`, `factorial`, `es_primo`, `promedio` |
 | `listas` | para `[]int`: `todos`, `alguno`, `contar_si`, `posicion`, `indice`, `contiene`, `invertir`, `tomar`, `saltar`, `de_a` |
 | `texto` | `repetir`, `rellenar_izq`, `rellenar_der`, `capitalizar`, `contar`, `invertir_texto`, `palabras` |
 
@@ -317,7 +317,7 @@ Dos bibliotecas, escritas en Duna:
   `t`) para mapas de luz, con corrección de perspectiva. `triangulos_de_cajas`
   arma mundos con cajas.
 
-Ejemplos: `examples/ventana.duna` (fondo animado, el ratón y las teclas, en 80
+Ejemplos: `examples/ventana.duna` (fondo animado, el ratón y las teclas, en unas 80
 líneas) y **`examples/bastion/`**, un juego de disparos en primera persona al
 estilo de Quake: nivel de cajas con mapas de luz horneados con sombras al cargar,
 luces dinámicas, centinelas que te persiguen y disparan, botiquines, lava, HUD,
@@ -363,7 +363,8 @@ cargarlas. Lo que conviene saber:
   reinicia sin su estado.
 
 Es experimental: no forma parte de lo que el lenguaje garantiza y puede cambiar.
-Solo en Linux, macOS y los BSD; en Windows todavía no. `tests/vivo.sh` lo prueba.
+Usa solo POSIX, así que debería andar en macOS y los BSD, pero solo se probó en
+Linux; en Windows todavía no funciona. `tests/vivo.sh` lo prueba.
 
 ## Paralelismo
 
@@ -405,7 +406,7 @@ El error se informa con el proceso y la línea. Si algún proceso se detuvo por 
 fallo, el programa termina con código 101. Fuera de los procesos (en `init`), un
 fallo termina el programa.
 
-`examples/paralelo.duna`: 120 ms con `DUNA_HILOS=1`, 45 ms con 4 hilos.
+`examples/paralelo.duna`: unos 130 ms con `DUNA_HILOS=1` y 45 ms con 4 hilos.
 
 `tests/hilos/fallos.duna` hace fallar procesos en hilos trabajadores mientras
 reciben eventos con `each`, y debe dar la misma salida con 1 y con 4 hilos.
@@ -665,8 +666,11 @@ src/main.cpp      LLVM como biblioteca: verifica, optimiza (-O2), emite .o y enl
 src/mlir.cpp      dunac mlir: fn numéricas → dialecto duna (mlir/: ODS, pases, duna-opt)
 src/fmt.cpp       dunac fmt: sangría y espacios
 src/lsp.cpp       dunac lsp: diagnósticos y formato por JSON-RPC
+src/vivo.cpp      dunac run --vivo: vigila los archivos, recompila y relanza
+src/sistema.cpp   lo que cambia entre sistemas: procesos, rutas y argumentos
 runtime/duna_rt.c arenas, planificador por niveles con pool de hilos, ticks, colas de each,
-                  fallos (setjmp/longjmp) y supervisor, print
+                  fallos (setjmp/longjmp) y supervisor, print, archivos y recarga en caliente
+runtime/ventana.c la ventana: carga SDL3 al abrirla y publica Cuadro, Teclas y Raton
 ```
 
 Cada dato es una variable global; cada proceso es una función
@@ -676,8 +680,9 @@ necesita cada proceso y cuáles deben correr solos) que el runtime recorre. Las 
 
 ## Plataformas
 
-Duna usa solo POSIX (hilos, `poll`, `termios`, sockets) y LLVM, que genera código
-para el sistema donde corre `dunac`. Lo que cambia según el sistema está resuelto
+En Linux, macOS y los BSD, Duna usa solo POSIX (hilos, `poll`, `termios`, sockets)
+y LLVM, que genera código para el sistema donde corre `dunac`. La ventana usa
+SDL3, que el runtime carga recién al abrirla. Lo que cambia según el sistema está resuelto
 en el código:
 
 - La carpeta de `dunac` (para encontrar `duna_rt.o` y `lib/`): `/proc/self/exe` en
@@ -708,5 +713,7 @@ Windows real la consola interactiva (`Tecla` y `Linea` escritas a mano) y
 
 ## Pendiente
 
-Todo lo de la lista anterior está hecho. Lo próximo sería probar en macOS y
-FreeBSD y ampliar el dialecto MLIR más allá de las tuberías puras sobre `range`.
+- Probar en macOS y FreeBSD (`make test`).
+- Probar en un Windows real la consola interactiva, `dunac.exe` y los gráficos.
+- `dunac run --vivo` en Windows.
+- Ampliar el dialecto MLIR más allá de las tuberías puras sobre `range`.

@@ -9,7 +9,7 @@ suma a tu programa las declaraciones de otro.
 
 | Módulo | Contenido |
 |---|---|
-| `mate` | `pi`, `tau`, `limitar`, `mezclar`, `signo`, `radianes`, `grados`, `potencia`, `potencia_int`, `mcd`, `mcm`, `factorial`, `es_primo`, `promedio` |
+| `mate` | `pi`, `tau`, `limitar`, `limitar_int`, `mezclar`, `signo`, `radianes`, `grados`, `potencia`, `potencia_int`, `mcd`, `mcm`, `factorial`, `es_primo`, `promedio` |
 | `listas` | para `[]int`: `todos`, `alguno`, `contar_si`, `posicion`, `indice`, `contiene`, `invertir`, `tomar`, `saltar`, `de_a` |
 | `texto` | `repetir`, `rellenar_izq`, `rellenar_der`, `capitalizar`, `contar`, `invertir_texto`, `palabras` |
 | `grafico` | colores (`rgb`, `mezclar_color`...), imágenes y texto para dibujar (capítulo 14) |

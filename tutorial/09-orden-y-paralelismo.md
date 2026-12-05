@@ -76,6 +76,9 @@ al proceso. Es un caso típico: piensa siempre en el valor inicial de los datos.
 `dunac plan` muestra cómo va a correr el programa:
 
 ```text
+Plan de ejecución: en cada oleada los niveles corren en orden; los procesos
+de un mismo nivel no comparten datos escritos y corren en paralelo.
+
 nivel 0
   generar          on tick(10ms)             write Muestras
                    ↳ corre solo: usa stop
@@ -118,7 +121,7 @@ forma de convencerse: prueba el programa de arriba con 1 y con 8 hilos.
 recorre 10 000 elementos o más, el runtime la reparte en tramos entre los hilos,
 y cada resultado va a su posición: el slice es el mismo con cualquier cantidad
 de hilos. En la máquina donde se escribió este tutorial, el programa completo
-tarda unos 200 ms con un hilo y unos 45 ms con ocho.
+tarda unos 200 ms con un hilo y unos 50 ms con ocho.
 
 Para que se reparta, las funciones de la tubería no deben tener efectos (como
 `print`) y el resultado no debe contener strings ni slices.
