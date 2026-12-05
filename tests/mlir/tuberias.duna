@@ -1,0 +1,14 @@
+// Las fn numéricas se pueden compilar también por el dialecto MLIR duna
+// (tests/mlir.sh compara los resultados de los dos caminos).
+fn cuadrado(x: int) int = x * x
+fn caso1(n: int) int = range(n) |> map(i => cuadrado(i)) |> map(x => x + 1) |> filter(x => x % 3 == 2) |> sum
+fn caso2(n: int) int = range(1, n) |> filter(i => i % 7 == 0 or i % 11 == 0) |> count
+fn caso3(n: int) float = range(n) |> map(i => float(i)) |> map(x => sqrt(x) * 0.5) |> sum
+fn caso4(n: int) int = {
+    let k = n / 2
+    if k > 10 { range(k) |> map(i => max(i - 5, 0)) |> sum } else { -1 }
+}
+fn caso5(a: float, b: float) float = if a < b { abs(a - b) } else { min(a, b) * 2.0 }
+init {
+    print(caso1(1000000), caso2(100000), caso3(10000), caso4(1000), caso4(4), caso5(1.5, 4.0), caso5(3.0, 1.0))
+}

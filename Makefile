@@ -34,7 +34,25 @@ test: all
 hilos: all
 	./tests/hilos.sh
 
-clean:
-	rm -rf build
+# Dialecto MLIR duna y su herramienta duna-opt (necesita MLIR y mlir-tblgen).
+MLIR_TBLGEN ?= $(shell $(LLVM_CONFIG) --bindir)/mlir-tblgen
+MLIR_INC := mlir/DunaDialect.h.inc mlir/DunaDialect.cpp.inc mlir/DunaTypes.h.inc mlir/DunaTypes.cpp.inc mlir/DunaOps.h.inc mlir/DunaOps.cpp.inc
 
-.PHONY: all test hilos clean
+mlir/Duna%.inc: mlir/DunaOps.td
+	cd mlir && $(MLIR_TBLGEN) -I$(LLVM_INC) -gen-dialect-decls DunaOps.td -o DunaDialect.h.inc && \
+	  $(MLIR_TBLGEN) -I$(LLVM_INC) -gen-dialect-defs DunaOps.td -o DunaDialect.cpp.inc && \
+	  $(MLIR_TBLGEN) -I$(LLVM_INC) -gen-typedef-decls DunaOps.td -o DunaTypes.h.inc && \
+	  $(MLIR_TBLGEN) -I$(LLVM_INC) -gen-typedef-defs DunaOps.td -o DunaTypes.cpp.inc && \
+	  $(MLIR_TBLGEN) -I$(LLVM_INC) -gen-op-decls DunaOps.td -o DunaOps.h.inc && \
+	  $(MLIR_TBLGEN) -I$(LLVM_INC) -gen-op-defs DunaOps.td -o DunaOps.cpp.inc
+
+mlir/duna-opt: mlir/duna-opt.cpp $(MLIR_INC)
+	$(CXX) -std=c++17 -O1 -fno-rtti -isystem $(LLVM_INC) -Imlir $< -o $@ $(shell $(LLVM_CONFIG) --ldflags) -lMLIR -lLLVM-$(shell $(LLVM_CONFIG) --version | cut -d. -f1)
+
+mlir: all mlir/duna-opt
+	./tests/mlir.sh
+
+clean:
+	rm -rf build mlir/duna-opt mlir/*.inc
+
+.PHONY: all test hilos mlir clean

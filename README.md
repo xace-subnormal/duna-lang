@@ -470,6 +470,25 @@ fallo nunca deja un dato a medias.
 | Auto-activación | Un proceso no se reactiva por sus propias escrituras (`update X` con `on changed(X)` no hace un bucle infinito). |
 | Fin del programa | Cuando no queda nada pendiente ni ticks activos, o con `exit()`. |
 
+## Dialecto MLIR
+
+`mlir/` define el dialecto `duna` (con ODS, `mlir/DunaOps.td`): el tipo
+`!duna.stream<T>` y las operaciones `duna.range`, `duna.map`, `duna.filter`,
+`duna.sum`, `duna.count` y `duna.yield`. `make mlir` compila `mlir/duna-opt`
+(todo MLIR más dos pases propios) y prueba el camino completo:
+
+- `--duna-fuse` funde `map` consecutivos en uno (una sola pasada por elemento).
+- `--duna-lower` baja `sum`/`count` de una tubería a `scf.parallel` con reducción;
+  los `filter` quedan como `scf.if` dentro del cuerpo, así que cada elemento se
+  calcula solo y el bucle se puede repartir entre hilos (`--convert-scf-to-openmp`)
+  o volver secuencial (`--convert-scf-to-cf`).
+
+`dunac mlir programa.duna` emite en el dialecto las `fn` numéricas (tuberías sobre
+`range`, aritmética, `if`, `let` y llamadas); las demás quedan como un comentario
+que dice por qué. `tests/mlir.sh` compila `tests/mlir/*.duna` por este camino, en
+secuencial y con OpenMP, y compara con `dunac run`. El compilador principal sigue
+generando LLVM IR directamente; el dialecto cubre por ahora las tuberías puras.
+
 ## Cómo está hecho
 
 ```
@@ -489,8 +508,6 @@ necesita cada proceso y cuáles deben correr solos) que el runtime recorre. Las 
 
 ## Pendiente (siguientes pasos sugeridos)
 
-5. Un dialecto MLIR `duna` para procesos y tuberías, con pases propios de fusión
-   y paralelización antes de bajar a LLVM.
 14. Herramientas: información de depuración (DWARF), recuperación de errores en el
     parser, resaltado de sintaxis, formateador y LSP.
 15. Soporte para otros sistemas operativos (hoy solo Linux).

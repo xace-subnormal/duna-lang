@@ -35,6 +35,7 @@
 #include <sstream>
 
 #include "codegen.h"
+#include "mlir.h"
 #include "lexer.h"
 #include "parser.h"
 #include "sema.h"
@@ -55,7 +56,8 @@ static int usage() {
             "  build   genera un ejecutable (-o nombre para elegir el nombre)\n"
             "  check   solo revisa errores\n"
             "  ir      muestra el LLVM IR generado (--opt para verlo optimizado)\n"
-            "  plan    muestra en qué orden corren los procesos y cuáles van en paralelo\n\n"
+            "  plan    muestra en qué orden corren los procesos y cuáles van en paralelo\n"
+            "  mlir    emite las fn numéricas en el dialecto MLIR duna (ver mlir/)\n\n"
             "opciones:\n"
             "  -o <archivo>   nombre del ejecutable\n"
             "  -O0            sin optimizaciones\n"
@@ -240,7 +242,7 @@ int main(int argc, char** argv) {
         else if (!a.empty() && a[0] == '-') return usage();
         else file = a;
     }
-    if (file.empty() || (cmd != "run" && cmd != "build" && cmd != "check" && cmd != "ir" && cmd != "plan")) return usage();
+    if (file.empty() || (cmd != "run" && cmd != "build" && cmd != "check" && cmd != "ir" && cmd != "plan" && cmd != "mlir")) return usage();
 
     std::ifstream in(file);
     if (!in) {
@@ -297,6 +299,10 @@ int main(int argc, char** argv) {
         if (diag.warnings) fprintf(stderr, ", %d %s", diag.warnings, diag.warnings == 1 ? "aviso" : "avisos");
         fprintf(stderr, "\n");
         return 1;
+    }
+    if (cmd == "mlir") {
+        std::cout << emitMlir(P);
+        return 0;
     }
     if (cmd == "plan") {
         plan(P);
