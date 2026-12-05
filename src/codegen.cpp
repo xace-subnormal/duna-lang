@@ -390,7 +390,7 @@ private:
     void printVal(const Val& v, bool quoted = false);
     Val convert(const Val& v, const Type& to);
     int parN = 0;
-    Val parallelMap(Expr* e, Slot* s);
+    Val parallelMap(Expr* e, Slot* s, bool soaOut = false);
     std::vector<std::string> tailParams;
     std::string tailStart;
     static void markTail(Expr* e) {
@@ -535,6 +535,7 @@ private:
     // sola vez, o en la arena temporal). Si filter deja menos elementos que el
     // máximo, las columnas se acercan al final para que su largo sea el del slice.
     Val collectSoa(Expr* e, Slot* s) {
+        if (Val v = parallelMap(e, s, true); !v.ty.isVoid()) return v;
         Type et = e->ty.elem(0);
         int ssz = soaSize(et);
         std::string outLen = alloca("i64"), cap = alloca("i64");
@@ -946,6 +947,19 @@ Val CG::expr0(Expr* e) {
         }
         case EK::Binary: return binary(e);
         case EK::Index: {
+            Expr* base = e->a[0].get();
+            if (!e->range && base->k == EK::Name && base->slot && base->slot->soa) {
+                // Un elemento de un dato soa: se lee de las columnas, sin copiar el resto.
+                Val raw = loadSlotRaw(base->slot);
+                Val i = expr(e->a[1].get());
+                Val n = extract(raw, 1);
+                if (unsafeDepth == 0) {
+                    Val bad = op("icmp uge i64 " + i.r + ", " + n.r, T_BOOL);
+                    panicIf(bad.r, "call void @duna_panic_index(i64 " + std::to_string(e->loc.line) + ", i64 " + i.r +
+                                       ", i64 " + n.r + ")");
+                }
+                return soaLoad(e->ty, extract(raw, 0).r, n.r, i.r);
+            }
             Val s = expr(e->a[0].get());
             std::string line = std::to_string(e->loc.line);
             if (s.ty.k == TK::RawPtr) {  // sin comprobaciones: es unsafe
@@ -1468,9 +1482,10 @@ static bool parSafe(Expr* e) {
 
 // Una tubería de map sobre un slice, range o dato soa: se compila el cuerpo en una
 // función que calcula un tramo [lo, hi) y el runtime reparte los tramos entre hilos.
-Val CG::parallelMap(Expr* e, Slot* s) {
+// Con soaOut, el resultado se escribe por columnas (para un dato soa o un temporal soa).
+Val CG::parallelMap(Expr* e, Slot* s, bool soaOut) {
     const Val none{"", Type::of(TK::Void)};
-    if (!binds.empty() || (s && s->soa)) return none;
+    if (!binds.empty() || (s && s->soa != soaOut)) return none;
     std::vector<Expr*> maps;
     Expr* src = e;
     while (src->k == EK::Call && !src->fn && !src->st && src->s == "map") {
@@ -1504,13 +1519,14 @@ Val CG::parallelMap(Expr* e, Slot* s) {
         st = sv.ty.elem(0);
         n = extract(sv, 1);
     }
+    int esz = soaOut ? soaSize(et) : sizeOf(et);
     std::string buf;
     if (s)
         buf = op("call ptr @duna_slot_reserve(ptr " + g("wbuf.", s->name) + ", ptr " + g("wcap.", s->name) + ", i64 " +
-                     std::to_string(s->arena->id) + ", i64 " + n.r + ", i64 " + std::to_string(sizeOf(et)) + ")",
+                     std::to_string(s->arena->id) + ", i64 " + n.r + ", i64 " + std::to_string(esz) + ")",
                  T_PTR).r;
     else
-        buf = op("call ptr @duna_alloc(i64 0, i64 " + op("mul i64 " + n.r + ", " + std::to_string(sizeOf(et)), T_INT).r + ")",
+        buf = op("call ptr @duna_alloc(i64 0, i64 " + op("mul i64 " + n.r + ", " + std::to_string(esz), T_INT).r + ")",
                  T_PTR).r;
 
     // Contexto: las variables visibles, las copias de trabajo del proceso, la fuente y el destino.
@@ -1574,7 +1590,8 @@ Val CG::parallelMap(Expr* e, Slot* s) {
              else if (isSoa) x = soaLoad(st, extract(osrc, 0).r, on.r, i.r);
              else x = op("load " + lty(st) + ", ptr " + elemPtr(st, extract(osrc, 0).r, i.r).r, st);
              for (Expr* f : maps) x = apply(f, {x});
-             emit("store " + lty(et) + " " + coerce(x, et).r + ", ptr " + elemPtr(et, obuf.r, i.r).r);
+             if (soaOut) soaStore(coerce(x, et), obuf.r, on.r, i.r);
+             else emit("store " + lty(et) + " " + coerce(x, et).r + ", ptr " + elemPtr(et, obuf.r, i.r).r);
          });
     emit("ret void");
     endFn("define internal void " + name + "(ptr %ctx, i64 %lo, i64 %hi)");
@@ -1772,6 +1789,7 @@ Val CG::builtin(Expr* e) {
         return none;
     }
     if (n == "len") {
+        if (A[0]->k == EK::Name && A[0]->slot && A[0]->slot->soa) return extract(loadSlotRaw(A[0]->slot), 1);
         Val v = expr(A[0].get());
         if (v.ty.isStr()) return op("call i64 @duna_str_chars(" + strArgs(v) + ")", T_INT);
         return extract(v, 1);

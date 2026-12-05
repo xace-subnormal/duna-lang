@@ -1,0 +1,4 @@
+33000 33000 true 544591000.0
+P(x: 12345.0, v: 0.0, k: 12348) P(x: 32999.0, v: 1.0, k: 0) true
+33000 900222000 P(x: 32000.5, v: 0.25, k: 4)
+error en tiempo de ejecución (proceso 'simular'): línea 27: índice 33000 fuera de rango (el slice tiene 33000 elementos); el programa termina

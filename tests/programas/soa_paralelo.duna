@@ -1,0 +1,30 @@
+// Tuberías que escriben un dato soa repartidas entre hilos (directo al dato y en
+// un temporal), S[i] y len(S) sobre soa: dan lo mismo que el AoS equivalente.
+type P { x: float, v: float, k: i32 }
+fn paso(p: P) P = P(p.x + p.v, p.v * 0.5, p.k + i32(1))
+fn nuevo(i: int) P = P(float(i), 1.0, i32(0))
+arena A {
+    data S: soa []P = range(30_000) |> map(i => P(float(i), float(i % 5), i32(i)))
+    data Q: []P = range(30_000) |> map(i => P(float(i), float(i % 5), i32(i)))
+    data T: soa []P = []
+    data Vuelta: int = 0
+}
+process simular
+    on     tick(1ms)
+    update S, Q, T, Vuelta
+= {
+    let n = len(S)
+    S = range(n + 1000) |> map(i => if i < n { paso(S[i]) } else { nuevo(i) })
+    Q = range(n + 1000) |> map(i => if i < n { paso(Q[i]) } else { nuevo(i) })
+    // Dos asignaciones: la primera va a un temporal soa.
+    T = S |> map(p => paso(p))
+    T = T |> map(p => p with { k: p.k * i32(2) })
+    Vuelta = Vuelta + 1
+    if Vuelta == 3 {
+        print(len(S), len(Q), S == Q, S |> map(p => p.x) |> sum)
+        print(S[12_345], S[len(S) - 1], S[0] == Q[0])
+        print(len(T), T |> map(p => int(p.k)) |> sum, T[31_999])
+        print(S[len(S)])
+    }
+}
+init { load A; start simular on error exit }

@@ -1,0 +1,101 @@
+// Benchmark: caída de 3 millones de cubos.
+//
+//   dunac run bench/cubos.duna            (DUNA_HILOS=1 para un solo hilo)
+//
+// Cada cuadro entran 10 000 cubos nuevos (hasta 3 millones) desde alturas al azar.
+// Todos caen con gravedad, chocan con el plano y = 0 y rebotan con restitución
+// 0.5; al tocar el suelo pierden algo de velocidad horizontal por rozamiento y,
+// si el rebote es muy pequeño (menos de 0.2 m/s), quedan en reposo. Los cubos no
+// rotan ni chocan entre sí: cada uno es una caja alineada a los ejes de lado 1.
+//
+// El paso de tiempo de la física es fijo (1/60 s); los cuadros corren uno tras
+// otro sin esperar (tick de 1 ms), y los FPS son cuadros simulados por segundo
+// de reloj. Los cubos son un dato soa: cada columna (x, y, z, vx, vy, vz) es un
+// arreglo, y la tubería de map se reparte entre los hilos.
+
+type Cubo { x: float, y: float, z: float, vx: float, vy: float, vz: float }
+
+fn total() int = 3_000_000
+fn lote() int = 10_000       // cubos nuevos por cuadro
+fn cuadros() int = 600       // 300 llenando y 300 con los 3 millones
+fn informe() int = 50        // cuadros entre informes
+fn dt() float = 1.0 / 60.0
+fn gravedad() float = -9.81
+fn restitucion() float = 0.5
+fn rozamiento() float = 0.9
+fn medio() float = 0.5       // medio lado: el cubo toca el suelo con y = 0.5
+
+// Un número entre 0 y 1 a partir de un índice (siempre el mismo para el mismo cubo).
+fn azar(i: int, k: int) float = float((i * 2_654_435_761 + k * 40_503) % 1_000_003) / 1_000_003.0
+
+fn nuevo(i: int) Cubo = Cubo(
+    x: azar(i, 1) * 200.0 - 100.0,
+    y: 5.0 + azar(i, 2) * 45.0,
+    z: azar(i, 3) * 200.0 - 100.0,
+    vx: azar(i, 4) * 4.0 - 2.0,
+    vy: 0.0,
+    vz: azar(i, 5) * 4.0 - 2.0,
+)
+
+fn paso(c: Cubo) Cubo = {
+    let vy = c.vy + gravedad() * dt()
+    let y = c.y + vy * dt()
+    let x = c.x + c.vx * dt()
+    let z = c.z + c.vz * dt()
+    if y < medio() {
+        // Choque con el plano: se refleja la posición y la velocidad se invierte
+        // con restitución; un rebote muy pequeño deja al cubo en reposo.
+        let rebote = -vy * restitucion()
+        if rebote < 0.2 {
+            Cubo(x, medio(), z, 0.0, 0.0, 0.0)
+        } else {
+            Cubo(x, medio() + (medio() - y) * restitucion(), z, c.vx * rozamiento(), rebote, c.vz * rozamiento())
+        }
+    } else if c.y == medio() and c.vy == 0.0 {
+        c    // en reposo sobre el plano
+    } else {
+        Cubo(x, y, z, c.vx, vy, c.vz)
+    }
+}
+
+arena Mundo {
+    data Cubos: soa []Cubo = []
+    data Cuadro: int = 0
+    data Inicio: float = 0.0     // Tiempo del primer cuadro
+    data Anterior: float = 0.0   // Tiempo del último informe
+}
+
+process simular
+    on     tick(1ms)
+    read   Tiempo
+    update Cubos, Cuadro, Inicio, Anterior
+= {
+    // Los informes van al principio del cuadro: miden de un inicio de cuadro a otro.
+    if Cuadro == 0 {
+        Inicio = Tiempo
+        Anterior = Tiempo
+        print("cuadro      cubos     FPS   en el aire   en reposo")
+    } else if Cuadro % informe() == 0 {
+        let fps = float(informe()) / (Tiempo - Anterior)
+        let quietos = Cubos |> filter(c => c.vy == 0.0 and c.y == medio()) |> count
+        print("{Cuadro}  {len(Cubos)}  {fps}  {len(Cubos) - quietos}  {quietos}")
+        Anterior = Tiempo
+    }
+    if Cuadro == cuadros() {
+        let s = Tiempo - Inicio
+        print("total: {Cuadro} cuadros en {s} s, {float(Cuadro) / s} FPS promedio")
+        exit()
+    } else {
+        // Una sola tubería: los cubos que ya estaban avanzan un paso y los del lote
+        // nuevo aparecen. Se escribe directo en las columnas y se reparte entre hilos.
+        let n = len(Cubos)
+        let m = n + min(lote(), total() - n)
+        Cubos = range(m) |> map(i => if i < n { paso(Cubos[i]) } else { nuevo(i) })
+        Cuadro = Cuadro + 1
+    }
+}
+
+init {
+    load Mundo
+    start simular
+}
