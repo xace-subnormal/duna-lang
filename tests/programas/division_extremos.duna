@@ -1,0 +1,16 @@
+// MIN / -1 da la vuelta (MIN) y MIN % -1 es 0, también con valores leídos al ejecutar.
+fn div(a: int, b: int) int = a / b
+fn resto(a: int, b: int) int = a % b
+
+init {
+    let m = int("-9223372036854775808") else 0
+    let d = int("-1") else 0
+    print(div(m, d), resto(m, d), div(7, d), resto(7, d))
+    print(div(-7, 2), resto(-7, 2), div(7, -2), resto(7, -2))
+    let a = i32(-2147483648)
+    let b = i32(d)
+    print(a / b, a % b, i32(9) / b)
+    let c = -9223372036854775807 - 1
+    print(c / -1, c % -1)
+    print(range(5) |> map(i => (i - 2) / d))
+}

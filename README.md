@@ -84,7 +84,9 @@ byte por elemento. Un número literal toma el tipo que hace falta (`x * 2` con
 `x: float`, `b + 1` con `b: u8`), y es un error si no cabe (`let b: u8 = 300`).
 Entre variables la conversión es explícita: `float(n)`, `int(x)`, `i32(x)`,
 `u8(x)`, `f32(x)`. Los enteros dan la vuelta al desbordarse (`u8(250) + 10` es 4;
-`u8(300)` es 44); de real a entero se trunca hacia cero.
+`u8(300)` es 44, y el mínimo dividido entre -1 es el mismo mínimo); de real a entero
+se trunca hacia cero. Una expresión no puede anidarse más de 1000 niveles
+(paréntesis, bloques o una cadena `a + b + ...`): divídela con `let` o en funciones.
 
 **Expresiones:** `+ - * / %`, `== != < <= > >=`, `and or not`, `xs[i]`
 (con comprobación de rango), trozos `xs[a:b]`, `xs[a:]`, `xs[:b]` (sin copiar),

@@ -15,7 +15,7 @@ OBJ := $(SRC:src/%.cpp=build/obj/%.o)
 all: build/dunac build/duna_rt.o
 
 build/dunac: $(OBJ)
-	$(CXX) $(OBJ) -o $@ $(LLVM_LD)
+	$(CXX) $(OBJ) -o $@ $(LLVM_LD) -pthread
 
 build/obj/%.o: src/%.cpp src/*.h | build/obj
 	$(CXX) $(CXXFLAGS) -c $< -o $@

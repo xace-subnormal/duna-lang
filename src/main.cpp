@@ -24,6 +24,7 @@
 #include <llvm/Target/TargetOptions.h>
 #include <llvm/TargetParser/Host.h>
 #include <llvm/Transforms/Instrumentation/ThreadSanitizer.h>
+#include <pthread.h>
 #include <sys/wait.h>
 #if defined(__APPLE__)
 #include <mach-o/dyld.h>
@@ -333,7 +334,7 @@ static Program frontend(const std::string& file, const std::string& src) {
     return P;
 }
 
-int main(int argc, char** argv) {
+static int realMain(int argc, char** argv) {
     argv0 = argv[0];
     if (argc == 2 && std::string(argv[1]) == "lsp")
         return lspMain([](const std::string& path, const std::string& src) {
@@ -452,4 +453,25 @@ int main(int argc, char** argv) {
     rc = runCmd(cmdline);
     remove(out.c_str());
     return rc;
+}
+
+// El verificador, el generador y LLVM recorren el árbol recursivamente. El
+// parser limita la profundidad de las expresiones, pero lo que gasta cada nivel
+// no depende de nosotros: compilamos en un hilo con pila propia y amplia para no
+// depender de `ulimit -s`. Es memoria virtual: solo se usa la que se toca.
+int main(int argc, char** argv) {
+    struct Args { int argc; char** argv; int rc; } a{argc, argv, 0};
+    pthread_attr_t at;
+    pthread_attr_init(&at);
+    pthread_t th;
+    if (pthread_attr_setstacksize(&at, size_t(512) << 20) == 0 &&
+        pthread_create(&th, &at, [](void* p) -> void* {
+            auto* a = static_cast<Args*>(p);
+            a->rc = realMain(a->argc, a->argv);
+            return nullptr;
+        }, &a) == 0) {
+        pthread_join(th, nullptr);
+        return a.rc;
+    }
+    return realMain(argc, argv);  // sin hilo: con la pila de siempre
 }
