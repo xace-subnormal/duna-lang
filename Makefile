@@ -9,19 +9,28 @@ CXXFLAGS ?= -O2 -g
 CXXFLAGS += -std=c++17 -Wall -Wextra -Wno-unused-parameter -isystem $(LLVM_INC)
 CFLAGS ?= -O2
 
+# Windows (MSYS2 UCRT64): el compilador es build/dunac.exe y el runtime no lleva -fPIC.
+ifeq ($(OS),Windows_NT)
+EXE := .exe
+RTFLAGS :=
+else
+EXE :=
+RTFLAGS := -fPIC
+endif
+
 SRC := $(wildcard src/*.cpp)
 OBJ := $(SRC:src/%.cpp=build/obj/%.o)
 
-all: build/dunac build/duna_rt.o
+all: build/dunac$(EXE) build/duna_rt.o
 
-build/dunac: $(OBJ)
+build/dunac$(EXE): $(OBJ)
 	$(CXX) $(OBJ) -o $@ $(LLVM_LD) -pthread
 
 build/obj/%.o: src/%.cpp src/*.h | build/obj
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 
 build/duna_rt.o: runtime/duna_rt.c | build
-	$(CC) $(CFLAGS) -std=c11 -Wall -Wextra -fPIC -c $< -o $@
+	$(CC) $(CFLAGS) -std=c11 -Wall -Wextra $(RTFLAGS) -c $< -o $@
 
 build build/obj:
 	mkdir -p $@
@@ -60,15 +69,19 @@ DESTDIR ?=
 
 install: all
 	install -d $(DESTDIR)$(PREFIX)/bin $(DESTDIR)$(PREFIX)/lib/duna/std
-	install -m 755 build/dunac $(DESTDIR)$(PREFIX)/bin/dunac
+	install -m 755 build/dunac$(EXE) $(DESTDIR)$(PREFIX)/bin/dunac$(EXE)
 	install -m 644 build/duna_rt.o $(DESTDIR)$(PREFIX)/lib/duna/duna_rt.o
 	install -m 644 lib/*.duna $(DESTDIR)$(PREFIX)/lib/duna/std/
 
 uninstall:
-	rm -f $(DESTDIR)$(PREFIX)/bin/dunac
+	rm -f $(DESTDIR)$(PREFIX)/bin/dunac$(EXE)
 	rm -rf $(DESTDIR)$(PREFIX)/lib/duna
 
 clean:
 	rm -rf build mlir/duna-opt mlir/*.inc
 
-.PHONY: all test hilos mlir install uninstall clean
+# Port a Windows: genera .exe con MinGW-w64 y los prueba con wine (ver tests/windows.sh).
+windows: all
+	./tests/windows.sh
+
+.PHONY: all test hilos windows mlir install uninstall clean

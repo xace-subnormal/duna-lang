@@ -24,15 +24,6 @@
 #include <llvm/Target/TargetOptions.h>
 #include <llvm/TargetParser/Host.h>
 #include <llvm/Transforms/Instrumentation/ThreadSanitizer.h>
-#include <pthread.h>
-#include <sys/wait.h>
-#if defined(__APPLE__)
-#include <mach-o/dyld.h>
-#elif defined(__FreeBSD__) || defined(__DragonFly__)
-#include <sys/sysctl.h>
-#include <sys/types.h>
-#endif
-#include <unistd.h>
 
 #include <cstdio>
 #include <cstdlib>
@@ -48,12 +39,13 @@
 #include "lexer.h"
 #include "parser.h"
 #include "sema.h"
+#include "sistema.h"
 
 static std::string exeDir();
 
 // Los archivos de Duna: junto al compilador en el proyecto (build/dunac,
 // build/duna_rt.o, lib/) o instalados (PREFIX/bin/dunac, PREFIX/lib/duna/).
-static bool exists(const std::string& p) { return access(p.c_str(), R_OK) == 0; }
+static bool exists(const std::string& p) { return sys::readable(p); }
 
 // Biblioteca estándar: DUNA_LIB, PREFIX/lib/duna/std o lib/ del proyecto.
 static std::string libDir() {
@@ -89,79 +81,27 @@ static int usage() {
             "                 puede no andar en otro)\n"
             "  -l<lib>        enlaza una biblioteca de C (para extern fn)\n"
             "  -- args...     (run) argumentos para el programa: dato Argumentos\n"
-            "  --tsan         instrumenta con ThreadSanitizer para buscar carreras de datos\n\n"
+            "  --tsan         instrumenta con ThreadSanitizer para buscar carreras de datos\n"
+            "  --target=<t>   genera para otro sistema de la misma arquitectura, por ejemplo\n"
+            "                 x86_64-w64-windows-gnu (enlaza con DUNA_CC y el runtime de DUNA_RT;\n"
+            "                 run lo ejecuta con DUNA_RUNNER, por ejemplo wine)\n\n"
             "al ejecutar, DUNA_HILOS=n fija la cantidad de hilos (1 = secuencial)\n");
     return 2;
 }
 
-static const char* argv0 = "dunac";
-
 // Carpeta del ejecutable de dunac (ahí están duna_rt.o y ../lib).
 static std::string exeDir() {
-    char buf[4096];
-    std::string s;
-#if defined(__APPLE__)
-    uint32_t size = sizeof buf;
-    if (_NSGetExecutablePath(buf, &size) == 0) s = buf;
-#elif defined(__FreeBSD__) || defined(__DragonFly__)
-    int mib[4] = {CTL_KERN, KERN_PROC, KERN_PROC_PATHNAME, -1};
-    size_t size = sizeof buf;
-    if (sysctl(mib, 4, buf, &size, nullptr, 0) == 0) s = buf;
-#else
-    // Linux (/proc/self/exe), NetBSD (/proc/curproc/exe) y otros con procfs.
-    for (const char* link : {"/proc/self/exe", "/proc/curproc/exe", "/proc/curproc/file"}) {
-        ssize_t n = readlink(link, buf, sizeof buf - 1);
-        if (n > 0) {
-            buf[n] = 0;
-            s = buf;
-            break;
-        }
-    }
-#endif
-    if (s.empty()) {  // sin forma del sistema: la ruta con que se lo llamó
-        if (char* r = realpath(argv0, nullptr)) {
-            s = r;
-            free(r);
-        }
-    }
-    if (char* r = s.empty() ? nullptr : realpath(s.c_str(), nullptr)) {
-        s = r;
-        free(r);
-    }
-    auto slash = s.rfind('/');
+    std::string s = sys::exePath();
+    auto slash = sys::lastSlash(s);
     return slash == std::string::npos ? "." : s.substr(0, slash);
 }
 
-static int runCmd(const std::vector<std::string>& argv) {
-    pid_t pid = fork();
-    if (pid == 0) {
-        std::vector<char*> a;
-        for (auto& s : argv) a.push_back(const_cast<char*>(s.c_str()));
-        a.push_back(nullptr);
-        execvp(a[0], a.data());
-        fprintf(stderr, "dunac: no pude ejecutar '%s'\n", a[0]);
-        _exit(127);
-    }
-    int st = 0;
-    waitpid(pid, &st, 0);
-    if (WIFEXITED(st)) return WEXITSTATUS(st);
-    if (WIFSIGNALED(st)) return 128 + WTERMSIG(st);
-    return 1;
-}
+static int runCmd(const std::vector<std::string>& argv) { return sys::run(argv); }
 
-static std::string tempPath(const char* suffix) {
-    const char* dir = getenv("TMPDIR");
-    std::string tmpl = std::string(dir ? dir : "/tmp") + "/duna-XXXXXX" + suffix;
-    std::vector<char> b(tmpl.begin(), tmpl.end());
-    b.push_back(0);
-    int fd = mkstemps(b.data(), (int)strlen(suffix));
-    if (fd < 0) {
-        perror("dunac: mkstemps");
-        exit(1);
-    }
-    close(fd);
-    return b.data();
-}
+static std::string tempPath(const char* suffix) { return sys::tempFile(suffix); }
+
+// Sistema para el que se genera: el de esta máquina, o el de --target.
+static std::string targetTriple;
 
 [[noreturn]] static void internal(const std::string& what) {
     fprintf(stderr, "dunac: error interno del compilador: %s\n", what.c_str());
@@ -193,7 +133,7 @@ static std::string backend(const std::string& ir, int optLevel, const std::strin
         if (llvm::verifyModule(*M, &os)) internal("el IR no pasa la verificación\n" + s);
     }
 
-    llvm::Triple triple(llvm::sys::getDefaultTargetTriple());
+    llvm::Triple triple(targetTriple.empty() ? llvm::sys::getDefaultTargetTriple() : targetTriple);
     std::string terr;
     const llvm::Target* target = llvm::TargetRegistry::lookupTarget(triple.str(), terr);
     if (!target) internal("no encontré el target nativo: " + terr);
@@ -292,26 +232,21 @@ static Program frontend(const std::string& file, const std::string& src) {
         P = parse(lex(src));
         // Módulos: cada archivo se lee una vez, y sus declaraciones se suman al programa.
         std::set<std::string> loaded;
-        if (char* r = realpath(file.c_str(), nullptr)) {
-            loaded.insert(r);
-            free(r);
-        }
+        if (std::string r = sys::fullPath(file); !r.empty()) loaded.insert(r);
         for (size_t k = 0; k < P.uses.size(); k++) {
             Use u = P.uses[k];
             std::string from = diag.files[u.loc.file];
-            std::string dir = from.find('/') == std::string::npos ? "." : from.substr(0, from.rfind('/'));
-            std::string path = u.isStd ? libDir() + "/" + u.path + ".duna" : (u.path[0] == '/' ? u.path : dir + "/" + u.path);
-            char* r = realpath(path.c_str(), nullptr);
-            std::ifstream mi(path);
-            if (!r || !mi) {
-                free(r);
+            size_t sl = sys::lastSlash(from);
+            std::string dir = sl == std::string::npos ? "." : from.substr(0, sl);
+            std::string path = u.isStd ? libDir() + "/" + u.path + ".duna" : (sys::isAbsolute(u.path) ? u.path : dir + "/" + u.path);
+            std::string r = sys::fullPath(path);
+            std::ifstream mi(path, std::ios::binary);
+            if (r.empty() || !mi) {
                 diag.error(u.loc, u.isStd ? "no existe el módulo '" + u.path + "' en la biblioteca estándar (" + libDir() + ")"
                                           : "no pude abrir '" + path + "'");
                 continue;
             }
-            bool seen = !loaded.insert(r).second;
-            free(r);
-            if (seen) continue;
+            if (!loaded.insert(r).second) continue;
             std::stringstream ms;
             ms << mi.rdbuf();
             int idx = diag.addFile(path, ms.str());
@@ -335,7 +270,6 @@ static Program frontend(const std::string& file, const std::string& src) {
 }
 
 static int realMain(int argc, char** argv) {
-    argv0 = argv[0];
     if (argc == 2 && std::string(argv[1]) == "lsp")
         return lspMain([](const std::string& path, const std::string& src) {
             auto* sink = diag.sink;
@@ -363,13 +297,14 @@ static int realMain(int argc, char** argv) {
         else if (a == "-g") debug = true;
         else if (a == "-march=native") native = true;
         else if (a == "--tsan") tsan = true;
+        else if (a.compare(0, 9, "--target=") == 0) targetTriple = a.substr(9);
         else if (a.size() > 2 && a.compare(0, 2, "-l") == 0) libs.push_back(a);
         else if (!a.empty() && a[0] == '-') return usage();
         else file = a;
     }
     if (file.empty() || (cmd != "run" && cmd != "build" && cmd != "check" && cmd != "ir" && cmd != "plan" && cmd != "mlir" && cmd != "fmt")) return usage();
 
-    std::ifstream in(file);
+    std::ifstream in(file, std::ios::binary);
     if (!in) {
         fprintf(stderr, "dunac: no pude abrir '%s'\n", file.c_str());
         return 1;
@@ -390,7 +325,7 @@ static int realMain(int argc, char** argv) {
             return 0;
         }
         if (f != src) {
-            std::ofstream o(file);
+            std::ofstream o(file, std::ios::binary);
             o << f;
         }
         return 0;
@@ -426,20 +361,34 @@ static int realMain(int argc, char** argv) {
     backend(ir, opt, obj, tsan);
 
     std::string rt = rtPath();
-    std::string cc = getenv("DUNA_CC") ? getenv("DUNA_CC") : "cc";
+    llvm::Triple tt(targetTriple.empty() ? llvm::sys::getDefaultTargetTriple() : targetTriple);
+    bool windows = tt.isOSWindows();
+#ifdef _WIN32
+    const char* defaultCC = "gcc";  // MSYS2 no siempre trae 'cc'
+#else
+    const char* defaultCC = "cc";
+#endif
+    std::string cc = getenv("DUNA_CC") ? getenv("DUNA_CC") : defaultCC;
     bool run = cmd == "run";
+    const char* exe = windows ? ".exe" : "";
     if (out.empty()) {
-        if (run) out = tempPath("");
+        if (run) out = tempPath(exe);
         else {
-            std::string base = file.substr(file.rfind('/') + 1);
+            size_t sl = sys::lastSlash(file);
+            std::string base = sl == std::string::npos ? file : file.substr(sl + 1);
             auto dot = base.rfind(".duna");
-            out = dot == std::string::npos ? base + ".out" : base.substr(0, dot);
+            out = dot == std::string::npos ? base + (windows ? ".exe" : ".out") : base.substr(0, dot) + exe;
         }
     }
     std::vector<std::string> link{cc, obj, rt, "-o", out};
     for (auto& l : libs) link.push_back(l);
     link.push_back("-lm");
     link.push_back("-pthread");
+    if (windows) {
+        // Un .exe que no necesita DLLs de MinGW, con pila de 8 MiB (como en Linux;
+        // la de Windows es de 1 MiB) y con Winsock y los temporizadores de 1 ms.
+        for (const char* f : {"-static", "-Wl,--stack,8388608", "-lws2_32", "-lwinmm"}) link.push_back(f);
+    }
     if (tsan) link.push_back("-fsanitize=thread");
     int rc = runCmd(link);
     remove(obj.c_str());
@@ -448,7 +397,9 @@ static int realMain(int argc, char** argv) {
         return 1;
     }
     if (!run) return 0;
-    std::vector<std::string> cmdline{out};
+    std::vector<std::string> cmdline;
+    if (const char* r = getenv("DUNA_RUNNER"); r && *r) cmdline.push_back(r);  // por ejemplo, wine
+    cmdline.push_back(out);
     cmdline.insert(cmdline.end(), progArgs.begin(), progArgs.end());
     rc = runCmd(cmdline);
     remove(out.c_str());
@@ -460,18 +411,13 @@ static int realMain(int argc, char** argv) {
 // no depende de nosotros: compilamos en un hilo con pila propia y amplia para no
 // depender de `ulimit -s`. Es memoria virtual: solo se usa la que se toca.
 int main(int argc, char** argv) {
-    struct Args { int argc; char** argv; int rc; } a{argc, argv, 0};
-    pthread_attr_t at;
-    pthread_attr_init(&at);
-    pthread_t th;
-    if (pthread_attr_setstacksize(&at, size_t(512) << 20) == 0 &&
-        pthread_create(&th, &at, [](void* p) -> void* {
-            auto* a = static_cast<Args*>(p);
-            a->rc = realMain(a->argc, a->argv);
-            return nullptr;
-        }, &a) == 0) {
-        pthread_join(th, nullptr);
-        return a.rc;
-    }
-    return realMain(argc, argv);  // sin hilo: con la pila de siempre
+    static std::vector<std::string> args = sys::setup(argc, argv);
+    static std::vector<char*> ptrs;
+    for (auto& x : args) ptrs.push_back(x.data());
+    ptrs.push_back(nullptr);
+    struct Args { int argc; char** argv; } a{(int)args.size(), ptrs.data()};
+    return sys::withBigStack(size_t(512) << 20, [](void* p) {
+        auto* a = static_cast<Args*>(p);
+        return realMain(a->argc, a->argv);
+    }, &a);
 }

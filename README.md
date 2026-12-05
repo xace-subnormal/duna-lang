@@ -595,8 +595,21 @@ en el código:
 Probado en Linux x86-64 con musl y con glibc, más la variante del runtime sin
 `MSG_NOSIGNAL` (la de macOS). En macOS y FreeBSD no está probado de verdad: el
 código está, pero falta correr ahí `make test` (que necesita `timeout`, de
-coreutils). Windows no está soportado: haría falta otra capa para hilos,
-sockets y la consola.
+coreutils).
+
+**Windows** (10 y 11, 64 bits) se compila con MSYS2 UCRT64: ver [WINDOWS.md](WINDOWS.md).
+Lo propio de Windows está en `src/sistema.cpp` (procesos, rutas y argumentos en
+UTF-8) y en bloques `#ifdef _WIN32` del runtime: winpthreads para los hilos,
+Winsock y `WSAPoll` para la red, y la API de consola para la entrada, que lee un
+hilo aparte y pasa por un par de sockets locales para que el bucle espere todo
+junto. Un fallo vuelve con `__builtin_longjmp`, porque el `longjmp` de MinGW
+desenrolla la pila con SEH. Los `.exe` se enlazan estáticos y con pila de 8 MiB.
+
+`make windows` lo prueba desde Linux: `dunac --target=x86_64-w64-windows-gnu`
+genera ejecutables de Windows, que se enlazan con MinGW-w64 y se corren con wine
+(ejemplos, `tests/programas`, `tests/ejecucion` y el tutorial). Falta probar en un
+Windows real la consola interactiva (`Tecla` y `Linea` escritas a mano) y
+`dunac.exe` mismo.
 
 ## Pendiente
 
