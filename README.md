@@ -9,6 +9,23 @@ make                                  # genera build/dunac y build/duna_rt.o
 make test                             # ejemplos + pruebas de errores
 ```
 
+### Instalación
+
+Hace falta LLVM 21 con sus archivos de desarrollo (`llvm-config` en el PATH), un
+compilador de C++17 y uno de C (`cc`, que también enlaza los programas). En Void
+Linux: `sudo xbps-install llvm21 llvm21-devel clang make`. Para el dialecto MLIR
+(opcional): `mlir21 mlir21-devel libomp21`.
+
+```sh
+make install PREFIX=~/.local          # solo para tu usuario (~/.local/bin en el PATH)
+sudo make install                     # o para todos, en /usr/local
+make uninstall PREFIX=~/.local        # para quitarlo
+```
+
+Se instalan `PREFIX/bin/dunac` y `PREFIX/lib/duna/` (el runtime `duna_rt.o` y la
+biblioteca estándar en `std/`). `DUNA_RT` y `DUNA_LIB` permiten usar otros. Para
+el editor, ver `editores/` (Vim y VS Code) y `dunac lsp`.
+
 | Comando                          | Qué hace                                    |
 |----------------------------------|---------------------------------------------|
 | `dunac run prog.duna`            | compila y ejecuta                           |
