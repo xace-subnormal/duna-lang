@@ -43,6 +43,15 @@ for f in tests/memoria/*.duna; do
     if [ $? -eq 0 ] && [ "$kib" -gt 0 ] && [ "$kib" -le "$max" ]; then pass; else bad "$f (reservó $kib KiB, máximo $max)" "$out"; fi
 done
 
+# Formateador: el código ya formateado no cambia, y sin sangría se reconstruye.
+for f in examples/*.duna lib/*.duna tests/programas/*.duna; do
+    t=$(mktemp)
+    sed -e 's/^[ \t]*//' "$f" > "$t"
+    if [ "$(./build/dunac fmt "$f")" = "$(cat "$f")" ] &&
+        [ "$(./build/dunac fmt "$t" | grep -v '^$')" = "$(grep -v '^$' "$f")" ]; then pass; else bad "fmt $f" "$(./build/dunac fmt "$t" | diff "$f" - | head)"; fi
+    rm -f "$t"
+done
+
 # Red: un servidor de chat y dos clientes (si hay python3).
 if command -v python3 > /dev/null; then
     $DUNAC run examples/chat.duna > /tmp/duna_chat.$$ 2>&1 &

@@ -470,6 +470,17 @@ fallo nunca deja un dato a medias.
 | Auto-activación | Un proceso no se reactiva por sus propias escrituras (`update X` con `on changed(X)` no hace un bucle infinito). |
 | Fin del programa | Cuando no queda nada pendiente ni ticks activos, o con `exit()`. |
 
+## Herramientas
+
+- `dunac fmt programa.duna` muestra el código formateado; con `-w` reescribe el
+  archivo. Ajusta la sangría (4 espacios por bloque, corchete abierto o línea que
+  continúa la anterior), quita los espacios del final y deja como mucho una línea
+  en blanco seguida. No cambia nada dentro de las líneas.
+- El parser se recupera de los errores de sintaxis: descarta la instrucción o la
+  declaración con el error y sigue, así se ven varios errores de una vez.
+- Resaltado de sintaxis: `editores/vim` (copiarlo a `~/.vim/`) y `editores/vscode`
+  (una gramática TextMate, que también sirve para otros editores).
+
 ## Dialecto MLIR
 
 `mlir/` define el dialecto `duna` (con ODS, `mlir/DunaOps.td`): el tipo

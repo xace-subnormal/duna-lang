@@ -36,6 +36,7 @@
 
 #include "codegen.h"
 #include "mlir.h"
+#include "fmt.h"
 #include "lexer.h"
 #include "parser.h"
 #include "sema.h"
@@ -57,7 +58,8 @@ static int usage() {
             "  check   solo revisa errores\n"
             "  ir      muestra el LLVM IR generado (--opt para verlo optimizado)\n"
             "  plan    muestra en qué orden corren los procesos y cuáles van en paralelo\n"
-            "  mlir    emite las fn numéricas en el dialecto MLIR duna (ver mlir/)\n\n"
+            "  mlir    emite las fn numéricas en el dialecto MLIR duna (ver mlir/)\n"
+            "  fmt     formatea el código (-w para reescribir el archivo)\n\n"
             "opciones:\n"
             "  -o <archivo>   nombre del ejecutable\n"
             "  -O0            sin optimizaciones\n"
@@ -227,7 +229,7 @@ int main(int argc, char** argv) {
     std::string cmd = argv[1], file, out;
     std::vector<std::string> libs, progArgs;
     int opt = 2;
-    bool showOpt = false, tsan = false;
+    bool showOpt = false, tsan = false, write = false;
     for (int i = 2; i < argc; i++) {
         std::string a = argv[i];
         if (a == "--") {  // lo que sigue son los argumentos del programa (run)
@@ -237,12 +239,13 @@ int main(int argc, char** argv) {
         if (a == "-o" && i + 1 < argc) out = argv[++i];
         else if (a == "-O0") opt = 0;
         else if (a == "--opt") showOpt = true;
+        else if (a == "-w") write = true;
         else if (a == "--tsan") tsan = true;
         else if (a.size() > 2 && a.compare(0, 2, "-l") == 0) libs.push_back(a);
         else if (!a.empty() && a[0] == '-') return usage();
         else file = a;
     }
-    if (file.empty() || (cmd != "run" && cmd != "build" && cmd != "check" && cmd != "ir" && cmd != "plan" && cmd != "mlir")) return usage();
+    if (file.empty() || (cmd != "run" && cmd != "build" && cmd != "check" && cmd != "ir" && cmd != "plan" && cmd != "mlir" && cmd != "fmt")) return usage();
 
     std::ifstream in(file);
     if (!in) {
@@ -253,6 +256,23 @@ int main(int argc, char** argv) {
     ss << in.rdbuf();
     std::string src = ss.str();
     diag.load(file, src);
+    if (cmd == "fmt") {  // solo el lexer: no hace falta que el programa compile
+        try {
+            lex(src);
+        } catch (CompileError&) {
+            return 1;
+        }
+        std::string f = formatSource(src);
+        if (!write) {
+            std::cout << f;
+            return 0;
+        }
+        if (f != src) {
+            std::ofstream o(file);
+            o << f;
+        }
+        return 0;
+    }
 
     Program P;
     try {
