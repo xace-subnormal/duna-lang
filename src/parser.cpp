@@ -65,6 +65,27 @@ private:
     }
     ExprP mk(EK k, Loc l) { return std::make_unique<Expr>(k, l); }
 
+    // Profundidad del árbol que se está armando. El verificador y el generador
+    // lo recorren recursivamente, así que un árbol muy hondo agotaría la pila:
+    // mejor un error. Cuenta los anidamientos (paréntesis, bloques, llamadas...)
+    // y los eslabones de las cadenas a + b + c, que también hacen el árbol hondo.
+    static constexpr int kMaxProf = 1000;
+    int prof = 0;
+    struct Hondo {
+        Parser& P;
+        int n = 0;
+        explicit Hondo(Parser& p, bool entra = true) : P(p) {
+            if (entra) paso();
+        }
+        ~Hondo() { P.prof -= n; }
+        void paso() {
+            n++;
+            if (++P.prof > kMaxProf)
+                P.fail(P.cur().loc, "expresión demasiado anidada (más de " + std::to_string(kMaxProf) + " niveles)",
+                       "divídela en partes con let o en funciones");
+        }
+    };
+
     TypeAnn type();
     void arena(Program& P);
     void structDecl(Program& P);
@@ -386,6 +407,7 @@ void Parser::process(Program& P, bool isUnsafe) {
 // ---------------------------------------------------------------- expresiones
 
 ExprP Parser::expr() {
+    Hondo h(*this);
     ExprP l = orE();
     if (is("else") && !(T[p + 1].t == Tk::Punct && T[p + 1].s == "=>")) {  // "else =>" es un caso de match
         // f(x) else 0: el valor de la derecha reemplaza a un error.
@@ -399,8 +421,10 @@ ExprP Parser::expr() {
 }
 
 ExprP Parser::pipe() {
+    Hondo h(*this, false);
     ExprP l = add();
     while (is("|>")) {
+        h.paso();
         p++;
         ExprP r = postfix();
         if (r->k == EK::Call) {
@@ -420,8 +444,10 @@ ExprP Parser::pipe() {
 }
 
 ExprP Parser::orE() {
+    Hondo h(*this, false);
     ExprP l = andE();
     while (is("or")) {
+        h.paso();
         ExprP b = mk(EK::Binary, cur().loc);
         b->s = T[p++].s;
         b->a.push_back(std::move(l));
@@ -432,8 +458,10 @@ ExprP Parser::orE() {
 }
 
 ExprP Parser::andE() {
+    Hondo h(*this, false);
     ExprP l = notE();
     while (is("and")) {
+        h.paso();
         ExprP b = mk(EK::Binary, cur().loc);
         b->s = T[p++].s;
         b->a.push_back(std::move(l));
@@ -444,7 +472,9 @@ ExprP Parser::andE() {
 }
 
 ExprP Parser::notE() {
+    Hondo h(*this, false);
     if (is("not")) {
+        h.paso();
         ExprP u = mk(EK::Unary, cur().loc);
         u->s = T[p++].s;
         u->a.push_back(notE());
@@ -473,8 +503,10 @@ ExprP Parser::cmp() {
 }
 
 ExprP Parser::add() {
+    Hondo h(*this, false);
     ExprP l = mul();
     while (is("+") || is("-")) {
+        h.paso();
         ExprP b = mk(EK::Binary, cur().loc);
         b->s = T[p++].s;
         b->a.push_back(std::move(l));
@@ -485,8 +517,10 @@ ExprP Parser::add() {
 }
 
 ExprP Parser::mul() {
+    Hondo h(*this, false);
     ExprP l = unary();
     while (is("*") || is("/") || is("%")) {
+        h.paso();
         ExprP b = mk(EK::Binary, cur().loc);
         b->s = T[p++].s;
         b->a.push_back(std::move(l));
@@ -497,13 +531,16 @@ ExprP Parser::mul() {
 }
 
 ExprP Parser::unary() {
+    Hondo h(*this, false);
     if (is("try")) {
+        h.paso();
         ExprP u = mk(EK::Unary, cur().loc);
         u->s = T[p++].s;
         u->a.push_back(unary());
         return u;
     }
     if (is("-")) {
+        h.paso();
         Loc l = cur().loc;
         p++;
         ExprP e = unary();
@@ -534,8 +571,10 @@ void Parser::args(std::vector<ExprP>& out, const char* close, std::vector<std::s
 }
 
 ExprP Parser::postfix() {
+    Hondo h(*this, false);
     ExprP e = primary();
     while (true) {
+        if (is("(") || is("[") || is(".") || is("with")) h.paso();
         if (is("(")) {
             if (e->k != EK::Name || !e->qual.empty())
                 fail(cur().loc, "solo se pueden llamar funciones por su nombre");

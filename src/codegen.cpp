@@ -1072,6 +1072,18 @@ Val CG::arith(const std::string& o, const Val& l, const Val& r, int line) {
         {"+", "add"}, {"-", "sub"}, {"*", "mul"}, {"/", "sdiv"}, {"%", "srem"}};
     std::string in = iop.at(o);
     if (l.ty.k == TK::U8 && (o == "/" || o == "%")) in = o == "/" ? "udiv" : "urem";
+    if (in == "sdiv" || in == "srem") {
+        // MIN / -1 desborda: sdiv y srem lo dejan indefinido (en x86, SIGFPE).
+        // Con divisor -1 se divide entre 1 y se niega (con vuelta): MIN / -1 es
+        // MIN, y x % -1 es 0. Sale a coste casi nulo: dos select.
+        std::string t = lty(r.ty);
+        Val m1 = op("icmp eq " + t + " " + r.r + ", -1", T_BOOL);
+        Val d = op("select i1 " + m1.r + ", " + t + " 1, " + t + " " + r.r, r.ty);
+        Val q = op(in + " " + t + " " + l.r + ", " + d.r, l.ty);
+        if (in == "srem") return q;
+        Val n = op("sub " + t + " 0, " + q.r, l.ty);
+        return op("select i1 " + m1.r + ", " + t + " " + n.r + ", " + t + " " + q.r, l.ty);
+    }
     return op(in + " " + args, l.ty);
 }
 
