@@ -21,7 +21,10 @@ init {
 [7, 4, 9, 10, 6, 8] true
 ```
 
-- `xs[i]` toma un elemento; las posiciones empiezan en 0.
+- `len(xs)` es la cantidad de elementos: aquí, 5.
+- `xs[i]` toma un elemento; las posiciones empiezan en 0. Con 5 elementos, las
+  posiciones van de 0 a 4, así que el último es `xs[len(xs) - 1]`, es decir
+  `notas[4]`, que vale 6.
 - `xs[a:b]` es un trozo, de `a` hasta antes de `b`. No copia nada: mira una
   parte del mismo slice.
 - `xs + ys` une dos slices en uno nuevo.

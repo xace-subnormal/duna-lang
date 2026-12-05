@@ -136,8 +136,10 @@ init {
   `f(x, y)` por cada píxel: así se generan texturas con código. `muestrear(img,
   u, v)` lee el color en las coordenadas `u` y `v` (de 0 a 1, y se repiten).
 - **Texto.** `texto(s, x, y, escala, color)` prepara un texto con una fuente de
-  5 × 7 píxeles que tiene acentos, ñ, ¿ y ¡. `sobre_texto(t, x, y, fondo)` da el
-  color del píxel `(x, y)`: el del texto si cae encima y `fondo` si no. Las letras
+  5 × 7 píxeles que tiene acentos, ñ, ¿ y ¡. `en_texto(t, x, y)` dice si el
+  píxel `(x, y)` cae sobre una letra, y `sobre_texto(t, x, y, fondo)` da su
+  color: el del texto si cae encima y `fondo` si no. `ancho_texto(n, escala)` y
+  `alto_texto(escala)` miden un texto de `n` caracteres. Las letras
   minúsculas se dibujan como mayúsculas.
 
 Prepara los textos **una vez por cuadro**, fuera del `map`, y pásalos a la
@@ -263,7 +265,8 @@ fn mover(j: Juego, teclas: []string, dt: float) Juego = {
 ```
 
 Y [`ejemplos/atrapa.duna`](ejemplos/atrapa.duna), el programa con ventana, no
-tiene más que tres procesos de una línea:
+tiene más que tres procesos cortos: `jugar` y `dibujar`, que son estos, y
+`salir`, que termina con Esc como en el primer ejemplo del capítulo:
 
 ```duna-fragmento
 process jugar

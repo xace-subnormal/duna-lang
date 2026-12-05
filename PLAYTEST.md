@@ -85,8 +85,11 @@ virtual): lo que pase ahí es lo más valioso de este playtest.
   pasarla a otro monitor.
 - En Bastión: los cps que marca, si el ratón gira bien y si al pausar (Esc) lo
   suelta. Y si se siente bien de jugar: muy fácil, muy difícil, mareador.
-- Si las teclas responden igual en tu distribución de teclado (la ñ, por ejemplo,
-  en Atrapa con `Tecla`).
+- Si las teclas responden igual en tu distribución de teclado: con
+  `dunac run examples/ventana.duna`, cada tecla que pulsas se muestra en la
+  terminal; prueba la ñ y los signos.
+
+Y en la terminal, sin ventana:
 
 - Que el teclado (`examples/pong.duna`, capítulo 11) responda bien, flechas
   incluidas, en la Terminal de Windows o PowerShell.

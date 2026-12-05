@@ -192,9 +192,10 @@ proyecto.
    termine con `exit(1)`. Comprueba también que todas las filas tengan el mismo
    largo.
 2. Agrega una arena `Guardado` con los datos del tablero, y haz que al terminar
-   se guarde con `unload Guardado to "vida.txt"`; al empezar, si no hay entrada,
-   que continúe desde ese archivo con `load Guardado from "vida.txt"` (capítulo
-   11).
+   se guarde con `unload Guardado to "vida.guardado"`; al empezar, si no hay
+   entrada, que continúe desde ese archivo con `load Guardado from
+   "vida.guardado"` (capítulo 11). No uses `vida.txt`: es la salida esperada que
+   comprueba `make test`.
 3. Genera un tablero de 300×300 al azar (con un script o a mano) y mide cuánto
    tarda con `DUNA_HILOS=1` y con `DUNA_HILOS=8`. Para que el tiempo lo domine el
    cálculo y no la espera, baja el tick a `1ms`. ¿La salida cambia?
@@ -204,10 +205,11 @@ proyecto.
 
 ## ¿Y ahora?
 
-Ya conoces todo el lenguaje. Para seguir:
+Ya conoces todo el lenguaje y su biblioteca. Para seguir:
 
-- `examples/` tiene programas más grandes: un juego de pong en la terminal, un
-  chat por red y una simulación de partículas.
+- `examples/` tiene programas más grandes: un pong en la terminal, un chat por
+  red, una simulación de partículas y, con ventana, `ventana.duna` y Bastión
+  (`bastion/`), un juego de disparos en 3D.
 - `lib/` es la biblioteca estándar, escrita en Duna.
 - El `README.md` del proyecto es la referencia completa del lenguaje.
 - `tests/errores/` muestra, uno por archivo, cada error que detecta el
