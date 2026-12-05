@@ -48,7 +48,7 @@ w=$(tsan_warnings "$tmp/carrera")
 echo "Helgrind (runtime; pending se marca como atómico, Helgrind no entiende C11 atomics):"
 hg() { DUNA_HILOS=4 timeout 600 $G valgrind --tool=helgrind --fair-sched=yes "$1" < /dev/null 2>&1 >/dev/null |
        sed -n 's/.*ERROR SUMMARY: \([0-9]*\) errors.*/\1/p'; }
-for n in estres orden fallos textos paralelo_interno; do
+for n in estres orden fallos textos paralelo_interno soa_paralelo; do
     DUNA_RT="$tmp/rt_hg.o" DUNA_CC="$tmp/cc" ./build/dunac build tests/hilos/$n.duna -o "$tmp/hg_$n" || exit 1
     e=$(hg "$tmp/hg_$n")
     [ "$e" = 0 ] && ok "$n" || bad "$n: $e errores"

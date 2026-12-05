@@ -142,8 +142,10 @@ Dos slices son iguales (`==`) si tienen el mismo largo y los mismos elementos.
 
 **soa:** `data Ps: soa []Particula = []` guarda el dato por columnas (un arreglo por
 campo escalar, aplanando los structs anidados). Las tuberías que lo recorren leen
-solo las columnas que usan, lo que ayuda a vectorizar; usarlo como valor común
-(`Ps[i]`, pasarlo a una fn) arma una copia AoS. Los campos deben ser números o
+solo las columnas que usan, lo que ayuda a vectorizar, y las de `map` que lo
+asignan escriben directo en las columnas, repartidas entre hilos. `Ps[i]` y
+`len(Ps)` leen solo lo necesario; usarlo como valor común (pasarlo entero a una
+fn) arma una copia AoS. Los campos deben ser números o
 bool, y `each` todavía no admite datos soa.
 
 **Enums y match:** si las llaves de un `type` no empiezan con `campo:`, es un enum:
@@ -488,6 +490,28 @@ fallo nunca deja un dato a medias.
 | Determinismo | Orden topológico fijo por niveles (el orden de declaración desempata). Los procesos paralelos de un nivel no comparten datos escritos y su salida se imprime en orden: el resultado es el mismo con 1 o con N hilos. |
 | Auto-activación | Un proceso no se reactiva por sus propias escrituras (`update X` con `on changed(X)` no hace un bucle infinito). |
 | Fin del programa | Cuando no queda nada pendiente ni ticks activos, o con `exit()`. |
+
+## Benchmark: 3 millones de cubos
+
+`bench/cubos.duna` simula la caída de cubos que entran de a 10 000 por cuadro
+hasta llegar a 3 millones: gravedad, choque con el plano `y = 0`, restitución 0.5,
+rozamiento al tocar el suelo y reposo cuando el rebote es pequeño (sin rotación
+ni choques entre cubos). Paso fijo de 1/60 s; los cuadros corren sin esperar y los
+FPS son cuadros simulados por segundo de reloj, sin dibujar.
+
+```sh
+dunac run bench/cubos.duna             # DUNA_HILOS=1 para un solo hilo
+```
+
+En un i7-1165G7 (4 núcleos, 8 hilos), con 3 millones de cubos:
+
+| | 1 hilo | 2 hilos | 8 hilos |
+|---|---|---|---|
+| `float` (48 bytes por cubo) | 88 FPS | 133 FPS | 123 FPS |
+| `f32` (24 bytes por cubo)   | 119 FPS | 216 FPS | 243 FPS |
+
+Desde 2 hilos el límite es la memoria: cada cuadro lee y escribe todos los cubos
+(288 MB con `float`, unos 38 GB/s a 133 FPS), por eso `f32` casi duplica.
 
 ## Herramientas
 
