@@ -1,0 +1,36 @@
+// Biblioteca estándar de Duna: matemática.  Uso: use mate
+
+fn pi() float = 3.141592653589793
+fn tau() float = 6.283185307179586
+
+// x limitado al rango [a, b]
+fn limitar(x: float, a: float, b: float) float = min(max(x, a), b)
+fn limitar_int(x: int, a: int, b: int) int = min(max(x, a), b)
+
+// Interpolación lineal: t = 0 da a, t = 1 da b
+fn mezclar(a: float, b: float, t: float) float = a + (b - a) * t
+
+fn signo(x: float) float = if x > 0.0 { 1.0 } else if x < 0.0 { -1.0 } else { 0.0 }
+fn radianes(grados: float) float = grados * pi() / 180.0
+fn grados(rad: float) float = rad * 180.0 / pi()
+
+// base elevado a n (n >= 0), por cuadrados sucesivos
+fn potencia(base: float, n: int) float = potencia_acc(base, n, 1.0)
+fn potencia_acc(b: float, n: int, acc: float) float =
+    if n <= 0 { acc } else if n % 2 == 1 { potencia_acc(b * b, n / 2, acc * b) } else { potencia_acc(b * b, n / 2, acc) }
+
+fn potencia_int(base: int, n: int) int = potencia_int_acc(base, n, 1)
+fn potencia_int_acc(b: int, n: int, acc: int) int =
+    if n <= 0 { acc } else if n % 2 == 1 { potencia_int_acc(b * b, n / 2, acc * b) } else { potencia_int_acc(b * b, n / 2, acc) }
+
+// Máximo común divisor y mínimo común múltiplo
+fn mcd(a: int, b: int) int = if b == 0 { abs(a) } else { mcd(b, a % b) }
+fn mcm(a: int, b: int) int = if a == 0 or b == 0 { 0 } else { abs(a / mcd(a, b) * b) }
+
+fn factorial(n: int) int = factorial_acc(n, 1)
+fn factorial_acc(n: int, acc: int) int = if n <= 1 { acc } else { factorial_acc(n - 1, acc * n) }
+
+fn es_primo(n: int) bool = n >= 2 and primo_desde(n, 2)
+fn primo_desde(n: int, d: int) bool = if d * d > n { true } else if n % d == 0 { false } else { primo_desde(n, d + 1) }
+
+fn promedio(xs: []float) float = if len(xs) == 0 { 0.0 } else { sum(xs) / float(len(xs)) }

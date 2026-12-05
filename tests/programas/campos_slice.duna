@@ -1,0 +1,43 @@
+// Structs con campos slice: se publican, viajan por each y se guardan en archivos.
+type Jugador { nombre: string, puntos: []int, tags: []string }
+type Equipo { nombre: string, jugadores: []Jugador }
+type Evento { Gol(quien: string, minutos: []int), Nada }
+
+fn total(j: Jugador) int = sum(j.puntos)
+
+arena Liga {
+    data Local:    Equipo = Equipo("local", [])
+    data Tabla:    []Jugador = []
+    data Ultimo:   Evento = Nada
+    data Vueltas:  int = 0
+}
+process jugar
+    on     tick(1ms)
+    update Local, Tabla, Vueltas
+    write  Ultimo
+= {
+    let j = Jugador("ana {Vueltas}", range(Vueltas + 1) |> map(i => i * 10), ["t{Vueltas}", "ñ"])
+    Local = Local with { jugadores: Local.jugadores + [j] }
+    Tabla = Tabla + [j with { nombre: upper(j.nombre) }]
+    Ultimo = Gol(j.nombre, j.puntos)
+    Vueltas = Vueltas + 1
+    if Vueltas == 3 { stop jugar }
+}
+process ver
+    on   each(Ultimo)
+    read Ultimo, Local, Tabla, Vueltas
+= match Ultimo {
+    Gol(q, m) => {
+        print(q, m, len(Local.jugadores), Tabla |> map(j => total(j)))
+        if Vueltas == 3 {
+            print(Local)
+            print(Tabla[2], Tabla[2] == Tabla[2], Tabla[1] == Tabla[2])
+            unload Liga to "build/prueba_campos.txt"
+            load Liga from "build/prueba_campos.txt"
+            print(Local == Equipo("local", []), len(Local.jugadores), Tabla[2].tags)
+            exit()
+        }
+    }
+    Nada => print("nada todavía")
+}
+init { load Liga; start jugar; start ver }

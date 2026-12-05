@@ -1,0 +1,67 @@
+// Dialecto MLIR "duna": tuberías de Duna (range |> map |> filter |> sum) como
+// operaciones de alto nivel, para fusionarlas y paralelizarlas antes de bajar a LLVM.
+include "mlir/IR/OpBase.td"
+include "mlir/IR/AttrTypeBase.td"
+include "mlir/IR/DialectBase.td"
+include "mlir/Interfaces/SideEffectInterfaces.td"
+include "mlir/Interfaces/ControlFlowInterfaces.td"
+
+def Duna_Dialect : Dialect {
+  let name = "duna";
+  let cppNamespace = "::duna";
+  let summary = "Tuberías de Duna";
+  let useDefaultTypePrinterParser = 1;
+}
+
+class Duna_Type<string name, string mnemonic_> : TypeDef<Duna_Dialect, name> {
+  let mnemonic = mnemonic_;
+}
+
+// Un flujo: una secuencia de valores que nunca se guarda en memoria.
+def Duna_StreamType : Duna_Type<"Stream", "stream"> {
+  let parameters = (ins "::mlir::Type":$elem);
+  let assemblyFormat = "`<` $elem `>`";
+}
+
+class Duna_Op<string mnemonic, list<Trait> traits = []> : Op<Duna_Dialect, mnemonic, traits>;
+
+def Duna_RangeOp : Duna_Op<"range", [Pure]> {
+  let summary = "los enteros de lo a hi (sin hi)";
+  let arguments = (ins I64:$lo, I64:$hi);
+  let results = (outs Duna_StreamType:$out);
+  let assemblyFormat = "$lo `,` $hi attr-dict `:` type($out)";
+}
+
+def Duna_YieldOp : Duna_Op<"yield", [Pure, Terminator]> {
+  let arguments = (ins AnyType:$value);
+  let assemblyFormat = "$value attr-dict `:` type($value)";
+}
+
+def Duna_MapOp : Duna_Op<"map", [Pure, SingleBlock]> {
+  let summary = "aplica la región a cada elemento";
+  let arguments = (ins Duna_StreamType:$in);
+  let results = (outs Duna_StreamType:$out);
+  let regions = (region SizedRegion<1>:$body);
+  let assemblyFormat = "$in attr-dict `:` type($in) `->` type($out) $body";
+  let hasCanonicalizer = 1;
+}
+
+def Duna_FilterOp : Duna_Op<"filter", [Pure, SingleBlock]> {
+  let summary = "deja pasar los elementos para los que la región da true";
+  let arguments = (ins Duna_StreamType:$in);
+  let results = (outs Duna_StreamType:$out);
+  let regions = (region SizedRegion<1>:$body);
+   let assemblyFormat = "$in attr-dict `:` type($in) `->` type($out) $body";
+}
+
+def Duna_SumOp : Duna_Op<"sum", [Pure]> {
+  let arguments = (ins Duna_StreamType:$in);
+  let results = (outs AnyType:$out);
+  let assemblyFormat = "$in attr-dict `:` type($in) `->` type($out)";
+}
+
+def Duna_CountOp : Duna_Op<"count", [Pure]> {
+  let arguments = (ins Duna_StreamType:$in);
+  let results = (outs I64:$out);
+  let assemblyFormat = "$in attr-dict `:` type($in)";
+}

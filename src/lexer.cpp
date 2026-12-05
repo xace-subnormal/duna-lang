@@ -7,7 +7,7 @@
 static const std::set<std::string> KEYWORDS = {
     "arena", "data",  "fn",   "process", "on",    "read", "write", "update",
     "init",  "load",  "unload", "start", "stop",  "let",  "if",    "else",
-    "and",   "or",    "not",  "true",    "false", "unsafe", "type", "extern", "var", "try",
+    "and",   "or",    "not",  "true",    "false", "unsafe", "type", "extern", "var", "try", "with", "match", "use",
 };
 
 std::string describe(const Token& t) {
@@ -22,7 +22,10 @@ std::string describe(const Token& t) {
     }
 }
 
+static int lexFile = 0;  // archivo que se está leyendo (para las posiciones)
+
 [[noreturn]] static void lexFail(Loc l, const std::string& msg, const std::string& hint = "") {
+    l.file = lexFile;
     diag.error(l, msg, hint);
     throw CompileError{};
 }
@@ -263,8 +266,10 @@ static std::vector<Token> lexRaw(const std::string& src, int line0, int col0) {
     return raw;
 }
 
-std::vector<Token> lex(const std::string& src) {
+std::vector<Token> lex(const std::string& src, int file) {
+    lexFile = file;
     std::vector<Token> raw = lexRaw(src, 1, 1);
+    for (auto& t : raw) t.loc.file = file;
 
     // Filtra saltos de línea redundantes o que solo continúan la expresión.
     std::vector<Token> out;

@@ -1,7 +1,7 @@
 #!/bin/sh
 # Pruebas de dunac: ejemplos (salida esperada), errores de compilación y de ejecución.
 cd "$(dirname "$0")/.." || exit 1
-DUNAC=./build/dunac
+DUNAC="timeout 60 ./build/dunac"
 ok=0; fail=0
 pass() { ok=$((ok + 1)); }
 bad()  { fail=$((fail + 1)); echo "FALLA: $1"; [ -n "$2" ] && printf '%s\n' "$2" | sed 's/^/    /'; }
@@ -9,8 +9,18 @@ bad()  { fail=$((fail + 1)); echo "FALLA: $1"; [ -n "$2" ] && printf '%s\n' "$2"
 for f in examples/*.duna; do
     exp="tests/salidas/$(basename "$f" .duna).txt"
     [ -f "$exp" ] || continue
-    out=$($DUNAC run "$f" 2>&1)
+    out=$($DUNAC run "$f" 2>&1 < /dev/null)
     if [ "$out" = "$(cat "$exp")" ]; then pass; else bad "$f" "$out"; fi
+done
+
+# Programas de prueba: la salida (stdout y stderr) debe coincidir con el .txt.
+# Si hay un .entrada, es la entrada estándar; "// args: ..." da los argumentos.
+for f in tests/programas/*.duna; do
+    in="${f%.duna}.entrada"; [ -f "$in" ] || in=/dev/null
+    args=$(sed -n 's|^// args: ||p' "$f")
+    opts=$(sed -n 's|^// opciones: ||p' "$f")
+    out=$(eval "$DUNAC run $opts \"\$f\" -- $args" < "$in" 2>&1)
+    if [ "$out" = "$(cat "${f%.duna}.txt")" ]; then pass; else bad "$f" "$out"; fi
 done
 
 for f in tests/errores/*.duna; do
@@ -32,6 +42,43 @@ for f in tests/memoria/*.duna; do
     kib=$(printf '%s\n' "$out" | awk '/^  [^ ]/ && $1 != "arena" {if ($3 > m) m = $3} END {print m + 0}')
     if [ $? -eq 0 ] && [ "$kib" -gt 0 ] && [ "$kib" -le "$max" ]; then pass; else bad "$f (reservó $kib KiB, máximo $max)" "$out"; fi
 done
+
+# Depuración: con -g, cada fn apunta a su línea en el archivo.
+if command -v llvm-symbolizer >/dev/null && command -v llvm-nm >/dev/null; then
+    t=$(mktemp)
+    for O in -O0 -O2; do
+        ./build/dunac build -g $O tests/mlir/tuberias.duna -o "$t" >/dev/null 2>&1
+        addr=$(llvm-nm "$t" | awk '$3 == "fn.caso4" {print "0x"$1}')
+        where=$(llvm-symbolizer --obj="$t" "$addr" | sed -n 2p)
+        case "$where" in */tests/mlir/tuberias.duna:7:*) pass ;; *) bad "dwarf $O" "fn.caso4 está en '$where'" ;; esac
+    done
+    rm -f "$t"
+fi
+
+# Servidor LSP: diagnósticos, formato y cierre por el protocolo.
+if out=$(timeout 30 python3 tests/lsp_cliente.py ./build/dunac 2>&1); then pass; else bad "lsp" "$out"; fi
+
+# Formateador: el código ya formateado no cambia, y sin sangría se reconstruye.
+for f in examples/*.duna lib/*.duna tests/programas/*.duna; do
+    t=$(mktemp)
+    sed -e 's/^[ \t]*//' "$f" > "$t"
+    if [ "$(./build/dunac fmt "$f")" = "$(cat "$f")" ] &&
+        [ "$(./build/dunac fmt "$t" | grep -v '^$')" = "$(grep -v '^$' "$f")" ]; then pass; else bad "fmt $f" "$(./build/dunac fmt "$t" | diff "$f" - | head)"; fi
+    rm -f "$t"
+done
+
+# Red: un servidor de chat y dos clientes (si hay python3).
+if command -v python3 > /dev/null; then
+    $DUNAC run examples/chat.duna > /tmp/duna_chat.$$ 2>&1 &
+    srv=$!
+    sleep 1.5
+    cli=$(python3 -I tests/red_cliente.py 2>&1)
+    wait $srv
+    out="$(cat /tmp/duna_chat.$$)
+$cli"
+    rm -f /tmp/duna_chat.$$
+    if [ "$out" = "$(cat tests/salidas/chat_red.txt)" ]; then pass; else bad "red (examples/chat.duna)" "$out"; fi
+fi
 
 echo "$ok bien, $fail mal"
 [ "$fail" -eq 0 ]

@@ -1,0 +1,5 @@
+Etiqueta(texto: "evento 4") [Circulo(r: 1.0), Vacio, Rect(esquina: Vec2(x: 1.0, y: 2.0), w: 3.0, h: 4.0), Etiqueta(texto: "hola \"mundo\"")] Falla(motivo: "división por cero")
+15.0
+falló: división por cero cero menos uno muchos
+etiqueta: evento 4
+cargado: [Circulo(r: 1.0), Vacio, Rect(esquina: Vec2(x: 1.0, y: 2.0), w: 3.0, h: 4.0), Etiqueta(texto: "hola \"mundo\"")] Falla(motivo: "división por cero")

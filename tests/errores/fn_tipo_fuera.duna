@@ -1,0 +1,5 @@
+// espera: un tipo función solo puede ser el de un parámetro de fn
+arena A {
+    data F: fn(int) int = 0
+}
+init { load A }

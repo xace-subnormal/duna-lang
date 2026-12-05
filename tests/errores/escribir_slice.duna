@@ -1,0 +1,5 @@
+// espera: solo se puede escribir con [i] = a través de un puntero
+init {
+    let xs = [1, 2]
+    xs[0] = 5
+}

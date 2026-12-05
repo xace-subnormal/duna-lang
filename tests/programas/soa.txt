@@ -1,0 +1,8 @@
+0 5 10.0 true
+1 5 12.5 true
+2 5 15.0 true
+3 5 17.5 true
+4 5 20.0 true
+[P(pos: Vec2(x: 2.0, y: 0.0), vel: Vec2(x: 1.0, y: 0.0), viva: true, id: 0, tipo: 0), P(pos: Vec2(x: 3.0, y: 2.0), vel: Vec2(x: 1.0, y: 1.0), viva: true, id: 1, tipo: 50), P(pos: Vec2(x: 4.0, y: 4.0), vel: Vec2(x: 1.0, y: 2.0), viva: true, id: 2, tipo: 100), P(pos: Vec2(x: 5.0, y: 6.0), vel: Vec2(x: 1.0, y: 3.0), viva: true, id: 3, tipo: 150), P(pos: Vec2(x: 6.0, y: 8.0), vel: Vec2(x: 1.0, y: 4.0), viva: true, id: 4, tipo: 200)]
+50 [0, 1, 2, 3, 4] true
+true 5

@@ -1,0 +1,4 @@
+// espera: un programa no puede leer Linea y Tecla a la vez
+process a on each(Linea) read Linea = print(Linea)
+process b on each(Tecla) read Tecla = print(Tecla)
+init { start a; start b }

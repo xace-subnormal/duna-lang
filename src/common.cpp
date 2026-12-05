@@ -11,12 +11,17 @@ static std::string tkName(TK k) {
     switch (k) {
         case TK::Int: return "int";
         case TK::Float: return "float";
+        case TK::I32: return "i32";
+        case TK::U8: return "u8";
+        case TK::F32: return "f32";
         case TK::Bool: return "bool";
         case TK::Str: return "string";
         case TK::Ptr: return "ptr";
         case TK::Void: return "nada";
         case TK::Error: return "<error>";
         case TK::Struct: return "struct";
+        case TK::Enum: return "enum";
+        case TK::RawPtr: return "puntero";
         case TK::Slice: return "slice";
         case TK::Stream: return "flujo";
     }
@@ -25,7 +30,8 @@ static std::string tkName(TK k) {
 
 std::string typeName(const Type& t) {
     if (t.fallible) return "!" + typeName(t.base());
-    if (t.k == TK::Struct) return t.s->name;
+    if (t.k == TK::Struct || t.k == TK::Enum) return t.s->name;
+    if (t.k == TK::RawPtr) return "*" + typeName(t.elem(0));
     if (t.k == TK::Slice) return "[]" + typeName(t.elem(0));
     if (t.k == TK::Stream) {
         if (t.width == 2) return "flujo de (" + typeName(t.elem(0)) + ", " + typeName(t.elem(1)) + ")";
@@ -37,16 +43,23 @@ std::string typeName(const Type& t) {
 bool hasStr(const Type& t) {
     if (t.k == TK::Str) return true;
     if (t.k == TK::Slice || t.k == TK::Stream) return hasStr(t.elem(0)) || (t.width == 2 && hasStr(t.elem(1)));
-    if (t.k == TK::Struct)
+    if (t.k == TK::Struct)  // un campo slice también tiene datos fuera de línea
         for (auto& f : t.s->fields)
-            if (hasStr(f.ty)) return true;
+            if (f.ty.k == TK::Slice || hasStr(f.ty)) return true;
+    if (t.k == TK::Enum)
+        for (auto& v : t.s->variants)
+            if (hasStr(Type::structOf(v.get()))) return true;
     return false;
 }
 
 int sizeOf(const Type& t) {
     switch (t.k) {
-        case TK::Bool: return 1;
+        case TK::Bool:
+        case TK::U8: return 1;
+        case TK::I32:
+        case TK::F32: return 4;
         case TK::Struct: return t.s->size;
+        case TK::Enum: return 8 + 8 * t.s->payloadWords;
         case TK::Slice:
         case TK::Str: return 16;
         default: return 8;
@@ -55,13 +68,37 @@ int sizeOf(const Type& t) {
 
 int alignOf(const Type& t) {
     switch (t.k) {
-        case TK::Bool: return 1;
+        case TK::Bool:
+        case TK::U8: return 1;
+        case TK::I32:
+        case TK::F32: return 4;
         case TK::Struct: return t.s->align;
+        case TK::Enum: return 8;
         default: return 8;
     }
 }
 
+int Diagnostics::addFile(const std::string& f, const std::string& src) {
+    std::vector<std::string> ls;
+    std::string cur;
+    for (char c : src) {
+        if (c == '\n') {
+            ls.push_back(cur);
+            cur.clear();
+        } else if (c != '\r') {
+            cur += c;
+        }
+    }
+    ls.push_back(cur);
+    files.push_back(f);
+    fileLines.push_back(std::move(ls));
+    return (int)files.size() - 1;
+}
+
 void Diagnostics::load(const std::string& f, const std::string& src) {
+    files.clear();
+    fileLines.clear();
+    addFile(f, src);
     file = f;
     lines.clear();
     std::string cur;
@@ -79,6 +116,10 @@ void Diagnostics::load(const std::string& f, const std::string& src) {
 
 void Diagnostics::report(bool isErr, Loc l, const std::string& msg, const std::string& hint) {
     if (isErr) errors++; else warnings++;
+    if (sink) {
+        sink->push_back({isErr, l, msg, hint});
+        return;
+    }
     const char* R = color ? "\033[0m" : "";
     const char* B = color ? "\033[1m" : "";
     const char* K = color ? (isErr ? "\033[1;31m" : "\033[1;33m") : "";
@@ -90,9 +131,12 @@ void Diagnostics::report(bool isErr, Loc l, const std::string& msg, const std::s
     if (l.line > 0) {
         std::string num = std::to_string(l.line);
         pad = std::string(num.size(), ' ');
-        fprintf(stderr, "%s%s-->%s %s:%d:%d\n", pad.c_str(), L, R, file.c_str(), l.line, l.col);
-        if (l.line <= (int)lines.size()) {
-            const std::string& text = lines[l.line - 1];
+        bool known = l.file >= 0 && l.file < (int)files.size();
+        const std::string& fname = known ? files[l.file] : file;
+        const std::vector<std::string>& flines = known ? fileLines[l.file] : lines;
+        fprintf(stderr, "%s%s-->%s %s:%d:%d\n", pad.c_str(), L, R, fname.c_str(), l.line, l.col);
+        if (l.line <= (int)flines.size()) {
+            const std::string& text = flines[l.line - 1];
             // Prefijo con espacios (respetando tabs) hasta la columna, contando UTF-8.
             std::string caret;
             int col = 1;

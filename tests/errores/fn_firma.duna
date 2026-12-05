@@ -1,0 +1,3 @@
+// espera: 'f' de 'aplicar' es fn(int) bool, pero la función que recibió devuelve int
+fn aplicar(f: fn(int) bool, x: int) bool = f(x)
+init { print(aplicar(v => v + 1, 2)) }

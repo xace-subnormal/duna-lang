@@ -1,0 +1,16 @@
+arena J {
+    data X: int = 0
+}
+process mover
+    on     each(Tecla)
+    read   Tecla
+    update X
+= {
+    var dx = 0
+    if Tecla == "derecha" { dx = 1 }
+    if Tecla == "izquierda" { dx = -1 }
+    if Tecla == "q" { exit() }
+    print("tecla {Tecla} → x = {X + dx}")
+    X = X + dx
+}
+init { load J; start mover }

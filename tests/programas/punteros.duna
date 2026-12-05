@@ -1,0 +1,33 @@
+type Vec2 { x: float, y: float }
+extern fn malloc(n: int) *u8
+extern fn calloc(n: int, size: int) *u8
+extern fn free(p: *u8)
+
+// Suma recorriendo con un puntero (sin comprobar rangos)
+fn suma_cruda(xs: []int) int = unsafe {
+    let p = ptr(xs)
+    range(len(xs)) |> fold(0, (acc, i) => acc + (p + i)[0])
+}
+fn medio(xs: []Vec2) Vec2 = unsafe {
+    let p = ptr(xs)
+    let q = p + len(xs)
+    (q - 1)[0] with { y: float(q - p) }
+}
+init {
+    print(suma_cruda([1, 2, 3, 4]), medio([Vec2(1.0, 2.0), Vec2(3.0, 4.0)]))
+    unsafe {
+        let buf = malloc(6)
+        print(es_nulo(buf))
+        let texto = [104, 111, 108, 97, 33]
+        buf[0] = 104
+        buf[1] = 111
+        buf[2] = 108
+        buf[3] = 97
+        print(as_slice(buf, 4), (buf + 2)[0], (buf + 4) - buf)
+        free(buf)
+        let ns: *int = calloc(4, 8)
+        ns[3] = 42
+        print(as_slice(ns, 4), ptr(texto)[4])
+        free(ns)
+    }
+}

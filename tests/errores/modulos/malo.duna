@@ -1,0 +1,2 @@
+fn doble(x: int) int = x * 2
+fn malo() int = "texto"

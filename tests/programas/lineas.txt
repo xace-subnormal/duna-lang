@@ -1,0 +1,4 @@
+1: HOLA MUNDO
+2: UNO  DOS TRES
+3: SIN SALTO
+3 líneas, 7 palabras; argumentos: ["-x", "dos palabras"]

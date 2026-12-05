@@ -15,7 +15,18 @@ struct Process;
 using ExprP = std::unique_ptr<Expr>;
 using StmtP = std::unique_ptr<Stmt>;
 
-enum class EK { Int, Float, Bool, Str, Name, Call, Unary, Binary, Index, Field, SliceLit, Lambda, Block, If };
+enum class EK { Int, Float, Bool, Str, Name, Call, Unary, Binary, Index, Field, SliceLit, Lambda, Block, If, With, Match };
+
+// Un caso de match: Circulo(r) =>, Vacio =>, 0 =>, "hola" =>, else =>
+struct Pattern {
+    enum K { Variant, Lit, Else } k = Else;
+    Loc loc;
+    std::string name;                // variante
+    std::vector<std::string> binds;  // nombres para sus campos (_ ignora uno)
+    bool parens = false;
+    ExprP lit;                       // literal
+    const StructDecl* variant = nullptr;
+};
 
 struct Expr {
     EK k;
@@ -32,6 +43,10 @@ struct Expr {
     std::vector<StmtP> stmts;           // instrucciones de un bloque
     bool hasValue = false;              // el bloque produce el valor de su última expresión
     bool isUnsafe = false;              // bloque unsafe { ... }
+    bool range = false;                 // xs[a:b] (a[1] y a[2] pueden ser nulos)
+    bool tail = false;                  // llamada en posición de cola (codegen)
+    bool callParam = false;             // f(x) donde f es un parámetro función
+    std::vector<Pattern> pats;          // match: un patrón por caso; a[0] es el valor y a[i+1] el caso i
     // Resolución
     Slot* slot = nullptr;
     FnDecl* fn = nullptr;
@@ -42,7 +57,7 @@ struct Expr {
     Expr(EK k, Loc l) : k(k), loc(l) {}
 };
 
-enum class SK { Let, Var, Assign, Expr, Load, Unload, Start, Stop };
+enum class SK { Let, Var, Assign, Expr, Load, Unload, Start, Stop, Store };
 
 // Qué hace el supervisor (init) si falla un proceso: start p on error ...
 enum class OnError { Stop, Continue, Exit };
@@ -58,6 +73,8 @@ struct Stmt {
     Process* proc = nullptr;
     OnError onError = OnError::Stop;
     bool toVar = false;  // asignación a una variable var
+    ExprP target;        // Store: p[i] = v (puntero crudo, en unsafe)
+    Type declTy;         // let/var con tipo anotado: el tipo final
     Stmt(SK k, Loc l) : k(k), loc(l) {}
 };
 
@@ -71,6 +88,7 @@ struct Slot {
     int id = 0;
     std::vector<Process*> writers;     // en orden de declaración
     std::vector<Process*> eachSubs;    // procesos con on each(este dato)
+    bool soa = false;                  // soa []Struct: una columna por campo en la arena
 };
 
 struct Arena {
@@ -78,13 +96,23 @@ struct Arena {
     Loc loc;
     std::vector<std::unique_ptr<Slot>> slots;
     int id = 0;
+    bool isSystem = false;  // la arena Sistema: datos que escribe el runtime
 };
+
+// Datos del sistema, en este orden (el runtime los ubica por posición).
+inline const char* const SYS_SLOTS[] = {"Argumentos", "Linea", "FinEntrada", "Tecla", "Mensaje", "Conexiones"};
+inline const char* const SYS_TYPES[] = {"[]string", "string", "bool", "string", "MensajeRed", "int"};
+constexpr int N_SYS = 6;
 
 struct Param {
     std::string name;
     Loc loc;
     TypeAnn ann;
     Type ty;
+    // Parámetro función (fn(int) int): la fn que lo recibe se expande en línea.
+    bool isFn = false;
+    std::vector<Type> sigParams;
+    Type sigRet;
 };
 
 struct FnDecl {
@@ -95,6 +123,7 @@ struct FnDecl {
     Type ret;
     ExprP body;
     bool isExtern = false;  // extern fn: función de C, sin cuerpo
+    bool isInline = false;  // recibe funciones: se expande en cada llamada
     int state = 0;          // 0 sin revisar, 1 revisando, 2 lista
 };
 
@@ -146,7 +175,15 @@ struct Process {
     }
 };
 
+// use "archivo.duna" (relativo al archivo que lo usa) o use nombre (biblioteca estándar)
+struct Use {
+    std::string path;
+    bool isStd = false;
+    Loc loc;
+};
+
 struct Program {
+    std::vector<Use> uses;
     std::vector<std::unique_ptr<StructDecl>> structs;
     std::vector<std::unique_ptr<Arena>> arenas;
     std::vector<std::unique_ptr<FnDecl>> fns;

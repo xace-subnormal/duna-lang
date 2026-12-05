@@ -1,0 +1,32 @@
+type Pixel { r: u8, g: u8, b: u8, a: f32 }
+fn brillo(p: Pixel) u8 = u8((int(p.r) + int(p.g) + int(p.b)) / 3)
+fn media(xs: []f32) f32 = sum(xs) / f32(len(xs))
+init {
+    let a: u8 = 250
+    let b: u8 = a + 10
+    let c: i32 = 2_000_000_000
+    let d: i32 = c + c
+    let x: f32 = 0.1
+    print(a, b, b / 3, b < a, c, d, x, float(x), x * 3.0, f32(0.1) == x)
+    let p = Pixel(255, 128, 0, 0.5)
+    print(p, brillo(p), p with { a: 1.0 }, sizeof_ok(p))
+    let xs: []f32 = [1.5, 2.0, 2.25]
+    print(media(xs), xs |> map(v => v * 2.0), max(xs), min(u8(3), u8(200)), abs(i32(-7)))
+    let bytes: []u8 = [104, 111, 108, 97]
+    print(bytes, sum(bytes |> map(v => int(v))), u8(300), i32(3.99), int(-2.5), u8(-1.0), f32(1) / 3.0)
+    load Img
+    Esc = Esc * 3.0
+    unload Img to "build/prueba_numeros.txt"
+    load Img from "build/prueba_numeros.txt"
+    start ver
+}
+fn sizeof_ok(p: Pixel) bool = p.r == 255
+arena Img {
+    data Pix:  []u8 = [1, 2, 255]
+    data Esc:  f32 = 0.1
+    data Cont: i32 = -5
+}
+process ver on tick(1ms) read Pix, Esc, Cont = {
+    print(Pix, Esc, Cont)
+    exit()
+}

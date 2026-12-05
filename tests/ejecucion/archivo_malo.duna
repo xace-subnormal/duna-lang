@@ -1,0 +1,5 @@
+// espera: en 'tests/ejecucion/archivo_malo.datos', línea 2: se esperaba un int, pero encontré '"tres"'
+arena A {
+    data N: int = 0
+}
+init { load A from "tests/ejecucion/archivo_malo.datos" }

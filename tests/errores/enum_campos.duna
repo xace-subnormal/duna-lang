@@ -1,0 +1,7 @@
+// espera: Circulo tiene 1 campo, pero el caso nombra 2
+type Forma { Circulo(r: float), Vacio }
+fn area(f: Forma) float = match f {
+    Circulo(r, x) => r
+    Vacio => 0.0
+}
+init { print(area(Vacio)) }

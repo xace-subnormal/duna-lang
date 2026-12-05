@@ -1,0 +1,8 @@
+// Módulo de prueba: usa otro módulo de la biblioteca.
+use mate
+use "../modulos/geometria.duna"   // usarse a sí mismo no lo carga dos veces
+
+type Punto { x: float, y: float }
+
+fn distancia(a: Punto, b: Punto) float = sqrt(potencia(b.x - a.x, 2) + potencia(b.y - a.y, 2))
+fn circunferencia(r: float) float = tau() * r

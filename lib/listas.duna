@@ -1,0 +1,24 @@
+// Biblioteca estándar de Duna: operaciones con slices de int.  Uso: use listas
+// (Duna todavía no tiene genéricos: para otros tipos, escribe la tubería directamente.)
+
+// ¿Todos los elementos cumplen p? ¿Alguno?
+fn todos(xs: []int, p: fn(int) bool) bool = xs |> filter(x => not p(x)) |> count == 0
+fn alguno(xs: []int, p: fn(int) bool) bool = xs |> filter(p) |> count > 0
+fn contar_si(xs: []int, p: fn(int) bool) int = xs |> filter(p) |> count
+
+// Posición del primer elemento que cumple p, o -1
+fn posicion(xs: []int, p: fn(int) bool) int = {
+    let i = range(len(xs)) |> filter(i => p(xs[i])) |> fold(-1, (r, i) => if r >= 0 { r } else { i })
+    i
+}
+
+// Posición de x, o -1
+fn indice(xs: []int, x: int) int = posicion(xs, v => v == x)
+fn contiene(xs: []int, x: int) bool = indice(xs, x) >= 0
+
+fn invertir(xs: []int) []int = range(len(xs)) |> map(i => xs[len(xs) - 1 - i])
+fn tomar(xs: []int, n: int) []int = xs[:min(max(n, 0), len(xs))]
+fn saltar(xs: []int, n: int) []int = xs[min(max(n, 0), len(xs)):]
+
+// [a, a+paso, ...] mientras sea menor que b
+fn de_a(a: int, b: int, paso: int) []int = range((b - a + paso - 1) / paso) |> map(i => a + i * paso)

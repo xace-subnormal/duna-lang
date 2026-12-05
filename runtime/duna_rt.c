@@ -20,6 +20,7 @@
 // El supervisor aplica lo que init indicó con start (stop por defecto). El programa
 // termina con código 101 si algún proceso se detuvo por un fallo.
 #define _GNU_SOURCE
+#include <ctype.h>
 #include <errno.h>
 #include <math.h>
 #include <pthread.h>
@@ -32,11 +33,34 @@
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <poll.h>
+#include <signal.h>
+#include <sys/socket.h>
+#include <sys/uio.h>
+
+// Escribir a un cliente que se fue no debe matar el programa con SIGPIPE: en Linux
+// y los BSD, MSG_NOSIGNAL en cada envío; en macOS, SO_NOSIGPIPE en cada socket; si
+// no hay ninguna de las dos, se ignora SIGPIPE al empezar a escuchar.
+#ifdef MSG_NOSIGNAL
+#define DUNA_NOSIGNAL MSG_NOSIGNAL
+#else
+#define DUNA_NOSIGNAL 0
+#endif
+#include <termios.h>
 
 typedef struct {
     void *p;
     int64_t len;
 } DunaSlice;
+
+typedef struct {
+    const char *p;
+    int64_t len;
+} DunaStr;
+
+static char *scratch_bytes(int64_t n);
 
 // ---- tablas generadas por el compilador
 extern const int64_t duna_nprocs;
@@ -57,6 +81,7 @@ extern const int64_t duna_each_slot[];
 extern const int64_t duna_each_proc[];
 extern const int64_t duna_each_size[];
 extern void *const duna_each_buf[];
+extern void **const duna_each_base[];
 extern void duna_program_init(void);
 
 #define FLAG_EXCLUSIVE 1
@@ -331,15 +356,6 @@ static double now(void) {
 
 double duna_time(void) { return now(); }
 
-static void sleep_until(double t) {
-    double d = t - now();
-    if (d <= 0) return;
-    struct timespec ts;
-    ts.tv_sec = (time_t)d;
-    ts.tv_nsec = (long)((d - (double)ts.tv_sec) * 1e9);
-    while (nanosleep(&ts, &ts) != 0) {
-    }
-}
 
 // ---------------------------------------------------------------- procesos
 
@@ -364,12 +380,18 @@ typedef struct {
     unsigned char *p;
     size_t head, len, cap;  // bytes: [head, len) están pendientes
     pthread_mutex_t mu;
+    unsigned char *cur;  // el registro que se está procesando
+    size_t curcap;
 } Queue;
 
 static Queue *queues;          // por entrada de duna_each_*
 static int64_t *proc_each;     // por proceso: su cola, o -1
 
-static void queue_push(Queue *q, const void *v, size_t n) {
+// Cada evento es un registro de tamaño variable: [n: 8 bytes][n bytes, rellenado a 8].
+static size_t rec_size(size_t n) { return 8 + ((n + 7) & ~(size_t)7); }
+
+static void queue_push(Queue *q, const void *v, size_t len) {
+    size_t n = rec_size(len);
     mu_lock(&q->mu);
     if (q->len + n > q->cap) {
         if (q->head > 0) {  // compacta antes de crecer
@@ -385,17 +407,28 @@ static void queue_push(Queue *q, const void *v, size_t n) {
             q->cap = c;
         }
     }
-    memcpy(q->p + q->len, v, n);
+    uint64_t l = len;
+    memcpy(q->p + q->len, &l, 8);
+    memcpy(q->p + q->len + 8, v, len);
     q->len += n;
     mu_unlock(&q->mu);
 }
 
-static bool queue_pop(Queue *q, void *v, size_t n) {
+// Saca un registro a *cur (que crece si hace falta y sigue válido hasta el próximo pop).
+static bool queue_pop(Queue *q, unsigned char **cur, size_t *curcap) {
     mu_lock(&q->mu);
     bool ok = q->head < q->len;
     if (ok) {
-        memcpy(v, q->p + q->head, n);
-        q->head += n;
+        uint64_t l;
+        memcpy(&l, q->p + q->head, 8);
+        if (l > *curcap) {
+            free(*cur);
+            *curcap = l * 2;
+            *cur = aligned_alloc(16, (*curcap + 15) & ~(size_t)15);
+            if (!*cur) fatal("sin memoria");
+        }
+        memcpy(*cur, q->p + q->head + 8, l);
+        q->head += rec_size(l);
         if (q->head == q->len) q->head = q->len = 0;
     }
     mu_unlock(&q->mu);
@@ -479,8 +512,11 @@ static void run_proc(int64_t i, bool buffered) {
         run_once(i);
     } else {
         // on each: una activación por cada valor en la cola, en orden.
-        while (queue_pop(&queues[k], duna_each_buf[k], (size_t)duna_each_size[k]))
+        while (queue_pop(&queues[k], &queues[k].cur, &queues[k].curcap)) {
+            memcpy(duna_each_buf[k], queues[k].cur, (size_t)duna_each_size[k]);
+            *duna_each_base[k] = queues[k].cur;
             if (!run_once(i) && on_error[i] != ON_ERROR_CONTINUE) break;
+        }
     }
     current = -1;
     tl_out = NULL;
@@ -501,6 +537,114 @@ static void after_run(int64_t i) {
         exit(101);
     }
     if (on_error[i] == ON_ERROR_STOP) duna_stop(i);
+}
+
+
+// ---------------------------------------------------------------- paralelismo dentro de un proceso
+// Una tubería de map grande se reparte en tramos [lo, hi) entre hilos auxiliares
+// (aparte de los que corren procesos). Cada elemento i va a la posición i, así que el
+// resultado no depende del reparto. Un fallo en un tramo se vuelve a lanzar en el
+// hilo que llamó, después de que terminan todos.
+
+typedef void (*ParFn)(void *, int64_t, int64_t);
+static pthread_mutex_t par_busy = PTHREAD_MUTEX_INITIALIZER;
+static pthread_mutex_t par_mu = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t par_cv = PTHREAD_COND_INITIALIZER, par_done = PTHREAD_COND_INITIALIZER;
+static int par_helpers = -1;  // -1: todavía sin crear
+static ParFn par_fn;
+static void *par_ctx;
+static int64_t par_n, par_chunk;
+static atomic_long par_next;
+static unsigned long par_gen;
+static int par_active;
+static bool par_failed;
+static char par_msg[320];
+static int64_t par_min = 10000;
+
+static void par_run(bool helper) {
+    for (;;) {
+        int64_t lo = atomic_fetch_add(&par_next, par_chunk);
+        if (lo >= par_n) break;
+        int64_t hi = lo + par_chunk < par_n ? lo + par_chunk : par_n;
+        jmp_buf jb, *saved = fail_jmp;
+        fail_jmp = &jb;
+        if (setjmp(jb) == 0) {
+            par_fn(par_ctx, lo, hi);
+        } else {
+            mu_lock(&par_mu);
+            if (!par_failed) snprintf(par_msg, sizeof par_msg, "%s", fail_msg);
+            par_failed = true;
+            mu_unlock(&par_mu);
+            atomic_store(&par_next, par_n);  // los demás tramos no hace falta calcularlos
+        }
+        fail_jmp = saved;
+        if (helper) scratch_reset();  // el resultado no apunta a la memoria temporal
+    }
+}
+
+static void *par_helper(void *arg) {
+    (void)arg;
+    unsigned long seen = 0;
+    for (;;) {
+        mu_lock(&par_mu);
+        while (par_gen == seen) pthread_cond_wait(&par_cv, &par_mu);
+        seen = par_gen;
+        mu_unlock(&par_mu);
+        par_run(true);
+        mu_lock(&par_mu);
+        if (--par_active == 0) pthread_cond_signal(&par_done);
+        mu_unlock(&par_mu);
+    }
+    return NULL;
+}
+
+void duna_parallel_for(ParFn fn, void *ctx, int64_t n) {
+    if (par_helpers < 0) {  // la primera vez (con par_busy tomado nadie más llega aquí a la vez)
+        if (pthread_mutex_trylock(&par_busy) != 0) {
+            fn(ctx, 0, n);
+            return;
+        }
+        if (par_helpers < 0) {
+            const char *h = getenv("DUNA_HILOS"), *m = getenv("DUNA_PAR_MIN");
+            long cores = h ? atol(h) : sysconf(_SC_NPROCESSORS_ONLN);
+            if (m) par_min = atol(m);
+            int k = cores > 1 ? (int)cores - 1 : 0;
+            for (int i = 0; i < k; i++) {
+                pthread_t th;
+                if (pthread_create(&th, NULL, par_helper, NULL) != 0) break;
+                pthread_detach(th);
+                par_helpers = par_helpers < 0 ? 1 : par_helpers + 1;
+            }
+            if (par_helpers < 0) par_helpers = 0;
+        }
+        pthread_mutex_unlock(&par_busy);
+    }
+    // Sin ayudantes, con pocos elementos o si otro proceso los está usando: en este hilo.
+    if (par_helpers == 0 || n < par_min || pthread_mutex_trylock(&par_busy) != 0) {
+        fn(ctx, 0, n);
+        return;
+    }
+    mu_lock(&par_mu);
+    par_fn = fn;
+    par_ctx = ctx;
+    par_n = n;
+    int64_t c = n / (4 * (par_helpers + 1));
+    par_chunk = c < 256 ? 256 : c;
+    atomic_store(&par_next, 0);
+    par_failed = false;
+    par_active = par_helpers;
+    par_gen++;
+    pthread_cond_broadcast(&par_cv);
+    mu_unlock(&par_mu);
+    par_run(false);
+    mu_lock(&par_mu);
+    while (par_active > 0) pthread_cond_wait(&par_done, &par_mu);
+    bool failed = par_failed;
+    char msg[320];
+    snprintf(msg, sizeof msg, "%s", par_msg);
+    mu_unlock(&par_mu);
+    pthread_mutex_unlock(&par_busy);
+    if (failed) failure(msg);
 }
 
 // ---------------------------------------------------------------- hilos
@@ -598,7 +742,769 @@ static void run_waves(void) {
     }
 }
 
-int main(void) {
+
+// ---------------------------------------------------------------- fuentes externas
+// Los datos de la arena Sistema los escribe el runtime, entre oleadas:
+//   Argumentos (al empezar), Linea y FinEntrada (entrada estándar línea por línea),
+//   Tecla (entrada en modo raw, tecla por tecla), Mensaje y Conexiones (red TCP).
+// El bucle principal espera con poll() a la vez los ticks, la entrada y los sockets.
+
+extern const int64_t duna_sys_arena, duna_sys_used;
+extern const int64_t duna_sys_slot[];
+extern void *const duna_sys_ptr[];
+enum { SYS_ARGUMENTOS, SYS_LINEA, SYS_FIN, SYS_TECLA, SYS_MENSAJE, SYS_CONEXIONES };
+#define USED(k) (duna_sys_used & (1ll << (k)))
+
+typedef struct {
+    const char *p;
+    int64_t len;
+} SysStr;
+
+static void set_arguments(int argc, char **argv) {
+    SysStr *xs = malloc((size_t)(argc > 1 ? argc - 1 : 1) * sizeof(SysStr));
+    if (!xs) fatal("sin memoria");
+    for (int i = 1; i < argc; i++) xs[i - 1] = (SysStr){argv[i], (int64_t)strlen(argv[i])};
+    DunaSlice *slot = duna_sys_ptr[SYS_ARGUMENTOS];
+    slot->p = xs;
+    slot->len = argc - 1;
+}
+
+// Los textos publicados viven en memoria del runtime; se conservan los dos últimos
+// de cada dato (los procesos lo leen antes de que llegue el siguiente).
+static char *kept[6][2];
+
+static const char *keep_text(int k, const char *p, size_t n) {
+    char *c = malloc(n ? n : 1);
+    if (!c) fatal("sin memoria");
+    memcpy(c, p, n);
+    free(kept[k][1]);
+    kept[k][1] = kept[k][0];
+    kept[k][0] = c;
+    return c;
+}
+
+// Publica un string (Linea o Tecla): el valor, changed y each (como registro).
+static void publish_text(int k, const char *p, size_t n) {
+    SysStr *g = duna_sys_ptr[k];
+    g->p = keep_text(k, p, n);
+    g->len = (int64_t)n;
+    int64_t slot = duna_sys_slot[k];
+    duna_changed(slot);
+    unsigned char *rec = malloc(16 + n);
+    SysStr h = {(const char *)16, (int64_t)n};
+    memcpy(rec, &h, 16);
+    memcpy(rec + 16, p, n);
+    duna_publish(slot, rec, (int64_t)(16 + n));
+    free(rec);
+}
+
+static void publish_int(int k, int64_t v, size_t size) {
+    if (size == 1) *(bool *)duna_sys_ptr[k] = v != 0;
+    else *(int64_t *)duna_sys_ptr[k] = v;
+    duna_changed(duna_sys_slot[k]);
+    duna_publish(duna_sys_slot[k], duna_sys_ptr[k], (int64_t)size);
+}
+
+// Mensaje es un MensajeRed { cliente: int, texto: string }.
+static void publish_message(int64_t client, const char *p, size_t n) {
+    struct {
+        int64_t cliente;
+        SysStr texto;
+    } *g = duna_sys_ptr[SYS_MENSAJE];
+    g->cliente = client;
+    g->texto.p = keep_text(SYS_MENSAJE, p, n);
+    g->texto.len = (int64_t)n;
+    duna_changed(duna_sys_slot[SYS_MENSAJE]);
+    unsigned char *rec = malloc(24 + n);
+    int64_t hdr[3] = {client, 24, (int64_t)n};
+    memcpy(rec, hdr, 24);
+    memcpy(rec + 24, p, n);
+    duna_publish(duna_sys_slot[SYS_MENSAJE], rec, (int64_t)(24 + n));
+    free(rec);
+}
+
+// ---- entrada estándar
+static bool input_open;           // todavía hay entrada por leer
+static bool raw_mode;
+static struct termios saved_tio;
+static Buf line_buf;
+
+static void restore_terminal(void) {
+    if (raw_mode) tcsetattr(STDIN_FILENO, TCSANOW, &saved_tio);
+    raw_mode = false;
+}
+
+static void on_signal(int sig) {
+    restore_terminal();
+    signal(sig, SIG_DFL);
+    raise(sig);
+}
+
+static void start_input(void) {
+    input_open = USED(SYS_LINEA) || USED(SYS_FIN) || USED(SYS_TECLA);
+    if (!USED(SYS_TECLA) || !isatty(STDIN_FILENO)) return;
+    // Tecla: modo raw (sin eco ni espera de Enter); Ctrl-C sigue funcionando.
+    if (tcgetattr(STDIN_FILENO, &saved_tio) != 0) return;
+    struct termios t = saved_tio;
+    t.c_lflag &= ~(tcflag_t)(ICANON | ECHO);
+    t.c_cc[VMIN] = 1;
+    t.c_cc[VTIME] = 0;
+    if (tcsetattr(STDIN_FILENO, TCSANOW, &t) != 0) return;
+    raw_mode = true;
+    atexit(restore_terminal);
+    signal(SIGINT, on_signal);
+    signal(SIGTERM, on_signal);
+}
+
+static void end_input(void) {
+    input_open = false;
+    restore_terminal();
+    if (USED(SYS_FIN)) {
+        publish_int(SYS_FIN, 1, 1);
+        run_waves();
+    }
+}
+
+// Nombre de la tecla que empieza en p (n bytes disponibles); devuelve cuántos usa.
+static size_t key_name(const unsigned char *p, size_t n, const char **name, size_t *len) {
+    static const struct {
+        const char *seq, *name;
+    } esc[] = {{"\x1b[A", "arriba"}, {"\x1b[B", "abajo"},   {"\x1b[C", "derecha"}, {"\x1b[D", "izquierda"},
+               {"\x1bOA", "arriba"}, {"\x1bOB", "abajo"},   {"\x1bOC", "derecha"}, {"\x1bOD", "izquierda"},
+               {"\x1b[H", "inicio"}, {"\x1b[F", "fin"},     {"\x1b[3~", "suprimir"}};
+    if (p[0] == 0x1b) {
+        for (size_t k = 0; k < sizeof esc / sizeof esc[0]; k++) {
+            size_t l = strlen(esc[k].seq);
+            if (l <= n && memcmp(p, esc[k].seq, l) == 0) {
+                *name = esc[k].name;
+                *len = strlen(esc[k].name);
+                return l;
+            }
+        }
+        *name = "esc";
+        *len = 3;
+        return 1;
+    }
+    switch (p[0]) {
+        case '\r':
+        case '\n': *name = "enter"; *len = 5; return 1;
+        case '\t': *name = "tab"; *len = 3; return 1;
+        case ' ': *name = "espacio"; *len = 7; return 1;
+        case 127:
+        case 8: *name = "borrar"; *len = 6; return 1;
+    }
+    size_t l = 1;  // un carácter UTF-8 completo
+    while (l < n && (p[l] & 0xC0) == 0x80) l++;
+    *name = (const char *)p;
+    *len = l;
+    return l;
+}
+
+static void read_input(void) {
+    unsigned char buf[4096];
+    ssize_t r = read(STDIN_FILENO, buf, sizeof buf);
+    if (r <= 0) {
+        if (USED(SYS_LINEA) && line_buf.len) {  // última línea sin salto final
+            publish_text(SYS_LINEA, line_buf.p, line_buf.len);
+            line_buf.len = 0;
+            run_waves();
+        }
+        end_input();
+        return;
+    }
+    if (USED(SYS_TECLA)) {
+        for (size_t i = 0; i < (size_t)r;) {
+            if (buf[i] == 4) {  // Ctrl-D
+                end_input();
+                return;
+            }
+            const char *name;
+            size_t len;
+            i += key_name(buf + i, (size_t)r - i, &name, &len);
+            publish_text(SYS_TECLA, name, len);
+            run_waves();
+        }
+        return;
+    }
+    // Linea: una activación por línea (sin el salto de línea).
+    for (ssize_t i = 0; i < r; i++) {
+        if (buf[i] != '\n') {
+            Buf *saved = tl_out;
+            tl_out = &line_buf;
+            out((const char *)buf + i, 1);
+            tl_out = saved;
+            continue;
+        }
+        size_t n = line_buf.len;
+        if (n && line_buf.p[n - 1] == '\r') n--;
+        if (USED(SYS_LINEA)) publish_text(SYS_LINEA, line_buf.p, n);
+        line_buf.len = 0;
+        run_waves();
+    }
+}
+
+// ---- red: escuchar(puerto), enviar(cliente, texto), difundir(texto)
+#define MAX_CLIENTS 64
+static int listen_fd = -1;
+static struct {
+    int fd;
+    int64_t id;
+    Buf in;
+} clients[MAX_CLIENTS];
+static int nclients;
+static int64_t next_client = 1;
+
+void duna_escuchar(int64_t port, int64_t line) {
+    char m[160];
+    if (listen_fd >= 0) return;
+    int fd = socket(AF_INET, SOCK_STREAM, 0);
+    int one = 1;
+    setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
+    struct sockaddr_in a = {0};
+    a.sin_family = AF_INET;
+    a.sin_port = htons((uint16_t)port);
+    a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);  // solo esta máquina
+    if (fd < 0 || port <= 0 || port > 65535 || bind(fd, (struct sockaddr *)&a, sizeof a) != 0 || listen(fd, 16) != 0) {
+        snprintf(m, sizeof m, "línea %lld: no pude escuchar en el puerto %lld: %s", (long long)line, (long long)port,
+                 strerror(errno));
+        if (fd >= 0) close(fd);
+        failure(m);
+    }
+    listen_fd = fd;
+#if !defined(MSG_NOSIGNAL) && !defined(SO_NOSIGPIPE)
+    signal(SIGPIPE, SIG_IGN);
+#endif
+}
+
+static int find_client_fd(int fd) {
+    for (int i = 0; i < nclients; i++)
+        if (clients[i].fd == fd) return i;
+    return -1;
+}
+
+static int find_client(int64_t id) {
+    for (int i = 0; i < nclients; i++)
+        if (clients[i].id == id) return i;
+    return -1;
+}
+
+static void send_line(int fd, const char *p, int64_t n) {
+    struct iovec v[2] = {{(void *)p, (size_t)n}, {"\n", 1}};
+    struct msghdr mh = {0};
+    mh.msg_iov = v;
+    mh.msg_iovlen = 2;
+    (void)sendmsg(fd, &mh, DUNA_NOSIGNAL);
+}
+
+void duna_enviar(int64_t id, const char *p, int64_t n) {
+    int i = find_client(id);
+    if (i >= 0) send_line(clients[i].fd, p, n);
+}
+
+void duna_difundir(const char *p, int64_t n) {
+    for (int i = 0; i < nclients; i++) send_line(clients[i].fd, p, n);
+}
+
+static void accept_client(void) {
+    int fd = accept(listen_fd, NULL, NULL);
+    if (fd < 0) return;
+#if !defined(MSG_NOSIGNAL) && defined(SO_NOSIGPIPE)
+    int nosig = 1;
+    setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &nosig, sizeof nosig);
+#endif
+    if (nclients == MAX_CLIENTS) {
+        close(fd);
+        return;
+    }
+    clients[nclients].fd = fd;
+    clients[nclients].id = next_client++;
+    clients[nclients].in.len = 0;
+    nclients++;
+    publish_int(SYS_CONEXIONES, nclients, 8);
+    run_waves();
+}
+
+static void read_client(int i) {
+    char buf[4096];
+    ssize_t r = read(clients[i].fd, buf, sizeof buf);
+    int64_t id = clients[i].id;
+    if (r <= 0) {
+        close(clients[i].fd);
+        free(clients[i].in.p);
+        clients[i] = clients[--nclients];
+        publish_int(SYS_CONEXIONES, nclients, 8);
+        run_waves();
+        return;
+    }
+    Buf *b = &clients[i].in;  // las oleadas no cambian la lista de clientes
+    for (ssize_t k = 0; k < r; k++) {
+        if (buf[k] != '\n') {
+            Buf *saved = tl_out;
+            tl_out = b;
+            out(buf + k, 1);
+            tl_out = saved;
+            continue;
+        }
+        size_t n = b->len;
+        if (n && b->p[n - 1] == '\r') n--;
+        publish_message(id, b->p, n);
+        b->len = 0;
+        run_waves();
+    }
+}
+
+// ---- bucle principal
+static void event_loop(void) {
+    start_input();
+    for (;;) {
+        double best = INFINITY;
+        for (int64_t i = 0; i < duna_nprocs; i++)
+            if (enabled[i] && duna_tick_ms[i] > 0 && arenas_ok(i) && next_tick[i] < best) best = next_tick[i];
+        struct pollfd fds[2 + MAX_CLIENTS];
+        int nfds = 0, in_ix = -1, ls_ix = -1, cl0 = 0;
+        if (input_open) fds[in_ix = nfds++] = (struct pollfd){STDIN_FILENO, POLLIN, 0};
+        if (listen_fd >= 0) fds[ls_ix = nfds++] = (struct pollfd){listen_fd, POLLIN, 0};
+        cl0 = nfds;
+        for (int i = 0; i < nclients; i++) fds[nfds++] = (struct pollfd){clients[i].fd, POLLIN, 0};
+        if (best == INFINITY && nfds == 0) break;  // nada más que esperar
+        fflush(stdout);
+        int timeout = -1;
+        if (best != INFINITY) {
+            double d = (best - now()) * 1000.0;
+            timeout = d <= 0 ? 0 : (int)ceil(d);
+        }
+        int r = poll(fds, (nfds_t)nfds, timeout);
+        if (r < 0 && errno != EINTR) fatal("poll falló");
+        if (r > 0) {
+            if (in_ix >= 0 && fds[in_ix].revents) read_input();
+            if (ls_ix >= 0 && fds[ls_ix].revents) accept_client();
+            // De atrás hacia adelante: read_client puede quitar un cliente de la lista.
+            for (int k = nfds - 1; k >= cl0; k--)
+                if (fds[k].revents) {
+                    int i = find_client_fd(fds[k].fd);
+                    if (i >= 0) read_client(i);
+                }
+        }
+        double t = now();
+        bool due = false;
+        for (int64_t i = 0; i < duna_nprocs; i++) {
+            if (!enabled[i] || duna_tick_ms[i] <= 0 || next_tick[i] > t + 1e-6) continue;
+            atomic_store(&pending[i], true);
+            due = true;
+            double ms = (double)duna_tick_ms[i] / 1000.0;
+            next_tick[i] += ms;
+            if (next_tick[i] < t) next_tick[i] = t + ms;  // no acumular retraso
+        }
+        if (due) run_waves();
+    }
+}
+
+// ---------------------------------------------------------------- archivos
+// unload A to "f" guarda una línea "Nombre = valor" por dato (con la sintaxis de
+// Duna); load A from "f" la lee. Los datos que falten en el archivo toman su valor
+// inicial, y si el archivo no existe, todos. Los nombres desconocidos se ignoran.
+
+void duna_print_quoted(const char *p, int64_t n) {
+    out("\"", 1);
+    int64_t a = 0;
+    for (int64_t i = 0; i < n; i++) {
+        const char *e = p[i] == '"' ? "\\\"" : p[i] == '\\' ? "\\\\" : p[i] == '\n' ? "\\n" : p[i] == '\t' ? "\\t" : NULL;
+        if (!e) continue;
+        out(p + a, (size_t)(i - a));
+        out(e, 2);
+        a = i + 1;
+    }
+    out(p + a, (size_t)(n - a));
+    out("\"", 1);
+}
+
+static char *cpath(const char *p, int64_t n) {
+    char *c = malloc((size_t)n + 1);
+    if (!c) fatal("sin memoria");
+    memcpy(c, p, (size_t)n);
+    c[n] = 0;
+    return c;
+}
+
+// Escribe a un archivo temporal y lo renombra: el archivo nunca queda a medias.
+void duna_file_write(const char *pp, int64_t pn, const char *d, int64_t n, int64_t line) {
+    char *path = cpath(pp, pn), m[400];
+    size_t tl = strlen(path) + 8;
+    char *tmp = malloc(tl);
+    snprintf(tmp, tl, "%s.tmp", path);
+    FILE *f = fopen(tmp, "wb");
+    bool ok = f && fwrite(d, 1, (size_t)n, f) == (size_t)n;
+    if (f && fclose(f) != 0) ok = false;
+    if (ok && rename(tmp, path) != 0) ok = false;
+    if (!ok) {
+        snprintf(m, sizeof m, "línea %lld: no pude guardar '%s': %s", (long long)line, path, strerror(errno));
+        remove(tmp);
+        free(tmp);
+        free(path);
+        failure(m);
+    }
+    free(tmp);
+    free(path);
+}
+
+typedef struct {
+    const char *name, *val;
+    size_t nlen;
+    int line;
+} Entry;
+
+static _Thread_local struct {
+    char *text, *path;
+    Entry *e;
+    int n;
+    int64_t line;  // línea del load en el programa
+    const char *pos;
+    int vline;
+} rd;
+
+static void file_free(void) {
+    free(rd.text);
+    free(rd.path);
+    free(rd.e);
+    rd.text = rd.path = NULL;
+    rd.e = NULL;
+    rd.n = 0;
+}
+
+void duna_file_close(void) { file_free(); }
+
+void duna_file_open(const char *pp, int64_t pn, int64_t line, const char *arena) {
+    file_free();
+    rd.path = cpath(pp, pn);
+    rd.line = line;
+    FILE *f = fopen(rd.path, "rb");
+    if (!f) {
+        if (errno == ENOENT) return;  // sin archivo: valores iniciales
+        char m[400];
+        snprintf(m, sizeof m, "línea %lld: no pude abrir '%s' para cargar %s: %s", (long long)line, rd.path, arena,
+                 strerror(errno));
+        failure(m);
+    }
+    Buf b = {0};
+    char tmp[4096];
+    size_t r;
+    Buf *saved = tl_out;
+    tl_out = &b;
+    while ((r = fread(tmp, 1, sizeof tmp, f)) > 0) out(tmp, r);
+    fclose(f);
+    out("", 1);  // terminador
+    tl_out = saved;
+    rd.text = b.p;
+    int cap = 0, ln = 0;
+    for (char *l = rd.text; l && *l;) {
+        char *nl = strchr(l, '\n');
+        if (nl) *nl = 0;
+        ln++;
+        char *q = l;
+        while (*q == ' ' || *q == '\t' || *q == '\r') q++;
+        if (*q && !(q[0] == '/' && q[1] == '/')) {
+            char *eq = strchr(q, '=');
+            char *ne = q;
+            while (*ne == '_' || isalnum((unsigned char)*ne) || (unsigned char)*ne >= 0x80) ne++;
+            char *t = ne;
+            while (*t == ' ' || *t == '\t') t++;
+            if (!eq || ne == q || t != eq) {
+                char m[400];
+                snprintf(m, sizeof m, "línea %lld: en '%s', línea %d: se esperaba 'Nombre = valor'", (long long)line,
+                         rd.path, ln);
+                failure(m);
+            }
+            if (rd.n == cap) {
+                cap = cap ? cap * 2 : 16;
+                rd.e = realloc(rd.e, (size_t)cap * sizeof(Entry));
+            }
+            rd.e[rd.n++] = (Entry){q, eq + 1, (size_t)(ne - q), ln};
+        }
+        l = nl ? nl + 1 : NULL;
+    }
+}
+
+static void rd_fail(const char *what) {
+    char m[500];
+    const char *p = rd.pos;
+    while (*p == ' ' || *p == '\t') p++;
+    snprintf(m, sizeof m, "línea %lld: en '%s', línea %d: se esperaba %s, pero encontré '%.20s'", (long long)rd.line,
+             rd.path, rd.vline, what, *p ? p : "fin de línea");
+    failure(m);
+}
+
+static void rd_ws(void) {
+    while (*rd.pos == ' ' || *rd.pos == '\t' || *rd.pos == '\r') rd.pos++;
+}
+
+static bool rd_accept(char c) {
+    rd_ws();
+    if (*rd.pos != c) return false;
+    rd.pos++;
+    return true;
+}
+
+static void rd_expect(char c, const char *what) {
+    if (!rd_accept(c)) rd_fail(what);
+}
+
+// Tamaño y alineación del tipo descrito por d (igual que LLVM en x86-64/aarch64).
+static const char *desc_skip(const char *d) {
+    if (*d == '[') return desc_skip(d + 1);
+    if (*d == '<') {  // <Nombre(...)|Nombre(...)>
+        d++;
+        for (;;) {
+            d = desc_skip(strchr(d, '('));
+            if (*d == '>') return d + 1;
+            d++;  // '|'
+        }
+    }
+    if (*d != '(') return d + 1;
+    d++;
+    while (*d != ')') {
+        d = strchr(d, ':') + 1;
+        d = desc_skip(d);
+        if (*d == ',') d++;
+    }
+    return d + 1;
+}
+
+static void desc_layout(const char *d, size_t *size, size_t *align) {
+    switch (*d) {
+        case 'b':
+        case 'u': *size = *align = 1; return;
+        case 'w':
+        case 'g': *size = *align = 4; return;
+        case 's':
+        case '[': *size = 16; *align = 8; return;
+        case '<': {
+            size_t words = 0;
+            d++;
+            for (;;) {
+                const char *v = strchr(d, '(');
+                size_t vs, va;
+                desc_layout(v, &vs, &va);
+                if ((vs + 7) / 8 > words) words = (vs + 7) / 8;
+                d = desc_skip(v);
+                if (*d == '>') break;
+                d++;
+            }
+            *size = 8 + 8 * words;
+            *align = 8;
+            return;
+        }
+        case '(': {
+            size_t off = 0, al = 1;
+            d++;
+            while (*d != ')') {
+                d = strchr(d, ':') + 1;
+                size_t fs, fa;
+                desc_layout(d, &fs, &fa);
+                off = (off + fa - 1) / fa * fa + fs;
+                if (fa > al) al = fa;
+                d = desc_skip(d);
+                if (*d == ',') d++;
+            }
+            *size = (off + al - 1) / al * al;
+            *align = al;
+            return;
+        }
+        default: *size = *align = 8;
+    }
+}
+
+static void rd_value(const char *d, void *dst);
+
+static void rd_string(DunaStr *o) {
+    rd_expect('"', "un texto entre comillas");
+    Buf b = {0};
+    Buf *saved = tl_out;
+    tl_out = &b;
+    for (;;) {
+        char c = *rd.pos;
+        if (!c) {
+            tl_out = saved;
+            free(b.p);
+            rd_fail("el cierre de las comillas");
+        }
+        rd.pos++;
+        if (c == '"') break;
+        if (c == '\\') {
+            char e = *rd.pos++;
+            c = e == 'n' ? '\n' : e == 't' ? '\t' : e == '"' ? '"' : e == '\\' ? '\\' : 0;
+            if (!c) {
+                tl_out = saved;
+                free(b.p);
+                rd.pos -= 2;
+                rd_fail("una secuencia de escape válida (\\n, \\t, \\\" o \\\\)");
+            }
+        }
+        out(&c, 1);
+    }
+    tl_out = saved;
+    char *p = scratch_bytes((int64_t)b.len);
+    if (b.len) memcpy(p, b.p, b.len);
+    free(b.p);
+    o->p = p;
+    o->len = (int64_t)b.len;
+}
+
+static void rd_value(const char *d, void *dst) {
+    rd_ws();
+    char *end;
+    switch (*d) {
+        case 'i': {
+            errno = 0;
+            long long v = strtoll(rd.pos, &end, 10);
+            if (end == rd.pos || errno || *end == '.') rd_fail("un int");
+            rd.pos = end;
+            *(int64_t *)dst = v;
+            return;
+        }
+        case 'w':
+        case 'u': {
+            errno = 0;
+            long long v = strtoll(rd.pos, &end, 10);
+            bool u = *d == 'u';
+            if (end == rd.pos || errno || *end == '.' || v < (u ? 0 : INT32_MIN) || v > (u ? 255 : INT32_MAX))
+                rd_fail(u ? "un u8 (de 0 a 255)" : "un i32");
+            rd.pos = end;
+            if (u) *(uint8_t *)dst = (uint8_t)v;
+            else *(int32_t *)dst = (int32_t)v;
+            return;
+        }
+        case 'g': {
+            float v = strtof(rd.pos, &end);
+            if (end == rd.pos || isalpha((unsigned char)*rd.pos)) rd_fail("un f32");
+            rd.pos = end;
+            *(float *)dst = v;
+            return;
+        }
+        case 'f': {
+            double v = strtod(rd.pos, &end);
+            if (end == rd.pos || isalpha((unsigned char)*rd.pos)) rd_fail("un float");
+            rd.pos = end;
+            *(double *)dst = v;
+            return;
+        }
+        case 'b':
+            if (strncmp(rd.pos, "true", 4) == 0) {
+                *(bool *)dst = true;
+                rd.pos += 4;
+            } else if (strncmp(rd.pos, "false", 5) == 0) {
+                *(bool *)dst = false;
+                rd.pos += 5;
+            } else {
+                rd_fail("true o false");
+            }
+            return;
+        case 's': rd_string(dst); return;
+        case '[': {
+            size_t es, ea;
+            desc_layout(d + 1, &es, &ea);
+            rd_expect('[', "'[' (un slice)");
+            int64_t n = 0, cap = 0;
+            unsigned char *p = NULL;
+            if (!rd_accept(']')) {
+                do {
+                    if (n == cap) {  // crece en scratch: se copia al publicarlo
+                        int64_t nc = cap ? cap * 2 : 8;
+                        unsigned char *np = duna_alloc(0, nc * (int64_t)es);
+                        if (n) memcpy(np, p, (size_t)n * es);
+                        p = np;
+                        cap = nc;
+                    }
+                    memset(p + n * es, 0, es);
+                    rd_value(d + 1, p + n * es);
+                    n++;
+                } while (rd_accept(','));
+                rd_expect(']', "',' o ']'");
+            }
+            ((DunaSlice *)dst)->p = p;
+            ((DunaSlice *)dst)->len = n;
+            return;
+        }
+        case '<': {
+            rd_ws();
+            const char *q = rd.pos;
+            while (*q == '_' || isalnum((unsigned char)*q) || (unsigned char)*q >= 0x80) q++;
+            size_t nl = (size_t)(q - rd.pos);
+            const char *v = d + 1;
+            for (int64_t tag = 0;; tag++) {
+                const char *paren = strchr(v, '(');
+                if ((size_t)(paren - v) == nl && nl && strncmp(v, rd.pos, nl) == 0) {
+                    *(int64_t *)dst = tag;
+                    rd.pos = q;
+                    rd_ws();
+                    // Sin campos, el paréntesis es opcional: Vacio o Vacio()
+                    if (paren[1] == ')' && *rd.pos != '(') return;
+                    rd_value(paren, (unsigned char *)dst + 8);
+                    return;
+                }
+                v = desc_skip(paren);
+                if (*v == '>') break;
+                v++;
+            }
+            rd_fail("una variante del enum");
+            return;
+        }
+        case '(': {
+            while (*rd.pos == '_' || isalnum((unsigned char)*rd.pos) || (unsigned char)*rd.pos >= 0x80) rd.pos++;
+            rd_expect('(', "'(' (un struct)");
+            size_t off = 0;
+            const char *f = d + 1;
+            bool first = true;
+            while (*f != ')') {
+                const char *colon = strchr(f, ':');
+                size_t fs, fa, fl = (size_t)(colon - f);
+                const char *fd = colon + 1;
+                desc_layout(fd, &fs, &fa);
+                off = (off + fa - 1) / fa * fa;
+                if (!first) rd_expect(',', "',' entre campos");
+                first = false;
+                rd_ws();
+                // "campo:" es opcional, pero si está tiene que ser el que corresponde
+                const char *q = rd.pos;
+                while (*q == '_' || isalnum((unsigned char)*q) || (unsigned char)*q >= 0x80) q++;
+                const char *r = q;
+                while (*r == ' ' || *r == '\t') r++;
+                if (q != rd.pos && *r == ':') {
+                    if ((size_t)(q - rd.pos) != fl || strncmp(rd.pos, f, fl) != 0) {
+                        char what[120];
+                        snprintf(what, sizeof what, "el campo '%.*s'", (int)fl, f);
+                        rd_fail(what);
+                    }
+                    rd.pos = r + 1;
+                }
+                rd_value(fd, (unsigned char *)dst + off);
+                off += fs;
+                f = desc_skip(fd);
+                if (*f == ',') f++;
+            }
+            rd_expect(')', "')' (faltan o sobran campos)");
+            return;
+        }
+    }
+}
+
+bool duna_file_get(const char *name, const char *desc, void *dst) {
+    size_t nl = strlen(name);
+    for (int i = rd.n - 1; i >= 0; i--) {  // si se repite, vale la última
+        if (rd.e[i].nlen != nl || strncmp(rd.e[i].name, name, nl) != 0) continue;
+        rd.pos = rd.e[i].val;
+        rd.vline = rd.e[i].line;
+        size_t sz, al;
+        desc_layout(desc, &sz, &al);
+        memset(dst, 0, sz);
+        rd_value(desc, dst);
+        rd_ws();
+        if (*rd.pos) rd_fail("el fin de la línea");
+        return true;
+    }
+    return false;
+}
+
+int main(int argc, char **argv) {
     clock_gettime(CLOCK_MONOTONIC, &t0);
     for (int a = 0; a < MAX_ARENAS; a++) pthread_mutex_init(&arena_mu[a], NULL);
     size_t n = duna_nprocs > 0 ? (size_t)duna_nprocs : 1;
@@ -630,29 +1536,15 @@ int main(void) {
     if (cores < 1) cores = 1;
     nthreads = (int)(cores < (long)n ? cores : (long)n);
 
+    loaded_mask |= 1ull << duna_sys_arena;  // la arena Sistema siempre está cargada
+    set_arguments(argc, argv);
     in_init = true;
     duna_program_init();
     in_init = false;
     scratch_reset();
     run_waves();
 
-    for (;;) {
-        double best = INFINITY;
-        for (int64_t i = 0; i < duna_nprocs; i++)
-            if (enabled[i] && duna_tick_ms[i] > 0 && arenas_ok(i) && next_tick[i] < best) best = next_tick[i];
-        if (best == INFINITY) break;  // nada más que hacer
-        fflush(stdout);
-        sleep_until(best);
-        double t = now();
-        for (int64_t i = 0; i < duna_nprocs; i++) {
-            if (!enabled[i] || duna_tick_ms[i] <= 0 || next_tick[i] > t + 1e-6) continue;
-            atomic_store(&pending[i], true);
-            double ms = (double)duna_tick_ms[i] / 1000.0;
-            next_tick[i] += ms;
-            if (next_tick[i] < t) next_tick[i] = t + ms;  // no acumular retraso
-        }
-        run_waves();
-    }
+    event_loop();
     fflush(stdout);
     memory_report();
     return any_failed ? 101 : 0;
@@ -684,6 +1576,29 @@ void duna_print_int(int64_t v) {
 }
 
 // Imprime el float más corto que, al volver a leerse, da exactamente el mismo valor.
+void duna_print_ptr(const void *p) {
+    char buf[32];
+    snprintf(buf, sizeof buf, p ? "%p" : "nulo", p);
+    out(buf, strlen(buf));
+}
+
+// f32: el texto más corto que vuelve al mismo f32.
+void duna_print_f32(float f) {
+    char buf[64];
+    double a = fabs((double)f);
+    bool plain = isfinite(f) && (a == 0 || (a >= 1e-4 && a < 1e15));
+    for (int prec = plain ? 0 : 1; prec <= (plain ? 24 : 9); prec++) {
+        snprintf(buf, sizeof buf, plain ? "%.*f" : "%.*g", prec, (double)f);
+        if (strtof(buf, NULL) == f) break;
+    }
+    if (plain && strchr(buf, '.')) {
+        size_t n = strlen(buf);
+        while (n > 2 && buf[n - 1] == '0' && buf[n - 2] != '.') buf[--n] = 0;
+    }
+    if (!strpbrk(buf, ".eEn")) strcat(buf, ".0");
+    out(buf, strlen(buf));
+}
+
 void duna_print_float(double d) {
     char buf[400];
     double a = fabs(d);
@@ -728,10 +1643,7 @@ void duna_panic_empty(int64_t line, const char *what) {
 // arena temporal del hilo; al publicarse en un dato, el código generado los copia a
 // la arena del dato.
 
-typedef struct {
-    const char *p;
-    int64_t len;
-} DunaStr;
+
 
 static char *scratch_bytes(int64_t n) { return duna_alloc(0, n > 0 ? n : 1); }
 
@@ -941,4 +1853,50 @@ void *duna_parse_float(const char *p, int64_t n, int64_t line, double *out) {
     if (!*c || *end || errno == ERANGE) return parse_error(p, n, line, "número");
     *out = v;
     return NULL;
+}
+
+// s[a:b] con posiciones en caracteres (como len). s[i] es s[i:i+1].
+void duna_str_slice(DunaStr *o, const char *p, int64_t n, int64_t lo, int64_t hi, bool toEnd, int64_t line) {
+    int64_t chars = duna_str_chars(p, n);
+    if (toEnd) hi = chars;
+    if (lo < 0 || hi > chars || lo > hi) {
+        char m[200];
+        snprintf(m, sizeof m, "línea %lld: posiciones %lld:%lld fuera de rango (el string tiene %lld caracteres)",
+                 (long long)line, (long long)lo, (long long)hi, (long long)chars);
+        failure(m);
+    }
+    int64_t i = 0, c = 0, a = n, b = n;
+    for (; i <= n; i++) {
+        if (i == n || ((unsigned char)p[i] & 0xC0) != 0x80) {
+            if (c == lo && a == n) a = i;
+            if (c == hi) {
+                b = i;
+                break;
+            }
+            c++;
+        }
+    }
+    o->p = p + a;
+    o->len = b - a;
+}
+
+// find(s, t): posición (en caracteres) de la primera aparición de t, o -1.
+int64_t duna_str_find(const char *h, int64_t hn, const char *s, int64_t sn) {
+    int64_t i = find(h, hn, s, sn, 0);
+    return i < 0 ? -1 : duna_str_chars(h, i);
+}
+
+void duna_slice_concat(DunaSlice *o, const void *a, int64_t an, const void *b, int64_t bn, int64_t esz) {
+    unsigned char *d = duna_alloc(0, (an + bn) * esz);
+    if (an) memcpy(d, a, (size_t)(an * esz));
+    if (bn) memcpy(d + an * esz, b, (size_t)(bn * esz));
+    o->p = d;
+    o->len = an + bn;
+}
+
+void duna_panic_slice(int64_t line, int64_t lo, int64_t hi, int64_t len) {
+    char m[200];
+    snprintf(m, sizeof m, "línea %lld: trozo %lld:%lld fuera de rango (el slice tiene %lld elementos)", (long long)line,
+             (long long)lo, (long long)hi, (long long)len);
+    failure(m);
 }

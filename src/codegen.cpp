@@ -24,7 +24,11 @@
 // de entrada y LLVM los convierte en registros (mem2reg).
 #include "codegen.h"
 
+#include <filesystem>
+#include <tuple>
+
 #include <cstring>
+#include <algorithm>
 #include <functional>
 #include <set>
 
@@ -47,11 +51,16 @@ std::string lty(const Type& t) {
     switch (t.k) {
         case TK::Int: return "i64";
         case TK::Float: return "double";
+        case TK::I32: return "i32";
+        case TK::U8: return "i8";
+        case TK::F32: return "float";
         case TK::Bool: return "i1";
         case TK::Struct: return "%\"struct." + t.s->name + "\"";
+        case TK::Enum: return "%\"enum." + t.s->name + "\"";
         case TK::Slice:
         case TK::Str: return "{ ptr, i64 }";
-        case TK::Ptr: return "ptr";
+        case TK::Ptr:
+        case TK::RawPtr: return "ptr";
         default: return "void";
     }
 }
@@ -67,11 +76,26 @@ std::string fconst(double d) {
 // Nombre global entre comillas: admite identificadores con acentos o ñ.
 std::string g(const std::string& prefix, const std::string& name) { return "@\"" + prefix + name + "\""; }
 
+// Sufijo de los intrínsecos de LLVM: llvm.smax.i32, llvm.sqrt.f32...
+std::string isuf(const Type& t) {
+    switch (t.k) {
+        case TK::I32: return "i32";
+        case TK::U8: return "i8";
+        case TK::F32: return "f32";
+        case TK::Float: return "f64";
+        default: return "i64";
+    }
+}
+
 Val zeroOf(const Type& t) {
     switch (t.k) {
-        case TK::Int: return {"0", t};
-        case TK::Float: return {fconst(0), t};
+        case TK::Int:
+        case TK::I32:
+        case TK::U8: return {"0", t};
+        case TK::Float:
+        case TK::F32: return {fconst(0), t};
         case TK::Bool: return {"false", t};
+        case TK::RawPtr: return {"null", t};
         default: return {"zeroinitializer", t};
     }
 }
@@ -82,6 +106,13 @@ using Bound = std::function<void(const Val& n)>;
 class CG {
 public:
     CG(Program& p) : P(p) {}
+    void enableDebug() {
+        debug = true;
+        metaAdd("");  // !0: la unidad de compilación (se completa al final)
+        metaAdd("!{i32 2, !\"Debug Info Version\", i32 3}");
+        metaAdd("!DISubroutineType(types: !{})");
+        metaAdd("!{i32 7, !\"Dwarf Version\", i32 5}");
+    }
     std::string run(const std::string& src);
 
 private:
@@ -92,6 +123,49 @@ private:
     int unsafeDepth = 0;  // dentro de unsafe { } no se comprueban rangos ni divisiones
     std::map<std::string, std::string> strCache;
     std::vector<std::map<std::string, Val>> scopes;
+    // Parámetros función de las fn expandidas en línea: a qué función se refieren y
+    // en qué entorno (variables y parámetros función) se escribió esa función.
+    struct Binding;
+    using BindMap = std::map<std::string, std::shared_ptr<Binding>>;
+    struct Binding {
+        Expr* f;
+        std::vector<std::map<std::string, Val>> scopes;
+        BindMap binds;
+    };
+    BindMap binds;
+    Val applyBinding(const Binding& b, std::vector<Val> args) {
+        if (b.f->k != EK::Lambda) return callFn(b.f->fn, args);
+        auto savedScopes = std::move(scopes);
+        auto savedBinds = std::move(binds);
+        scopes = b.scopes;
+        binds = b.binds;
+        Val v = apply(b.f, args);
+        scopes = std::move(savedScopes);
+        binds = std::move(savedBinds);
+        return v;
+    }
+    Val inlineCall(Expr* e) {
+        FnDecl* fd = e->fn;
+        std::map<std::string, Val> params;
+        BindMap nb;
+        for (size_t i = 0; i < e->a.size(); i++) {
+            Expr* a = e->a[i].get();
+            if (!fd->params[i].isFn) {
+                params[fd->params[i].name] = coerce(expr(a), fd->params[i].ty);
+                continue;
+            }
+            if (a->k == EK::Name && !a->fn && binds.count(a->s)) nb[fd->params[i].name] = binds[a->s];  // reenvío
+            else nb[fd->params[i].name] = std::make_shared<Binding>(Binding{a, scopes, binds});
+        }
+        auto savedScopes = std::move(scopes);
+        auto savedBinds = std::move(binds);
+        scopes = {params};
+        binds = nb;
+        Val v = coerce(expr(fd->body.get()), fd->ret);
+        scopes = std::move(savedScopes);
+        binds = std::move(savedBinds);
+        return v;
+    }
     int errN = 0;
 
     // Contexto de la función que se está generando.
@@ -105,7 +179,69 @@ private:
 
     std::string t() { return "%t" + std::to_string(tmpN++); }
     std::string blk(const char* hint) { return std::string(hint) + std::to_string(blkN++); }
-    void emit(const std::string& s) { body += "  " + s + "\n"; }
+    void emit(const std::string& s) {
+        body += "  " + s;
+        if (dbgSP >= 0 && dbgLoc.line > 0) body += ", !dbg !" + std::to_string(dbgLocId());
+        body += "\n";
+    }
+
+    // Información de depuración (DWARF, con -g): un DISubprogram por fn, proceso e
+    // init, y la línea de origen en cada instrucción.
+    bool debug = false;
+    int dbgSP = -1;  // metadato del subprograma actual (-1: sin información)
+    int dbgFileIdx = 0;
+    Loc dbgLoc;
+    std::vector<std::string> meta;  // metadatos numerados: !i = meta[i]
+    std::map<int, int> dbgFiles;
+    std::map<std::tuple<int, int, int>, int> dbgLocs;
+    int metaAdd(const std::string& m) {
+        meta.push_back(m);
+        return (int)meta.size() - 1;
+    }
+    static std::string quoted(const std::string& s) {
+        std::string r = "\"";
+        for (unsigned char c : s) {
+            if (c == '"' || c == '\\' || c < 32) {
+                char b[4];
+                snprintf(b, sizeof b, "\\%02X", c);
+                r += b;
+            } else {
+                r += (char)c;
+            }
+        }
+        return r + "\"";
+    }
+    int dbgFile(int f) {
+        auto it = dbgFiles.find(f);
+        if (it != dbgFiles.end()) return it->second;
+        std::string path = f < (int)diag.files.size() ? diag.files[f] : "?";
+        std::error_code ec;
+        std::filesystem::path abs = std::filesystem::absolute(path, ec);
+        if (ec) abs = path;
+        return dbgFiles[f] = metaAdd("!DIFile(filename: " + quoted(abs.filename().string()) +
+                                     ", directory: " + quoted(abs.parent_path().string()) + ")");
+    }
+    int dbgLocId() {
+        auto key = std::make_tuple(dbgSP, dbgLoc.line, dbgLoc.col);
+        auto it = dbgLocs.find(key);
+        if (it != dbgLocs.end()) return it->second;
+        return dbgLocs[key] = metaAdd("!DILocation(line: " + std::to_string(dbgLoc.line) + ", column: " +
+                                      std::to_string(dbgLoc.col) + ", scope: !" + std::to_string(dbgSP) + ")");
+    }
+    void dbgBegin(const std::string& name, const std::string& linkage, Loc l) {
+        if (!debug) return;
+        int f = dbgFile(l.file);
+        dbgFileIdx = l.file;
+        dbgLoc = l;
+        std::string line = std::to_string(l.line);
+        dbgSP = metaAdd("distinct !DISubprogram(name: " + quoted(name) + ", linkageName: " + quoted(linkage) +
+                        ", scope: !" + std::to_string(f) + ", file: !" + std::to_string(f) + ", line: " + line +
+                        ", type: !2, scopeLine: " + line +
+                        ", spFlags: DISPFlagDefinition | DISPFlagOptimized, unit: !0)");
+    }
+    void dbgAt(Loc l) {
+        if (dbgSP >= 0 && l.line > 0 && l.file == dbgFileIdx) dbgLoc = l;
+    }
     void label(const std::string& b) {
         body += b + ":\n";
         curBlk = b;
@@ -129,8 +265,13 @@ private:
         curFn = nullptr;
         curProc = nullptr;
         work.clear();
+        dbgSP = -1;
+        dbgLoc = Loc{};
     }
-    void endFn(const std::string& header) { funcs += header + " {\nentry:\n" + allocas + body + "}\n\n"; }
+    void endFn(const std::string& header) {
+        funcs += header + (dbgSP >= 0 ? " !dbg !" + std::to_string(dbgSP) : "") + " {\nentry:\n" + allocas + body + "}\n\n";
+        dbgSP = -1;
+    }
 
     std::string str(const std::string& s);
     Val op(const std::string& ins, const Type& ty) {
@@ -165,7 +306,14 @@ private:
         label(ok);
     }
 
-    Val expr(Expr* e);
+    Val expr(Expr* e) {
+        Loc saved = dbgLoc;
+        dbgAt(e->loc);
+        Val v = expr0(e);
+        dbgLoc = saved;
+        return v;
+    }
+    Val expr0(Expr* e);
     Val name(Expr* e);
     Val binary(Expr* e);
     Val arith(const std::string& o, const Val& l, const Val& r, int line);
@@ -173,6 +321,59 @@ private:
     Val equal(const Val& a, const Val& b);
     Val block(Expr* e);
     Val ifE(Expr* e);
+    Val matchE(Expr* e);
+    // Enums: crear una variante, leer la etiqueta y los datos de la variante activa.
+    std::string enumMem(const Val& v) {
+        std::string m = alloca(lty(v.ty));
+        emit("store " + lty(v.ty) + " " + v.r + ", ptr " + m);
+        return m;
+    }
+    Val enumTag(const std::string& m, const Type& et) {
+        Val p = op("getelementptr " + lty(et) + ", ptr " + m + ", i32 0, i32 0", T_PTR);
+        return op("load i64, ptr " + p.r, T_INT);
+    }
+    Val enumData(const std::string& m, const Type& et, const StructDecl* v) {
+        Val p = op("getelementptr " + lty(et) + ", ptr " + m + ", i32 0, i32 1", T_PTR);
+        Type vt = Type::structOf(v);
+        return op("load " + lty(vt) + ", ptr " + p.r, vt);
+    }
+    Val makeVariant(const StructDecl* v, const Val& data) {
+        Type et = Type::enumOf(v->parent);
+        std::string m = alloca(lty(et));
+        emit("store " + lty(et) + " zeroinitializer, ptr " + m);
+        Val tp = op("getelementptr " + lty(et) + ", ptr " + m + ", i32 0, i32 0", T_PTR);
+        emit("store i64 " + std::to_string(v->tag) + ", ptr " + tp.r);
+        Val dp = op("getelementptr " + lty(et) + ", ptr " + m + ", i32 0, i32 1", T_PTR);
+        emit("store " + lty(data.ty) + " " + data.r + ", ptr " + dp.r);
+        return op("load " + lty(et) + ", ptr " + m, et);
+    }
+    // Aplica f a los datos de la variante activa (solo a las que tienen strings).
+    // Con bytes, f devuelve un i64 y se devuelve ese número (0 si no aplica); si no,
+    // f devuelve los datos cambiados y se devuelve el enum con ellos.
+    Val eachVariant(const Val& v, const std::function<Val(const Val&)>& f, bool bytes) {
+        std::string m = enumMem(v);
+        std::string acc = alloca("i64");
+        emit("store i64 0, ptr " + acc);
+        Val tag = enumTag(m, v.ty);
+        for (auto& var : v.ty.s->variants) {
+            if (!hasStr(Type::structOf(var.get()))) continue;
+            std::string yes = blk("variante"), no = blk("otra");
+            Val c = op("icmp eq i64 " + tag.r + ", " + std::to_string(var->tag), T_BOOL);
+            condBr(c.r, yes, no);
+            label(yes);
+            Val r = f(enumData(m, v.ty, var.get()));
+            if (bytes) {
+                emit("store i64 " + r.r + ", ptr " + acc);
+            } else {
+                Val dp = op("getelementptr " + lty(v.ty) + ", ptr " + m + ", i32 0, i32 1", T_PTR);
+                emit("store " + lty(r.ty) + " " + r.r + ", ptr " + dp.r);
+            }
+            br(no);
+            label(no);
+        }
+        if (bytes) return op("load i64, ptr " + acc, T_INT);
+        return op("load " + lty(v.ty) + ", ptr " + m, v.ty);
+    }
     Val call(Expr* e);
     Val builtin(Expr* e);
     Val apply(Expr* f, std::vector<Val> args);
@@ -181,8 +382,27 @@ private:
     Val reduce(Expr* src, const Val& init, const std::function<Val(const Val& acc, std::vector<Val>& el)>& step);
     void stream(Expr* s, const Bound& onBound, const Body& body);
     void loop(const Val& lo, const Val& hi, const std::function<std::vector<Val>(const Val&)>& gen, const Body& b);
-    void stmt(Stmt* s);
+    void stmt(Stmt* s) {
+        dbgAt(s->loc);
+        stmt0(s);
+    }
+    void stmt0(Stmt* s);
     void printVal(const Val& v, bool quoted = false);
+    Val convert(const Val& v, const Type& to);
+    int parN = 0;
+    Val parallelMap(Expr* e, Slot* s);
+    std::vector<std::string> tailParams;
+    std::string tailStart;
+    static void markTail(Expr* e) {
+        if (!e) return;
+        if (e->k == EK::Call) e->tail = true;
+        if (e->k == EK::If && e->hasValue) {
+            markTail(e->a[1].get());
+            if (e->a.size() > 2) markTail(e->a[2].get());
+        }
+        if (e->k == EK::Block && e->hasValue && !e->stmts.empty()) markTail(e->stmts.back()->e.get());
+    }
+    void genLoad(Arena* a, bool fromFile);
     Val strLit(const std::string& s) {
         return {"{ ptr " + str(s) + ", i64 " + std::to_string(s.size()) + " }", T_STR};
     }
@@ -197,11 +417,160 @@ private:
         return op("load " + lty(ty) + ", ptr " + o, ty);
     }
     Val strBytes(const Val& v);
+    // Eventos de each: un valor se serializa en un registro autocontenido (los
+    // punteros a sus strings y elementos se guardan como posiciones relativas al
+    // registro) y al sacarlo de la cola se corrigen los punteros.
+    Val extraBytes(const Val& v);
+    Val serialize(const Val& v, const std::string& cursor, const std::string& base);
+    Val fixup(const Val& v, const std::string& base);
+    Val relPtr(const std::string& p, const std::string& base) {
+        Val a = op("ptrtoint ptr " + p + " to i64", T_INT), b = op("ptrtoint ptr " + base + " to i64", T_INT);
+        Val d = op("sub i64 " + a.r + ", " + b.r, T_INT);
+        return op("inttoptr i64 " + d.r + " to ptr", T_PTR);
+    }
+    Val absPtr(const std::string& off, const std::string& base) {
+        Val d = op("ptrtoint ptr " + off + " to i64", T_INT);
+        return op("getelementptr i8, ptr " + base + ", i64 " + d.r, T_PTR);
+    }
+    Val bump(const std::string& cursor, const std::string& n, bool align8) {
+        Val c = op("load ptr, ptr " + cursor, T_PTR);
+        if (align8) {
+            Val ci = op("ptrtoint ptr " + c.r + " to i64", T_INT);
+            Val a = op("add i64 " + ci.r + ", 7", T_INT);
+            Val m = op("and i64 " + a.r + ", -8", T_INT);
+            c = op("inttoptr i64 " + m.r + " to ptr", T_PTR);
+        }
+        Val nx = op("getelementptr i8, ptr " + c.r + ", i64 " + n, T_PTR);
+        emit("store ptr " + nx.r + ", ptr " + cursor);
+        return c;
+    }
     Val relocate(const Val& v, const std::string& cursor);
     Val stringBuiltin(Expr* e);
     Val loadSlot(Slot* s);
     void assignSlot(Slot* s, Expr* value);
     void publish(Slot* s, const Val& v, bool always);
+    // ---- soa []Struct: cada campo escalar (aplanado) en su propia columna. Las
+    // columnas van una tras otra, de las de 8 bytes a las de 1 (así quedan alineadas),
+    // y cada una tiene tantos elementos como el slice: el elemento i del campo k
+    // está en base + n * col_k + i * tam_k.
+    struct Leaf {
+        std::vector<int> path;
+        Type t;
+        int size, col;
+    };
+    std::vector<Leaf> leaves(const Type& st) {
+        std::vector<Leaf> out;
+        std::function<void(const StructDecl*, std::vector<int>)> walk = [&](const StructDecl* d, std::vector<int> pre) {
+            for (size_t i = 0; i < d->fields.size(); i++) {
+                std::vector<int> p = pre;
+                p.push_back((int)i);
+                if (d->fields[i].ty.isStruct()) walk(d->fields[i].ty.s, p);
+                else out.push_back({p, d->fields[i].ty, sizeOf(d->fields[i].ty), 0});
+            }
+        };
+        walk(st.s, {});
+        std::stable_sort(out.begin(), out.end(), [](const Leaf& a, const Leaf& b) { return a.size > b.size; });
+        int c = 0;
+        for (auto& l : out) {
+            l.col = c;
+            c += l.size;
+        }
+        return out;
+    }
+    int soaSize(const Type& st) {
+        int n = 0;
+        for (auto& l : leaves(st)) n += l.size;
+        return n;
+    }
+    static std::string idxs(const std::vector<int>& p) {
+        std::string s;
+        for (int i : p) s += ", " + std::to_string(i);
+        return s;
+    }
+    Val soaColPtr(const Leaf& l, const std::string& base, const std::string& n, const std::string& i) {
+        Val off = op("mul i64 " + n + ", " + std::to_string(l.col), T_INT);
+        Val col = op("getelementptr i8, ptr " + base + ", i64 " + off.r, T_PTR);
+        return op("getelementptr " + lty(l.t) + ", ptr " + col.r + ", i64 " + i, T_PTR);
+    }
+    Val soaLoad(const Type& st, const std::string& base, const std::string& n, const std::string& i) {
+        Val acc{"zeroinitializer", st};
+        for (auto& l : leaves(st)) {
+            Val v = op("load " + lty(l.t) + ", ptr " + soaColPtr(l, base, n, i).r, l.t);
+            acc = op("insertvalue " + lty(st) + " " + acc.r + ", " + lty(l.t) + " " + v.r + idxs(l.path), st);
+        }
+        return acc;
+    }
+    void soaStore(const Val& v, const std::string& base, const std::string& n, const std::string& i) {
+        for (auto& l : leaves(v.ty)) {
+            Val x = op("extractvalue " + lty(v.ty) + " " + v.r + idxs(l.path), l.t);
+            emit("store " + lty(l.t) + " " + x.r + ", ptr " + soaColPtr(l, base, n, i).r);
+        }
+    }
+    // AoS → soa (en la arena temporal) y al revés.
+    Val toSoa(const Val& v) {
+        Type et = v.ty.elem(0);
+        Val p = extract(v, 0), n = extract(v, 1);
+        Val bytes = op("mul i64 " + n.r + ", " + std::to_string(soaSize(et)), T_INT);
+        Val buf = op("call ptr @duna_alloc(i64 0, i64 " + bytes.r + ")", T_PTR);
+        loop(intV(0), n, [&](const Val& i) { return std::vector<Val>{i}; },
+             [&](std::vector<Val>& el, const std::string&) {
+                 Val e = op("load " + lty(et) + ", ptr " + elemPtr(et, p.r, el[0].r).r, et);
+                 soaStore(e, buf.r, n.r, el[0].r);
+             });
+        return makeSlice(buf.r, n.r, et);
+    }
+    Val fromSoa(const Val& v) {
+        Type et = v.ty.elem(0);
+        Val p = extract(v, 0), n = extract(v, 1);
+        Val bytes = op("mul i64 " + n.r + ", " + std::to_string(sizeOf(et)), T_INT);
+        Val buf = op("call ptr @duna_alloc(i64 0, i64 " + bytes.r + ")", T_PTR);
+        loop(intV(0), n, [&](const Val& i) { return std::vector<Val>{i}; },
+             [&](std::vector<Val>& el, const std::string&) {
+                 Val e = soaLoad(et, p.r, n.r, el[0].r);
+                 emit("store " + lty(et) + " " + e.r + ", ptr " + elemPtr(et, buf.r, el[0].r).r);
+             });
+        return makeSlice(buf.r, n.r, et);
+    }
+    // Una tubería escrita directamente en columnas (en s, si el proceso lo asigna una
+    // sola vez, o en la arena temporal). Si filter deja menos elementos que el
+    // máximo, las columnas se acercan al final para que su largo sea el del slice.
+    Val collectSoa(Expr* e, Slot* s) {
+        Type et = e->ty.elem(0);
+        int ssz = soaSize(et);
+        std::string outLen = alloca("i64"), cap = alloca("i64");
+        std::string buf;
+        stream(
+            e,
+            [&](const Val& n) {
+                if (s)
+                    buf = op("call ptr @duna_slot_reserve(ptr " + g("wbuf.", s->name) + ", ptr " + g("wcap.", s->name) +
+                                 ", i64 " + std::to_string(s->arena->id) + ", i64 " + n.r + ", i64 " + std::to_string(ssz) + ")",
+                             T_PTR).r;
+                else
+                    buf = op("call ptr @duna_alloc(i64 0, i64 " + op("mul i64 " + n.r + ", " + std::to_string(ssz), T_INT).r + ")",
+                             T_PTR).r;
+                emit("store i64 0, ptr " + outLen);
+                emit("store i64 " + n.r + ", ptr " + cap);
+            },
+            [&](std::vector<Val>& el, const std::string&) {
+                Val l = op("load i64, ptr " + outLen, T_INT);
+                Val c = op("load i64, ptr " + cap, T_INT);
+                soaStore(el[0], buf, c.r, l.r);
+                emit("store i64 " + op("add i64 " + l.r + ", 1", T_INT).r + ", ptr " + outLen);
+            });
+        Val n = op("load i64, ptr " + outLen, T_INT), c = op("load i64, ptr " + cap, T_INT);
+        for (auto& l : leaves(et)) {
+            if (l.col == 0) continue;
+            Val from = op("getelementptr i8, ptr " + buf + ", i64 " + op("mul i64 " + c.r + ", " + std::to_string(l.col), T_INT).r, T_PTR);
+            Val to = op("getelementptr i8, ptr " + buf + ", i64 " + op("mul i64 " + n.r + ", " + std::to_string(l.col), T_INT).r, T_PTR);
+            Val bytes = op("mul i64 " + n.r + ", " + std::to_string(l.size), T_INT);
+            emit("call void @llvm.memmove.p0.p0.i64(ptr " + to.r + ", ptr " + from.r + ", i64 " + bytes.r + ", i1 false)");
+        }
+        return makeSlice(buf, n.r, et);
+    }
+    Val loadSlotRaw(Slot* s);
+    void publishValue(Slot* s, const Val& v, bool always) { publish(s, s->soa ? toSoa(v) : v, always); }
+    void publishEvent(Slot* s);
     void syncWork(Arena* a, bool reload);
     Val coerce(const Val& v, const Type& to);
     Val errPart(const Val& v) { return op("extractvalue " + lty(v.ty) + " " + v.r + ", 1", T_PTR); }
@@ -241,10 +610,16 @@ std::string CG::str(const std::string& s) {
 // Lectura de un dato: dentro de un proceso, los que escribe se leen de su copia
 // local; con on each(Dato), el dato es el valor del evento que se está procesando.
 Val CG::loadSlot(Slot* s) {
+    Val v = loadSlotRaw(s);
+    return s->soa ? fromSoa(v) : v;
+}
+
+// El valor tal como está guardado (en un dato soa, las columnas).
+Val CG::loadSlotRaw(Slot* s) {
     if (curProc) {
         auto w = work.find(s);
         if (w != work.end()) return op("load " + lty(s->ty) + ", ptr " + w->second.val, s->ty);
-        if (curProc->eachSlot == s)
+        if (curProc->eachSlot == s)  // ya corregido en el prólogo del proceso
             return op("load " + lty(s->ty) + ", ptr " + g("each." + curProc->name + ".", s->name), s->ty);
     }
     return op("load " + lty(s->ty) + ", ptr " + g("slot.", s->name), s->ty);
@@ -252,11 +627,13 @@ Val CG::loadSlot(Slot* s) {
 
 void CG::assignSlot(Slot* s, Expr* value) {
     if (!curProc) {  // init y valores iniciales: se publica en el momento
-        publish(s, expr(value), false);
+        publishValue(s, expr(value), false);
         return;
     }
     Work& w = work.at(s);
-    Val v = w.direct && value->ty.k == TK::Stream ? collectInto(value, s) : expr(value);
+    Val v;
+    if (s->soa) v = value->ty.k == TK::Stream ? collectSoa(value, w.direct ? s : nullptr) : toSoa(expr(value));
+    else v = w.direct && value->ty.k == TK::Stream ? collectInto(value, s) : expr(value);
     emit("store " + lty(s->ty) + " " + v.r + ", ptr " + w.val);
     emit("store i1 true, ptr " + w.dirty);
 }
@@ -267,9 +644,10 @@ void CG::publish(Slot* s, const Val& v0, bool always) {
     std::string id = std::to_string(s->id);
     if (s->ty.k == TK::Slice) {
         Val p = extract(v0, 0), n = extract(v0, 1);
+        int esz = s->soa ? soaSize(s->ty.elem(0)) : sizeOf(s->ty.elem(0));
         emit("call void @duna_slot_commit(ptr " + gp + ", ptr " + g("cap.", s->name) + ", ptr " + g("wbuf.", s->name) +
              ", ptr " + g("wcap.", s->name) + ", i64 " + std::to_string(s->arena->id) + ", ptr " + p.r + ", i64 " +
-             n.r + ", i64 " + std::to_string(sizeOf(s->ty.elem(0))) + ")");
+             n.r + ", i64 " + std::to_string(esz) + ")");
         Type et = s->ty.elem(0);
         if (hasStr(et)) {
             // Los elementos ya están en el buffer del dato: copia los bytes de sus strings
@@ -301,6 +679,7 @@ void CG::publish(Slot* s, const Val& v0, bool always) {
                  g("wsbuf.", s->name) + ", ptr " + g("wscap.", s->name) + ")");
         }
         emit("call void @duna_changed(i64 " + id + ")");
+        publishEvent(s);
         return;
     }
     std::string ty = lty(s->ty);
@@ -332,18 +711,122 @@ void CG::publish(Slot* s, const Val& v0, bool always) {
         br(done);
         label(done);
     }
-    // each recibe todos los valores publicados, aunque se repitan.
-    if (!s->eachSubs.empty())
-        emit("call void @duna_publish(i64 " + id + ", ptr " + gp + ", i64 " + std::to_string(sizeOf(s->ty)) + ")");
+    publishEvent(s);
+}
+
+// each recibe todos los valores publicados, aunque se repitan: el valor recién
+// publicado se copia a las colas (como registro autocontenido si tiene punteros).
+void CG::publishEvent(Slot* s) {
+    if (s->eachSubs.empty()) return;
+    std::string gp = g("slot.", s->name), id = std::to_string(s->id), ty = lty(s->ty);
+    if (!hasStr(s->ty) && s->ty.k != TK::Slice) {
+            emit("call void @duna_publish(i64 " + id + ", ptr " + gp + ", i64 " + std::to_string(sizeOf(s->ty)) + ")");
+        } else {
+            Val val = op("load " + ty + ", ptr " + gp, s->ty);
+            Val extra = extraBytes(val);
+            Val total = op("add i64 " + extra.r + ", " + std::to_string(sizeOf(s->ty)), T_INT);
+            Val rec = op("call ptr @duna_alloc(i64 0, i64 " + total.r + ")", T_PTR);
+            std::string cursor = alloca("ptr");
+            Val start = op("getelementptr i8, ptr " + rec.r + ", i64 " + std::to_string(sizeOf(s->ty)), T_PTR);
+            emit("store ptr " + start.r + ", ptr " + cursor);
+            Val ser = serialize(val, cursor, rec.r);
+            emit("store " + ty + " " + ser.r + ", ptr " + rec.r);
+            emit("call void @duna_publish(i64 " + id + ", ptr " + rec.r + ", i64 " + total.r + ")");
+        }
+}
+
+// Bytes que un valor necesita fuera de sí mismo en un registro de evento.
+Val CG::extraBytes(const Val& v) {
+    if (v.ty.isStr()) return extract(v, 1);
+    if (v.ty.isStruct() || v.ty.k == TK::Enum) return strBytes(v);
+    if (v.ty.k != TK::Slice) return intV(0);
+    Type et = v.ty.elem(0);
+    Val p = extract(v, 0), n = extract(v, 1);
+    Val elems = op("mul i64 " + n.r + ", " + std::to_string(sizeOf(et)), T_INT);
+    Val acc = op("add i64 " + elems.r + ", 8", T_INT);  // margen para alinear los elementos
+    if (!hasStr(et)) return acc;
+    std::string a = alloca("i64");
+    emit("store i64 " + acc.r + ", ptr " + a);
+    loop(intV(0), n,
+         [&](const Val& i) {
+             Val ep = elemPtr(et, p.r, i.r);
+             return std::vector<Val>{op("load " + lty(et) + ", ptr " + ep.r, et)};
+         },
+         [&](std::vector<Val>& el, const std::string&) {
+             Val x = op("load i64, ptr " + a, T_INT);
+             Val b = strBytes(el[0]);
+             emit("store i64 " + op("add i64 " + x.r + ", " + b.r, T_INT).r + ", ptr " + a);
+         });
+    return op("load i64, ptr " + a, T_INT);
+}
+
+Val CG::serialize(const Val& v, const std::string& cursor, const std::string& base) {
+    if (v.ty.k == TK::Enum && hasStr(v.ty))
+        return eachVariant(v, [&](const Val& d) { return serialize(d, cursor, base); }, false);
+    if (v.ty.isStr()) {
+        Val p = extract(v, 0), n = extract(v, 1);
+        Val dst = bump(cursor, n.r, false);
+        emit("call void @llvm.memcpy.p0.p0.i64(ptr " + dst.r + ", ptr " + p.r + ", i64 " + n.r + ", i1 false)");
+        return insert(insert({"poison", T_STR}, relPtr(dst.r, base), 0), n, 1);
+    }
+    if (v.ty.isStruct()) {
+        Val acc = v;
+        for (size_t i = 0; i < v.ty.s->fields.size(); i++)
+            if (outOfLine(v.ty.s->fields[i].ty)) acc = insert(acc, serialize(extract(v, (int)i), cursor, base), (int)i);
+        return acc;
+    }
+    if (v.ty.k != TK::Slice) return v;
+    Type et = v.ty.elem(0);
+    Val p = extract(v, 0), n = extract(v, 1);
+    Val bytes = op("mul i64 " + n.r + ", " + std::to_string(sizeOf(et)), T_INT);
+    Val dst = bump(cursor, bytes.r, true);
+    emit("call void @llvm.memcpy.p0.p0.i64(ptr " + dst.r + ", ptr " + p.r + ", i64 " + bytes.r + ", i1 false)");
+    if (hasStr(et))
+        loop(intV(0), n,
+             [&](const Val& i) {
+                 Val ep = elemPtr(et, dst.r, i.r);
+                 return std::vector<Val>{ep, op("load " + lty(et) + ", ptr " + ep.r, et)};
+             },
+             [&](std::vector<Val>& el, const std::string&) {
+                 emit("store " + lty(et) + " " + serialize(el[1], cursor, base).r + ", ptr " + el[0].r);
+             });
+    return makeSlice(relPtr(dst.r, base).r, n.r, et);
+}
+
+Val CG::fixup(const Val& v, const std::string& base) {
+    if (v.ty.k == TK::Enum && hasStr(v.ty))
+        return eachVariant(v, [&](const Val& d) { return fixup(d, base); }, false);
+    if (v.ty.isStr()) return insert(v, absPtr(extract(v, 0).r, base), 0);
+    if (v.ty.isStruct()) {
+        Val acc = v;
+        for (size_t i = 0; i < v.ty.s->fields.size(); i++)
+            if (outOfLine(v.ty.s->fields[i].ty)) acc = insert(acc, fixup(extract(v, (int)i), base), (int)i);
+        return acc;
+    }
+    if (v.ty.k != TK::Slice) return v;
+    Type et = v.ty.elem(0);
+    Val p = absPtr(extract(v, 0).r, base), n = extract(v, 1);
+    if (hasStr(et))
+        loop(intV(0), n,
+             [&](const Val& i) {
+                 Val ep = elemPtr(et, p.r, i.r);
+                 return std::vector<Val>{ep, op("load " + lty(et) + ", ptr " + ep.r, et)};
+             },
+             [&](std::vector<Val>& el, const std::string&) {
+                 emit("store " + lty(et) + " " + fixup(el[1], base).r + ", ptr " + el[0].r);
+             });
+    return insert(v, p, 0);
 }
 
 // Bytes de todos los strings de un valor (escalar o struct).
 Val CG::strBytes(const Val& v) {
     if (v.ty.isStr()) return extract(v, 1);
+    if (v.ty.k == TK::Slice) return extraBytes(v);  // campo slice: elementos (alineados) y lo suyo
+    if (v.ty.k == TK::Enum) return eachVariant(v, [&](const Val& d) { return strBytes(d); }, true);
     Val acc = intV(0);
     if (v.ty.isStruct())
         for (size_t i = 0; i < v.ty.s->fields.size(); i++)
-            if (hasStr(v.ty.s->fields[i].ty)) {
+            if (outOfLine(v.ty.s->fields[i].ty)) {
                 Val b = strBytes(extract(v, (int)i));
                 acc = op("add i64 " + acc.r + ", " + b.r, T_INT);
             }
@@ -353,6 +836,25 @@ Val CG::strBytes(const Val& v) {
 // Copia los bytes de los strings de un valor a partir de *cursor y devuelve el
 // valor apuntando a la copia.
 Val CG::relocate(const Val& v, const std::string& cursor) {
+    if (v.ty.k == TK::Slice) {  // campo slice: copia los elementos (alineados a 8) y lo que contengan
+        Type et = v.ty.elem(0);
+        Val p = extract(v, 0), n = extract(v, 1);
+        Val bytes = op("mul i64 " + n.r + ", " + std::to_string(sizeOf(et)), T_INT);
+        Val dst = bump(cursor, bytes.r, true);
+        emit("call void @llvm.memcpy.p0.p0.i64(ptr " + dst.r + ", ptr " + p.r + ", i64 " + bytes.r + ", i1 false)");
+        if (hasStr(et))
+            loop(intV(0), n,
+                 [&](const Val& i) {
+                     Val ep = elemPtr(et, dst.r, i.r);
+                     return std::vector<Val>{ep, op("load " + lty(et) + ", ptr " + ep.r, et)};
+                 },
+                 [&](std::vector<Val>& el, const std::string&) {
+                     emit("store " + lty(et) + " " + relocate(el[1], cursor).r + ", ptr " + el[0].r);
+                 });
+        return makeSlice(dst.r, n.r, et);
+    }
+    if (v.ty.k == TK::Enum && hasStr(v.ty))
+        return eachVariant(v, [&](const Val& d) { return relocate(d, cursor); }, false);
     if (v.ty.isStr()) {
         Val p = extract(v, 0), n = extract(v, 1);
         Val dst = op("load ptr, ptr " + cursor, T_PTR);
@@ -364,7 +866,7 @@ Val CG::relocate(const Val& v, const std::string& cursor) {
     Val acc = v;
     if (v.ty.isStruct())
         for (size_t i = 0; i < v.ty.s->fields.size(); i++)
-            if (hasStr(v.ty.s->fields[i].ty)) acc = insert(acc, relocate(extract(v, (int)i), cursor), (int)i);
+            if (outOfLine(v.ty.s->fields[i].ty)) acc = insert(acc, relocate(extract(v, (int)i), cursor), (int)i);
     return acc;
 }
 
@@ -385,6 +887,7 @@ void CG::syncWork(Arena* a, bool reload) {
 // expresión que no termina (error(...)) en poison.
 Val CG::coerce(const Val& v, const Type& to) {
     if (to.isVoid() || v.ty == to) return v;
+    if (to.k == TK::RawPtr && v.ty.k == TK::RawPtr) return {v.r, to};
     if (v.ty.isVoid() || v.r == "poison") return {"poison", to};
     if (to.fallible && !v.ty.fallible) {
         Val r = op("insertvalue " + lty(to) + " poison, " + lty(v.ty) + " " + v.r + ", 0", to);
@@ -414,11 +917,13 @@ void CG::raise(const std::string& errPtr) {
 
 // ---------------------------------------------------------------- expresiones
 
-Val CG::expr(Expr* e) {
+Val CG::expr0(Expr* e) {
     if (e->ty.k == TK::Stream) return collect(e);
     switch (e->k) {
-        case EK::Int: return intV(e->ival);
-        case EK::Float: return {fconst(e->fval), T_FLOAT};
+        case EK::Int: return {std::to_string(e->ival), e->ty.isInt() ? Type::of(e->ty.k) : T_INT};
+        case EK::Float:  // una constante float de LLVM tiene que ser exacta en f32
+            if (e->ty.k == TK::F32) return {fconst((double)(float)e->fval), e->ty};
+            return {fconst(e->fval), T_FLOAT};
         case EK::Bool: return {e->bval ? "true" : "false", T_BOOL};
         case EK::Str: return strLit(e->s);
         case EK::Name: return name(e);
@@ -442,6 +947,36 @@ Val CG::expr(Expr* e) {
         case EK::Binary: return binary(e);
         case EK::Index: {
             Val s = expr(e->a[0].get());
+            std::string line = std::to_string(e->loc.line);
+            if (s.ty.k == TK::RawPtr) {  // sin comprobaciones: es unsafe
+                Type et = s.ty.elem(0);
+                Val p = elemPtr(et, s.r, expr(e->a[1].get()).r);
+                return op("load " + lty(et) + ", ptr " + p.r, et);
+            }
+            if (s.ty.isStr()) {  // posiciones en caracteres
+                Val lo = e->a[1] ? expr(e->a[1].get()) : intV(0);
+                Val hi = e->range ? (e->a[2] ? expr(e->a[2].get()) : intV(0))
+                                  : op("add i64 " + lo.r + ", 1", T_INT);
+                bool toEnd = e->range && !e->a[2];
+                return outCall("duna_str_slice", strArgs(s) + ", i64 " + lo.r + ", i64 " + hi.r + ", i1 " +
+                                                     (toEnd ? "true" : "false") + ", i64 " + line,
+                               T_STR);
+            }
+            if (e->range) {
+                Val n = extract(s, 1);
+                Val lo = e->a[1] ? expr(e->a[1].get()) : intV(0);
+                Val hi = e->a[2] ? expr(e->a[2].get()) : n;
+                if (unsafeDepth == 0) {
+                    Val b1 = op("icmp ugt i64 " + hi.r + ", " + n.r, T_BOOL);
+                    Val b2 = op("icmp ugt i64 " + lo.r + ", " + hi.r, T_BOOL);
+                    Val bad = op("or i1 " + b1.r + ", " + b2.r, T_BOOL);
+                    panicIf(bad.r, "call void @duna_panic_slice(i64 " + line + ", i64 " + lo.r + ", i64 " + hi.r +
+                                       ", i64 " + n.r + ")");
+                }
+                Val p = elemPtr(s.ty.elem(0), extract(s, 0).r, lo.r);
+                Val len = op("sub i64 " + hi.r + ", " + lo.r, T_INT);
+                return makeSlice(p.r, len.r, s.ty.elem(0));
+            }
             Val i = expr(e->a[1].get());
             if (unsafeDepth == 0) {
                 Val n = extract(s, 1);
@@ -472,6 +1007,12 @@ Val CG::expr(Expr* e) {
             return v;
         }
         case EK::If: return ifE(e);
+        case EK::Match: return matchE(e);
+        case EK::With: {
+            Val v = expr(e->a[0].get());
+            for (size_t k = 1; k < e->a.size(); k++) v = insert(v, expr(e->a[k].get()), e->fieldOf[k - 1]);
+            return v;
+        }
         case EK::Call: return call(e);
         case EK::Lambda: break;
     }
@@ -480,6 +1021,7 @@ Val CG::expr(Expr* e) {
 
 Val CG::name(Expr* e) {
     if (e->isTime) return op("call double @duna_time()", T_FLOAT);
+    if (e->st) return makeVariant(e->st, {"zeroinitializer", Type::structOf(e->st)});
     if (e->slot) return loadSlot(e->slot);
     for (auto it = scopes.rbegin(); it != scopes.rend(); ++it) {
         auto f = it->find(e->s);
@@ -503,18 +1045,20 @@ Val CG::arith(const std::string& o, const Val& l, const Val& r, int line) {
         return acc;
     }
     std::string args = lty(l.ty) + " " + l.r + ", " + r.r;
-    if (l.ty.k == TK::Float) {
+    if (l.ty.isFloat()) {
         static const std::map<std::string, std::string> fop = {
             {"+", "fadd"}, {"-", "fsub"}, {"*", "fmul"}, {"/", "fdiv"}, {"%", "frem"}};
         return op(fop.at(o) + " " + args, l.ty);
     }
     if ((o == "/" || o == "%") && unsafeDepth == 0) {
-        Val z = op("icmp eq i64 " + r.r + ", 0", T_BOOL);
+        Val z = op("icmp eq " + lty(r.ty) + " " + r.r + ", 0", T_BOOL);
         panicIf(z.r, "call void @duna_panic_div(i64 " + std::to_string(line) + ")");
     }
     static const std::map<std::string, std::string> iop = {
         {"+", "add"}, {"-", "sub"}, {"*", "mul"}, {"/", "sdiv"}, {"%", "srem"}};
-    return op(iop.at(o) + " " + args, l.ty);
+    std::string in = iop.at(o);
+    if (l.ty.k == TK::U8 && (o == "/" || o == "%")) in = o == "/" ? "udiv" : "urem";
+    return op(in + " " + args, l.ty);
 }
 
 Val CG::neg(const Val& v) {
@@ -523,11 +1067,55 @@ Val CG::neg(const Val& v) {
         for (size_t i = 0; i < v.ty.s->fields.size(); i++) acc = insert(acc, neg(extract(v, (int)i)), (int)i);
         return acc;
     }
-    if (v.ty.k == TK::Float) return op("fneg double " + v.r, v.ty);
-    return op("sub i64 0, " + v.r, v.ty);
+    if (v.ty.isFloat()) return op("fneg " + lty(v.ty) + " " + v.r, v.ty);
+    return op("sub " + lty(v.ty) + " 0, " + v.r, v.ty);
 }
 
 Val CG::equal(const Val& a, const Val& b) {
+    if (a.ty.k == TK::Slice) {  // mismo largo y elementos iguales
+        Type et = a.ty.elem(0);
+        Val pa = extract(a, 0), na = extract(a, 1), pb = extract(b, 0), nb = extract(b, 1);
+        std::string res = alloca("i1"), cmp = blk("cmp_elems"), end = blk("fin_igual");
+        Val same = op("icmp eq i64 " + na.r + ", " + nb.r, T_BOOL);
+        emit("store i1 " + same.r + ", ptr " + res);
+        condBr(same.r, cmp, end);
+        label(cmp);
+        loop(intV(0), na,
+             [&](const Val& i) {
+                 Val x = op("load " + lty(et) + ", ptr " + elemPtr(et, pa.r, i.r).r, et);
+                 Val y = op("load " + lty(et) + ", ptr " + elemPtr(et, pb.r, i.r).r, et);
+                 return std::vector<Val>{x, y};
+             },
+             [&](std::vector<Val>& el, const std::string&) {
+                 Val e = equal(el[0], el[1]);
+                 Val r = op("load i1, ptr " + res, T_BOOL);
+                 emit("store i1 " + op("and i1 " + r.r + ", " + e.r, T_BOOL).r + ", ptr " + res);
+             });
+        br(end);
+        label(end);
+        return op("load i1, ptr " + res, T_BOOL);
+    }
+    if (a.ty.k == TK::Enum) {  // misma variante y mismos datos
+        std::string ma = enumMem(a), mb = enumMem(b), res = alloca("i1"), end = blk("fin_igual");
+        emit("store i1 false, ptr " + res);
+        Val ta = enumTag(ma, a.ty), tb = enumTag(mb, b.ty);
+        for (auto& var : a.ty.s->variants) {
+            std::string yes = blk("igual_var"), no = blk("otra");
+            Val c1 = op("icmp eq i64 " + ta.r + ", " + std::to_string(var->tag), T_BOOL);
+            Val c2 = op("icmp eq i64 " + tb.r + ", " + std::to_string(var->tag), T_BOOL);
+            Val c = op("and i1 " + c1.r + ", " + c2.r, T_BOOL);
+            condBr(c.r, yes, no);
+            label(yes);
+            Val eq = var->fields.empty() ? Val{"true", T_BOOL}
+                                         : equal(enumData(ma, a.ty, var.get()), enumData(mb, b.ty, var.get()));
+            emit("store i1 " + eq.r + ", ptr " + res);
+            br(end);
+            label(no);
+        }
+        br(end);
+        label(end);
+        return op("load i1, ptr " + res, T_BOOL);
+    }
     if (a.ty.isStruct()) {
         Val acc{"true", T_BOOL};
         for (size_t i = 0; i < a.ty.s->fields.size(); i++) {
@@ -536,7 +1124,7 @@ Val CG::equal(const Val& a, const Val& b) {
         }
         return acc;
     }
-    if (a.ty.k == TK::Float) return op("fcmp oeq double " + a.r + ", " + b.r, T_BOOL);
+    if (a.ty.isFloat()) return op("fcmp oeq " + lty(a.ty) + " " + a.r + ", " + b.r, T_BOOL);
     if (a.ty.isStr()) return op("call zeroext i1 @duna_str_eq(" + strArgs(a) + ", " + strArgs(b) + ")", T_BOOL);
     return op("icmp eq " + lty(a.ty) + " " + a.r + ", " + b.r, T_BOOL);
 }
@@ -576,6 +1164,23 @@ Val CG::binary(Expr* e) {
     }
     Val l = expr(e->a[0].get());
     Val r = expr(e->a[1].get());
+    if (l.ty.k == TK::RawPtr && (o == "+" || o == "-")) {
+        Type et = l.ty.elem(0);
+        if (r.ty.k == TK::RawPtr) {  // distancia en elementos
+            Val a = op("ptrtoint ptr " + l.r + " to i64", T_INT), b = op("ptrtoint ptr " + r.r + " to i64", T_INT);
+            Val d = op("sub i64 " + a.r + ", " + b.r, T_INT);
+            return op("sdiv exact i64 " + d.r + ", " + std::to_string(sizeOf(et)), T_INT);
+        }
+        Val n = o == "+" ? r : op("sub i64 0, " + r.r, T_INT);
+        return op("getelementptr " + lty(et) + ", ptr " + l.r + ", i64 " + n.r, l.ty);
+    }
+    if (l.ty.k == TK::Slice && o == "+") {
+        Val lp = extract(l, 0), ln = extract(l, 1), rp = extract(r, 0), rn = extract(r, 1);
+        return outCall("duna_slice_concat",
+                       "ptr " + lp.r + ", i64 " + ln.r + ", ptr " + rp.r + ", i64 " + rn.r + ", i64 " +
+                           std::to_string(sizeOf(l.ty.elem(0))),
+                       l.ty);
+    }
     if (l.ty.isStr()) {
         if (o == "+") return outCall("duna_str_concat", strArgs(l) + ", " + strArgs(r), T_STR);
         if (o == "==" || o == "!=") {
@@ -598,7 +1203,9 @@ Val CG::binary(Expr* e) {
         {"<", "fcmp olt"}, {"<=", "fcmp ole"}, {">", "fcmp ogt"}, {">=", "fcmp oge"}};
     static const std::map<std::string, std::string> iop = {
         {"<", "icmp slt"}, {"<=", "icmp sle"}, {">", "icmp sgt"}, {">=", "icmp sge"}};
-    return op((l.ty.k == TK::Float ? fop : iop).at(o) + " " + args, T_BOOL);
+    static const std::map<std::string, std::string> uop = {
+        {"<", "icmp ult"}, {"<=", "icmp ule"}, {">", "icmp ugt"}, {">=", "icmp uge"}};
+    return op((l.ty.isFloat() ? fop : l.ty.k == TK::U8 ? uop : iop).at(o) + " " + args, T_BOOL);
 }
 
 Val CG::block(Expr* e) {
@@ -611,6 +1218,48 @@ Val CG::block(Expr* e) {
     }
     scopes.pop_back();
     return v;
+}
+
+Val CG::matchE(Expr* e) {
+    Val v = expr(e->a[0].get());
+    bool isEnum = v.ty.k == TK::Enum;
+    std::string m;
+    Val tag;
+    if (isEnum) {
+        m = enumMem(v);
+        tag = enumTag(m, v.ty);
+    }
+    std::string end = blk("fin_match");
+    std::vector<std::pair<std::string, std::string>> in;  // valor, bloque
+    for (size_t i = 0; i < e->pats.size(); i++) {
+        Pattern& pt = e->pats[i];
+        std::string body = blk("caso"), next = blk("sig_caso");
+        if (pt.k == Pattern::Else) {
+            br(body);
+        } else {
+            Val c = pt.k == Pattern::Variant ? op("icmp eq i64 " + tag.r + ", " + std::to_string(pt.variant->tag), T_BOOL)
+                                             : equal(v, expr(pt.lit.get()));
+            condBr(c.r, body, next);
+        }
+        label(body);
+        scopes.emplace_back();
+        if (pt.k == Pattern::Variant && !pt.binds.empty()) {
+            Val d = enumData(m, v.ty, pt.variant);
+            for (size_t k = 0; k < pt.binds.size(); k++)
+                if (pt.binds[k] != "_") scopes.back()[pt.binds[k]] = extract(d, (int)k);
+        }
+        Val r = expr(e->a[i + 1].get());
+        scopes.pop_back();
+        if (e->hasValue) in.push_back({coerce(r, e->ty).r, curBlk});
+        br(end);
+        label(next);
+    }
+    emit("unreachable");  // los casos cubren todo (lo verifica sema)
+    label(end);
+    if (!e->hasValue) return {"", Type::of(TK::Void)};
+    std::string phi = "phi " + lty(e->ty) + " ";
+    for (size_t i = 0; i < in.size(); i++) phi += (i ? ", " : "") + std::string("[ ") + in[i].first + ", %" + in[i].second + " ]";
+    return op(phi, e->ty);
 }
 
 Val CG::ifE(Expr* e) {
@@ -654,9 +1303,9 @@ Val CG::callFn(FnDecl* f, const std::vector<Val>& args) {
 
 Val CG::call(Expr* e) {
     if (e->st) {
-        Val acc{"zeroinitializer", e->ty};
+        Val acc{"zeroinitializer", Type::structOf(e->st)};
         for (size_t i = 0; i < e->a.size(); i++) acc = insert(acc, expr(e->a[i].get()), e->fieldOf[i]);
-        return acc;
+        return e->st->parent ? makeVariant(e->st, acc) : acc;
     }
     if (!e->fn && e->s == "error") {
         if (e->a[0]->k == EK::Str) {
@@ -667,14 +1316,29 @@ Val CG::call(Expr* e) {
         }
         return e->ty.isVoid() ? Val{"", e->ty} : Val{"poison", e->ty};
     }
+    if (e->callParam) {
+        std::vector<Val> args;
+        for (auto& a : e->a) args.push_back(expr(a.get()));
+        return coerce(applyBinding(*binds.at(e->s), args), e->ty);
+    }
     if (!e->fn) return builtin(e);
+    if (e->fn->isInline) return inlineCall(e);
     std::vector<Val> args;
     for (auto& a : e->a) args.push_back(expr(a.get()));
+    if (e->tail && e->fn == curFn) {
+        for (size_t i = 0; i < args.size(); i++)
+            emit("store " + lty(e->fn->params[i].ty) + " " + coerce(args[i], e->fn->params[i].ty).r + ", ptr " +
+                 tailParams[i]);
+        br(tailStart);
+        label(blk("tras_cola"));  // bloque inalcanzable: el valor no se usa
+        return e->fn->ret.isVoid() ? Val{"", e->fn->ret} : Val{"poison", e->fn->ret};
+    }
     return callFn(e->fn, args);
 }
 
 // Aplica una función (anónima, que se expande en línea, o con nombre) a valores.
 Val CG::apply(Expr* f, std::vector<Val> args) {
+    if (f->k == EK::Name && !f->fn && binds.count(f->s)) return applyBinding(*binds[f->s], args);
     if (f->k == EK::Lambda) {
         scopes.emplace_back();
         for (size_t i = 0; i < args.size(); i++) scopes.back()[f->params[i]] = args[i];
@@ -755,6 +1419,15 @@ void CG::stream(Expr* s, const Bound& onBound, const Body& body) {
             return;
         }
     }
+    // Fuente: un dato soa, leído por columnas (las que no se usan, el optimizador las descarta).
+    if (s->k == EK::Name && s->slot && s->slot->soa) {
+        Val v = loadSlotRaw(s->slot);
+        Type et = v.ty.elem(0);
+        Val p = extract(v, 0), len = extract(v, 1);
+        onBound(len);
+        loop(intV(0), len, [&](const Val& i) { return std::vector<Val>{soaLoad(et, p.r, len.r, i.r)}; }, body);
+        return;
+    }
     // Fuente: un slice cualquiera.
     Val v = expr(s);
     Type et = v.ty.elem(0);
@@ -772,7 +1445,157 @@ void CG::stream(Expr* s, const Bound& onBound, const Body& body) {
 Val CG::collect(Expr* e) { return collectInto(e, nullptr); }
 
 // Con un dato: escribe el flujo directamente en su buffer de trabajo, en su arena.
+// ¿Se puede calcular esta expresión en otro hilo? Sin efectos ni fallos posibles
+// que dependan del orden (los fallos de índice se vuelven a lanzar al terminar).
+static bool parSafe(Expr* e) {
+    if (!e) return true;
+    if (e->callParam) return false;
+    if (e->k == EK::Call && !e->fn && !e->st) {
+        static const std::set<std::string> bad = {"print", "exit", "error", "escuchar", "enviar", "difundir"};
+        if (bad.count(e->s)) return false;
+    }
+    if (e->k == EK::Unary && e->s == "try") return false;
+    for (auto& a : e->a)
+        if (!parSafe(a.get())) return false;
+    for (auto& st : e->stmts) {
+        if (st->k != SK::Let && st->k != SK::Expr) return false;
+        if (!parSafe(st->e.get())) return false;
+    }
+    for (auto& pt : e->pats)
+        if (!parSafe(pt.lit.get())) return false;
+    return true;
+}
+
+// Una tubería de map sobre un slice, range o dato soa: se compila el cuerpo en una
+// función que calcula un tramo [lo, hi) y el runtime reparte los tramos entre hilos.
+Val CG::parallelMap(Expr* e, Slot* s) {
+    const Val none{"", Type::of(TK::Void)};
+    if (!binds.empty() || (s && s->soa)) return none;
+    std::vector<Expr*> maps;
+    Expr* src = e;
+    while (src->k == EK::Call && !src->fn && !src->st && src->s == "map") {
+        Expr* f = src->a[1].get();
+        if (!(f->k == EK::Lambda || (f->k == EK::Name && f->fn && !f->fn->isInline))) return none;
+        if (f->k == EK::Lambda && !parSafe(f->a[0].get())) return none;
+        maps.insert(maps.begin(), f);
+        src = src->a[0].get();
+    }
+    if (maps.empty()) return none;
+    Type et = e->ty.elem(0);
+    if (outOfLine(et) || et.k == TK::Enum) return none;
+    bool isRange = src->k == EK::Call && !src->fn && !src->st && src->s == "range";
+    bool isSoa = src->k == EK::Name && src->slot && src->slot->soa;
+    if (!isRange && !isSoa && (src->ty.k != TK::Slice || outOfLine(src->ty.elem(0)))) return none;
+    if (src->k == EK::Call && !isRange) {
+        static const std::set<std::string> streams = {"filter", "zip", "map"};
+        if (!src->fn && streams.count(src->s)) return none;
+    }
+
+    // La fuente y el tamaño, en el hilo que llama.
+    Val sv, rlo, n;
+    Type st;
+    if (isRange) {
+        rlo = src->a.size() == 1 ? intV(0) : expr(src->a[0].get());
+        Val hi = expr(src->a[src->a.size() == 1 ? 0 : 1].get());
+        Val d = op("sub i64 " + hi.r + ", " + rlo.r, T_INT);
+        n = op("call i64 @llvm.smax.i64(i64 " + d.r + ", i64 0)", T_INT);
+    } else {
+        sv = isSoa ? loadSlotRaw(src->slot) : expr(src);
+        st = sv.ty.elem(0);
+        n = extract(sv, 1);
+    }
+    std::string buf;
+    if (s)
+        buf = op("call ptr @duna_slot_reserve(ptr " + g("wbuf.", s->name) + ", ptr " + g("wcap.", s->name) + ", i64 " +
+                     std::to_string(s->arena->id) + ", i64 " + n.r + ", i64 " + std::to_string(sizeOf(et)) + ")",
+                 T_PTR).r;
+    else
+        buf = op("call ptr @duna_alloc(i64 0, i64 " + op("mul i64 " + n.r + ", " + std::to_string(sizeOf(et)), T_INT).r + ")",
+                 T_PTR).r;
+
+    // Contexto: las variables visibles, las copias de trabajo del proceso, la fuente y el destino.
+    std::map<std::string, Val> vars;
+    for (auto& sc : scopes)
+        for (auto& [k, v] : sc)
+            if (!v.ty.isVoid() && !v.r.empty()) vars[k] = v;
+    std::vector<std::pair<std::string, Type>> fields;  // valor, tipo
+    auto add = [&](const std::string& r, const Type& t) {
+        fields.push_back({r, t});
+        return (int)fields.size() - 1;
+    };
+    std::map<std::string, int> varIdx;
+    for (auto& [k, v] : vars) varIdx[k] = add(v.r, v.ref ? T_PTR : v.ty);
+    std::map<Slot*, std::pair<int, int>> workIdx;
+    for (auto& [sl, w] : work) workIdx[sl] = {add(w.val, T_PTR), add(w.dirty, T_PTR)};
+    int iBuf = add(buf, T_PTR), iN = add(n.r, T_INT);
+    int iSrc = isRange ? add(rlo.r, T_INT) : add(sv.r, sv.ty);
+    std::string cty = "{ ";
+    for (size_t i = 0; i < fields.size(); i++) cty += (i ? ", " : "") + lty(fields[i].second);
+    cty += " }";
+    std::string ctx = alloca(cty);
+    for (size_t i = 0; i < fields.size(); i++) {
+        Val fp = op("getelementptr " + cty + ", ptr " + ctx + ", i32 0, i32 " + std::to_string(i), T_PTR);
+        emit("store " + lty(fields[i].second) + " " + fields[i].first + ", ptr " + fp.r);
+    }
+
+    // La función del tramo (se genera aparte y se vuelve al estado actual).
+    std::string name = "@\"par." + std::to_string(parN++) + "\"";
+    auto sBody = body, sAllocas = allocas, sBlk = curBlk;
+    auto sScopes = std::move(scopes);  // con move: las referencias a sus nodos siguen valiendo
+    auto sWork = std::move(work);
+    int sUnsafe = unsafeDepth;
+    FnDecl* sFn = curFn;
+    Process* sProc = curProc;
+    int sSP = dbgSP, sFileIdx = dbgFileIdx;
+    Loc sLoc = dbgLoc;
+    beginFn();
+    curProc = sProc;
+    unsafeDepth = sUnsafe;
+    auto ld = [&](int i) {
+        Val fp = op("getelementptr " + cty + ", ptr %ctx, i32 0, i32 " + std::to_string(i), T_PTR);
+        return op("load " + lty(fields[i].second) + ", ptr " + fp.r, fields[i].second);
+    };
+    for (auto& [k, v] : vars) {
+        Val x = ld(varIdx[k]);
+        scopes.back()[k] = {x.r, v.ty, v.ref};
+    }
+    for (auto& [sl, ix] : workIdx) {
+        Work w = sWork.at(sl);
+        w.val = ld(ix.first).r;
+        w.dirty = ld(ix.second).r;
+        work[sl] = w;
+    }
+    Val obuf = ld(iBuf), on = ld(iN), osrc = ld(iSrc);
+    loop({"%lo", T_INT}, {"%hi", T_INT}, [](const Val& i) { return std::vector<Val>{i}; },
+         [&](std::vector<Val>& el, const std::string&) {
+             const Val& i = el[0];
+             Val x;
+             if (isRange) x = op("add i64 " + osrc.r + ", " + i.r, T_INT);
+             else if (isSoa) x = soaLoad(st, extract(osrc, 0).r, on.r, i.r);
+             else x = op("load " + lty(st) + ", ptr " + elemPtr(st, extract(osrc, 0).r, i.r).r, st);
+             for (Expr* f : maps) x = apply(f, {x});
+             emit("store " + lty(et) + " " + coerce(x, et).r + ", ptr " + elemPtr(et, obuf.r, i.r).r);
+         });
+    emit("ret void");
+    endFn("define internal void " + name + "(ptr %ctx, i64 %lo, i64 %hi)");
+    body = sBody;
+    allocas = sAllocas;
+    curBlk = sBlk;
+    scopes = std::move(sScopes);
+    work = std::move(sWork);
+    dbgSP = sSP;
+    dbgFileIdx = sFileIdx;
+    dbgLoc = sLoc;
+    unsafeDepth = sUnsafe;
+    curFn = sFn;
+    curProc = sProc;
+
+    emit("call void @duna_parallel_for(ptr " + name + ", ptr " + ctx + ", i64 " + n.r + ")");
+    return makeSlice(buf, n.r, et);
+}
+
 Val CG::collectInto(Expr* e, Slot* s) {
+    if (Val v = parallelMap(e, s); !v.ty.isVoid()) return v;
     Type et = e->ty.elem(0);
     std::string elt = lty(et);
     std::string outLen = alloca("i64");
@@ -816,12 +1639,30 @@ Val CG::reduce(Expr* src, const Val& init, const std::function<Val(const Val&, s
     return op("load " + ty + ", ptr " + acc, init.ty);
 }
 
+// Conversión entre tipos numéricos. De real a entero se trunca hacia cero (pasando
+// por i64, así los valores fuera de rango dan resultados definidos al truncar).
+Val CG::convert(const Val& v, const Type& to) {
+    if (v.ty.k == to.k) return v;
+    std::string f = lty(v.ty), t = lty(to);
+    int fb = sizeOf(v.ty) * 8, tb = sizeOf(to) * 8;
+    bool fu = v.ty.k == TK::U8;
+    if (v.ty.isInt() && to.isInt())
+        return op(std::string(tb < fb ? "trunc" : fu ? "zext" : "sext") + " " + f + " " + v.r + " to " + t, to);
+    if (v.ty.isInt() && to.isFloat()) return op(std::string(fu ? "uitofp" : "sitofp") + " " + f + " " + v.r + " to " + t, to);
+    if (v.ty.isFloat() && to.isFloat()) return op(std::string(tb < fb ? "fptrunc" : "fpext") + " " + f + " " + v.r + " to " + t, to);
+    Val w = op("call i64 @llvm.fptosi.sat.i64." + isuf(v.ty) + "(" + f + " " + v.r + ")", T_INT);
+    return to.k == TK::Int ? w : op("trunc i64 " + w.r + " to " + t, to);
+}
+
 Val CG::minmax(const std::string& n, const Val& a, const Val& b) {
-    if (a.ty.k == TK::Float)
-        return op("call double @llvm." + std::string(n == "min" ? "minnum" : "maxnum") + ".f64(double " + a.r +
-                      ", double " + b.r + ")",
+    std::string t = lty(a.ty);
+    if (a.ty.isFloat())
+        return op("call " + t + " @llvm." + std::string(n == "min" ? "minnum" : "maxnum") + "." + isuf(a.ty) + "(" +
+                      t + " " + a.r + ", " + t + " " + b.r + ")",
                   a.ty);
-    return op("call i64 @llvm.s" + n + ".i64(i64 " + a.r + ", i64 " + b.r + ")", a.ty);
+    std::string sign = a.ty.k == TK::U8 ? "u" : "s";
+    return op("call " + t + " @llvm." + sign + n + "." + isuf(a.ty) + "(" + t + " " + a.r + ", " + t + " " + b.r + ")",
+              a.ty);
 }
 
 // ---------------------------------------------------------------- biblioteca
@@ -829,14 +1670,33 @@ Val CG::minmax(const std::string& n, const Val& a, const Val& b) {
 // Imprime un valor. Dentro de structs y slices, los strings van entre comillas.
 void CG::printVal(const Val& v, bool quoted) {
     switch (v.ty.k) {
-        case TK::Int: emit("call void @duna_print_int(i64 " + v.r + ")"); break;
+        case TK::Int:
+        case TK::I32:
+        case TK::U8: emit("call void @duna_print_int(i64 " + convert(v, T_INT).r + ")"); break;
         case TK::Float: emit("call void @duna_print_float(double " + v.r + ")"); break;
+        case TK::F32: emit("call void @duna_print_f32(float " + v.r + ")"); break;
+        case TK::RawPtr: emit("call void @duna_print_ptr(ptr " + v.r + ")"); break;
         case TK::Bool: emit("call void @duna_print_bool(i1 zeroext " + v.r + ")"); break;
         case TK::Str:
-            if (quoted) emit("call void @duna_print_str(ptr " + str("\"") + ")");
-            emit("call void @duna_print_bytes(" + strArgs(v) + ")");
-            if (quoted) emit("call void @duna_print_str(ptr " + str("\"") + ")");
+            emit("call void @duna_print_" + std::string(quoted ? "quoted" : "bytes") + "(" + strArgs(v) + ")");
             break;
+        case TK::Enum: {
+            std::string m = enumMem(v), end = blk("fin_variante");
+            Val tag = enumTag(m, v.ty);
+            for (auto& var : v.ty.s->variants) {
+                std::string yes = blk("variante"), no = blk("otra");
+                Val c = op("icmp eq i64 " + tag.r + ", " + std::to_string(var->tag), T_BOOL);
+                condBr(c.r, yes, no);
+                label(yes);
+                if (var->fields.empty()) emit("call void @duna_print_str(ptr " + str(var->name) + ")");
+                else printVal(enumData(m, v.ty, var.get()), true);
+                br(end);
+                label(no);
+            }
+            br(end);
+            label(end);
+            break;
+        }
         case TK::Struct: {
             const StructDecl* d = v.ty.s;
             emit("call void @duna_print_str(ptr " + str(d->name + "(") + ")");
@@ -887,6 +1747,25 @@ Val CG::builtin(Expr* e) {
         emit("call void @duna_print_str(ptr " + str("\n") + ")");
         return none;
     }
+    if (n == "ptr") return {extract(expr(A[0].get()), 0).r, T};
+    if (n == "as_slice") {
+        Val p = expr(A[0].get()), c = expr(A[1].get());
+        return makeSlice(p.r, c.r, T.elem(0));
+    }
+    if (n == "es_nulo") return op("icmp eq ptr " + expr(A[0].get()).r + ", null", T_BOOL);
+    if (n == "escuchar") {
+        emit("call void @duna_escuchar(i64 " + expr(A[0].get()).r + ", i64 " + std::to_string(e->loc.line) + ")");
+        return none;
+    }
+    if (n == "enviar") {
+        Val c = expr(A[0].get());
+        emit("call void @duna_enviar(i64 " + c.r + ", " + strArgs(expr(A[1].get())) + ")");
+        return none;
+    }
+    if (n == "difundir") {
+        emit("call void @duna_difundir(" + strArgs(expr(A[0].get())) + ")");
+        return none;
+    }
     if (n == "exit") {
         Val c = A.empty() ? intV(0) : expr(A[0].get());
         emit("call void @duna_exit(i64 " + c.r + ")");
@@ -898,16 +1777,20 @@ Val CG::builtin(Expr* e) {
         return extract(v, 1);
     }
     if (Val r = stringBuiltin(e); !r.ty.isVoid() || n == "str") return r;
-    if (n == "int" || n == "float" || n == "abs" || n == "sqrt") {
+    if ((n == "int" || n == "float" || n == "abs" || n == "sqrt" || n == "i32" || n == "u8" || n == "f32") &&
+        !e->ty.fallible) {
         Val v = expr(A[0].get());
-        bool isF = v.ty.k == TK::Float;
-        if (n == "int") return isF ? op("fptosi double " + v.r + " to i64", T) : v;
-        if (n == "float") return isF ? v : op("sitofp i64 " + v.r + " to double", T);
-        if (n == "abs")
-            return isF ? op("call double @llvm.fabs.f64(double " + v.r + ")", T)
-                       : op("call i64 @llvm.abs.i64(i64 " + v.r + ", i1 false)", T);
-        if (!isF) v = op("sitofp i64 " + v.r + " to double", T);
-        return op("call double @llvm.sqrt.f64(double " + v.r + ")", T);
+        if (n == "abs") {
+            if (v.ty.k == TK::U8) return v;
+            std::string t = lty(v.ty);
+            return v.ty.isFloat() ? op("call " + t + " @llvm.fabs." + isuf(v.ty) + "(" + t + " " + v.r + ")", T)
+                                  : op("call " + t + " @llvm.abs." + isuf(v.ty) + "(" + t + " " + v.r + ", i1 false)", T);
+        }
+        if (n == "sqrt") {
+            v = convert(v, T);
+            return op("call " + lty(T) + " @llvm.sqrt." + isuf(T) + "(" + lty(T) + " " + v.r + ")", T);
+        }
+        return convert(v, T);
     }
     if (n == "min" || n == "max") {
         if (A.size() == 2) return minmax(n, expr(A[0].get()), expr(A[1].get()));
@@ -957,12 +1840,13 @@ Val CG::stringBuiltin(Expr* e) {
         printVal(v);
         return outCall("duna_capture_end", "", T_STR);
     }
-    static const std::set<std::string> toStr = {"trim", "upper", "lower", "replace", "split"};
+    static const std::set<std::string> toStr = {"trim", "upper", "lower", "replace", "split", "find"};
     static const std::set<std::string> toBool = {"contains", "starts_with", "ends_with"};
     if (toStr.count(n) || toBool.count(n)) {
         std::string args;
         for (auto& a : A) args += (args.empty() ? "" : ", ") + strArgs(expr(a.get()));
         if (toBool.count(n)) return op("call zeroext i1 @duna_str_" + n + "(" + args + ")", T_BOOL);
+        if (n == "find") return op("call i64 @duna_str_find(" + args + ")", T_INT);
         return outCall("duna_str_" + n, args, e->ty);
     }
     if (n == "join") {
@@ -987,15 +1871,17 @@ Val CG::stringBuiltin(Expr* e) {
 
 // ---------------------------------------------------------------- instrucciones
 
-void CG::stmt(Stmt* s) {
+void CG::stmt0(Stmt* s) {
     switch (s->k) {
         case SK::Let: {
             Val v = expr(s->e.get());
+            if (!s->declTy.isVoid()) v = coerce(v, s->declTy);
             scopes.back()[s->name] = v;
             break;
         }
         case SK::Var: {
             Val v = expr(s->e.get());
+            if (!s->declTy.isVoid()) v = coerce(v, s->declTy);
             std::string p = alloca(lty(v.ty));
             emit("store " + lty(v.ty) + " " + v.r + ", ptr " + p);
             Val r{p, v.ty, true};
@@ -1016,11 +1902,38 @@ void CG::stmt(Stmt* s) {
             }
             break;
         case SK::Expr: expr(s->e.get()); break;
+        case SK::Store: {
+            Val b = expr(s->target->a[0].get());
+            Val i = expr(s->target->a[1].get());
+            Type et = b.ty.elem(0);
+            Val v = coerce(expr(s->e.get()), et);
+            Val p = elemPtr(et, b.r, i.r);
+            emit("store " + lty(et) + " " + v.r + ", ptr " + p.r);
+            break;
+        }
         case SK::Load:
-            emit("call void " + g("load.", s->arena->name) + "()");
+            if (s->e)
+                emit("call void " + g("loadfrom.", s->arena->name) + "(" + strArgs(expr(s->e.get())) + ", i64 " +
+                     std::to_string(s->loc.line) + ")");
+            else
+                emit("call void " + g("load.", s->arena->name) + "()");
             if (curProc) syncWork(s->arena, true);
             break;
         case SK::Unload:
+            if (s->e) {  // guarda "Nombre = valor" por cada dato, y escribe el archivo de una vez
+                Val path = expr(s->e.get());
+                emit("call void @duna_capture_begin()");
+                for (auto& sl : s->arena->slots) {
+                    emit("call void @duna_print_str(ptr " + str(sl->name + " = ") + ")");
+                    printVal(loadSlot(sl.get()), true);
+                    emit("call void @duna_print_str(ptr " + str("\n") + ")");
+                }
+                std::string o = alloca("{ ptr, i64 }");
+                emit("call void @duna_capture_end(ptr " + o + ")");
+                Val text = op("load { ptr, i64 }, ptr " + o, T_STR);
+                emit("call void @duna_file_write(" + strArgs(path) + ", " + strArgs(text) + ", i64 " +
+                     std::to_string(s->loc.line) + ")");
+            }
             emit("call void @duna_arena_unload(i64 " + std::to_string(s->arena->id) + ")");
             if (curProc) syncWork(s->arena, false);
             break;
@@ -1035,24 +1948,36 @@ void CG::stmt(Stmt* s) {
 // ---------------------------------------------------------------- declaraciones
 
 void CG::genFn(FnDecl* f) {
+    if (f->isInline) return;  // se expande en cada llamada
     if (f->isExtern) {
         std::string ps;
         for (size_t i = 0; i < f->params.size(); i++) {
             if (i) ps += ", ";
-            ps += lty(f->params[i].ty) + (f->params[i].ty.k == TK::Bool ? " zeroext" : "");
+            ps += lty(f->params[i].ty) + (f->params[i].ty.k == TK::Bool || f->params[i].ty.k == TK::U8 ? " zeroext" : "");
         }
-        std::string ret = lty(f->ret) + (f->ret.k == TK::Bool ? " zeroext" : "");
+        std::string ret = lty(f->ret) + (f->ret.k == TK::Bool || f->ret.k == TK::U8 ? " zeroext" : "");
         funcs += "declare " + ret + " @\"" + f->name + "\"(" + ps + ")\n\n";
         return;
     }
     beginFn();
+    dbgBegin(f->name, "fn." + f->name, f->loc);
+    // Los parámetros viven en variables: una llamada a sí misma en posición de cola
+    // los reemplaza y vuelve al principio (recursión de cola garantizada, sin pila).
     std::string params;
+    tailParams.clear();
     for (size_t i = 0; i < f->params.size(); i++) {
         if (i) params += ", ";
         std::string r = "%a" + std::to_string(i);
         params += lty(f->params[i].ty) + " " + r;
-        scopes.back()[f->params[i].name] = {r, f->params[i].ty};
+        std::string slot = alloca(lty(f->params[i].ty));
+        emit("store " + lty(f->params[i].ty) + " " + r + ", ptr " + slot);
+        scopes.back()[f->params[i].name] = {slot, f->params[i].ty, true};
+        tailParams.push_back(slot);
     }
+    tailStart = blk("inicio");
+    br(tailStart);
+    label(tailStart);
+    markTail(f->body.get());
     curFn = f;
     Val v = coerce(expr(f->body.get()), f->ret);
     emit("ret " + lty(f->ret) + " " + v.r);
@@ -1073,10 +1998,18 @@ static void countAssigns(Expr* e, std::map<Slot*, int>& n, int mult) {
 
 void CG::genProcess(Process* pr) {
     beginFn();
+    dbgBegin(pr->name, "proc." + pr->name, pr->loc);
     curProc = pr;
     std::map<Slot*, int> nAssign;
     countAssigns(pr->body.get(), nAssign, 1);
     if (pr->implicitTarget) nAssign[pr->implicitTarget]++;
+    if (Slot* es = pr->eachSlot; es && (hasStr(es->ty) || es->ty.k == TK::Slice)) {
+        // El evento llega como registro: corrige sus punteros (posiciones relativas).
+        std::string gl = g("each." + pr->name + ".", es->name);
+        Val base = op("load ptr, ptr " + g("eachbase." + pr->name + ".", es->name), T_PTR);
+        Val v = op("load " + lty(es->ty) + ", ptr " + gl, es->ty);
+        emit("store " + lty(es->ty) + " " + fixup(v, base.r).r + ", ptr " + gl);
+    }
     for (Slot* s : P.slots) {
         if (!pr->writable.count(s)) continue;
         Work w;
@@ -1117,7 +2050,40 @@ void CG::genProcess(Process* pr) {
     }
 }
 
+// Descripción de un tipo para el lector de archivos del runtime:
+// i int, f float, b bool, s string, [X slice, (campo:X,campo:X) struct.
+static std::string desc(const Type& t) {
+    switch (t.k) {
+        case TK::Int: return "i";
+        case TK::Float: return "f";
+        case TK::I32: return "w";
+        case TK::U8: return "u";
+        case TK::F32: return "g";
+        case TK::Bool: return "b";
+        case TK::Str: return "s";
+        case TK::Slice: return "[" + desc(t.elem(0));
+        case TK::Enum: {  // <Circulo(r:f)|Vacio()>
+            std::string r = "<";
+            for (size_t i = 0; i < t.s->variants.size(); i++)
+                r += (i ? "|" : "") + t.s->variants[i]->name + desc(Type::structOf(t.s->variants[i].get()));
+            return r + ">";
+        }
+        case TK::Struct: {
+            std::string r = "(";
+            for (size_t i = 0; i < t.s->fields.size(); i++)
+                r += (i ? "," : "") + t.s->fields[i].name + ":" + desc(t.s->fields[i].ty);
+            return r + ")";
+        }
+        default: return "?";
+    }
+}
+
 void CG::genLoad(Arena* a) {
+    genLoad(a, false);
+    genLoad(a, true);
+}
+
+void CG::genLoad(Arena* a, bool fromFile) {
     beginFn();
     emit("call void @duna_arena_load(i64 " + std::to_string(a->id) + ")");
     for (auto& s : a->slots) {
@@ -1133,12 +2099,32 @@ void CG::genLoad(Arena* a) {
         }
     }
     // Al cargar una arena, sus valores iniciales cuentan como publicados.
+    // Con archivo, cada dato que aparece en él reemplaza su valor inicial.
+    if (fromFile)
+        emit("call void @duna_file_open(ptr %path, i64 %plen, i64 %line, ptr " + str(a->name) + ")");
     for (auto& s : a->slots) {
-        Val v = s->init ? expr(s->init.get()) : zeroOf(s->ty);
-        publish(s.get(), v, true);
+        if (!fromFile) {
+            publishValue(s.get(), s->init ? expr(s->init.get()) : zeroOf(s->ty), true);
+            continue;
+        }
+        std::string o = alloca(lty(s->ty));
+        Val found = op("call zeroext i1 @duna_file_get(ptr " + str(s->name) + ", ptr " + str(desc(s->ty)) +
+                           ", ptr " + o + ")",
+                       T_BOOL);
+        std::string yes = blk("archivo"), no = blk("inicial"), done = blk("listo");
+        condBr(found.r, yes, no);
+        label(yes);
+        publishValue(s.get(), op("load " + lty(s->ty) + ", ptr " + o, s->ty), true);
+        br(done);
+        label(no);
+        publishValue(s.get(), s->init ? expr(s->init.get()) : zeroOf(s->ty), true);
+        br(done);
+        label(done);
     }
+    if (fromFile) emit("call void @duna_file_close()");
     emit("ret void");
-    endFn("define internal void " + g("load.", a->name) + "()");
+    endFn(fromFile ? "define internal void " + g("loadfrom.", a->name) + "(ptr %path, i64 %plen, i64 %line)"
+                   : "define internal void " + g("load.", a->name) + "()");
 }
 
 void CG::genTables() {
@@ -1195,11 +2181,32 @@ void CG::genTables() {
     arr("duna_each_proc", "i64", eproc);
     arr("duna_each_size", "i64", esize);
     arr("duna_each_buf", "ptr", ebuf);
+    std::vector<std::string> ebase;
+    for (Process* pr : P.order)
+        if (pr->eachSlot) ebase.push_back(g("eachbase." + pr->name + ".", pr->eachSlot->name));
+    arr("duna_each_base", "ptr", ebase);
     off.push_back(std::to_string(trig.size()));
     globals += "@duna_nslots = constant i64 " + std::to_string(P.slots.size()) + "\n";
     arr("duna_slot_trig_off", "i64", off);
     arr("duna_slot_trig", "i64", trig);
 
+    // Datos del sistema: el runtime los escribe (Argumentos, Linea, Tecla, Mensaje...).
+    {
+        Arena* sys = P.arenas.back().get();
+        std::vector<std::string> ids, ptrs;
+        int64_t used = 0;
+        for (int i = 0; i < N_SYS; i++) {
+            Slot* s = sys->slots[i].get();
+            ids.push_back(std::to_string(s->id));
+            ptrs.push_back(g("slot.", s->name));
+            for (Process* pr : P.order)
+                if (pr->readable.count(s) && pr->started) used |= 1ll << i;
+        }
+        globals += "@duna_sys_arena = constant i64 " + std::to_string(sys->id) + "\n";
+        globals += "@duna_sys_used = constant i64 " + std::to_string(used) + "\n";
+        arr("duna_sys_slot", "i64", ids);
+        arr("duna_sys_ptr", "ptr", ptrs);
+    }
     std::vector<std::string> anames{str("temporal")};
     for (auto& a : P.arenas) anames.push_back(str(a->name));
     globals += "@duna_narenas = constant i64 " + std::to_string(P.arenas.size()) + "\n";
@@ -1209,6 +2216,15 @@ void CG::genTables() {
 std::string CG::run(const std::string& src) {
     std::string types;
     for (auto& st : P.structs) {
+        if (st->isEnum) {
+            types += lty(Type::enumOf(st.get())) + " = type { i64, [" + std::to_string(st->payloadWords) + " x i64] }\n";
+            for (auto& v : st->variants) {
+                types += lty(Type::structOf(v.get())) + " = type { ";
+                for (size_t i = 0; i < v->fields.size(); i++) types += (i ? ", " : "") + lty(v->fields[i].ty);
+                types += " }\n";
+            }
+            continue;
+        }
         types += lty(Type::structOf(st.get())) + " = type { ";
         for (size_t i = 0; i < st->fields.size(); i++) types += (i ? ", " : "") + lty(st->fields[i].ty);
         types += " }\n";
@@ -1228,12 +2244,15 @@ std::string CG::run(const std::string& src) {
     for (auto& pr : P.procs)
         if (pr->eachSlot)
             globals += g("each." + pr->name + ".", pr->eachSlot->name) + " = internal global " +
-                       lty(pr->eachSlot->ty) + " zeroinitializer\n";
+                       lty(pr->eachSlot->ty) + " zeroinitializer\n" + g("eachbase." + pr->name + ".", pr->eachSlot->name) +
+                       " = internal global ptr null\n";
     for (auto& f : P.fns) genFn(f.get());
     for (auto& pr : P.procs) genProcess(pr.get());
-    for (auto& a : P.arenas) genLoad(a.get());
+    for (auto& a : P.arenas)
+        if (!a->isSystem) genLoad(a.get());
 
     beginFn();
+    if (P.init) dbgBegin("init", "duna_program_init", P.init->loc);
     if (P.init) expr(P.init.get());
     emit("ret void");
     endFn("define void @duna_program_init()");
@@ -1243,6 +2262,13 @@ std::string CG::run(const std::string& src) {
     std::string out = "; Módulo generado por dunac a partir de " + src + "\n";
     out += "source_filename = \"" + src + "\"\n\n";
     out += types + "\n" + globals + "\n" + funcs;
+    if (debug) {
+        meta[0] = "distinct !DICompileUnit(language: DW_LANG_C, file: !" + std::to_string(dbgFile(0)) +
+                  ", producer: \"dunac\", isOptimized: true, runtimeVersion: 0, emissionKind: FullDebug)";
+        out += "!llvm.dbg.cu = !{!0}\n!llvm.module.flags = !{!1, !3}\n";
+        for (size_t i = 0; i < meta.size(); i++) out += "!" + std::to_string(i) + " = " + meta[i] + "\n";
+        out += "\n";
+    }
     out += R"(declare ptr @duna_alloc(i64, i64)
 declare void @duna_changed(i64)
 declare void @duna_slot_commit(ptr, ptr, ptr, ptr, i64, ptr, i64, i64)
@@ -1267,17 +2293,35 @@ declare void @duna_str_lower(ptr, ptr, i64)
 declare void @duna_str_replace(ptr, ptr, i64, ptr, i64, ptr, i64)
 declare void @duna_str_split(ptr, ptr, i64, ptr, i64)
 declare void @duna_str_join(ptr, ptr, i64, ptr, i64)
+declare void @duna_str_slice(ptr, ptr, i64, i64, i64, i1 zeroext, i64)
+declare i64 @duna_str_find(ptr, i64, ptr, i64)
+declare void @duna_slice_concat(ptr, ptr, i64, ptr, i64, i64)
+declare void @duna_panic_slice(i64, i64, i64, i64) noreturn
 declare ptr @duna_parse_int(ptr, i64, i64, ptr)
 declare ptr @duna_parse_float(ptr, i64, i64, ptr)
 declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
+declare void @llvm.memmove.p0.p0.i64(ptr, ptr, i64, i1)
+declare void @duna_parallel_for(ptr, ptr, i64)
 declare void @duna_arena_load(i64)
 declare void @duna_arena_unload(i64)
 declare void @duna_start(i64, i64)
 declare void @duna_stop(i64)
 declare void @duna_exit(i64)
+declare void @duna_print_quoted(ptr, i64)
+declare void @duna_file_write(ptr, i64, ptr, i64, i64)
+declare void @duna_file_open(ptr, i64, i64, ptr)
+declare zeroext i1 @duna_file_get(ptr, ptr, ptr)
+declare void @duna_file_close()
+declare void @duna_escuchar(i64, i64)
+declare void @duna_enviar(i64, ptr, i64)
+declare void @duna_difundir(ptr, i64)
 declare double @duna_time()
 declare void @duna_print_int(i64)
 declare void @duna_print_float(double)
+declare void @duna_print_f32(float)
+declare void @duna_print_ptr(ptr)
+declare i64 @llvm.fptosi.sat.i64.f64(double)
+declare i64 @llvm.fptosi.sat.i64.f32(float)
 declare void @duna_print_bool(i1 zeroext)
 declare void @duna_print_str(ptr)
 declare void @duna_panic_index(i64, i64, i64) noreturn
@@ -1290,13 +2334,23 @@ declare double @llvm.maxnum.f64(double, double)
 declare i64 @llvm.abs.i64(i64, i1)
 declare i64 @llvm.smin.i64(i64, i64)
 declare i64 @llvm.smax.i64(i64, i64)
+declare float @llvm.sqrt.f32(float)
+declare float @llvm.fabs.f32(float)
+declare float @llvm.minnum.f32(float, float)
+declare float @llvm.maxnum.f32(float, float)
+declare i32 @llvm.abs.i32(i32, i1)
+declare i32 @llvm.smin.i32(i32, i32)
+declare i32 @llvm.smax.i32(i32, i32)
+declare i8 @llvm.umin.i8(i8, i8)
+declare i8 @llvm.umax.i8(i8, i8)
 )";
     return out;
 }
 
 }  // namespace
 
-std::string codegen(Program& P, const std::string& sourceName) {
+std::string codegen(Program& P, const std::string& sourceName, bool debug) {
     CG cg(P);
+    if (debug) cg.enableDebug();
     return cg.run(sourceName);
 }

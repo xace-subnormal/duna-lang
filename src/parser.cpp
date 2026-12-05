@@ -13,6 +13,8 @@
 // Así `xs |> count == 0` y `a + b |> f` se leen de forma natural.
 #include "parser.h"
 
+#include <set>
+
 namespace {
 
 class Parser {
@@ -85,6 +87,7 @@ private:
     ExprP primary();
     ExprP block();
     ExprP ifExpr();
+    ExprP matchExpr();
     ExprP lambda();
     bool lambdaAhead() const;
     void args(std::vector<ExprP>& out, const char* close, std::vector<std::string>* names = nullptr);
@@ -95,8 +98,20 @@ Program Parser::program() {
     Program P;
     skipNL();
     while (!atEnd()) {
+      size_t start = p;
+      try {
         Loc l = cur().loc;
-        if (is("arena")) arena(P);
+        if (accept("use")) {
+            Use u;
+            u.loc = l;
+            if (cur().t == Tk::Str) {
+                u.path = T[p++].s;
+            } else {
+                u.isStd = true;
+                u.path = ident("un archivo entre comillas o un módulo de la biblioteca (use mate)");
+            }
+            P.uses.push_back(u);
+        } else if (is("arena")) arena(P);
         else if (is("type")) structDecl(P);
         else if (is("fn")) fn(P, false);
         else if (accept("extern")) {
@@ -114,11 +129,19 @@ Program Parser::program() {
                      "unsafe se usa como 'unsafe process ...' o como bloque 'unsafe { ... }'");
             process(P, true);
         } else {
-            fail(l, "se esperaba una declaración (type, arena, fn, extern, process o init), pero encontré " +
+            fail(l, "se esperaba una declaración (use, type, arena, fn, extern, process o init), pero encontré " +
                         describe(cur()));
         }
         if (!atEnd() && cur().t != Tk::NL)
             fail(cur().loc, "sobra " + describe(cur()) + " al final de la declaración");
+      } catch (CompileError&) {
+        // Recuperación: salta hasta la próxima declaración (una palabra clave al
+        // principio de una línea) y sigue.
+        if (diag.errors >= 20) throw;
+        if (!atEnd() && p == start) p++;  // siempre avanza
+        static const std::set<std::string> decl = {"use", "type", "arena", "fn", "extern", "process", "init", "unsafe"};
+        while (!atEnd() && !(cur().loc.col == 1 && cur().t == Tk::Kw && decl.count(cur().s))) p++;
+      }
         skipNL();
     }
     return P;
@@ -128,7 +151,30 @@ TypeAnn Parser::type() {
     TypeAnn t;
     t.loc = cur().loc;
     t.present = true;
+    if (accept("fn")) {  // fn(int, float) bool
+        t.fn = std::make_shared<FnTypeAnn>();
+        t.name = "fn";
+        expect("(", "en el tipo función", "por ejemplo: f: fn(int) int");
+        while (!is(")")) {
+            t.fn->params.push_back(type());
+            if (!accept(",")) break;
+        }
+        expect(")", "para cerrar los parámetros del tipo función");
+        if (cur().t != Tk::Ident && !is("[") && !is("!") && !is("fn"))
+            fail(cur().loc, "falta el tipo de resultado de la función", "por ejemplo: f: fn(int) int");
+        t.fn->ret = type();
+        return t;
+    }
+    if (accept("*")) {
+        t.ptr = true;
+        t.name = ident("el tipo al que apunta (*int, *u8...)");
+        return t;
+    }
     if (accept("!")) t.fallible = true;
+    if (cur().t == Tk::Ident && cur().s == "soa" && T[p + 1].t == Tk::Punct && T[p + 1].s == "[") {
+        p++;  // soa []Struct (no es palabra clave)
+        t.soa = true;
+    }
     if (accept("[")) {
         expect("]", "en el tipo slice", "un slice se escribe []int");
         t.slice = true;
@@ -173,6 +219,36 @@ void Parser::structDecl(Program& P) {
     S->name = ident("el nombre del tipo");
     expect("{", "después del nombre del tipo", "por ejemplo: type Vec2 { x: float, y: float }");
     skipSep();
+    // Si no empieza con "campo:", es un enum: type Forma { Circulo(r: float), Vacio }
+    if (cur().t == Tk::Ident && !(T[p + 1].t == Tk::Punct && T[p + 1].s == ":")) {
+        S->isEnum = true;
+        while (!is("}")) {
+            if (atEnd()) fail(S->loc, "falta '}' para cerrar el tipo '" + S->name + "'");
+            auto V = std::make_unique<StructDecl>();
+            V->loc = cur().loc;
+            V->name = ident("el nombre de una variante");
+            if (accept("(")) {
+                while (!is(")")) {
+                    Field f;
+                    f.loc = cur().loc;
+                    f.name = ident("el nombre de un campo");
+                    expect(":", "después del campo '" + f.name + "'", "los campos llevan tipo: " + f.name + ": float");
+                    f.ann = type();
+                    V->fields.push_back(f);
+                    if (!accept(",")) break;
+                }
+                expect(")", "para cerrar los campos de '" + V->name + "'");
+            }
+            S->variants.push_back(std::move(V));
+            if (is("}")) break;
+            if (!isSep() && !is(","))
+                fail(cur().loc, "se esperaba ',' o un salto de línea entre variantes, pero encontré " + describe(cur()));
+            while (isSep() || is(",")) p++;
+        }
+        p++;
+        P.structs.push_back(std::move(S));
+        return;
+    }
     while (!is("}")) {
         if (atEnd()) fail(S->loc, "falta '}' para cerrar el tipo '" + S->name + "'");
         Field f;
@@ -208,7 +284,7 @@ void Parser::fn(Program& P, bool isExtern) {
     }
     expect(")", "al final de los parámetros");
     if (isExtern) {
-        if (cur().t == Tk::Ident || is("[")) F->retAnn = type();
+        if (cur().t == Tk::Ident || is("[") || is("*")) F->retAnn = type();
         if (is("="))
             fail(cur().loc, "una función extern no tiene cuerpo: está definida en C",
                  "por ejemplo: extern fn cos(x: float) float");
@@ -311,7 +387,7 @@ void Parser::process(Program& P, bool isUnsafe) {
 
 ExprP Parser::expr() {
     ExprP l = orE();
-    if (is("else")) {
+    if (is("else") && !(T[p + 1].t == Tk::Punct && T[p + 1].s == "=>")) {  // "else =>" es un caso de match
         // f(x) else 0: el valor de la derecha reemplaza a un error.
         ExprP b = mk(EK::Binary, cur().loc);
         b->s = T[p++].s;
@@ -473,9 +549,33 @@ ExprP Parser::postfix() {
             ExprP ix = mk(EK::Index, cur().loc);
             p++;
             ix->a.push_back(std::move(e));
-            ix->a.push_back(expr());
+            ix->a.push_back(is(":") ? nullptr : expr());
+            if (accept(":")) {  // xs[a:b], xs[a:], xs[:b]
+                ix->range = true;
+                ix->a.push_back(is("]") ? nullptr : expr());
+            } else if (!ix->a[1]) {
+                fail(cur().loc, "falta el índice", "por ejemplo: xs[0] o xs[1:3]");
+            }
             expect("]", "al final del índice");
             e = std::move(ix);
+        } else if (is("with")) {
+            // p with { campo: valor, ... }: una copia de p con esos campos cambiados.
+            ExprP w = mk(EK::With, cur().loc);
+            p++;
+            w->a.push_back(std::move(e));
+            expect("{", "después de with", "por ejemplo: p with { x: 1.0 }");
+            skipSep();
+            while (!is("}")) {
+                w->argNames.push_back(ident("el nombre de un campo"));
+                expect(":", "después del campo", "por ejemplo: p with { x: 1.0 }");
+                w->a.push_back(expr());
+                if (is("}")) break;
+                if (!isSep() && !is(","))
+                    fail(cur().loc, "se esperaba ',' o un salto de línea entre campos, pero encontré " + describe(cur()));
+                while (isSep() || is(",")) p++;
+            }
+            p++;
+            e = std::move(w);
         } else if (is(".")) {
             Loc l = cur().loc;
             p++;
@@ -577,6 +677,7 @@ ExprP Parser::primary() {
     }
     if (is("{")) return block();
     if (is("if")) return ifExpr();
+    if (is("match")) return matchExpr();
     if (is("!")) fail(t.loc, "'!' solo se usa en tipos (!int)", "para negar se escribe 'not', por ejemplo: not listo");
     if (is("unsafe")) {
         p++;
@@ -595,15 +696,72 @@ ExprP Parser::block() {
     skipSep();
     while (!is("}")) {
         if (atEnd()) fail(b->loc, "falta '}' para cerrar este bloque");
-        b->stmts.push_back(stmt());
-        if (is("}")) break;
-        if (!isSep())
-            fail(cur().loc, "se esperaba un salto de línea o '}' después de la instrucción, pero encontré " +
-                                describe(cur()));
+        try {
+            b->stmts.push_back(stmt());
+            if (is("}")) break;
+            if (!isSep())
+                fail(cur().loc, "se esperaba un salto de línea o '}' después de la instrucción, pero encontré " +
+                                    describe(cur()));
+        } catch (CompileError&) {
+            // Recuperación: se descarta la instrucción hasta el fin de la línea (o del
+            // bloque) y se sigue, para informar varios errores de una vez.
+            if (diag.errors >= 20) throw;
+            int depth = 0;
+            while (!atEnd()) {
+                if (depth == 0 && (cur().t == Tk::NL || is("}"))) break;
+                if (is("(") || is("[") || is("{")) depth++;
+                if (is(")") || is("]") || is("}")) depth--;
+                p++;
+            }
+            if (is("}")) break;
+        }
         skipSep();
     }
     p++;
     return b;
+}
+
+// match valor { Patrón => expresión ... }
+ExprP Parser::matchExpr() {
+    ExprP e = mk(EK::Match, cur().loc);
+    p++;
+    e->a.push_back(expr());
+    expect("{", "después del valor del match", "por ejemplo: match f { Circulo(r) => r * r, Vacio => 0.0 }");
+    skipSep();
+    while (!is("}")) {
+        if (atEnd()) fail(e->loc, "falta '}' para cerrar el match");
+        Pattern pt;
+        pt.loc = cur().loc;
+        if (accept("else")) {
+            pt.k = Pattern::Else;
+        } else if (cur().t == Tk::Ident) {
+            pt.k = Pattern::Variant;
+            pt.name = T[p++].s;
+            if (accept("(")) {
+                pt.parens = true;
+                while (!is(")")) {
+                    pt.binds.push_back(ident("un nombre para el campo"));
+                    if (!accept(",")) break;
+                }
+                expect(")", "para cerrar el patrón");
+            }
+        } else if (cur().t == Tk::Int || cur().t == Tk::Str || is("true") || is("false") || is("-")) {
+            pt.k = Pattern::Lit;
+            pt.lit = unary();
+        } else {
+            fail(cur().loc, "se esperaba un caso (una variante, un valor o else), pero encontré " + describe(cur()),
+                 "por ejemplo: Circulo(r) => 3.14 * r * r");
+        }
+        expect("=>", "después del caso", "por ejemplo: Vacio => 0.0");
+        e->a.push_back(expr());
+        e->pats.push_back(std::move(pt));
+        if (is("}")) break;
+        if (!isSep() && !is(","))
+            fail(cur().loc, "se esperaba ',' o un salto de línea entre casos, pero encontré " + describe(cur()));
+        while (isSep() || is(",")) p++;
+    }
+    p++;
+    return e;
 }
 
 ExprP Parser::ifExpr() {
@@ -646,9 +804,12 @@ StmtP Parser::stmt() {
             s->loc = cur().loc;
             s->name = ident(sm.k == SK::Start || sm.k == SK::Stop ? "el nombre de un proceso"
                                                                    : "el nombre de una arena");
-            if (cur().t == Tk::Ident && cur().s == "from")
-                fail(cur().loc, "'load ... from' todavía no está implementado en esta versión",
-                     "por ahora los datos toman su valor inicial de la declaración 'data'");
+            // load A from "archivo" / unload A to "archivo" (from y to no son palabras clave)
+            const char* prep = sm.k == SK::Load ? "from" : sm.k == SK::Unload ? "to" : nullptr;
+            if (prep && cur().t == Tk::Ident && cur().s == prep) {
+                p++;
+                s->e = expr();
+            }
             if (sm.k == SK::Start && accept("on")) {
                 if (!(cur().t == Tk::Ident && cur().s == "error"))
                     fail(cur().loc, "se esperaba 'error' después de 'start " + s->name + " on'",
@@ -667,6 +828,13 @@ StmtP Parser::stmt() {
         }
     }
     ExprP e = expr();
+    if (is("=") && e->k == EK::Index && !e->range) {  // p[i] = v (punteros crudos)
+        StmtP s = std::make_unique<Stmt>(SK::Store, e->loc);
+        p++;
+        s->target = std::move(e);
+        s->e = expr();
+        return s;
+    }
     if (is("=")) {
         if (e->k != EK::Name)
             fail(cur().loc, "solo se puede asignar a un dato", "por ejemplo: Contador = Contador + 1");

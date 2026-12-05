@@ -1,0 +1,24 @@
+// Una tubería de map grande se reparte entre hilos; el resultado es el mismo.
+type P { x: float, v: float }
+fn paso(p: P, dt: float) P = P(p.x + p.v * dt, p.v * 0.99)
+arena A {
+    data Ps:    soa []P = range(20_000) |> map(i => P(float(i), float(i % 7)))
+    data Cuad:  []int = []
+    data Vuelta: int = 0
+}
+process simular
+    on     tick(1ms)
+    update Ps, Cuad, Vuelta
+= {
+    let dt = 0.5
+    Ps = Ps |> map(p => paso(p, dt))
+    Cuad = range(30_000) |> map(i => (i * i + Vuelta) % 1000)
+    Vuelta = Vuelta + 1
+    if Vuelta == 5 {
+        print(Ps |> map(p => p.x) |> sum, Cuad |> sum, Cuad[29_999])
+        let malo = [1, 2, 3]
+        let r = range(50_000) |> map(i => malo[i % 4])
+        print(len(r))
+    }
+}
+init { load A; start simular on error exit }

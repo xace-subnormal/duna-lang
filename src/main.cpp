@@ -25,18 +25,36 @@
 #include <llvm/TargetParser/Host.h>
 #include <llvm/Transforms/Instrumentation/ThreadSanitizer.h>
 #include <sys/wait.h>
+#if defined(__APPLE__)
+#include <mach-o/dyld.h>
+#elif defined(__FreeBSD__) || defined(__DragonFly__)
+#include <sys/sysctl.h>
+#include <sys/types.h>
+#endif
 #include <unistd.h>
 
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
+#include <set>
 #include <iostream>
 #include <sstream>
 
 #include "codegen.h"
+#include "mlir.h"
+#include "fmt.h"
+#include "lsp.h"
 #include "lexer.h"
 #include "parser.h"
 #include "sema.h"
+
+static std::string exeDir();
+
+// Biblioteca estándar: DUNA_LIB o lib/ junto al compilador (build/../lib).
+static std::string libDir() {
+    if (const char* l = getenv("DUNA_LIB")) return l;
+    return exeDir() + "/../lib";
+}
 
 static int usage() {
     fprintf(stderr,
@@ -46,23 +64,57 @@ static int usage() {
             "  build   genera un ejecutable (-o nombre para elegir el nombre)\n"
             "  check   solo revisa errores\n"
             "  ir      muestra el LLVM IR generado (--opt para verlo optimizado)\n"
-            "  plan    muestra en qué orden corren los procesos y cuáles van en paralelo\n\n"
+            "  plan    muestra en qué orden corren los procesos y cuáles van en paralelo\n"
+            "  mlir    emite las fn numéricas en el dialecto MLIR duna (ver mlir/)\n"
+            "  fmt     formatea el código (-w para reescribir el archivo)\n"
+            "  lsp     servidor LSP por stdin/stdout (dunac lsp, sin archivo): errores y formato\n\n"
             "opciones:\n"
             "  -o <archivo>   nombre del ejecutable\n"
             "  -O0            sin optimizaciones\n"
+            "  -g             información de depuración (DWARF) con las líneas del programa\n"
             "  -l<lib>        enlaza una biblioteca de C (para extern fn)\n"
+            "  -- args...     (run) argumentos para el programa: dato Argumentos\n"
             "  --tsan         instrumenta con ThreadSanitizer para buscar carreras de datos\n\n"
             "al ejecutar, DUNA_HILOS=n fija la cantidad de hilos (1 = secuencial)\n");
     return 2;
 }
 
+static const char* argv0 = "dunac";
+
+// Carpeta del ejecutable de dunac (ahí están duna_rt.o y ../lib).
 static std::string exeDir() {
     char buf[4096];
-    ssize_t n = readlink("/proc/self/exe", buf, sizeof buf - 1);
-    if (n <= 0) return ".";
-    buf[n] = 0;
-    std::string s(buf);
-    return s.substr(0, s.rfind('/'));
+    std::string s;
+#if defined(__APPLE__)
+    uint32_t size = sizeof buf;
+    if (_NSGetExecutablePath(buf, &size) == 0) s = buf;
+#elif defined(__FreeBSD__) || defined(__DragonFly__)
+    int mib[4] = {CTL_KERN, KERN_PROC, KERN_PROC_PATHNAME, -1};
+    size_t size = sizeof buf;
+    if (sysctl(mib, 4, buf, &size, nullptr, 0) == 0) s = buf;
+#else
+    // Linux (/proc/self/exe), NetBSD (/proc/curproc/exe) y otros con procfs.
+    for (const char* link : {"/proc/self/exe", "/proc/curproc/exe", "/proc/curproc/file"}) {
+        ssize_t n = readlink(link, buf, sizeof buf - 1);
+        if (n > 0) {
+            buf[n] = 0;
+            s = buf;
+            break;
+        }
+    }
+#endif
+    if (s.empty()) {  // sin forma del sistema: la ruta con que se lo llamó
+        if (char* r = realpath(argv0, nullptr)) {
+            s = r;
+            free(r);
+        }
+    }
+    if (char* r = s.empty() ? nullptr : realpath(s.c_str(), nullptr)) {
+        s = r;
+        free(r);
+    }
+    auto slash = s.rfind('/');
+    return slash == std::string::npos ? "." : s.substr(0, slash);
 }
 
 static int runCmd(const std::vector<std::string>& argv) {
@@ -210,23 +262,88 @@ static void plan(Program& P) {
     if (P.order.empty()) printf("\n(no hay procesos)\n");
 }
 
+// Lexer, parser (con los módulos de use) y análisis. Los errores quedan en diag.
+static Program frontend(const std::string& file, const std::string& src) {
+    Program P;
+    try {
+        P = parse(lex(src));
+        // Módulos: cada archivo se lee una vez, y sus declaraciones se suman al programa.
+        std::set<std::string> loaded;
+        if (char* r = realpath(file.c_str(), nullptr)) {
+            loaded.insert(r);
+            free(r);
+        }
+        for (size_t k = 0; k < P.uses.size(); k++) {
+            Use u = P.uses[k];
+            std::string from = diag.files[u.loc.file];
+            std::string dir = from.find('/') == std::string::npos ? "." : from.substr(0, from.rfind('/'));
+            std::string path = u.isStd ? libDir() + "/" + u.path + ".duna" : (u.path[0] == '/' ? u.path : dir + "/" + u.path);
+            char* r = realpath(path.c_str(), nullptr);
+            std::ifstream mi(path);
+            if (!r || !mi) {
+                free(r);
+                diag.error(u.loc, u.isStd ? "no existe el módulo '" + u.path + "' en la biblioteca estándar (" + libDir() + ")"
+                                          : "no pude abrir '" + path + "'");
+                continue;
+            }
+            bool seen = !loaded.insert(r).second;
+            free(r);
+            if (seen) continue;
+            std::stringstream ms;
+            ms << mi.rdbuf();
+            int idx = diag.addFile(path, ms.str());
+            Program Q = parse(lex(ms.str(), idx));
+            if (Q.init) diag.error(Q.initLoc, "un módulo no puede tener init", "init va en el programa principal");
+            for (auto& x : Q.uses) P.uses.push_back(x);
+            for (auto& x : Q.structs) P.structs.push_back(std::move(x));
+            for (auto& x : Q.arenas) P.arenas.push_back(std::move(x));
+            for (auto& x : Q.fns) P.fns.push_back(std::move(x));
+            for (auto& x : Q.procs) P.procs.push_back(std::move(x));
+        }
+    } catch (CompileError&) {
+    }
+    if (diag.errors == 0) {
+        try {
+            analyze(P);
+        } catch (CompileError&) {
+        }
+    }  // con errores de sintaxis, el AST está incompleto
+    return P;
+}
+
 int main(int argc, char** argv) {
+    argv0 = argv[0];
+    if (argc == 2 && std::string(argv[1]) == "lsp")
+        return lspMain([](const std::string& path, const std::string& src) {
+            auto* sink = diag.sink;
+            diag = Diagnostics{};
+            diag.sink = sink;
+            diag.load(path, src);
+            diag.color = false;
+            frontend(path, src);
+        });
     if (argc < 3) return usage();
     std::string cmd = argv[1], file, out;
-    std::vector<std::string> libs;
+    std::vector<std::string> libs, progArgs;
     int opt = 2;
-    bool showOpt = false, tsan = false;
+    bool showOpt = false, tsan = false, write = false, debug = false;
     for (int i = 2; i < argc; i++) {
         std::string a = argv[i];
+        if (a == "--") {  // lo que sigue son los argumentos del programa (run)
+            progArgs.assign(argv + i + 1, argv + argc);
+            break;
+        }
         if (a == "-o" && i + 1 < argc) out = argv[++i];
         else if (a == "-O0") opt = 0;
         else if (a == "--opt") showOpt = true;
+        else if (a == "-w") write = true;
+        else if (a == "-g") debug = true;
         else if (a == "--tsan") tsan = true;
         else if (a.size() > 2 && a.compare(0, 2, "-l") == 0) libs.push_back(a);
         else if (!a.empty() && a[0] == '-') return usage();
         else file = a;
     }
-    if (file.empty() || (cmd != "run" && cmd != "build" && cmd != "check" && cmd != "ir" && cmd != "plan")) return usage();
+    if (file.empty() || (cmd != "run" && cmd != "build" && cmd != "check" && cmd != "ir" && cmd != "plan" && cmd != "mlir" && cmd != "fmt")) return usage();
 
     std::ifstream in(file);
     if (!in) {
@@ -237,19 +354,34 @@ int main(int argc, char** argv) {
     ss << in.rdbuf();
     std::string src = ss.str();
     diag.load(file, src);
-
-    Program P;
-    try {
-        P = parse(lex(src));
-    } catch (CompileError&) {
-        return 1;
+    if (cmd == "fmt") {  // solo el lexer: no hace falta que el programa compile
+        try {
+            lex(src);
+        } catch (CompileError&) {
+            return 1;
+        }
+        std::string f = formatSource(src);
+        if (!write) {
+            std::cout << f;
+            return 0;
+        }
+        if (f != src) {
+            std::ofstream o(file);
+            o << f;
+        }
+        return 0;
     }
-    analyze(P);
+
+    Program P = frontend(file, src);
     if (diag.errors > 0) {
         fprintf(stderr, "%d %s", diag.errors, diag.errors == 1 ? "error" : "errores");
         if (diag.warnings) fprintf(stderr, ", %d %s", diag.warnings, diag.warnings == 1 ? "aviso" : "avisos");
         fprintf(stderr, "\n");
         return 1;
+    }
+    if (cmd == "mlir") {
+        std::cout << emitMlir(P);
+        return 0;
     }
     if (cmd == "plan") {
         plan(P);
@@ -260,7 +392,7 @@ int main(int argc, char** argv) {
         return 0;
     }
 
-    std::string ir = codegen(P, file);
+    std::string ir = codegen(P, file, debug);
     if (cmd == "ir") {
         std::cout << (showOpt ? backend(ir, opt, "") : ir);
         return 0;
@@ -292,7 +424,9 @@ int main(int argc, char** argv) {
         return 1;
     }
     if (!run) return 0;
-    rc = runCmd({out});
+    std::vector<std::string> cmdline{out};
+    cmdline.insert(cmdline.end(), progArgs.begin(), progArgs.end());
+    rc = runCmd(cmdline);
     remove(out.c_str());
     return rc;
 }

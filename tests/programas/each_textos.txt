@@ -1,0 +1,20 @@
+T: inicio
+M: Msg(de: "nadie", n: 0, tags: 0)
+L: [] 0
+N: 0
+T: texto número 1
+M: Msg(de: "usuario-11", n: 1, tags: 1)
+L: ["e0-1"] 1
+N: 0
+T: texto número 2
+M: Msg(de: "usuario-22", n: 2, tags: 2)
+L: ["e0-2", "e1-2"] 2
+N: 1
+T: texto número 3
+M: Msg(de: "usuario-33", n: 3, tags: 0)
+L: ["e0-3", "e1-3", "e2-3"] 3
+N: 3
+T: texto número 4
+M: Msg(de: "usuario-44", n: 4, tags: 1)
+L: ["e0-4", "e1-4", "e2-4", "e3-4"] 4
+N: 6

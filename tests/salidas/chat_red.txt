@@ -1,0 +1,5 @@
+conectados: 1
+conectados: 2
+conectados: 1
+a recibió: ['recibido #1', '[1] hola desde a', '[2] y b dice ñandú']
+b recibió: ['[1] hola desde a', 'recibido #2', '[2] y b dice ñandú']

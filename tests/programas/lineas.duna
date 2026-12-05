@@ -1,0 +1,20 @@
+// args: -x "dos palabras"
+// Cuenta palabras de la entrada y muestra los argumentos.
+arena A {
+    data Palabras: int = 0
+    data Lineas:   int = 0
+}
+process contar
+    on     each(Linea)
+    read   Linea
+    update Palabras, Lineas
+= {
+    Palabras = Palabras + (split(trim(Linea), " ") |> filter(w => len(w) > 0) |> count)
+    Lineas = Lineas + 1
+    print("{Lineas}: {upper(Linea)}")
+}
+process final
+    on   when(FinEntrada)
+    read FinEntrada, Palabras, Lineas, Argumentos
+= print("{Lineas} líneas, {Palabras} palabras; argumentos: {Argumentos}")
+init { load A; start contar; start final }

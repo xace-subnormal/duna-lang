@@ -7,6 +7,7 @@
 
 struct Loc {
     int line = 0, col = 0;
+    int file = 0;  // índice en diag.files (0: el programa principal)
 };
 
 // Clases de tipo. Los slices contienen escalares o structs.
@@ -14,7 +15,10 @@ struct Loc {
 // zip, range): nunca se guarda en memoria, el compilador lo fusiona en un bucle.
 // Str es el tipo string (texto UTF-8 inmutable: { ptr, bytes }). Ptr es un puntero
 // crudo de uso interno del generador de código.
-enum class TK { Error, Void, Int, Float, Bool, Str, Struct, Slice, Stream, Ptr };
+enum class TK { Error, Void, Int, Float, Bool, Str, Struct, Slice, Stream, Ptr, I32, U8, F32, Enum, RawPtr };
+// Enteros: int (i64), i32, u8 (sin signo). Reales: float (f64), f32.
+inline bool isIntK(TK k) { return k == TK::Int || k == TK::I32 || k == TK::U8; }
+inline bool isFloatK(TK k) { return k == TK::Float || k == TK::F32; }
 
 struct StructDecl;
 
@@ -28,6 +32,9 @@ struct Type {
 
     static Type of(TK k) { Type t; t.k = k; return t; }
     static Type structOf(const StructDecl* d) { Type t; t.k = TK::Struct; t.s = d; return t; }
+    static Type enumOf(const StructDecl* d) { Type t; t.k = TK::Enum; t.s = d; return t; }
+    // *T: puntero crudo (solo en unsafe); e1/s describen T
+    static Type ptrTo(const Type& el) { Type t; t.k = TK::RawPtr; t.e1 = el.k; t.s = el.s; return t; }
     static Type sliceOf(const Type& el) { Type t; t.k = TK::Slice; t.e1 = el.k; t.s = el.s; return t; }
     static Type streamOf(const Type& el) {
         Type t; t.k = TK::Stream; t.e1 = el.k; t.s = el.s; t.width = 1; return t;
@@ -46,10 +53,12 @@ struct Type {
     bool err() const { return k == TK::Error; }
     bool isVoid() const { return k == TK::Void; }
     bool isStruct() const { return k == TK::Struct; }
-    bool numeric() const { return !fallible && (k == TK::Int || k == TK::Float); }
-    bool scalar() const { return !fallible && (k == TK::Int || k == TK::Float || k == TK::Bool); }
+    bool numeric() const { return !fallible && (isIntK(k) || isFloatK(k)); }
+    bool isInt() const { return !fallible && isIntK(k); }
+    bool isFloat() const { return !fallible && isFloatK(k); }
+    bool scalar() const { return numeric() || (!fallible && k == TK::Bool); }
     bool isStr() const { return !fallible && k == TK::Str; }
-    bool element() const { return scalar() || isStruct() || isStr(); }  // lo que puede ir en un slice
+    bool element() const { return scalar() || isStruct() || isStr() || (!fallible && k == TK::Enum); }  // lo que puede ir en un slice
     bool operator==(const Type& o) const {
         return k == o.k && e1 == o.e1 && e2 == o.e2 && s == o.s && s2 == o.s2 && width == o.width &&
                fallible == o.fallible;
@@ -57,12 +66,20 @@ struct Type {
     bool operator!=(const Type& o) const { return !(*this == o); }
 };
 
+struct FnTypeAnn;
 struct TypeAnn {
     std::string name;
     bool slice = false;
     bool fallible = false;  // !T
+    bool ptr = false;       // *T
+    bool soa = false;       // soa []T (solo en datos)
     bool present = false;
     Loc loc;
+    std::shared_ptr<FnTypeAnn> fn;  // fn(int, int) float: solo en parámetros de fn
+};
+struct FnTypeAnn {
+    std::vector<TypeAnn> params;
+    TypeAnn ret;
 };
 
 struct Field {
@@ -78,6 +95,18 @@ struct StructDecl {
     std::vector<Field> fields;
     int state = 0;  // resolución de tipos: 0 pendiente, 1 en curso, 2 lista
     int size = 0, align = 1;
+    // Enum: type Forma { Circulo(r: float), Vacio }. Cada variante es un StructDecl
+    // con sus campos; en memoria, el enum es { i64 etiqueta, [palabras x i64] datos }.
+    bool isEnum = false;
+    std::vector<std::unique_ptr<StructDecl>> variants;
+    const StructDecl* parent = nullptr;  // en una variante: su enum
+    int tag = 0;                         // en una variante: su número
+    int payloadWords = 0;                // en un enum
+    const StructDecl* variant(const std::string& n) const {
+        for (auto& v : variants)
+            if (v->name == n) return v.get();
+        return nullptr;
+    }
     int index(const std::string& f) const {
         for (size_t i = 0; i < fields.size(); i++)
             if (fields[i].name == f) return (int)i;
@@ -88,16 +117,29 @@ struct StructDecl {
 std::string typeName(const Type& t);
 // ¿El tipo contiene strings? (al publicarlo hay que copiar sus bytes a la arena del dato)
 bool hasStr(const Type& t);
+// ¿Un valor de este tipo, dentro de un struct, tiene datos fuera de línea (bytes de
+// strings o elementos de slices) que hay que copiar con él?
+inline bool outOfLine(const Type& t) { return t.k == TK::Slice || hasStr(t); }
 // Tamaño y alineación en memoria (coinciden con el data layout de LLVM).
 int sizeOf(const Type& t);
 int alignOf(const Type& t);
 
 // Errores y avisos con el fragmento de código señalado, al estilo de Rust.
 struct Diagnostics {
-    std::string file;
+    std::string file;                 // el programa principal
     std::vector<std::string> lines;
+    std::vector<std::string> files;   // todos los archivos (programa y módulos)
+    std::vector<std::vector<std::string>> fileLines;
+    int addFile(const std::string& f, const std::string& src);
     int errors = 0, warnings = 0;
     bool color = false;
+    // Si está, los mensajes se guardan aquí en vez de imprimirse (dunac lsp).
+    struct Record {
+        bool isErr;
+        Loc loc;
+        std::string msg, hint;
+    };
+    std::vector<Record>* sink = nullptr;
 
     void load(const std::string& f, const std::string& src);
     void report(bool isErr, Loc l, const std::string& msg, const std::string& hint);

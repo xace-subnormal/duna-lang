@@ -1,0 +1,7 @@
+// espera: Forma no tiene una variante 'Circlo'
+type Forma { Circulo(r: float), Vacio }
+fn area(f: Forma) float = match f {
+    Circlo(r) => r * r
+    else => 0.0
+}
+init { print(area(Vacio)) }

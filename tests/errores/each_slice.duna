@@ -1,9 +1,0 @@
-// espera: each todavía no admite datos de tipo slice
-arena A {
-    data Xs: []int = []
-}
-process p
-    on   each(Xs)
-    read Xs
-= print(Xs)
-init { load A; start p }
