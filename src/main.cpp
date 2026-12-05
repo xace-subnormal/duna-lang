@@ -40,6 +40,7 @@
 #include "parser.h"
 #include "sema.h"
 #include "sistema.h"
+#include "vivo.h"
 
 static std::string exeDir();
 
@@ -82,6 +83,9 @@ static int usage() {
             "  -l<lib>        enlaza una biblioteca de C (para extern fn)\n"
             "  -- args...     (run) argumentos para el programa: dato Argumentos\n"
             "  --tsan         instrumenta con ThreadSanitizer para buscar carreras de datos\n"
+            "  --vivo         (run, experimental) recarga en caliente: al guardar un archivo,\n"
+            "                 recompila y sigue con el código nuevo, conservando las arenas\n"
+            "                 que escriben los procesos\n"
             "  --target=<t>   genera para otro sistema de la misma arquitectura, por ejemplo\n"
             "                 x86_64-w64-windows-gnu (enlaza con DUNA_CC y el runtime de DUNA_RT;\n"
             "                 run lo ejecuta con DUNA_RUNNER, por ejemplo wine)\n\n"
@@ -283,7 +287,7 @@ static int realMain(int argc, char** argv) {
     std::string cmd = argv[1], file, out;
     std::vector<std::string> libs, progArgs;
     int opt = 2;
-    bool showOpt = false, tsan = false, write = false, debug = false;
+    bool showOpt = false, tsan = false, write = false, debug = false, vivoMode = false;
     for (int i = 2; i < argc; i++) {
         std::string a = argv[i];
         if (a == "--") {  // lo que sigue son los argumentos del programa (run)
@@ -297,6 +301,7 @@ static int realMain(int argc, char** argv) {
         else if (a == "-g") debug = true;
         else if (a == "-march=native") native = true;
         else if (a == "--tsan") tsan = true;
+        else if (a == "--vivo") vivoMode = true;
         else if (a.compare(0, 9, "--target=") == 0) targetTriple = a.substr(9);
         else if (a.size() > 2 && a.compare(0, 2, "-l") == 0) libs.push_back(a);
         else if (!a.empty() && a[0] == '-') return usage();
@@ -345,6 +350,14 @@ static int realMain(int argc, char** argv) {
     if (cmd == "plan") {
         plan(P);
         return 0;
+    }
+    if (vivoMode) {
+        if (cmd != "run") return usage();
+        std::vector<std::string> opciones = libs;
+        if (opt == 0) opciones.push_back("-O0");
+        if (debug) opciones.push_back("-g");
+        if (native) opciones.push_back("-march=native");
+        return vivo(sys::exePath(), file, diag.files, opciones, progArgs);
     }
     if (cmd == "check") {
         fprintf(stderr, "sin errores%s\n", diag.warnings ? (", " + std::to_string(diag.warnings) + " aviso(s)").c_str() : "");
