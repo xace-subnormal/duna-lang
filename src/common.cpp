@@ -116,6 +116,10 @@ void Diagnostics::load(const std::string& f, const std::string& src) {
 
 void Diagnostics::report(bool isErr, Loc l, const std::string& msg, const std::string& hint) {
     if (isErr) errors++; else warnings++;
+    if (sink) {
+        sink->push_back({isErr, l, msg, hint});
+        return;
+    }
     const char* R = color ? "\033[0m" : "";
     const char* B = color ? "\033[1m" : "";
     const char* K = color ? (isErr ? "\033[1;31m" : "\033[1;33m") : "";

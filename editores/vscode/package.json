@@ -1,7 +1,7 @@
 {
   "name": "duna",
   "displayName": "Duna",
-  "description": "Resaltado de sintaxis y diagnósticos (dunac lsp) para el lenguaje Duna",
+  "description": "Resaltado de sintaxis para el lenguaje Duna",
   "version": "0.1.0",
   "publisher": "duna",
   "engines": { "vscode": "^1.80.0" },

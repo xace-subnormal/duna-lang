@@ -133,6 +133,13 @@ struct Diagnostics {
     int addFile(const std::string& f, const std::string& src);
     int errors = 0, warnings = 0;
     bool color = false;
+    // Si está, los mensajes se guardan aquí en vez de imprimirse (dunac lsp).
+    struct Record {
+        bool isErr;
+        Loc loc;
+        std::string msg, hint;
+    };
+    std::vector<Record>* sink = nullptr;
 
     void load(const std::string& f, const std::string& src);
     void report(bool isErr, Loc l, const std::string& msg, const std::string& hint);

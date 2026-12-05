@@ -37,6 +37,7 @@
 #include "codegen.h"
 #include "mlir.h"
 #include "fmt.h"
+#include "lsp.h"
 #include "lexer.h"
 #include "parser.h"
 #include "sema.h"
@@ -59,7 +60,8 @@ static int usage() {
             "  ir      muestra el LLVM IR generado (--opt para verlo optimizado)\n"
             "  plan    muestra en qué orden corren los procesos y cuáles van en paralelo\n"
             "  mlir    emite las fn numéricas en el dialecto MLIR duna (ver mlir/)\n"
-            "  fmt     formatea el código (-w para reescribir el archivo)\n\n"
+            "  fmt     formatea el código (-w para reescribir el archivo)\n"
+            "  lsp     servidor LSP por stdin/stdout (dunac lsp, sin archivo): errores y formato\n\n"
             "opciones:\n"
             "  -o <archivo>   nombre del ejecutable\n"
             "  -O0            sin optimizaciones\n"
@@ -225,7 +227,65 @@ static void plan(Program& P) {
     if (P.order.empty()) printf("\n(no hay procesos)\n");
 }
 
+// Lexer, parser (con los módulos de use) y análisis. Los errores quedan en diag.
+static Program frontend(const std::string& file, const std::string& src) {
+    Program P;
+    try {
+        P = parse(lex(src));
+        // Módulos: cada archivo se lee una vez, y sus declaraciones se suman al programa.
+        std::set<std::string> loaded;
+        if (char* r = realpath(file.c_str(), nullptr)) {
+            loaded.insert(r);
+            free(r);
+        }
+        for (size_t k = 0; k < P.uses.size(); k++) {
+            Use u = P.uses[k];
+            std::string from = diag.files[u.loc.file];
+            std::string dir = from.find('/') == std::string::npos ? "." : from.substr(0, from.rfind('/'));
+            std::string path = u.isStd ? libDir() + "/" + u.path + ".duna" : (u.path[0] == '/' ? u.path : dir + "/" + u.path);
+            char* r = realpath(path.c_str(), nullptr);
+            std::ifstream mi(path);
+            if (!r || !mi) {
+                free(r);
+                diag.error(u.loc, u.isStd ? "no existe el módulo '" + u.path + "' en la biblioteca estándar (" + libDir() + ")"
+                                          : "no pude abrir '" + path + "'");
+                continue;
+            }
+            bool seen = !loaded.insert(r).second;
+            free(r);
+            if (seen) continue;
+            std::stringstream ms;
+            ms << mi.rdbuf();
+            int idx = diag.addFile(path, ms.str());
+            Program Q = parse(lex(ms.str(), idx));
+            if (Q.init) diag.error(Q.initLoc, "un módulo no puede tener init", "init va en el programa principal");
+            for (auto& x : Q.uses) P.uses.push_back(x);
+            for (auto& x : Q.structs) P.structs.push_back(std::move(x));
+            for (auto& x : Q.arenas) P.arenas.push_back(std::move(x));
+            for (auto& x : Q.fns) P.fns.push_back(std::move(x));
+            for (auto& x : Q.procs) P.procs.push_back(std::move(x));
+        }
+    } catch (CompileError&) {
+    }
+    if (diag.errors == 0) {
+        try {
+            analyze(P);
+        } catch (CompileError&) {
+        }
+    }  // con errores de sintaxis, el AST está incompleto
+    return P;
+}
+
 int main(int argc, char** argv) {
+    if (argc == 2 && std::string(argv[1]) == "lsp")
+        return lspMain([](const std::string& path, const std::string& src) {
+            auto* sink = diag.sink;
+            diag = Diagnostics{};
+            diag.sink = sink;
+            diag.load(path, src);
+            diag.color = false;
+            frontend(path, src);
+        });
     if (argc < 3) return usage();
     std::string cmd = argv[1], file, out;
     std::vector<std::string> libs, progArgs;
@@ -276,45 +336,7 @@ int main(int argc, char** argv) {
         return 0;
     }
 
-    Program P;
-    try {
-        P = parse(lex(src));
-        // Módulos: cada archivo se lee una vez, y sus declaraciones se suman al programa.
-        std::set<std::string> loaded;
-        if (char* r = realpath(file.c_str(), nullptr)) {
-            loaded.insert(r);
-            free(r);
-        }
-        for (size_t k = 0; k < P.uses.size(); k++) {
-            Use u = P.uses[k];
-            std::string from = diag.files[u.loc.file];
-            std::string dir = from.find('/') == std::string::npos ? "." : from.substr(0, from.rfind('/'));
-            std::string path = u.isStd ? libDir() + "/" + u.path + ".duna" : (u.path[0] == '/' ? u.path : dir + "/" + u.path);
-            char* r = realpath(path.c_str(), nullptr);
-            std::ifstream mi(path);
-            if (!r || !mi) {
-                free(r);
-                diag.error(u.loc, u.isStd ? "no existe el módulo '" + u.path + "' en la biblioteca estándar (" + libDir() + ")"
-                                          : "no pude abrir '" + path + "'");
-                continue;
-            }
-            bool seen = !loaded.insert(r).second;
-            free(r);
-            if (seen) continue;
-            std::stringstream ms;
-            ms << mi.rdbuf();
-            int idx = diag.addFile(path, ms.str());
-            Program Q = parse(lex(ms.str(), idx));
-            if (Q.init) diag.error(Q.initLoc, "un módulo no puede tener init", "init va en el programa principal");
-            for (auto& x : Q.uses) P.uses.push_back(x);
-            for (auto& x : Q.structs) P.structs.push_back(std::move(x));
-            for (auto& x : Q.arenas) P.arenas.push_back(std::move(x));
-            for (auto& x : Q.fns) P.fns.push_back(std::move(x));
-            for (auto& x : Q.procs) P.procs.push_back(std::move(x));
-        }
-    } catch (CompileError&) {
-    }
-    if (diag.errors == 0) analyze(P);  // con errores de sintaxis, el AST está incompleto
+    Program P = frontend(file, src);
     if (diag.errors > 0) {
         fprintf(stderr, "%d %s", diag.errors, diag.errors == 1 ? "error" : "errores");
         if (diag.warnings) fprintf(stderr, ", %d %s", diag.warnings, diag.warnings == 1 ? "aviso" : "avisos");

@@ -55,6 +55,9 @@ if command -v llvm-symbolizer >/dev/null && command -v llvm-nm >/dev/null; then
     rm -f "$t"
 fi
 
+# Servidor LSP: diagnósticos, formato y cierre por el protocolo.
+if out=$(timeout 30 python3 tests/lsp_cliente.py ./build/dunac 2>&1); then pass; else bad "lsp" "$out"; fi
+
 # Formateador: el código ya formateado no cambia, y sin sangría se reconstruye.
 for f in examples/*.duna lib/*.duna tests/programas/*.duna; do
     t=$(mktemp)

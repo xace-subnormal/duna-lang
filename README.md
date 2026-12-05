@@ -482,6 +482,11 @@ fallo nunca deja un dato a medias.
   en blanco seguida. No cambia nada dentro de las líneas.
 - El parser se recupera de los errores de sintaxis: descarta la instrucción o la
   declaración con el error y sigue, así se ven varios errores de una vez.
+- `dunac lsp` es un servidor LSP por stdin/stdout: al abrir o cambiar un archivo
+  publica sus errores y avisos (con el mismo análisis que `dunac check`, módulos
+  incluidos), y formatea el documento como `dunac fmt`. En Neovim, por ejemplo:
+  `vim.lsp.start({ name = "dunac", cmd = { "dunac", "lsp" } })` en un autocmd de
+  `FileType duna`.
 - Resaltado de sintaxis: `editores/vim` (copiarlo a `~/.vim/`) y `editores/vscode`
   (una gramática TextMate, que también sirve para otros editores).
 
