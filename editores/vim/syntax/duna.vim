@@ -1,0 +1,40 @@
+" Resaltado de sintaxis de Duna.  Instalar: copiar editores/vim/* a ~/.vim/
+if exists("b:current_syntax") | finish | endif
+
+syn keyword dunaDecl      type arena data fn extern process init use
+syn keyword dunaKeyword   on read write update load unload start stop let var unsafe with match try
+syn keyword dunaCond      if else
+syn keyword dunaOperator  and or not
+syn keyword dunaBool      true false
+syn keyword dunaType      int float bool string i32 u8 f32 i64 f64 soa
+syn keyword dunaTrigger   changed each when tick
+syn keyword dunaBuiltin   print exit len abs sqrt min max range zip map filter sum count fold error str
+syn keyword dunaBuiltin   contains starts_with ends_with split join trim upper lower replace find
+syn keyword dunaBuiltin   escuchar enviar difundir ptr as_slice es_nulo
+syn keyword dunaSystem    Tiempo Argumentos Linea FinEntrada Tecla Mensaje Conexiones
+syn match   dunaNumber    "\<\d[0-9_]*\(\.\d[0-9_]*\)\?\([eE][+-]\?\d\+\)\?\>"
+syn match   dunaDuration  "\<\d\+\(ms\|s\)\>"
+syn region  dunaInterp    contained matchgroup=dunaSpecial start="{" end="}" contains=TOP
+syn match   dunaEscape    contained "\\[nt\"\\]\|{{\|}}"
+syn region  dunaString    start=+"+ skip=+\\"+ end=+"+ contains=dunaEscape,dunaInterp
+syn match   dunaComment   "//.*$" contains=@Spell
+syn match   dunaOp        "|>\|=>\|!"
+
+hi def link dunaDecl     Structure
+hi def link dunaKeyword  Keyword
+hi def link dunaCond     Conditional
+hi def link dunaOperator Operator
+hi def link dunaOp       Operator
+hi def link dunaBool     Boolean
+hi def link dunaType     Type
+hi def link dunaTrigger  Function
+hi def link dunaBuiltin  Function
+hi def link dunaSystem   Constant
+hi def link dunaNumber   Number
+hi def link dunaDuration Number
+hi def link dunaString   String
+hi def link dunaEscape   SpecialChar
+hi def link dunaSpecial  Special
+hi def link dunaComment  Comment
+
+let b:current_syntax = "duna"

@@ -1,0 +1,22 @@
+{
+  "name": "duna",
+  "displayName": "Duna",
+  "description": "Resaltado de sintaxis y diagnósticos (dunac lsp) para el lenguaje Duna",
+  "version": "0.1.0",
+  "publisher": "duna",
+  "engines": { "vscode": "^1.80.0" },
+  "categories": ["Programming Languages"],
+  "contributes": {
+    "languages": [{
+      "id": "duna",
+      "aliases": ["Duna", "duna"],
+      "extensions": [".duna"],
+      "configuration": "./language-configuration.json"
+    }],
+    "grammars": [{
+      "language": "duna",
+      "scopeName": "source.duna",
+      "path": "./syntaxes/duna.tmLanguage.json"
+    }]
+  }
+}
