@@ -250,7 +250,7 @@ private:
     void condBr(const std::string& c, const std::string& a, const std::string& b) {
         emit("br i1 " + c + ", label %" + a + ", label %" + b);
     }
-    std::string alloca(const std::string& ty) {
+    std::string reservaLocal(const std::string& ty) {
         std::string r = "%v" + std::to_string(tmpN++);
         allocas += "  " + r + " = alloca " + ty + "\n";
         return r;
@@ -324,7 +324,7 @@ private:
     Val matchE(Expr* e);
     // Enums: crear una variante, leer la etiqueta y los datos de la variante activa.
     std::string enumMem(const Val& v) {
-        std::string m = alloca(lty(v.ty));
+        std::string m = reservaLocal(lty(v.ty));
         emit("store " + lty(v.ty) + " " + v.r + ", ptr " + m);
         return m;
     }
@@ -339,7 +339,7 @@ private:
     }
     Val makeVariant(const StructDecl* v, const Val& data) {
         Type et = Type::enumOf(v->parent);
-        std::string m = alloca(lty(et));
+        std::string m = reservaLocal(lty(et));
         emit("store " + lty(et) + " zeroinitializer, ptr " + m);
         Val tp = op("getelementptr " + lty(et) + ", ptr " + m + ", i32 0, i32 0", T_PTR);
         emit("store i64 " + std::to_string(v->tag) + ", ptr " + tp.r);
@@ -352,7 +352,7 @@ private:
     // f devuelve los datos cambiados y se devuelve el enum con ellos.
     Val eachVariant(const Val& v, const std::function<Val(const Val&)>& f, bool bytes) {
         std::string m = enumMem(v);
-        std::string acc = alloca("i64");
+        std::string acc = reservaLocal("i64");
         emit("store i64 0, ptr " + acc);
         Val tag = enumTag(m, v.ty);
         for (auto& var : v.ty.s->variants) {
@@ -412,7 +412,7 @@ private:
     }
     // Llama a una función del runtime que deja su resultado en *out.
     Val outCall(const std::string& fn, const std::string& args, const Type& ty) {
-        std::string o = alloca(lty(ty));
+        std::string o = reservaLocal(lty(ty));
         emit("call void @" + fn + "(ptr " + o + (args.empty() ? "" : ", " + args) + ")");
         return op("load " + lty(ty) + ", ptr " + o, ty);
     }
@@ -538,7 +538,7 @@ private:
         if (Val v = parallelMap(e, s, true); !v.ty.isVoid()) return v;
         Type et = e->ty.elem(0);
         int ssz = soaSize(et);
-        std::string outLen = alloca("i64"), cap = alloca("i64");
+        std::string outLen = reservaLocal("i64"), cap = reservaLocal("i64");
         std::string buf;
         stream(
             e,
@@ -655,7 +655,7 @@ void CG::publish(Slot* s, const Val& v0, bool always) {
             // al buffer de texto de trabajo, apunta los elementos ahí y lo publica.
             Val cur = op("load { ptr, i64 }, ptr " + gp, s->ty);
             Val ep0 = extract(cur, 0), en = extract(cur, 1);
-            std::string acc = alloca("i64");
+            std::string acc = reservaLocal("i64");
             emit("store i64 0, ptr " + acc);
             auto elems = [&](const Val& i) {
                 Val ep = elemPtr(et, ep0.r, i.r);
@@ -670,7 +670,7 @@ void CG::publish(Slot* s, const Val& v0, bool always) {
             Val dst = op("call ptr @duna_slot_reserve(ptr " + g("wsbuf.", s->name) + ", ptr " + g("wscap.", s->name) +
                              ", i64 " + std::to_string(s->arena->id) + ", i64 " + total.r + ", i64 1)",
                          T_PTR);
-            std::string cursor = alloca("ptr");
+            std::string cursor = reservaLocal("ptr");
             emit("store ptr " + dst.r + ", ptr " + cursor);
             loop(intV(0), en, elems, [&](std::vector<Val>& el, const std::string&) {
                 Val nv = relocate(el[1], cursor);
@@ -691,7 +691,7 @@ void CG::publish(Slot* s, const Val& v0, bool always) {
         Val dst = op("call ptr @duna_slot_reserve(ptr " + g("wsbuf.", s->name) + ", ptr " + g("wscap.", s->name) +
                          ", i64 " + std::to_string(s->arena->id) + ", i64 " + total.r + ", i64 1)",
                      T_PTR);
-        std::string cur = alloca("ptr");
+        std::string cur = reservaLocal("ptr");
         emit("store ptr " + dst.r + ", ptr " + cur);
         v = relocate(v, cur);
         emit("call void @duna_bufs_swap(ptr " + g("sbuf.", s->name) + ", ptr " + g("scap.", s->name) + ", ptr " +
@@ -727,7 +727,7 @@ void CG::publishEvent(Slot* s) {
             Val extra = extraBytes(val);
             Val total = op("add i64 " + extra.r + ", " + std::to_string(sizeOf(s->ty)), T_INT);
             Val rec = op("call ptr @duna_alloc(i64 0, i64 " + total.r + ")", T_PTR);
-            std::string cursor = alloca("ptr");
+            std::string cursor = reservaLocal("ptr");
             Val start = op("getelementptr i8, ptr " + rec.r + ", i64 " + std::to_string(sizeOf(s->ty)), T_PTR);
             emit("store ptr " + start.r + ", ptr " + cursor);
             Val ser = serialize(val, cursor, rec.r);
@@ -746,7 +746,7 @@ Val CG::extraBytes(const Val& v) {
     Val elems = op("mul i64 " + n.r + ", " + std::to_string(sizeOf(et)), T_INT);
     Val acc = op("add i64 " + elems.r + ", 8", T_INT);  // margen para alinear los elementos
     if (!hasStr(et)) return acc;
-    std::string a = alloca("i64");
+    std::string a = reservaLocal("i64");
     emit("store i64 " + acc.r + ", ptr " + a);
     loop(intV(0), n,
          [&](const Val& i) {
@@ -1101,7 +1101,7 @@ Val CG::equal(const Val& a, const Val& b) {
     if (a.ty.k == TK::Slice) {  // mismo largo y elementos iguales
         Type et = a.ty.elem(0);
         Val pa = extract(a, 0), na = extract(a, 1), pb = extract(b, 0), nb = extract(b, 1);
-        std::string res = alloca("i1"), cmp = blk("cmp_elems"), end = blk("fin_igual");
+        std::string res = reservaLocal("i1"), cmp = blk("cmp_elems"), end = blk("fin_igual");
         Val same = op("icmp eq i64 " + na.r + ", " + nb.r, T_BOOL);
         emit("store i1 " + same.r + ", ptr " + res);
         condBr(same.r, cmp, end);
@@ -1122,7 +1122,7 @@ Val CG::equal(const Val& a, const Val& b) {
         return op("load i1, ptr " + res, T_BOOL);
     }
     if (a.ty.k == TK::Enum) {  // misma variante y mismos datos
-        std::string ma = enumMem(a), mb = enumMem(b), res = alloca("i1"), end = blk("fin_igual");
+        std::string ma = enumMem(a), mb = enumMem(b), res = reservaLocal("i1"), end = blk("fin_igual");
         emit("store i1 false, ptr " + res);
         Val ta = enumTag(ma, a.ty), tb = enumTag(mb, b.ty);
         for (auto& var : a.ty.s->variants) {
@@ -1378,7 +1378,7 @@ Val CG::apply(Expr* f, std::vector<Val> args) {
 // ---------------------------------------------------------------- tuberías fusionadas
 
 void CG::loop(const Val& lo, const Val& hi, const std::function<std::vector<Val>(const Val&)>& gen, const Body& b) {
-    std::string iv = alloca("i64");
+    std::string iv = reservaLocal("i64");
     emit("store i64 " + lo.r + ", ptr " + iv);
     std::string hdr = blk("loop"), bd = blk("body"), latch = blk("next"), ex = blk("done");
     br(hdr);
@@ -1560,7 +1560,7 @@ Val CG::parallelMap(Expr* e, Slot* s, bool soaOut) {
     std::string cty = "{ ";
     for (size_t i = 0; i < fields.size(); i++) cty += (i ? ", " : "") + lty(fields[i].second);
     cty += " }";
-    std::string ctx = alloca(cty);
+    std::string ctx = reservaLocal(cty);
     for (size_t i = 0; i < fields.size(); i++) {
         Val fp = op("getelementptr " + cty + ", ptr " + ctx + ", i32 0, i32 " + std::to_string(i), T_PTR);
         emit("store " + lty(fields[i].second) + " " + fields[i].first + ", ptr " + fp.r);
@@ -1627,7 +1627,7 @@ Val CG::collectInto(Expr* e, Slot* s) {
     if (Val v = parallelMap(e, s); !v.ty.isVoid()) return v;
     Type et = e->ty.elem(0);
     std::string elt = lty(et);
-    std::string outLen = alloca("i64");
+    std::string outLen = reservaLocal("i64");
     std::string buf;
     stream(
         e,
@@ -1657,7 +1657,7 @@ Val CG::collectInto(Expr* e, Slot* s) {
 
 Val CG::reduce(Expr* src, const Val& init, const std::function<Val(const Val&, std::vector<Val>&)>& step) {
     std::string ty = lty(init.ty);
-    std::string acc = alloca(ty);
+    std::string acc = reservaLocal(ty);
     emit("store " + ty + " " + init.r + ", ptr " + acc);
     stream(src, [](const Val&) {},
            [&](std::vector<Val>& el, const std::string&) {
@@ -1825,7 +1825,7 @@ Val CG::builtin(Expr* e) {
     if (n == "min" || n == "max") {
         if (A.size() == 2) return minmax(n, expr(A[0].get()), expr(A[1].get()));
         // Reducción: el primer elemento inicia el acumulador; un flujo vacío es un error.
-        std::string seen = alloca("i1");
+        std::string seen = reservaLocal("i1");
         emit("store i1 false, ptr " + seen);
         Val r = reduce(A[0].get(), zeroOf(T), [&](const Val& acc, std::vector<Val>& el) {
             Val s = op("load i1, ptr " + seen, T_BOOL);
@@ -1888,7 +1888,7 @@ Val CG::stringBuiltin(Expr* e) {
     if ((n == "int" || n == "float") && e->ty.fallible) {
         Val s = expr(A[0].get());
         Type bt = e->ty.base();
-        std::string out = alloca(lty(bt));
+        std::string out = reservaLocal(lty(bt));
         Val err = op("call ptr @duna_parse_" + n + "(" + strArgs(s) + ", i64 " + std::to_string(e->loc.line) +
                          ", ptr " + out + ")",
                      T_PTR);
@@ -1912,7 +1912,7 @@ void CG::stmt0(Stmt* s) {
         case SK::Var: {
             Val v = expr(s->e.get());
             if (!s->declTy.isVoid()) v = coerce(v, s->declTy);
-            std::string p = alloca(lty(v.ty));
+            std::string p = reservaLocal(lty(v.ty));
             emit("store " + lty(v.ty) + " " + v.r + ", ptr " + p);
             Val r{p, v.ty, true};
             scopes.back()[s->name] = r;
@@ -1958,7 +1958,7 @@ void CG::stmt0(Stmt* s) {
                     printVal(loadSlot(sl.get()), true);
                     emit("call void @duna_print_str(ptr " + str("\n") + ")");
                 }
-                std::string o = alloca("{ ptr, i64 }");
+                std::string o = reservaLocal("{ ptr, i64 }");
                 emit("call void @duna_capture_end(ptr " + o + ")");
                 Val text = op("load { ptr, i64 }, ptr " + o, T_STR);
                 emit("call void @duna_file_write(" + strArgs(path) + ", " + strArgs(text) + ", i64 " +
@@ -1999,7 +1999,7 @@ void CG::genFn(FnDecl* f) {
         if (i) params += ", ";
         std::string r = "%a" + std::to_string(i);
         params += lty(f->params[i].ty) + " " + r;
-        std::string slot = alloca(lty(f->params[i].ty));
+        std::string slot = reservaLocal(lty(f->params[i].ty));
         emit("store " + lty(f->params[i].ty) + " " + r + ", ptr " + slot);
         scopes.back()[f->params[i].name] = {slot, f->params[i].ty, true};
         tailParams.push_back(slot);
@@ -2043,8 +2043,8 @@ void CG::genProcess(Process* pr) {
     for (Slot* s : P.slots) {
         if (!pr->writable.count(s)) continue;
         Work w;
-        w.val = alloca(lty(s->ty));
-        w.dirty = alloca("i1");
+        w.val = reservaLocal(lty(s->ty));
+        w.dirty = reservaLocal("i1");
         w.direct = s->ty.k == TK::Slice && nAssign[s] == 1;
         Val cur = op("load " + lty(s->ty) + ", ptr " + g("slot.", s->name), s->ty);
         emit("store " + lty(s->ty) + " " + cur.r + ", ptr " + w.val);
@@ -2137,7 +2137,7 @@ void CG::genLoad(Arena* a, bool fromFile) {
             publishValue(s.get(), s->init ? expr(s->init.get()) : zeroOf(s->ty), true);
             continue;
         }
-        std::string o = alloca(lty(s->ty));
+        std::string o = reservaLocal(lty(s->ty));
         Val found = op("call zeroext i1 @duna_file_get(ptr " + str(s->name) + ", ptr " + str(desc(s->ty)) +
                            ", ptr " + o + ")",
                        T_BOOL);

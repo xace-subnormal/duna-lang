@@ -20,6 +20,20 @@
 // El supervisor aplica lo que init indicó con start (stop por defecto). El programa
 // termina con código 101 si algún proceso se detuvo por un fallo.
 #define _GNU_SOURCE
+#ifdef _WIN32
+// Windows (MinGW-w64): hilos con winpthreads, red con Winsock, consola con la API
+// de Windows. Lo propio de cada sistema está en bloques #ifdef _WIN32.
+#define _WIN32_WINNT 0x0A00
+#define WIN32_LEAN_AND_MEAN
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#include <windows.h>
+#include <mmsystem.h>
+#include <shellapi.h>
+#include <fcntl.h>
+#include <io.h>
+#include <locale.h>
+#endif
 #include <ctype.h>
 #include <errno.h>
 #include <math.h>
@@ -33,12 +47,15 @@
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
+#ifndef _WIN32
 #include <arpa/inet.h>
 #include <netinet/in.h>
 #include <poll.h>
 #include <signal.h>
 #include <sys/socket.h>
 #include <sys/uio.h>
+#include <termios.h>
+#endif
 
 // Escribir a un cliente que se fue no debe matar el programa con SIGPIPE: en Linux
 // y los BSD, MSG_NOSIGNAL en cada envío; en macOS, SO_NOSIGPIPE en cada socket; si
@@ -48,7 +65,30 @@
 #else
 #define DUNA_NOSIGNAL 0
 #endif
-#include <termios.h>
+
+#ifdef _WIN32
+typedef SOCKET sock_t;
+#define BAD_SOCK INVALID_SOCKET
+#define sock_close closesocket
+typedef WSAPOLLFD pollfd_t;
+// Un fallo vuelve al punto de la activación con __builtin_longjmp, que solo
+// restaura registros: el longjmp de MinGW desenrolla la pila con SEH y necesita
+// información de desenrollado en cada marco.
+typedef void *duna_jmp_buf[5];
+#define DUNA_SETJMP(b) __builtin_setjmp(b)
+#define DUNA_LONGJMP(b) __builtin_longjmp(b, 1)
+// malloc de Windows ya devuelve memoria alineada a 16 en 64 bits (y se libera con free).
+#define alloc16(n) malloc(n)
+#else
+typedef int sock_t;
+#define BAD_SOCK (-1)
+#define sock_close close
+typedef struct pollfd pollfd_t;
+typedef jmp_buf duna_jmp_buf;
+#define DUNA_SETJMP(b) setjmp(b)
+#define DUNA_LONGJMP(b) longjmp(b, 1)
+#define alloc16(n) aligned_alloc(16, n)
+#endif
 
 typedef struct {
     void *p;
@@ -156,13 +196,13 @@ static void fatal(const char *msg) {
 }
 
 // Dentro de un proceso, un fallo vuelve a run_once; fuera (init), termina el programa.
-static _Thread_local jmp_buf *fail_jmp;
+static _Thread_local duna_jmp_buf *fail_jmp;
 static _Thread_local char fail_msg[320];
 
 static void failure(const char *msg) {
     if (fail_jmp) {
         snprintf(fail_msg, sizeof fail_msg, "%s", msg);
-        longjmp(*fail_jmp, 1);
+        DUNA_LONGJMP(*fail_jmp);
     }
     fatal(msg);
 }
@@ -346,13 +386,38 @@ void duna_slot_commit(DunaSlice *slot, int64_t *cap, void **wbuf, int64_t *wcap,
 
 // ---------------------------------------------------------------- tiempo
 
+#ifdef _WIN32
+static LARGE_INTEGER qp_freq, qp0;
+
+static void clock_start(void) {
+    QueryPerformanceFrequency(&qp_freq);
+    QueryPerformanceCounter(&qp0);
+}
+
+static double now(void) {
+    LARGE_INTEGER c;
+    QueryPerformanceCounter(&c);
+    return (double)(c.QuadPart - qp0.QuadPart) / (double)qp_freq.QuadPart;
+}
+
+static long num_cores(void) {
+    SYSTEM_INFO si;
+    GetSystemInfo(&si);
+    return (long)si.dwNumberOfProcessors;
+}
+#else
 static struct timespec t0;
+
+static void clock_start(void) { clock_gettime(CLOCK_MONOTONIC, &t0); }
 
 static double now(void) {
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
     return (double)(ts.tv_sec - t0.tv_sec) + (double)(ts.tv_nsec - t0.tv_nsec) * 1e-9;
 }
+
+static long num_cores(void) { return sysconf(_SC_NPROCESSORS_ONLN); }
+#endif
 
 double duna_time(void) { return now(); }
 
@@ -424,7 +489,7 @@ static bool queue_pop(Queue *q, unsigned char **cur, size_t *curcap) {
         if (l > *curcap) {
             free(*cur);
             *curcap = l * 2;
-            *cur = aligned_alloc(16, (*curcap + 15) & ~(size_t)15);
+            *cur = alloc16((*curcap + 15) & ~(size_t)15);
             if (!*cur) fatal("sin memoria");
         }
         memcpy(*cur, q->p + q->head + 8, l);
@@ -479,10 +544,10 @@ static void buf_printf(Buf *b, const char *fmt, ...) __attribute__((format(print
 // Una activación. Si falla, el proceso no publicó nada (publica al terminar):
 // se descarta la memoria temporal y se anota el error para el supervisor.
 static bool run_once(int64_t i) {
-    jmp_buf jb;
+    duna_jmp_buf jb;
     volatile bool ok = true;
     fail_jmp = &jb;
-    if (setjmp(jb) == 0) {
+    if (DUNA_SETJMP(jb) == 0) {
         bool run = true;
         if (duna_guards[i]) {
             // when(cond): solo se activa cuando la condición pasa de falsa a verdadera.
@@ -554,7 +619,7 @@ static int par_helpers = -1;  // -1: todavía sin crear
 static ParFn par_fn;
 static void *par_ctx;
 static int64_t par_n, par_chunk;
-static atomic_long par_next;
+static _Atomic int64_t par_next;
 static unsigned long par_gen;
 static int par_active;
 static bool par_failed;
@@ -566,9 +631,9 @@ static void par_run(bool helper) {
         int64_t lo = atomic_fetch_add(&par_next, par_chunk);
         if (lo >= par_n) break;
         int64_t hi = lo + par_chunk < par_n ? lo + par_chunk : par_n;
-        jmp_buf jb, *saved = fail_jmp;
+        duna_jmp_buf jb, *saved = fail_jmp;
         fail_jmp = &jb;
-        if (setjmp(jb) == 0) {
+        if (DUNA_SETJMP(jb) == 0) {
             par_fn(par_ctx, lo, hi);
         } else {
             mu_lock(&par_mu);
@@ -606,7 +671,7 @@ void duna_parallel_for(ParFn fn, void *ctx, int64_t n) {
         }
         if (par_helpers < 0) {
             const char *h = getenv("DUNA_HILOS"), *m = getenv("DUNA_PAR_MIN");
-            long cores = h ? atol(h) : sysconf(_SC_NPROCESSORS_ONLN);
+            long cores = h ? atol(h) : num_cores();
             if (m) par_min = atol(m);
             int k = cores > 1 ? (int)cores - 1 : 0;
             for (int i = 0; i < k; i++) {
@@ -826,8 +891,135 @@ static void publish_message(int64_t client, const char *p, size_t n) {
 // ---- entrada estándar
 static bool input_open;           // todavía hay entrada por leer
 static bool raw_mode;
-static struct termios saved_tio;
 static Buf line_buf;
+
+#ifdef _WIN32
+// En Windows no se puede esperar la consola junto con los sockets: un hilo lee la
+// entrada (la consola como UTF-16, o bytes de una tubería o archivo) y la pasa por
+// un par de sockets locales; el bucle principal lee el otro extremo como si fuera
+// la entrada estándar. Al terminar la entrada, el hilo cierra su extremo.
+static sock_t in_sock = BAD_SOCK;
+static HANDLE in_handle;
+static DWORD saved_mode;
+
+static void net_init(void) {
+    static bool done;
+    if (done) return;
+    WSADATA d;
+    if (WSAStartup(MAKEWORD(2, 2), &d) != 0) fatal("no pude iniciar Winsock");
+    done = true;
+}
+
+// Dos sockets TCP conectados entre sí en 127.0.0.1 (Windows no tiene socketpair).
+static bool sock_pair(sock_t sv[2]) {
+    net_init();
+    sock_t l = socket(AF_INET, SOCK_STREAM, 0);
+    if (l == BAD_SOCK) return false;
+    struct sockaddr_in a = {0};
+    a.sin_family = AF_INET;
+    a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    int al = sizeof a;
+    sv[0] = sv[1] = BAD_SOCK;
+    if (bind(l, (struct sockaddr *)&a, sizeof a) == 0 && listen(l, 1) == 0 && getsockname(l, (struct sockaddr *)&a, &al) == 0 &&
+        (sv[1] = socket(AF_INET, SOCK_STREAM, 0)) != BAD_SOCK && connect(sv[1], (struct sockaddr *)&a, sizeof a) == 0)
+        sv[0] = accept(l, NULL, NULL);
+    closesocket(l);
+    if (sv[0] == BAD_SOCK) {
+        if (sv[1] != BAD_SOCK) closesocket(sv[1]);
+        return false;
+    }
+    return true;
+}
+
+static bool send_all(sock_t s, const char *p, size_t n) {
+    while (n > 0) {
+        int r = send(s, p, (int)(n > 65536 ? 65536 : n), 0);
+        if (r <= 0) return false;
+        p += r;
+        n -= (size_t)r;
+    }
+    return true;
+}
+
+static DWORD WINAPI input_thread(LPVOID arg) {
+    sock_t w = (sock_t)(uintptr_t)arg;
+    DWORD mode;
+    if (GetConsoleMode(in_handle, &mode)) {
+        wchar_t wb[1025];
+        char ub[4 * 1025];
+        DWORD carry = 0;  // la mitad alta de un par sustituto que quedó para la próxima lectura
+        for (;;) {
+            DWORD n = 0;
+            if (!ReadConsoleW(in_handle, wb + carry, 1024, &n, NULL) || n == 0) break;
+            n += carry;
+            carry = 0;
+            if (wb[n - 1] >= 0xD800 && wb[n - 1] <= 0xDBFF) {
+                carry = 1;
+                n--;
+            }
+            // En modo línea, Ctrl-Z (y Enter) es el fin de la entrada, como Ctrl-D en Linux.
+            bool eof = false;
+            if (!raw_mode)
+                for (DWORD i = 0; i < n; i++)
+                    if (wb[i] == 0x1A) {
+                        n = i;
+                        eof = true;
+                        break;
+                    }
+            int u = n ? WideCharToMultiByte(CP_UTF8, 0, wb, (int)n, ub, sizeof ub, NULL, NULL) : 0;
+            if (u > 0 && !send_all(w, ub, (size_t)u)) break;
+            if (carry) wb[0] = wb[n];
+            if (eof) break;
+        }
+    } else {
+        char b[4096];
+        DWORD n;
+        while (ReadFile(in_handle, b, sizeof b, &n, NULL) && n > 0)
+            if (!send_all(w, b, n)) break;
+    }
+    shutdown(w, SD_SEND);
+    closesocket(w);
+    return 0;
+}
+
+static void restore_terminal(void) {
+    if (raw_mode) SetConsoleMode(in_handle, saved_mode);
+    raw_mode = false;
+}
+
+static BOOL WINAPI on_ctrl(DWORD type) {
+    (void)type;
+    restore_terminal();
+    return FALSE;  // y que siga el manejo normal (terminar el programa)
+}
+
+static void start_input(void) {
+    input_open = USED(SYS_LINEA) || USED(SYS_FIN) || USED(SYS_TECLA);
+    if (!input_open) return;
+    in_handle = GetStdHandle(STD_INPUT_HANDLE);
+    DWORD mode;
+    if (USED(SYS_TECLA) && GetConsoleMode(in_handle, &mode)) {
+        // Tecla: sin eco ni espera de Enter; las flechas llegan como secuencias ANSI.
+        saved_mode = mode;
+        DWORD raw = (mode & ~(DWORD)(ENABLE_LINE_INPUT | ENABLE_ECHO_INPUT)) | ENABLE_VIRTUAL_TERMINAL_INPUT;
+        if (SetConsoleMode(in_handle, raw)) {
+            raw_mode = true;
+            atexit(restore_terminal);
+            SetConsoleCtrlHandler(on_ctrl, TRUE);
+        }
+    }
+    sock_t sv[2];
+    if (!sock_pair(sv)) fatal("no pude preparar la lectura de la entrada");
+    in_sock = sv[0];
+    HANDLE th = CreateThread(NULL, 0, input_thread, (LPVOID)(uintptr_t)sv[1], 0, NULL);
+    if (!th) fatal("no pude crear el hilo de la entrada");
+    CloseHandle(th);
+}
+
+static int input_read(void *buf, size_t n) { return recv(in_sock, buf, (int)n, 0); }
+static sock_t input_fd(void) { return in_sock; }
+#else
+static struct termios saved_tio;
 
 static void restore_terminal(void) {
     if (raw_mode) tcsetattr(STDIN_FILENO, TCSANOW, &saved_tio);
@@ -855,6 +1047,10 @@ static void start_input(void) {
     signal(SIGINT, on_signal);
     signal(SIGTERM, on_signal);
 }
+
+static int input_read(void *buf, size_t n) { return (int)read(STDIN_FILENO, buf, n); }
+static sock_t input_fd(void) { return STDIN_FILENO; }
+#endif
 
 static void end_input(void) {
     input_open = false;
@@ -902,7 +1098,7 @@ static size_t key_name(const unsigned char *p, size_t n, const char **name, size
 
 static void read_input(void) {
     unsigned char buf[4096];
-    ssize_t r = read(STDIN_FILENO, buf, sizeof buf);
+    int r = input_read(buf, sizeof buf);
     if (r <= 0) {
         if (USED(SYS_LINEA) && line_buf.len) {  // última línea sin salto final
             publish_text(SYS_LINEA, line_buf.p, line_buf.len);
@@ -927,7 +1123,7 @@ static void read_input(void) {
         return;
     }
     // Linea: una activación por línea (sin el salto de línea).
-    for (ssize_t i = 0; i < r; i++) {
+    for (int i = 0; i < r; i++) {
         if (buf[i] != '\n') {
             Buf *saved = tl_out;
             tl_out = &line_buf;
@@ -945,9 +1141,9 @@ static void read_input(void) {
 
 // ---- red: escuchar(puerto), enviar(cliente, texto), difundir(texto)
 #define MAX_CLIENTS 64
-static int listen_fd = -1;
+static sock_t listen_fd = BAD_SOCK;
 static struct {
-    int fd;
+    sock_t fd;
     int64_t id;
     Buf in;
 } clients[MAX_CLIENTS];
@@ -956,27 +1152,40 @@ static int64_t next_client = 1;
 
 void duna_escuchar(int64_t port, int64_t line) {
     char m[160];
-    if (listen_fd >= 0) return;
-    int fd = socket(AF_INET, SOCK_STREAM, 0);
+    if (listen_fd != BAD_SOCK) return;
+#ifdef _WIN32
+    net_init();
+#endif
+    sock_t fd = socket(AF_INET, SOCK_STREAM, 0);
     int one = 1;
+#ifdef _WIN32
+    // En Windows, SO_REUSEADDR deja que otro programa use el mismo puerto: se usa lo contrario.
+    setsockopt(fd, SOL_SOCKET, SO_EXCLUSIVEADDRUSE, (const char *)&one, sizeof one);
+#else
     setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
+#endif
     struct sockaddr_in a = {0};
     a.sin_family = AF_INET;
     a.sin_port = htons((uint16_t)port);
     a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);  // solo esta máquina
-    if (fd < 0 || port <= 0 || port > 65535 || bind(fd, (struct sockaddr *)&a, sizeof a) != 0 || listen(fd, 16) != 0) {
-        snprintf(m, sizeof m, "línea %lld: no pude escuchar en el puerto %lld: %s", (long long)line, (long long)port,
-                 strerror(errno));
-        if (fd >= 0) close(fd);
+    if (fd == BAD_SOCK || port <= 0 || port > 65535 || bind(fd, (struct sockaddr *)&a, sizeof a) != 0 || listen(fd, 16) != 0) {
+#ifdef _WIN32
+        char why[40];
+        snprintf(why, sizeof why, "error de Winsock %d", WSAGetLastError());
+#else
+        const char *why = strerror(errno);
+#endif
+        snprintf(m, sizeof m, "línea %lld: no pude escuchar en el puerto %lld: %s", (long long)line, (long long)port, why);
+        if (fd != BAD_SOCK) sock_close(fd);
         failure(m);
     }
     listen_fd = fd;
-#if !defined(MSG_NOSIGNAL) && !defined(SO_NOSIGPIPE)
+#if !defined(_WIN32) && !defined(MSG_NOSIGNAL) && !defined(SO_NOSIGPIPE)
     signal(SIGPIPE, SIG_IGN);
 #endif
 }
 
-static int find_client_fd(int fd) {
+static int find_client_fd(sock_t fd) {
     for (int i = 0; i < nclients; i++)
         if (clients[i].fd == fd) return i;
     return -1;
@@ -988,12 +1197,18 @@ static int find_client(int64_t id) {
     return -1;
 }
 
-static void send_line(int fd, const char *p, int64_t n) {
+static void send_line(sock_t fd, const char *p, int64_t n) {
+#ifdef _WIN32
+    WSABUF v[2] = {{(ULONG)n, (char *)p}, {1, "\n"}};
+    DWORD sent;
+    (void)WSASend(fd, v, 2, &sent, 0, NULL, NULL);
+#else
     struct iovec v[2] = {{(void *)p, (size_t)n}, {"\n", 1}};
     struct msghdr mh = {0};
     mh.msg_iov = v;
     mh.msg_iovlen = 2;
     (void)sendmsg(fd, &mh, DUNA_NOSIGNAL);
+#endif
 }
 
 void duna_enviar(int64_t id, const char *p, int64_t n) {
@@ -1006,14 +1221,14 @@ void duna_difundir(const char *p, int64_t n) {
 }
 
 static void accept_client(void) {
-    int fd = accept(listen_fd, NULL, NULL);
-    if (fd < 0) return;
+    sock_t fd = accept(listen_fd, NULL, NULL);
+    if (fd == BAD_SOCK) return;
 #if !defined(MSG_NOSIGNAL) && defined(SO_NOSIGPIPE)
     int nosig = 1;
     setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &nosig, sizeof nosig);
 #endif
     if (nclients == MAX_CLIENTS) {
-        close(fd);
+        sock_close(fd);
         return;
     }
     clients[nclients].fd = fd;
@@ -1026,10 +1241,10 @@ static void accept_client(void) {
 
 static void read_client(int i) {
     char buf[4096];
-    ssize_t r = read(clients[i].fd, buf, sizeof buf);
+    int r = (int)recv(clients[i].fd, buf, sizeof buf, 0);
     int64_t id = clients[i].id;
     if (r <= 0) {
-        close(clients[i].fd);
+        sock_close(clients[i].fd);
         free(clients[i].in.p);
         clients[i] = clients[--nclients];
         publish_int(SYS_CONEXIONES, nclients, 8);
@@ -1037,7 +1252,7 @@ static void read_client(int i) {
         return;
     }
     Buf *b = &clients[i].in;  // las oleadas no cambian la lista de clientes
-    for (ssize_t k = 0; k < r; k++) {
+    for (int k = 0; k < r; k++) {
         if (buf[k] != '\n') {
             Buf *saved = tl_out;
             tl_out = b;
@@ -1060,12 +1275,12 @@ static void event_loop(void) {
         double best = INFINITY;
         for (int64_t i = 0; i < duna_nprocs; i++)
             if (enabled[i] && duna_tick_ms[i] > 0 && arenas_ok(i) && next_tick[i] < best) best = next_tick[i];
-        struct pollfd fds[2 + MAX_CLIENTS];
+        pollfd_t fds[2 + MAX_CLIENTS];
         int nfds = 0, in_ix = -1, ls_ix = -1, cl0 = 0;
-        if (input_open) fds[in_ix = nfds++] = (struct pollfd){STDIN_FILENO, POLLIN, 0};
-        if (listen_fd >= 0) fds[ls_ix = nfds++] = (struct pollfd){listen_fd, POLLIN, 0};
+        if (input_open) fds[in_ix = nfds++] = (pollfd_t){input_fd(), POLLIN, 0};
+        if (listen_fd != BAD_SOCK) fds[ls_ix = nfds++] = (pollfd_t){listen_fd, POLLIN, 0};
         cl0 = nfds;
-        for (int i = 0; i < nclients; i++) fds[nfds++] = (struct pollfd){clients[i].fd, POLLIN, 0};
+        for (int i = 0; i < nclients; i++) fds[nfds++] = (pollfd_t){clients[i].fd, POLLIN, 0};
         if (best == INFINITY && nfds == 0) break;  // nada más que esperar
         fflush(stdout);
         int timeout = -1;
@@ -1073,8 +1288,14 @@ static void event_loop(void) {
             double d = (best - now()) * 1000.0;
             timeout = d <= 0 ? 0 : (int)ceil(d);
         }
+#ifdef _WIN32
+        int r = 0;
+        if (nfds == 0) Sleep((DWORD)timeout);  // WSAPoll no acepta una lista vacía
+        else if ((r = WSAPoll(fds, (ULONG)nfds, timeout)) < 0) fatal("WSAPoll falló");
+#else
         int r = poll(fds, (nfds_t)nfds, timeout);
         if (r < 0 && errno != EINTR) fatal("poll falló");
+#endif
         if (r > 0) {
             if (in_ix >= 0 && fds[in_ix].revents) read_input();
             if (ls_ix >= 0 && fds[ls_ix].revents) accept_client();
@@ -1126,6 +1347,20 @@ static char *cpath(const char *p, int64_t n) {
     return c;
 }
 
+// rename reemplaza el destino en POSIX; en Windows falla si ya existe.
+static int replace_file(const char *from, const char *to) {
+#ifdef _WIN32
+    wchar_t wf[MAX_PATH * 2], wt[MAX_PATH * 2];
+    if (!MultiByteToWideChar(CP_UTF8, 0, from, -1, wf, MAX_PATH * 2) || !MultiByteToWideChar(CP_UTF8, 0, to, -1, wt, MAX_PATH * 2))
+        return -1;
+    if (MoveFileExW(wf, wt, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) return 0;
+    errno = EACCES;
+    return -1;
+#else
+    return rename(from, to);
+#endif
+}
+
 // Escribe a un archivo temporal y lo renombra: el archivo nunca queda a medias.
 void duna_file_write(const char *pp, int64_t pn, const char *d, int64_t n, int64_t line) {
     char *path = cpath(pp, pn), m[400];
@@ -1135,7 +1370,7 @@ void duna_file_write(const char *pp, int64_t pn, const char *d, int64_t n, int64
     FILE *f = fopen(tmp, "wb");
     bool ok = f && fwrite(d, 1, (size_t)n, f) == (size_t)n;
     if (f && fclose(f) != 0) ok = false;
-    if (ok && rename(tmp, path) != 0) ok = false;
+    if (ok && replace_file(tmp, path) != 0) ok = false;
     if (!ok) {
         snprintf(m, sizeof m, "línea %lld: no pude guardar '%s': %s", (long long)line, path, strerror(errno));
         remove(tmp);
@@ -1504,8 +1739,44 @@ bool duna_file_get(const char *name, const char *desc, void *dst) {
     return false;
 }
 
+#ifdef _WIN32
+// Consola en UTF-8 con secuencias ANSI, salida sin traducir \n a \r\n (igual que en
+// Linux), rutas de archivo en UTF-8, ticks con resolución de 1 ms y los argumentos
+// en UTF-8 (los de main vienen en la página de códigos del sistema).
+static char **windows_setup(int *argc) {
+    setlocale(LC_CTYPE, ".UTF8");
+    _setmode(0, _O_BINARY);
+    _setmode(1, _O_BINARY);
+    _setmode(2, _O_BINARY);
+    SetConsoleOutputCP(CP_UTF8);
+    SetConsoleCP(CP_UTF8);
+    DWORD m;
+    for (DWORD h = STD_OUTPUT_HANDLE; h != STD_INPUT_HANDLE; h = h == STD_OUTPUT_HANDLE ? STD_ERROR_HANDLE : STD_INPUT_HANDLE) {
+        HANDLE hh = GetStdHandle(h);
+        if (GetConsoleMode(hh, &m)) SetConsoleMode(hh, m | ENABLE_VIRTUAL_TERMINAL_PROCESSING);
+    }
+    timeBeginPeriod(1);
+    int n = 0;
+    wchar_t **w = CommandLineToArgvW(GetCommandLineW(), &n);
+    if (!w) return NULL;
+    char **a = calloc((size_t)n + 1, sizeof(char *));
+    for (int i = 0; i < n; i++) {
+        int len = WideCharToMultiByte(CP_UTF8, 0, w[i], -1, NULL, 0, NULL, NULL);
+        a[i] = malloc((size_t)len);
+        WideCharToMultiByte(CP_UTF8, 0, w[i], -1, a[i], len, NULL, NULL);
+    }
+    LocalFree(w);
+    *argc = n;
+    return a;
+}
+#endif
+
 int main(int argc, char **argv) {
-    clock_gettime(CLOCK_MONOTONIC, &t0);
+#ifdef _WIN32
+    char **wargv = windows_setup(&argc);
+    if (wargv) argv = wargv;
+#endif
+    clock_start();
     for (int a = 0; a < MAX_ARENAS; a++) pthread_mutex_init(&arena_mu[a], NULL);
     size_t n = duna_nprocs > 0 ? (size_t)duna_nprocs : 1;
     enabled = calloc(n, sizeof(bool));
@@ -1532,7 +1803,7 @@ int main(int argc, char **argv) {
     exc_items = calloc(n, sizeof(int64_t));
 
     const char *h = getenv("DUNA_HILOS");
-    long cores = h ? atol(h) : sysconf(_SC_NPROCESSORS_ONLN);
+    long cores = h ? atol(h) : num_cores();
     if (cores < 1) cores = 1;
     nthreads = (int)(cores < (long)n ? cores : (long)n);
 
