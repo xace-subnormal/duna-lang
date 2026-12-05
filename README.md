@@ -332,6 +332,38 @@ Void: `xbps-install SDL3`; en Debian y Ubuntu: `libsdl3-0`; en MSYS2:
 `mingw-w64-ucrt-x86_64-sdl3`. Las pruebas usan `SDL_VIDEODRIVER=dummy`, que no
 necesita pantalla.
 
+## Recarga en caliente (experimental)
+
+`dunac run --vivo programa.duna` ejecuta el programa y vigila sus archivos (el
+programa y los módulos que usa). Al guardar uno, recompila y el programa sigue con
+el código nuevo **sin perder su estado**: en Bastión, cambias la gravedad y sigues
+en el mismo lugar, con la misma salud y los mismos centinelas.
+
+Funciona porque en Duna el estado está separado del código: todo lo que sobrevive
+de una onda a la siguiente está en las arenas, y entre ondas no hay ningún proceso
+a medias. Al recompilar, el programa termina la onda en curso, guarda sus arenas
+(con el formato de `unload ... to`) y sale; la versión nueva las retoma al
+cargarlas. Lo que conviene saber:
+
+- **Se conservan las arenas que escriben los procesos.** Las demás (texturas, un
+  nivel calculado, constantes) se recalculan, así que un cambio en sus valores
+  iniciales se ve enseguida. En una arena que se conserva, cambiar el valor inicial
+  de un dato no tiene efecto: el dato ya existe. Para volver a empezar, `load` de
+  nuevo (Bastión lo hace con R) o reinicia `dunac`.
+- **Los structs se emparejan por nombre de campo.** Un campo nuevo empieza en
+  cero (`0`, `0.0`, `false`, `""`, `[]`), uno quitado se descarta y uno que
+  cambió de tipo y no se puede leer vuelve a cero. Renombrar un campo es quitarlo
+  y agregar otro: pierde su valor.
+- **`init` se vuelve a ejecutar** (las arenas se cargan con lo guardado). Por eso
+  una ventana se cierra y se vuelve a abrir, y `Tiempo` empieza de nuevo.
+- **Si el código nuevo tiene errores**, se muestran y sigue corriendo la versión
+  anterior.
+- Si el programa no termina su onda en 5 segundos (un bucle infinito), se
+  reinicia sin su estado.
+
+Es experimental: no forma parte de lo que el lenguaje garantiza y puede cambiar.
+Solo en Linux, macOS y los BSD; en Windows todavía no. `tests/vivo.sh` lo prueba.
+
 ## Paralelismo
 
 El compilador ordena los procesos por **niveles**: si `a` escribe un dato que `b`

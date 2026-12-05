@@ -98,13 +98,17 @@ if out=$(timeout 30 python3 tests/lsp_cliente.py ./build/dunac 2>&1); then pass;
 if [ "$(./build/dunac run -march=native tests/programas/soa_paralelo.duna 2>&1)" = "$(cat tests/programas/soa_paralelo.txt)" ]; then pass; else bad "-march=native" "distinta salida"; fi
 
 # Formateador: el código ya formateado no cambia, y sin sangría se reconstruye.
-for f in examples/*.duna examples/*/*.duna lib/*.duna tests/programas/*.duna tests/ventana/*.duna tutorial/*/*.duna tutorial/*/*/*.duna; do
+for f in examples/*.duna examples/*/*.duna lib/*.duna tests/programas/*.duna tests/ventana/*.duna tests/vivo/*.duna tutorial/*/*.duna tutorial/*/*/*.duna; do
     t=$(mktemp)
     sed -e 's/^[ \t]*//' "$f" > "$t"
     if [ "$(./build/dunac fmt "$f")" = "$(cat "$f")" ] &&
         [ "$(./build/dunac fmt "$t" | grep -v '^$')" = "$(grep -v '^$' "$f")" ]; then pass; else bad "fmt $f" "$(./build/dunac fmt "$t" | diff "$f" - | head)"; fi
     rm -f "$t"
 done
+
+# Recarga en caliente (dunac run --vivo): cambia un programa mientras corre.
+out=$(sh tests/vivo.sh 2>&1)
+if [ "$out" = "ok" ]; then pass; else bad "vivo (tests/vivo.sh)" "$out"; fi
 
 # Red: un servidor de chat y dos clientes (si hay python3).
 if command -v python3 > /dev/null; then

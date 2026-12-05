@@ -1,0 +1,27 @@
+// Prueba de dunac run --vivo (tests/vivo.sh la copia y la cambia mientras corre).
+type Bicho { x: int, nombre: string }
+
+arena Mundo {
+    data N: int = 0
+    data Bichos: []Bicho = [Bicho(1, "uno"), Bicho(2, "dos")]
+}
+
+arena Fijo {
+    data K: int = 10
+}
+
+process contar
+    on     tick(100ms)
+    read   K
+    update N, Bichos
+= {
+    N = N + 1
+    Bichos = Bichos |> map(b => b with { x: b.x + 1 })
+    print("v1 n={N} k={K} x={Bichos[0].x}")
+}
+
+init {
+    load Mundo
+    load Fijo
+    start contar
+}

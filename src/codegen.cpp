@@ -2184,8 +2184,30 @@ void CG::genLoad(Arena* a) {
     genLoad(a, true);
 }
 
+// El estado de un programa son las arenas que escriben sus procesos; las demás
+// (texturas, un nivel ya calculado) se recalculan. Es lo que conserva la recarga
+// en caliente (dunac run --vivo).
+static bool esEstado(Arena* a) {
+    for (auto& s : a->slots)
+        if (!s->writers.empty()) return true;
+    return false;
+}
+
 void CG::genLoad(Arena* a, bool fromFile) {
     beginFn();
+    if (!fromFile && esEstado(a)) {  // con --vivo, la primera carga lee lo que guardó la versión anterior
+        std::string o = reservaLocal("{ ptr, i64 }");
+        Val t = op("call zeroext i1 @duna_vivo_tomar(i64 " + std::to_string(a->id) + ", ptr " + str(a->name) + ", ptr " +
+                       o + ")",
+                   T_BOOL);
+        std::string si = blk("vivo"), no = blk("cargar");
+        condBr(t.r, si, no);
+        label(si);
+        Val path = op("load { ptr, i64 }, ptr " + o, T_STR);
+        emit("call void " + g("loadfrom.", a->name) + "(" + strArgs(path) + ", i64 0)");
+        emit("ret void");
+        label(no);
+    }
     emit("call void @duna_arena_load(i64 " + std::to_string(a->id) + ")");
     for (auto& s : a->slots) {
         if (s->ty.k == TK::Slice) {
@@ -2352,6 +2374,30 @@ std::string CG::run(const std::string& src) {
     for (auto& a : P.arenas)
         if (!a->isSystem) genLoad(a.get());
 
+    // Recarga en caliente: guarda cada arena con estado que esté cargada.
+    beginFn();
+    for (auto& a : P.arenas) {
+        if (a->isSystem || !esEstado(a.get())) continue;
+        Val c = op("call zeroext i1 @duna_arena_cargada(i64 " + std::to_string(a->id) + ")", T_BOOL);
+        std::string si = blk("guardar"), sig = blk("siguiente");
+        condBr(c.r, si, sig);
+        label(si);
+        emit("call void @duna_capture_begin()");
+        for (auto& sl : a->slots) {
+            emit("call void @duna_print_str(ptr " + str(sl->name + " = ") + ")");
+            printVal(loadSlot(sl.get()), true);
+            emit("call void @duna_print_str(ptr " + str("\n") + ")");
+        }
+        std::string o = reservaLocal("{ ptr, i64 }");
+        emit("call void @duna_capture_end(ptr " + o + ")");
+        Val text = op("load { ptr, i64 }, ptr " + o, T_STR);
+        emit("call void @duna_vivo_escribir(ptr " + str(a->name) + ", " + strArgs(text) + ")");
+        br(sig);
+        label(sig);
+    }
+    emit("ret void");
+    endFn("define void @duna_vivo_guardar()");
+
     beginFn();
     if (P.init) dbgBegin("init", "duna_program_init", P.init->loc);
     if (P.init) expr(P.init.get());
@@ -2404,6 +2450,9 @@ declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 declare void @llvm.memmove.p0.p0.i64(ptr, ptr, i64, i1)
 declare void @duna_parallel_for(ptr, ptr, i64)
 declare void @duna_arena_load(i64)
+declare zeroext i1 @duna_vivo_tomar(i64, ptr, ptr)
+declare void @duna_vivo_escribir(ptr, ptr, i64)
+declare zeroext i1 @duna_arena_cargada(i64)
 declare void @duna_arena_unload(i64)
 declare void @duna_start(i64, i64)
 declare void @duna_stop(i64)

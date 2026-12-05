@@ -51,6 +51,7 @@
 #include "ventana.h"
 #ifndef _WIN32
 #include <arpa/inet.h>
+#include <fcntl.h>
 #include <netinet/in.h>
 #include <poll.h>
 #include <signal.h>
@@ -1380,14 +1381,97 @@ static void paso_ventana(void) {
 }
 
 // ---- bucle principal
+// ---------------------------------------------------------------- recarga en caliente
+// Con `dunac run --vivo`, DUNA_VIVO es una carpeta. Cuando dunac recompila manda
+// SIGUSR1; el programa termina la onda en curso y, entre ondas (cuando ningún
+// proceso corre), guarda en esa carpeta las arenas que escriben sus procesos (con
+// el formato de unload ... to) y sale. El programa nuevo, al cargar cada una de
+// esas arenas por primera vez, la lee de ahí: los campos se emparejan por nombre.
+// Experimental, y solo en sistemas POSIX.
+
+extern void duna_vivo_guardar(void);
+static const char *vivo_dir;
+static bool vivo_flex;  // el próximo duna_file_open lee de forma flexible
+#ifndef _WIN32
+static int vivo_pipe[2] = {-1, -1};
+static void vivo_senal(int sig) {
+    (void)sig;
+    char c = 1;
+    ssize_t r = write(vivo_pipe[1], &c, 1);
+    (void)r;
+}
+#endif
+
+static void vivo_iniciar(void) {
+    const char *d = getenv("DUNA_VIVO");
+    if (!d || !*d) return;
+#ifndef _WIN32
+    if (pipe(vivo_pipe) != 0) return;
+    fcntl(vivo_pipe[0], F_SETFL, O_NONBLOCK);
+    fcntl(vivo_pipe[1], F_SETFL, O_NONBLOCK);
+    struct sigaction sa;
+    memset(&sa, 0, sizeof sa);
+    sa.sa_handler = vivo_senal;
+    sigemptyset(&sa.sa_mask);
+    sa.sa_flags = SA_RESTART;
+    sigaction(SIGUSR1, &sa, NULL);
+    vivo_dir = d;
+#endif
+}
+
+static char *vivo_ruta(const char *nombre) {
+    const char *d = vivo_dir ? vivo_dir : ".";  // en Windows nunca se asigna
+    size_t n = strlen(d) + strlen(nombre) + 16;
+    char *r = malloc(n);
+    if (!r) abort();
+    snprintf(r, n, "%s/%s.estado", d, nombre);
+    return r;
+}
+
+// ¿Hay estado guardado para esta arena? Solo la primera vez que se carga.
+bool duna_vivo_tomar(int64_t a, const char *arena, DunaStr *o) {
+    static bool tomada[MAX_ARENAS];
+    if (!vivo_dir || tomada[a]) return false;
+    tomada[a] = true;
+    char *r = vivo_ruta(arena);
+    if (access(r, R_OK) != 0) {
+        free(r);
+        return false;
+    }
+    o->p = r;  // queda reservada hasta el final: son unas pocas
+    o->len = (int64_t)strlen(r);
+    vivo_flex = true;
+    return true;
+}
+
+void duna_file_write(const char *pp, int64_t pn, const char *d, int64_t n, int64_t line);
+
+void duna_vivo_escribir(const char *arena, const char *p, int64_t n) {
+    char *r = vivo_ruta(arena);
+    duna_file_write(r, (int64_t)strlen(r), p, n, 0);
+    free(r);
+}
+
+bool duna_arena_cargada(int64_t a) { return (loaded_mask >> a) & 1; }
+
+static void vivo_recargar(void) {
+    duna_vivo_guardar();
+    char *r = vivo_ruta(".listo");  // para dunac: se guardó y hay que seguir con el nuevo
+    FILE *f = fopen(r, "w");
+    if (f) fclose(f);
+    free(r);
+    fflush(stdout);
+    exit(0);
+}
+
 static void event_loop(void) {
     start_input();
     for (;;) {
         double best = INFINITY;
         for (int64_t i = 0; i < duna_nprocs; i++)
             if (enabled[i] && duna_tick_ms[i] > 0 && arenas_ok(i) && next_tick[i] < best) best = next_tick[i];
-        pollfd_t fds[2 + MAX_CLIENTS];
-        int nfds = 0, in_ix = -1, ls_ix = -1, cl0 = 0;
+        pollfd_t fds[3 + MAX_CLIENTS];
+        int nfds = 0, in_ix = -1, ls_ix = -1, cl0 = 0, vivo_ix = -1;
         if (input_open) fds[in_ix = nfds++] = (pollfd_t){input_fd(), POLLIN, 0};
         if (listen_fd != BAD_SOCK) fds[ls_ix = nfds++] = (pollfd_t){listen_fd, POLLIN, 0};
         cl0 = nfds;
@@ -1396,6 +1480,9 @@ static void event_loop(void) {
         if (con_ventana) mostrar_pantalla();  // lo que dibujó init o un proceso fuera de un cuadro
         if (con_ventana && proximo_cuadro < best) best = proximo_cuadro;
         if (best == INFINITY && nfds == 0) break;  // nada más que esperar
+#ifndef _WIN32
+        if (vivo_dir) fds[vivo_ix = nfds++] = (pollfd_t){vivo_pipe[0], POLLIN, 0};
+#endif
         fflush(stdout);
         int timeout = -1;
         if (best != INFINITY) {
@@ -1410,6 +1497,7 @@ static void event_loop(void) {
         int r = poll(fds, (nfds_t)nfds, timeout);
         if (r < 0 && errno != EINTR) fatal("poll falló");
 #endif
+        if (r > 0 && vivo_ix >= 0 && fds[vivo_ix].revents) vivo_recargar();
         if (r > 0) {
             if (in_ix >= 0 && fds[in_ix].revents) read_input();
             if (ls_ix >= 0 && fds[ls_ix].revents) accept_client();
@@ -1510,9 +1598,12 @@ static _Thread_local struct {
     int64_t line;  // línea del load en el programa
     const char *pos;
     int vline;
+    bool flex;              // recarga en caliente: structs por nombre, lo que no encaja se descarta
+    duna_jmp_buf *suave;    // con flex, un error de lectura salta aquí en vez de fallar
 } rd;
 
 static void file_free(void) {
+    rd.flex = false;
     free(rd.text);
     free(rd.path);
     free(rd.e);
@@ -1525,6 +1616,8 @@ void duna_file_close(void) { file_free(); }
 
 void duna_file_open(const char *pp, int64_t pn, int64_t line, const char *arena) {
     file_free();
+    rd.flex = vivo_flex;
+    vivo_flex = false;
     rd.path = cpath(pp, pn);
     rd.line = line;
     FILE *f = fopen(rd.path, "rb");
@@ -1575,6 +1668,7 @@ void duna_file_open(const char *pp, int64_t pn, int64_t line, const char *arena)
 }
 
 static void rd_fail(const char *what) {
+    if (rd.suave) DUNA_LONGJMP(*rd.suave);
     char m[500];
     const char *p = rd.pos;
     while (*p == ' ' || *p == '\t') p++;
@@ -1664,6 +1758,89 @@ static void desc_layout(const char *d, size_t *size, size_t *align) {
 }
 
 static void rd_value(const char *d, void *dst);
+
+// Salta un valor cualquiera (para la lectura flexible): hasta la coma o el cierre
+// del nivel en que empezó, respetando textos y paréntesis.
+static void rd_skip(void) {
+    int depth = 0;
+    for (;;) {
+        char c = *rd.pos;
+        if (!c) return;
+        if (c == '"') {
+            rd.pos++;
+            while (*rd.pos && *rd.pos != '"') rd.pos += *rd.pos == '\\' && rd.pos[1] ? 2 : 1;
+            if (*rd.pos) rd.pos++;
+            continue;
+        }
+        if (c == '(' || c == '[') depth++;
+        else if (c == ')' || c == ']' || c == ',') {
+            if (depth == 0) return;
+            if (c != ',') depth--;
+        }
+        rd.pos++;
+    }
+}
+
+// Un struct leído por nombre de campo: los que faltan quedan en cero, los que
+// sobran se ignoran y uno que no se puede leer (cambió de tipo) queda en cero.
+static void rd_struct_flex(const char *d, void *dst) {
+    while (*rd.pos == '_' || isalnum((unsigned char)*rd.pos) || (unsigned char)*rd.pos >= 0x80) rd.pos++;
+    rd_expect('(', "'(' (un struct)");
+    enum { MAXC = 64 };
+    const char *nom[MAXC], *val[MAXC];
+    size_t nlen[MAXC];
+    int nc = 0;
+    if (!rd_accept(')')) {
+        do {
+            rd_ws();
+            const char *q = rd.pos;
+            while (*q == '_' || isalnum((unsigned char)*q) || (unsigned char)*q >= 0x80) q++;
+            const char *r = q;
+            while (*r == ' ' || *r == '\t') r++;
+            if (q == rd.pos || *r != ':') rd_fail("'campo:'");
+            if (nc < MAXC) {
+                nom[nc] = rd.pos;
+                nlen[nc] = (size_t)(q - rd.pos);
+                val[nc] = r + 1;
+                nc++;
+            }
+            rd.pos = r + 1;
+            rd_skip();
+        } while (rd_accept(','));
+        rd_expect(')', "')'");
+    }
+    const char *fin = rd.pos;
+    duna_jmp_buf *antes = rd.suave;
+    size_t off = 0;
+    const char *f = d + 1;
+    while (*f != ')') {
+        const char *colon = strchr(f, ':');
+        size_t fs, fa, fl = (size_t)(colon - f);
+        const char *fd = colon + 1;
+        desc_layout(fd, &fs, &fa);
+        off = (off + fa - 1) / fa * fa;
+        for (int i = nc - 1; i >= 0; i--) {
+            if (nlen[i] != fl || strncmp(nom[i], f, fl) != 0) continue;
+            duna_jmp_buf salto;
+            rd.suave = &salto;
+            if (DUNA_SETJMP(salto) == 0) {
+                rd.pos = val[i];
+                rd_value(fd, (unsigned char *)dst + off);
+                rd_ws();
+                if (*rd.pos != ',' && *rd.pos != ')') memset((unsigned char *)dst + off, 0, fs);
+            } else {
+                memset((unsigned char *)dst + off, 0, fs);
+            }
+            break;
+        }
+        rd.suave = antes;
+        off += fs;
+        f = desc_skip(fd);
+        if (*f == ',') f++;
+    }
+    rd.suave = antes;
+    rd.pos = fin;
+}
 
 static void rd_string(DunaStr *o) {
     rd_expect('"', "un texto entre comillas");
@@ -1799,6 +1976,10 @@ static void rd_value(const char *d, void *dst) {
             return;
         }
         case '(': {
+            if (rd.flex) {
+                rd_struct_flex(d, dst);
+                return;
+            }
             while (*rd.pos == '_' || isalnum((unsigned char)*rd.pos) || (unsigned char)*rd.pos >= 0x80) rd.pos++;
             rd_expect('(', "'(' (un struct)");
             size_t off = 0;
@@ -1846,6 +2027,18 @@ bool duna_file_get(const char *name, const char *desc, void *dst) {
         size_t sz, al;
         desc_layout(desc, &sz, &al);
         memset(dst, 0, sz);
+        if (rd.flex) {  // si el dato cambió tanto que no se puede leer, vuelve a su valor inicial
+            duna_jmp_buf salto;
+            rd.suave = &salto;
+            bool ok = DUNA_SETJMP(salto) == 0;
+            if (ok) {
+                rd_value(desc, dst);
+                rd_ws();
+                ok = *rd.pos == 0;
+            }
+            rd.suave = NULL;
+            return ok;
+        }
         rd_value(desc, dst);
         rd_ws();
         if (*rd.pos) rd_fail("el fin de la línea");
@@ -1924,6 +2117,7 @@ int main(int argc, char **argv) {
 
     loaded_mask |= 1ull << duna_sys_arena;  // la arena Sistema siempre está cargada
     set_arguments(argc, argv);
+    vivo_iniciar();
     in_init = true;
     duna_program_init();
     in_init = false;
