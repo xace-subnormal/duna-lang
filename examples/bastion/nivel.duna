@@ -1,0 +1,151 @@
+// El nivel de Bastión: cajas sólidas (como los "brushes" de los mapas de Quake),
+// luces, enemigos y botiquines. Las medidas son metros; y es la altura.
+//
+//   A  Entrada (donde empiezas)          x 0..12,  z 0..12
+//   B  Pasillo                           x 5..7,   z 12..24
+//   C  Gran salón, con un pozo de lava,
+//      un puente, un balcón y el techo
+//      abierto al cielo                  x -6..18, z 24..48
+//   D  Cripta, un piso más arriba, con
+//      el portal de salida               x 19..30, z 30..42
+
+use tres
+
+// Materiales (índices de textura; ver texturas.duna)
+fn m_piedra() int = 1
+fn m_ladrillo() int = 2
+fn m_metal() int = 3
+fn m_losa() int = 4
+fn m_madera() int = 5
+fn m_lava() int = 6
+fn m_portal() int = 7
+fn m_musgo() int = 8
+
+fn b(x0: float, y0: float, z0: float, x1: float, y1: float, z1: float, m: int) Caja = Caja(v3(x0, y0, z0), v3(x1, y1, z1), m, 2.0)
+
+fn cajas() []Caja = [
+    // A: Entrada
+    b(0.0, -1.0, 0.0, 12.0, 0.0, 12.0, m_losa()),
+    b(0.0, 4.5, 0.0, 12.0, 5.5, 12.0, m_madera()),
+    b(-1.0, -1.0, -1.0, 0.0, 5.5, 13.0, m_piedra()),
+    b(12.0, -1.0, -1.0, 13.0, 5.5, 13.0, m_piedra()),
+    b(-1.0, -1.0, -1.0, 13.0, 5.5, 0.0, m_piedra()),
+    b(-1.0, 0.0, 12.0, 5.0, 5.5, 13.0, m_piedra()),
+    b(7.0, 0.0, 12.0, 13.0, 5.5, 13.0, m_piedra()),
+    b(5.0, 3.0, 12.0, 7.0, 5.5, 13.0, m_piedra()),
+    b(1.0, 0.0, 1.0, 2.0, 4.5, 2.0, m_ladrillo()),
+    b(10.0, 0.0, 1.0, 11.0, 4.5, 2.0, m_ladrillo()),
+    b(8.0, 0.0, 6.0, 10.0, 1.0, 8.0, m_madera()),
+    b(9.0, 1.0, 6.5, 10.0, 1.8, 7.5, m_madera()),
+    // B: Pasillo
+    b(5.0, -1.0, 13.0, 7.0, 0.0, 23.0, m_losa()),
+    b(5.0, 3.0, 13.0, 7.0, 4.0, 23.0, m_piedra()),
+    b(4.0, -1.0, 13.0, 5.0, 4.0, 23.0, m_musgo()),
+    b(7.0, -1.0, 13.0, 8.0, 4.0, 23.0, m_musgo()),
+    // C: Gran salón. El piso rodea el pozo (x 3..9, z 33..39), que tiene lava 2 m abajo.
+    b(-6.0, -3.0, 24.0, 18.0, 0.0, 33.0, m_losa()),
+    b(-6.0, -3.0, 39.0, 18.0, 0.0, 48.0, m_losa()),
+    b(-6.0, -3.0, 33.0, 3.0, 0.0, 39.0, m_losa()),
+    b(9.0, -3.0, 33.0, 18.0, 0.0, 39.0, m_losa()),
+    b(3.0, -4.0, 33.0, 9.0, -2.0, 39.0, m_lava()),
+    b(5.5, -0.3, 33.0, 6.5, 0.0, 39.0, m_madera()),
+    // techo, con una abertura al cielo sobre el pozo
+    b(-6.0, 9.0, 24.0, 18.0, 10.0, 30.0, m_madera()),
+    b(-6.0, 9.0, 42.0, 18.0, 10.0, 48.0, m_madera()),
+    b(-6.0, 9.0, 30.0, 2.0, 10.0, 42.0, m_madera()),
+    b(10.0, 9.0, 30.0, 18.0, 10.0, 42.0, m_madera()),
+    // paredes: la del sur tiene la puerta del pasillo; la del este, la de la cripta (a 2 m del piso)
+    b(-7.0, -3.0, 23.0, 5.0, 10.0, 24.0, m_piedra()),
+    b(7.0, -3.0, 23.0, 19.0, 10.0, 24.0, m_piedra()),
+    b(5.0, 3.0, 23.0, 7.0, 10.0, 24.0, m_piedra()),
+    b(-7.0, -3.0, 24.0, -6.0, 10.0, 49.0, m_piedra()),
+    b(-7.0, -3.0, 48.0, 19.0, 10.0, 49.0, m_piedra()),
+    b(18.0, -3.0, 24.0, 19.0, 10.0, 34.0, m_piedra()),
+    b(18.0, -3.0, 38.0, 19.0, 10.0, 48.0, m_piedra()),
+    b(18.0, 5.0, 34.0, 19.0, 10.0, 38.0, m_piedra()),
+    // escalera a la cripta (escalones de 0.4 m)
+    b(14.0, 0.0, 34.0, 18.0, 0.4, 38.0, m_piedra()),
+    b(14.8, 0.0, 34.0, 18.0, 0.8, 38.0, m_piedra()),
+    b(15.6, 0.0, 34.0, 18.0, 1.2, 38.0, m_piedra()),
+    b(16.4, 0.0, 34.0, 18.0, 1.6, 38.0, m_piedra()),
+    b(17.2, 0.0, 34.0, 18.0, 2.0, 38.0, m_piedra()),
+    // balcón del oeste y su escalera
+    b(-6.0, 2.6, 26.0, -2.0, 3.2, 46.0, m_metal()),
+    b(-2.0, 0.0, 44.0, 2.8, 0.4, 46.0, m_metal()),
+    b(-2.0, 0.0, 44.0, 2.2, 0.8, 46.0, m_metal()),
+    b(-2.0, 0.0, 44.0, 1.6, 1.2, 46.0, m_metal()),
+    b(-2.0, 0.0, 44.0, 1.0, 1.6, 46.0, m_metal()),
+    b(-2.0, 0.0, 44.0, 0.4, 2.0, 46.0, m_metal()),
+    b(-2.0, 0.0, 44.0, -0.2, 2.4, 46.0, m_metal()),
+    b(-2.0, 0.0, 44.0, -0.8, 2.8, 46.0, m_metal()),
+    b(-2.0, 0.0, 44.0, -1.4, 3.2, 46.0, m_metal()),
+    b(-3.0, 0.0, 30.0, -2.5, 2.6, 30.5, m_metal()),
+    b(-3.0, 0.0, 38.0, -2.5, 2.6, 38.5, m_metal()),
+    // columnas
+    b(0.0, 0.0, 28.0, 1.0, 9.0, 29.0, m_ladrillo()),
+    b(11.0, 0.0, 28.0, 12.0, 9.0, 29.0, m_ladrillo()),
+    b(0.0, 0.0, 43.0, 1.0, 9.0, 44.0, m_ladrillo()),
+    b(11.0, 0.0, 43.0, 12.0, 9.0, 44.0, m_ladrillo()),
+    // D: Cripta
+    b(19.0, -3.0, 29.0, 31.0, 2.0, 43.0, m_losa()),
+    b(19.0, 7.0, 29.0, 31.0, 8.0, 43.0, m_piedra()),
+    b(19.0, 2.0, 29.0, 31.0, 8.0, 30.0, m_musgo()),
+    b(19.0, 2.0, 42.0, 31.0, 8.0, 43.0, m_musgo()),
+    b(30.0, 2.0, 29.0, 31.0, 8.0, 43.0, m_musgo()),
+    b(22.0, 2.0, 32.0, 23.0, 7.0, 33.0, m_ladrillo()),
+    b(22.0, 2.0, 39.0, 23.0, 7.0, 40.0, m_ladrillo()),
+    b(26.0, 2.0, 32.0, 27.0, 7.0, 33.0, m_ladrillo()),
+    b(26.0, 2.0, 39.0, 27.0, 7.0, 40.0, m_ladrillo()),
+    // el portal y su marco
+    b(29.5, 2.0, 34.0, 30.0, 6.0, 34.5, m_metal()),
+    b(29.5, 2.0, 37.5, 30.0, 6.0, 38.0, m_metal()),
+    b(29.5, 5.5, 34.5, 30.0, 6.0, 37.5, m_metal()),
+    Caja(v3(29.8, 2.0, 34.5), v3(30.0, 5.5, 37.5), m_portal(), 3.5),
+]
+
+// El portal: donde hay que llegar al final.
+fn portal() V3 = v3(29.4, 3.5, 36.0)
+
+// ¿Se puede atravesar esta caja? (El portal se cruza para ganar.)
+fn solida(c: Caja) bool = c.material != m_portal()
+
+type Luz { pos: V3, r: float, g: float, b: float, radio: float }
+
+fn antorcha(x: float, y: float, z: float) Luz = Luz(v3(x, y, z), 1.0, 0.55, 0.25, 9.0)
+
+fn luces() []Luz = [
+    antorcha(0.4, 3.0, 6.0),
+    antorcha(11.6, 3.0, 6.0),
+    antorcha(6.0, 3.0, 0.4),
+    antorcha(6.0, 3.6, 11.0),
+    Luz(v3(6.0, 2.6, 18.0), 0.6, 0.7, 0.6, 7.0),
+    antorcha(1.4, 4.0, 28.5),
+    antorcha(10.6, 4.0, 28.5),
+    antorcha(1.4, 4.0, 43.5),
+    antorcha(10.6, 4.0, 43.5),
+    antorcha(-5.6, 5.0, 36.0),
+    antorcha(17.6, 4.5, 30.0),
+    Luz(v3(6.0, 16.0, 36.0), 0.45, 0.55, 0.9, 22.0),     // el cielo, por la abertura
+    Luz(v3(6.0, -0.8, 36.0), 1.6, 0.5, 0.1, 10.0),       // la lava
+    Luz(v3(29.0, 4.0, 36.0), 0.3, 0.9, 1.1, 10.0),       // el portal
+    Luz(v3(24.5, 6.0, 30.6), 0.7, 0.35, 1.0, 8.0),
+    Luz(v3(24.5, 6.0, 41.4), 0.7, 0.35, 1.0, 8.0),
+]
+
+fn luz_ambiente() float = 0.07
+
+// Dónde empiezan el jugador, los centinelas y los botiquines.
+fn inicio_jugador() V3 = v3(6.0, 0.0, 3.0)
+
+fn inicio_centinelas() []V3 = [
+    v3(6.0, 1.8, 19.0),
+    v3(2.0, 2.0, 27.0),
+    v3(13.0, 2.5, 30.0),
+    v3(14.0, 3.0, 45.0),
+    v3(-4.0, 5.0, 36.0),
+    v3(6.0, 4.0, 36.0),
+    v3(8.0, 2.0, 46.0),
+    v3(24.5, 4.5, 36.0),
+]
+
+fn inicio_botiquines() []V3 = [v3(10.5, 0.5, 10.5), v3(-4.0, 3.7, 40.0), v3(16.5, 0.5, 25.5)]

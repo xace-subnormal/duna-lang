@@ -23,10 +23,12 @@ Son unos 20 minutos, casi todos de descarga.
 4. Instala lo que necesita Duna:
 
    ```sh
-   pacman -S --needed make mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-llvm mingw-w64-ucrt-x86_64-llvm-tools mingw-w64-ucrt-x86_64-python
+   pacman -S --needed make mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-llvm mingw-w64-ucrt-x86_64-llvm-tools mingw-w64-ucrt-x86_64-python mingw-w64-ucrt-x86_64-sdl3
    ```
 
-   (Python solo hace falta para `make test`).
+   (Python solo hace falta para `make test`, y SDL3 para los programas con
+   ventana, como `examples/bastion`. Para llevar uno de esos `.exe` a otra
+   computadora, copia también `C:\msys64\ucrt64\bin\SDL3.dll` a su carpeta).
 
 ## 2. Compilar Duna
 

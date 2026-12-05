@@ -1,0 +1,83 @@
+// Una ventana: fondo animado, una luz que sigue al ratón y las teclas apretadas.
+//
+//   dunac run examples/ventana.duna        (necesita SDL3 instalado)
+//
+// Esc sale; clic izquierdo cambia el color de la luz; la rueda la agranda.
+//
+// La ventana son datos del sistema, como Tecla o Linea:
+//   Cuadro   el runtime lo publica una vez por cuadro del monitor (numero, dt)
+//   Teclas   las teclas apretadas ahora ("w", "espacio", "shift"...)
+//   Raton    posición, movimiento, botones y rueda
+//   Pantalla la escribe el programa: un []i32 de ancho × alto colores 0xRRGGBB;
+//            el runtime la muestra cuando cambia
+// Un proceso que escribe Pantalla en cada Cuadro es todo el bucle de dibujo.
+
+use grafico
+
+fn ancho() int = 320
+fn alto() int = 200
+
+arena Escena {
+    data T: float = 0.0          // segundos desde el principio
+    data Radio: float = 40.0
+    data Tono: int = 0
+}
+
+process avanzar
+    on     changed(Cuadro)
+    read   Cuadro, Raton
+    update T, Radio, Tono
+= {
+    T = T + Cuadro.dt
+    Radio = min(max(Radio + float(Raton.rueda) * 4.0, 10.0), 120.0)
+    if Raton.izquierdo { Tono = (Tono + 1) % 3 }
+}
+
+process teclas
+    on   each(Tecla)
+    read Tecla
+= {
+    if Tecla == "esc" { exit() }
+    print("tecla:", Tecla)
+}
+
+fn luz(tono: int) i32 =
+    if tono == 0 { rgb(255, 200, 120) } else if tono == 1 { rgb(120, 220, 255) } else { rgb(200, 255, 140) }
+
+// El fondo: tres ondas que se mueven con el tiempo.
+fn fondo(x: int, y: int, t: float) i32 = {
+    let fx = float(x) / 40.0
+    let fy = float(y) / 40.0
+    let v = sin(fx + t) + sin(fy * 1.3 - t * 0.7) + sin((fx + fy) * 0.7 + t * 1.3)
+    rgbf(0.15 + 0.1 * sin(v), 0.1 + 0.08 * sin(v + 2.0), 0.25 + 0.15 * sin(v + 4.0))
+}
+
+process dibujar
+    on    changed(Cuadro)
+    read  Cuadro, Teclas, Raton, T, Radio, Tono
+    write Pantalla
+= {
+    let lista = if len(Teclas) == 0 { "(ninguna)" } else { Teclas |> join(" ") }
+    let t1 = texto("teclas: " + lista, 6, 6, 1, blanco())
+    let t2 = texto("ratón: {int(Raton.x)}, {int(Raton.y)}   cuadro {Cuadro.numero}", 6, 16, 1, rgb(200, 200, 200))
+    let t3 = texto("esc sale - clic cambia el color - rueda: radio", 6, alto() - 12, 1, rgb(160, 160, 180))
+    let textos = [t1, t2, t3]
+    let c = luz(Tono)
+    Pantalla = range(ancho() * alto()) |> map(i => pixel(i % ancho(), i / ancho(), Raton, Radio, c, T, textos))
+}
+
+fn pixel(x: int, y: int, r: EstadoRaton, radio: float, c: i32, t: float, textos: []Texto) i32 = {
+    let dx = float(x) - r.x
+    let dy = float(y) - r.y
+    let k = max(1.0 - (dx * dx + dy * dy) / (radio * radio), 0.0)
+    let base = sumar_color(fondo(x, y, t), escalar_color(c, k * k))
+    textos |> fold(base, (color, tx) => sobre_texto(tx, x, y, color))
+}
+
+init {
+    ventana("Duna: ventana", ancho(), alto())
+    load Escena
+    start avanzar
+    start teclas
+    start dibujar
+}

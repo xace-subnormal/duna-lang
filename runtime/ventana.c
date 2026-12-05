@@ -1,0 +1,301 @@
+// Ventana del runtime de Duna con SDL3 (ver ventana.h).
+//
+// SDL3 se carga al abrir la ventana (dlopen / LoadLibrary), así que ni compilar
+// el runtime ni enlazar un programa necesita SDL: solo lo necesita, al ejecutarse,
+// un programa que abre una ventana. Se declaran a mano las pocas funciones y
+// estructuras que se usan; SDL3 mantiene estable su ABI dentro de la versión 3.
+#define _GNU_SOURCE
+#include "ventana.h"
+
+#include <stdio.h>
+#include <string.h>
+
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+static void *abrir_lib(const char *n) { return (void *)LoadLibraryA(n); }
+static void *simbolo(void *lib, const char *n) { return (void *)GetProcAddress((HMODULE)lib, n); }
+static const char *const LIBS[] = {"SDL3.dll", NULL};
+#else
+#include <dlfcn.h>
+static void *abrir_lib(const char *n) { return dlopen(n, RTLD_NOW | RTLD_LOCAL); }
+static void *simbolo(void *lib, const char *n) { return dlsym(lib, n); }
+#ifdef __APPLE__
+static const char *const LIBS[] = {"libSDL3.0.dylib", "libSDL3.dylib", "/opt/homebrew/lib/libSDL3.0.dylib",
+                                   "/usr/local/lib/libSDL3.0.dylib", NULL};
+#else
+static const char *const LIBS[] = {"libSDL3.so.0", "libSDL3.so", NULL};
+#endif
+#endif
+
+// ---------------------------------------------------------------- lo que se usa de SDL3
+
+enum {
+    SDL_INIT_VIDEO = 0x20,
+    SDL_WINDOW_RESIZABLE = 0x20,
+    SDL_PIXELFORMAT_XRGB8888 = 0x16161804,
+    SDL_TEXTUREACCESS_STREAMING = 1,
+    SDL_SCALEMODE_NEAREST = 0,
+    SDL_LOGICAL_PRESENTATION_LETTERBOX = 2,
+    SDL_EVENT_QUIT = 0x100,
+    SDL_EVENT_KEY_DOWN = 0x300,
+    SDL_EVENT_MOUSE_WHEEL = 0x403,
+};
+
+// SDL_Event es una unión de 128 bytes; se leen los campos por su posición.
+typedef union {
+    uint32_t type;
+    uint8_t bytes[128];
+} Evento;
+
+// SDL_DisplayMode: displayID, format, w, h, pixel_density, refresh_rate...
+typedef struct {
+    uint32_t display, formato;
+    int w, h;
+    float densidad, hz;
+} ModoPantalla;
+
+#define FUNCIONES(F)                                                                       \
+    F(bool, SDL_SetHint, (const char *, const char *))                                    \
+    F(bool, SDL_Init, (uint32_t))                                                          \
+    F(void, SDL_Quit, (void))                                                              \
+    F(const char *, SDL_GetError, (void))                                                  \
+    F(uint32_t, SDL_GetPrimaryDisplay, (void))                                             \
+    F(const ModoPantalla *, SDL_GetDesktopDisplayMode, (uint32_t))                         \
+    F(void *, SDL_CreateWindow, (const char *, int, int, uint64_t))                        \
+    F(void, SDL_DestroyWindow, (void *))                                                   \
+    F(void *, SDL_CreateRenderer, (void *, const char *))                                  \
+    F(bool, SDL_SetRenderVSync, (void *, int))                                             \
+    F(bool, SDL_SetRenderLogicalPresentation, (void *, int, int, int))                     \
+    F(bool, SDL_RenderCoordinatesFromWindow, (void *, float, float, float *, float *))     \
+    F(void *, SDL_CreateTexture, (void *, uint32_t, int, int, int))                        \
+    F(bool, SDL_SetTextureScaleMode, (void *, int))                                        \
+    F(bool, SDL_UpdateTexture, (void *, const void *, const void *, int))                  \
+    F(bool, SDL_SetRenderDrawColor, (void *, uint8_t, uint8_t, uint8_t, uint8_t))          \
+    F(bool, SDL_RenderClear, (void *))                                                     \
+    F(bool, SDL_RenderTexture, (void *, void *, const void *, const void *))               \
+    F(bool, SDL_RenderPresent, (void *))                                                   \
+    F(bool, SDL_PollEvent, (Evento *))                                                     \
+    F(const bool *, SDL_GetKeyboardState, (int *))                                         \
+    F(uint32_t, SDL_GetMouseState, (float *, float *))                                     \
+    F(uint32_t, SDL_GetRelativeMouseState, (float *, float *))                             \
+    F(bool, SDL_SetWindowRelativeMouseMode, (void *, bool))
+
+#define DECLARAR(r, n, a) static r(*n) a;
+FUNCIONES(DECLARAR)
+
+static void *lib, *ventana, *render, *textura;
+static int ancho, alto;
+static double hz = 60.0;
+static float rueda;  // fracciones de paso acumuladas (los touchpads dan menos de 1)
+static char error[300];
+
+const char *vt_error(void) { return error; }
+bool vt_abierta(void) { return ventana != NULL; }
+double vt_hz(void) { return hz; }
+
+static bool cargar(void) {
+    for (int i = 0; LIBS[i] && !lib; i++) lib = abrir_lib(LIBS[i]);
+    if (!lib) {
+        snprintf(error, sizeof error,
+                 "falta la biblioteca SDL3 (%s). En Linux, instala el paquete SDL3 de tu distribución; en "
+                 "Windows, SDL3.dll debe estar junto al programa o en el PATH",
+                 LIBS[0]);
+        return false;
+    }
+#define CARGAR(r, n, a)                                                                            \
+    if (!(*(void **)&n = simbolo(lib, #n))) {                                                      \
+        snprintf(error, sizeof error, "la biblioteca SDL3 no tiene %s (¿versión muy vieja?)", #n); \
+        return false;                                                                              \
+    }
+    FUNCIONES(CARGAR)
+    return true;
+}
+
+static bool fallo(const char *que) {
+    snprintf(error, sizeof error, "%s: %s", que, SDL_GetError());
+    vt_cerrar();
+    return false;
+}
+
+bool vt_abrir(const char *titulo, int w, int h) {
+    if (ventana) {
+        snprintf(error, sizeof error, "ya hay una ventana abierta");
+        return false;
+    }
+    if (w <= 0 || h <= 0 || w > 16384 || h > 16384) {
+        snprintf(error, sizeof error, "tamaño inválido: %d × %d", w, h);
+        return false;
+    }
+    if (!lib && !cargar()) return false;
+    // El runtime maneja Ctrl-C a su manera: SDL no debe convertirlo en un evento.
+    SDL_SetHint("SDL_NO_SIGNAL_HANDLERS", "1");
+    if (!SDL_Init(SDL_INIT_VIDEO)) return fallo("no se pudo iniciar el video");
+    // La ventana empieza con la mayor escala entera que entra en el 85 % de la pantalla.
+    int escala = 1;
+    const ModoPantalla *m = SDL_GetDesktopDisplayMode(SDL_GetPrimaryDisplay());
+    if (m) {
+        while (w * (escala + 1) <= m->w * 85 / 100 && h * (escala + 1) <= m->h * 85 / 100) escala++;
+        if (m->hz > 1.0f) hz = m->hz;
+    }
+    ventana = SDL_CreateWindow(titulo, w * escala, h * escala, SDL_WINDOW_RESIZABLE);
+    if (!ventana) return fallo("no se pudo crear la ventana");
+    render = SDL_CreateRenderer(ventana, NULL);
+    if (!render) return fallo("no se pudo crear el renderizador");
+    SDL_SetRenderVSync(render, 1);  // si no se puede, el runtime marca el ritmo con su reloj
+    SDL_SetRenderLogicalPresentation(render, w, h, SDL_LOGICAL_PRESENTATION_LETTERBOX);
+    textura = SDL_CreateTexture(render, SDL_PIXELFORMAT_XRGB8888, SDL_TEXTUREACCESS_STREAMING, w, h);
+    if (!textura) return fallo("no se pudo crear la textura");
+    SDL_SetTextureScaleMode(textura, SDL_SCALEMODE_NEAREST);
+    ancho = w;
+    alto = h;
+    float x, y;
+    SDL_GetRelativeMouseState(&x, &y);  // empieza sin movimiento acumulado
+    return true;
+}
+
+void vt_cerrar(void) {
+    if (!lib || !SDL_Quit) return;
+    if (ventana) SDL_SetWindowRelativeMouseMode(ventana, false);
+    SDL_Quit();  // destruye la ventana, el renderizador y la textura
+    ventana = render = textura = NULL;
+}
+
+// ---------------------------------------------------------------- teclas
+
+// Nombre de una tecla por su posición (SDL_Scancode), como los de Tecla en la terminal.
+static const char *nombre_scancode(uint32_t sc) {
+    static const char *const letras[] = {"a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l", "m",
+                                         "n", "o", "p", "q", "r", "s", "t", "u", "v", "w", "x", "y", "z"};
+    static const char *const digitos[] = {"1", "2", "3", "4", "5", "6", "7", "8", "9", "0"};
+    static const char *const fs[] = {"f1", "f2", "f3", "f4", "f5", "f6", "f7", "f8", "f9", "f10", "f11", "f12"};
+    if (sc >= 4 && sc <= 29) return letras[sc - 4];
+    if (sc >= 30 && sc <= 39) return digitos[sc - 30];
+    if (sc >= 58 && sc <= 69) return fs[sc - 58];
+    switch (sc) {
+        case 40: return "enter";
+        case 41: return "esc";
+        case 42: return "borrar";
+        case 43: return "tab";
+        case 44: return "espacio";
+        case 45: return "-";
+        case 46: return "=";
+        case 47: return "[";
+        case 48: return "]";
+        case 49: return "\\";
+        case 51: return ";";
+        case 52: return "'";
+        case 53: return "`";
+        case 54: return ",";
+        case 55: return ".";
+        case 56: return "/";
+        case 74: return "inicio";
+        case 75: return "repag";
+        case 76: return "suprimir";
+        case 77: return "fin";
+        case 78: return "avpag";
+        case 79: return "derecha";
+        case 80: return "izquierda";
+        case 81: return "abajo";
+        case 82: return "arriba";
+        case 224: case 228: return "ctrl";
+        case 225: case 229: return "shift";
+        case 226: case 230: return "alt";
+        default: return NULL;
+    }
+}
+
+// Nombre de una pulsación: el carácter que escribe según la distribución del
+// teclado (así "ñ" es "ñ"), o el nombre de la tecla especial.
+static const char *nombre_pulsacion(uint32_t sc, uint32_t key, char *buf) {
+    bool especial = (sc >= 40 && sc <= 44) || sc >= 58;
+    if (!especial && key > 32 && key < 0x110000 && !(key >= 0x7F && key < 0xA0)) {
+        int n = 0;
+        if (key < 0x80) buf[n++] = (char)key;
+        else if (key < 0x800) {
+            buf[n++] = (char)(0xC0 | key >> 6);
+            buf[n++] = (char)(0x80 | (key & 0x3F));
+        } else if (key < 0x10000) {
+            buf[n++] = (char)(0xE0 | key >> 12);
+            buf[n++] = (char)(0x80 | (key >> 6 & 0x3F));
+            buf[n++] = (char)(0x80 | (key & 0x3F));
+        } else {
+            buf[n++] = (char)(0xF0 | key >> 18);
+            buf[n++] = (char)(0x80 | (key >> 12 & 0x3F));
+            buf[n++] = (char)(0x80 | (key >> 6 & 0x3F));
+            buf[n++] = (char)(0x80 | (key & 0x3F));
+        }
+        buf[n] = 0;
+        return buf;
+    }
+    return nombre_scancode(sc);
+}
+
+bool vt_eventos(void (*al_pulsar)(const char *)) {
+    if (!ventana) return true;
+    Evento e;
+    bool sigue = true;
+    while (SDL_PollEvent(&e)) {
+        if (e.type == SDL_EVENT_QUIT) sigue = false;
+        else if (e.type == SDL_EVENT_KEY_DOWN && al_pulsar) {
+            // SDL_KeyboardEvent: ..., scancode (24), key (28), mod, raw, down, repeat
+            uint32_t sc, key;
+            memcpy(&sc, e.bytes + 24, 4);
+            memcpy(&key, e.bytes + 28, 4);
+            char buf[8];
+            const char *n = nombre_pulsacion(sc, key, buf);
+            if (n) al_pulsar(n);
+        } else if (e.type == SDL_EVENT_MOUSE_WHEEL) {
+            float y;  // SDL_MouseWheelEvent: ..., x (24), y (28)
+            memcpy(&y, e.bytes + 28, 4);
+            rueda += y;
+        }
+    }
+    return sigue;
+}
+
+int vt_teclas(const char **nombres, int max) {
+    if (!ventana) return 0;
+    int nk = 0, n = 0;
+    const bool *k = SDL_GetKeyboardState(&nk);
+    for (int sc = 0; sc < nk && n < max; sc++) {
+        if (!k[sc]) continue;
+        const char *s = nombre_scancode((uint32_t)sc);
+        if (!s) continue;
+        bool repetida = false;  // ctrl izquierdo y derecho son "ctrl"
+        for (int i = 0; i < n && !repetida; i++) repetida = strcmp(nombres[i], s) == 0;
+        if (!repetida) nombres[n++] = s;
+    }
+    return n;
+}
+
+void vt_raton(VtRaton *r) {
+    memset(r, 0, sizeof *r);
+    if (!ventana) return;
+    float wx, wy, x, y, dx, dy;
+    uint32_t b = SDL_GetMouseState(&wx, &wy);
+    SDL_GetRelativeMouseState(&dx, &dy);
+    SDL_RenderCoordinatesFromWindow(render, wx, wy, &x, &y);
+    r->x = x;
+    r->y = y;
+    r->dx = dx;
+    r->dy = dy;
+    r->izquierdo = b & 1;
+    r->medio = b & 2;
+    r->derecho = b & 4;
+    r->rueda = (int64_t)rueda;
+    rueda -= (float)r->rueda;
+}
+
+void vt_capturar(bool si) {
+    if (ventana) SDL_SetWindowRelativeMouseMode(ventana, si);
+}
+
+void vt_presentar(const int32_t *px) {
+    if (!ventana) return;
+    SDL_UpdateTexture(textura, NULL, px, ancho * 4);
+    SDL_SetRenderDrawColor(render, 0, 0, 0, 255);
+    SDL_RenderClear(render);  // las franjas del costado, si la ventana no tiene la misma forma
+    SDL_RenderTexture(render, textura, NULL, NULL);
+    SDL_RenderPresent(render);
+}

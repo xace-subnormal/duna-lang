@@ -47,6 +47,8 @@
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
+
+#include "ventana.h"
 #ifndef _WIN32
 #include <arpa/inet.h>
 #include <netinet/in.h>
@@ -432,7 +434,14 @@ static int64_t *nfailed;      // fallos de la última ejecución
 static Buf *errbufs;          // mensajes de error de la última ejecución
 static bool any_failed, in_init;
 
+// Datos del sistema, en el orden de SYS_SLOTS (src/ast.h).
+enum { SYS_ARGUMENTOS, SYS_LINEA, SYS_FIN, SYS_TECLA, SYS_MENSAJE, SYS_CONEXIONES,
+       SYS_PANTALLA, SYS_CUADRO, SYS_TECLAS, SYS_RATON, N_SYS };
+extern const int64_t duna_sys_slot[];
+static bool pantalla_nueva;  // un proceso escribió Pantalla: hay que mostrarla
+
 void duna_changed(int64_t slot) {
+    if (slot == duna_sys_slot[SYS_PANTALLA]) pantalla_nueva = true;
     for (int64_t k = duna_slot_trig_off[slot]; k < duna_slot_trig_off[slot + 1]; k++) {
         int64_t p = duna_slot_trig[k];
         // un proceso no se reactiva a sí mismo
@@ -817,8 +826,9 @@ static void run_waves(void) {
 extern const int64_t duna_sys_arena, duna_sys_used;
 extern const int64_t duna_sys_slot[];
 extern void *const duna_sys_ptr[];
-enum { SYS_ARGUMENTOS, SYS_LINEA, SYS_FIN, SYS_TECLA, SYS_MENSAJE, SYS_CONEXIONES };
 #define USED(k) (duna_sys_used & (1ll << (k)))
+// Con una ventana abierta, Tecla trae las teclas de la ventana y no de la terminal.
+#define TECLA_DE_TERMINAL (USED(SYS_TECLA) && !vt_abierta())
 
 typedef struct {
     const char *p;
@@ -836,7 +846,7 @@ static void set_arguments(int argc, char **argv) {
 
 // Los textos publicados viven en memoria del runtime; se conservan los dos últimos
 // de cada dato (los procesos lo leen antes de que llegue el siguiente).
-static char *kept[6][2];
+static char *kept[N_SYS][2];
 
 static const char *keep_text(int k, const char *p, size_t n) {
     char *c = malloc(n ? n : 1);
@@ -994,11 +1004,11 @@ static BOOL WINAPI on_ctrl(DWORD type) {
 }
 
 static void start_input(void) {
-    input_open = USED(SYS_LINEA) || USED(SYS_FIN) || USED(SYS_TECLA);
+    input_open = USED(SYS_LINEA) || USED(SYS_FIN) || TECLA_DE_TERMINAL;
     if (!input_open) return;
     in_handle = GetStdHandle(STD_INPUT_HANDLE);
     DWORD mode;
-    if (USED(SYS_TECLA) && GetConsoleMode(in_handle, &mode)) {
+    if (TECLA_DE_TERMINAL && GetConsoleMode(in_handle, &mode)) {
         // Tecla: sin eco ni espera de Enter; las flechas llegan como secuencias ANSI.
         saved_mode = mode;
         DWORD raw = (mode & ~(DWORD)(ENABLE_LINE_INPUT | ENABLE_ECHO_INPUT)) | ENABLE_VIRTUAL_TERMINAL_INPUT;
@@ -1033,8 +1043,8 @@ static void on_signal(int sig) {
 }
 
 static void start_input(void) {
-    input_open = USED(SYS_LINEA) || USED(SYS_FIN) || USED(SYS_TECLA);
-    if (!USED(SYS_TECLA) || !isatty(STDIN_FILENO)) return;
+    input_open = USED(SYS_LINEA) || USED(SYS_FIN) || TECLA_DE_TERMINAL;
+    if (!TECLA_DE_TERMINAL || !isatty(STDIN_FILENO)) return;
     // Tecla: modo raw (sin eco ni espera de Enter); Ctrl-C sigue funcionando.
     if (tcgetattr(STDIN_FILENO, &saved_tio) != 0) return;
     struct termios t = saved_tio;
@@ -1268,6 +1278,107 @@ static void read_client(int i) {
     }
 }
 
+// ---- ventana
+// Con una ventana abierta, el bucle publica un Cuadro por cada cuadro del monitor:
+// antes actualiza Teclas y Raton, después de las oleadas muestra Pantalla si
+// cambió. Si el sistema espera la sincronía vertical al mostrar, el ritmo lo marca
+// el monitor; si no, el reloj (proximo_cuadro).
+
+static double proximo_cuadro, ultimo_cuadro;
+static int64_t cuadros;
+static int64_t ventana_w, ventana_h;
+static SysStr teclas_buf[2][64];  // las dos últimas listas publicadas (como kept)
+static int teclas_ix, nteclas_antes;
+static VtRaton raton_antes;
+
+void duna_ventana(const char *p, int64_t n, int64_t w, int64_t h, int64_t line) {
+    char titulo[256];
+    snprintf(titulo, sizeof titulo, "%.*s", (int)(n < 255 ? n : 255), p);
+    if (!vt_abrir(titulo, (int)w, (int)h)) {
+        char m[400];
+        snprintf(m, sizeof m, "línea %lld: no se pudo abrir la ventana: %s", (long long)line, vt_error());
+        failure(m);
+    }
+    static bool registrado;
+    if (!registrado) atexit(vt_cerrar);  // al terminar, SDL devuelve el ratón y cierra la ventana
+    registrado = true;
+    ventana_w = w;
+    ventana_h = h;
+    proximo_cuadro = now();
+}
+
+void duna_capturar_raton(bool si) { vt_capturar(si); }
+
+static void al_pulsar(const char *nombre) {
+    if (!USED(SYS_TECLA)) return;
+    publish_text(SYS_TECLA, nombre, strlen(nombre));
+    run_waves();
+}
+
+static void publicar_teclas(void) {
+    const char *ns[64];
+    int n = vt_teclas(ns, 64);
+    SysStr *antes = teclas_buf[teclas_ix];
+    bool igual = n == nteclas_antes;
+    for (int i = 0; i < n && igual; i++) igual = antes[i].p == ns[i];
+    if (igual) return;
+    teclas_ix ^= 1;
+    SysStr *xs = teclas_buf[teclas_ix];
+    for (int i = 0; i < n; i++) xs[i] = (SysStr){ns[i], (int64_t)strlen(ns[i])};
+    DunaSlice *slot = duna_sys_ptr[SYS_TECLAS];
+    slot->p = xs;
+    slot->len = n;
+    nteclas_antes = n;
+    duna_changed(duna_sys_slot[SYS_TECLAS]);
+}
+
+static void publicar_raton(void) {
+    VtRaton r;
+    vt_raton(&r);
+    if (memcmp(&r, &raton_antes, sizeof r) == 0) return;
+    raton_antes = r;
+    memcpy(duna_sys_ptr[SYS_RATON], &r, sizeof r);
+    duna_changed(duna_sys_slot[SYS_RATON]);
+    duna_publish(duna_sys_slot[SYS_RATON], &r, (int64_t)sizeof r);
+}
+
+static void mostrar_pantalla(void) {
+    if (!pantalla_nueva) return;
+    pantalla_nueva = false;
+    DunaSlice *s = duna_sys_ptr[SYS_PANTALLA];
+    if (s->len != ventana_w * ventana_h) {
+        char m[200];
+        snprintf(m, sizeof m, "Pantalla tiene %lld píxeles, pero la ventana es de %lld × %lld = %lld",
+                 (long long)s->len, (long long)ventana_w, (long long)ventana_h, (long long)(ventana_w * ventana_h));
+        fatal(m);
+    }
+    vt_presentar(s->p);
+}
+
+static void paso_ventana(void) {
+    if (!vt_eventos(al_pulsar)) {  // el usuario cerró la ventana: el programa termina
+        fflush(stdout);
+        memory_report();
+        exit(any_failed ? 101 : 0);
+    }
+    double t = now();
+    if (t < proximo_cuadro) return;
+    struct {
+        int64_t numero;
+        double dt;
+    } c = {++cuadros, cuadros == 1 ? 1.0 / vt_hz() : t - ultimo_cuadro};
+    ultimo_cuadro = t;
+    publicar_teclas();
+    publicar_raton();
+    memcpy(duna_sys_ptr[SYS_CUADRO], &c, sizeof c);
+    duna_changed(duna_sys_slot[SYS_CUADRO]);
+    duna_publish(duna_sys_slot[SYS_CUADRO], &c, (int64_t)sizeof c);
+    run_waves();
+    mostrar_pantalla();
+    proximo_cuadro += 1.0 / vt_hz();
+    if (proximo_cuadro < now()) proximo_cuadro = now();  // atrasado: no acumular
+}
+
 // ---- bucle principal
 static void event_loop(void) {
     start_input();
@@ -1281,6 +1392,9 @@ static void event_loop(void) {
         if (listen_fd != BAD_SOCK) fds[ls_ix = nfds++] = (pollfd_t){listen_fd, POLLIN, 0};
         cl0 = nfds;
         for (int i = 0; i < nclients; i++) fds[nfds++] = (pollfd_t){clients[i].fd, POLLIN, 0};
+        bool con_ventana = vt_abierta();
+        if (con_ventana) mostrar_pantalla();  // lo que dibujó init o un proceso fuera de un cuadro
+        if (con_ventana && proximo_cuadro < best) best = proximo_cuadro;
         if (best == INFINITY && nfds == 0) break;  // nada más que esperar
         fflush(stdout);
         int timeout = -1;
@@ -1306,6 +1420,7 @@ static void event_loop(void) {
                     if (i >= 0) read_client(i);
                 }
         }
+        if (con_ventana) paso_ventana();
         double t = now();
         bool due = false;
         for (int64_t i = 0; i < duna_nprocs; i++) {

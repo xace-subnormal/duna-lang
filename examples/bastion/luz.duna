@@ -1,0 +1,194 @@
+// La luz precalculada de Bastión: mapas de luz, como en Quake.
+//
+// Cada cara visible del nivel tiene una grilla de puntos de luz ("luxels"), uno
+// cada medio metro. Al cargar el nivel se calcula cuánta luz llega a cada punto
+// desde cada lámpara, con sombras: si una caja se cruza en el camino, esa luz no
+// llega. Después, al dibujar, cada píxel mezcla los cuatro luxels más cercanos.
+// Es caro (decenas de millones de pruebas de rayos), pero se hace una vez y es un
+// solo map: se reparte entre todos los núcleos.
+
+use tres
+use "nivel.duna"
+
+fn tam_luxel() float = 0.5
+
+// Una cara visible de una caja: dónde está y qué parte del mapa de luz le toca.
+// o es su esquina 0; eu y ev, las direcciones de sus lados; lm, dónde empiezan sus
+// lw × lh luxels en el slice de luz.
+type Cara { caja: int, lado: int, material: int, normal: V3, o: V3, eu: V3, ev: V3, ancho: float, alto: float, lw: int, lh: int, lm: int }
+
+// ------------------------------------------------------------------ caras visibles
+
+fn dentro(c: Caja, p: V3) bool =
+    p.x > c.lo.x and p.x < c.hi.x and p.y > c.lo.y and p.y < c.hi.y and p.z > c.lo.z and p.z < c.hi.z
+
+fn tapado(cs: []Caja, p: V3) bool = cs |> filter(c => solida(c) and dentro(c, p)) |> count > 0
+
+type Limites { lo: V3, hi: V3 }
+
+fn limites(cs: []Caja) Limites =
+    cs |> fold(Limites(cs[0].lo, cs[0].hi), (l, c) => Limites(
+        v3(min(l.lo.x, c.lo.x), min(l.lo.y, c.lo.y), min(l.lo.z, c.lo.z)),
+        v3(max(l.hi.x, c.hi.x), max(l.hi.y, c.hi.y), max(l.hi.z, c.hi.z)),
+))
+
+fn afuera(l: Limites, p: V3) bool = p.x < l.lo.x or p.y < l.lo.y or p.z < l.lo.z or p.x > l.hi.x or p.y > l.hi.y or p.z > l.hi.z
+
+// Una cara no se ve si, apenas por delante de ella, su centro y cuatro puntos
+// cerca de las esquinas están dentro de otras cajas o fuera del nivel.
+fn cara_visible(cs: []Caja, l: Limites, i: int, lado: int) bool = {
+    let c = cs[i]
+    let n = por(normal_cara(lado), 0.01)
+    let p0 = esquina(c, lado, 0).p
+    let p1 = esquina(c, lado, 1).p
+    let p2 = esquina(c, lado, 2).p
+    let p3 = esquina(c, lado, 3).p
+    let centro = por(mas(mas(p0, p1), mas(p2, p3)), 0.25)
+    let puntos = [centro, interpolar(centro, p0, 0.9), interpolar(centro, p1, 0.9), interpolar(centro, p2, 0.9),
+        interpolar(centro, p3, 0.9)]
+    puntos |> filter(p => not afuera(l, mas(p, n)) and not tapado(cs, mas(p, n))) |> count > 0
+}
+
+fn tamano(c: Caja, lado: int) int = {
+    let p0 = esquina(c, lado, 0).p
+    let lw = int(largo(menos(esquina(c, lado, 1).p, p0)) / tam_luxel() + 0.999) + 1
+    let lh = int(largo(menos(esquina(c, lado, 3).p, p0)) / tam_luxel() + 0.999) + 1
+    lw * lh
+}
+
+fn hacer_cara(c: Caja, i: int, lado: int, lm: int) Cara = {
+    let p0 = esquina(c, lado, 0).p
+    let a = menos(esquina(c, lado, 1).p, p0)
+    let b = menos(esquina(c, lado, 3).p, p0)
+    let lw = int(largo(a) / tam_luxel() + 0.999) + 1
+    let lh = int(largo(b) / tam_luxel() + 0.999) + 1
+    Cara(i, lado, c.material, normal_cara(lado), p0, unitario(a), unitario(b), largo(a), largo(b), lw, lh, lm)
+}
+
+fn hacer_caras(cs: []Caja) []Cara = {
+    let l = limites(cs)
+    let vis = range(len(cs) * 6) |> filter(k => cara_visible(cs, l, k / 6, k % 6))
+    let tams = vis |> map(k => tamano(cs[k / 6], k % 6))
+    // Dónde empieza cada cara: la suma de las anteriores.
+    let inicio = range(len(vis)) |> map(j => range(j) |> map(i => tams[i]) |> sum)
+    range(len(vis)) |> map(j => hacer_cara(cs[vis[j] / 6], vis[j] / 6, vis[j] % 6, inicio[j]))
+}
+
+fn total_luxels(caras: []Cara) int = {
+    let u = caras[len(caras) - 1]
+    u.lm + u.lw * u.lh
+}
+
+// ------------------------------------------------------------------ rayos
+
+type Tramo { t0: float, t1: float }
+
+// Recorta el tramo [t0, t1] del segmento p + d·t con la franja lo..hi de un eje.
+fn franja(tr: Tramo, p: float, d: float, lo: float, hi: float) Tramo =
+    if abs(d) < 0.000000001 {
+    if p <= lo or p >= hi { Tramo(1.0, 0.0) } else { tr }
+} else {
+    let a = (lo - p) / d
+    let b = (hi - p) / d
+    Tramo(max(tr.t0, min(a, b)), min(tr.t1, max(a, b)))
+}
+
+// ¿El segmento p → p + d (t de 0 a 1) cruza la caja? Devuelve dónde entra (o 2.0).
+fn entrada(c: Caja, p: V3, d: V3) float = {
+    let t = franja(franja(franja(Tramo(0.0, 1.0), p.x, d.x, c.lo.x, c.hi.x), p.y, d.y, c.lo.y, c.hi.y), p.z, d.z, c.lo.z, c.hi.z)
+    if t.t0 < t.t1 { t.t0 } else { 2.0 }
+}
+
+fn bloqueado(cs: []Caja, p: V3, q: V3) bool = {
+    let d = menos(q, p)
+    cs |> filter(c => solida(c) and entrada(c, p, d) < 1.0) |> count > 0
+}
+
+// La fracción del segmento p → q hasta la primera caja (1.0 si no choca).
+fn primer_choque(cs: []Caja, p: V3, q: V3) float = {
+    let d = menos(q, p)
+    cs |> fold(1.0, (t, c) => if solida(c) { min(t, entrada(c, p, d)) } else { t })
+}
+
+// ------------------------------------------------------------------ horneado
+
+type Brillo { r: float, g: float, b: float }
+
+fn sumar(a: Brillo, b: Brillo) Brillo = Brillo(a.r + b.r, a.g + b.g, a.b + b.b)
+
+// Lo que aporta la luz l a un punto p con normal n.
+fn aporte(cs: []Caja, l: Luz, p: V3, n: V3) Brillo = {
+    let v = menos(l.pos, p)
+    let d = largo(v)
+    let ndl = punto(n, v) / max(d, 0.0001)
+    if d >= l.radio or ndl <= 0.0 or bloqueado(cs, p, l.pos) {
+        Brillo(0.0, 0.0, 0.0)
+    } else {
+        let k = (1.0 - d / l.radio) * (1.0 - d / l.radio) * (0.3 + 0.7 * ndl) * 1.6
+        Brillo(l.r * k, l.g * k, l.b * k)
+    }
+}
+
+// La cara del luxel i: la última cuyo inicio es <= i.
+fn cara_de(caras: []Cara, i: int, lo: int, hi: int) int = if hi - lo <= 1 { lo } else {
+    let m = (lo + hi) / 2
+    if caras[m].lm <= i { cara_de(caras, i, m, hi) } else { cara_de(caras, i, lo, m) }
+}
+
+fn canal_luz(x: float) int = min(max(int(x * 100.0), 0), 255)
+fn empacar(b: Brillo) i32 = i32(canal_luz(b.r) * 65_536 + canal_luz(b.g) * 256 + canal_luz(b.b))
+
+fn luxel(cs: []Caja, ls: []Luz, caras: []Cara, i: int) i32 = {
+    let f = caras[cara_de(caras, i, 0, len(caras))]
+    let k = i - f.lm
+    let su = min(float(k % f.lw) * tam_luxel(), f.ancho)
+    let sv = min(float(k / f.lw) * tam_luxel(), f.alto)
+    let p = mas(mas(f.o, mas(por(f.eu, su), por(f.ev, sv))), por(f.normal, 0.03))
+    let a = luz_ambiente()
+    empacar(ls |> fold(Brillo(a, a, a * 1.1), (b, l) => sumar(b, aporte(cs, l, p, f.normal))))
+}
+
+fn hornear(cs: []Caja, ls: []Luz, caras: []Cara) []i32 = range(total_luxels(caras)) |> map(i => luxel(cs, ls, caras, i))
+
+// La luz en el punto (s, t) de una cara (en luxels), mezclando los cuatro vecinos.
+fn luz_en(luz: []i32, f: Cara, s: float, t: float) Brillo = {
+    let s0 = min(max(int(floor(s)), 0), f.lw - 1)
+    let t0 = min(max(int(floor(t)), 0), f.lh - 1)
+    let s1 = min(s0 + 1, f.lw - 1)
+    let t1 = min(t0 + 1, f.lh - 1)
+    let fs = min(max(s - float(s0), 0.0), 1.0)
+    let ft = min(max(t - float(t0), 0.0), 1.0)
+    let a = mezcla(leer(luz, f.lm + t0 * f.lw + s0), leer(luz, f.lm + t0 * f.lw + s1), fs)
+    let b = mezcla(leer(luz, f.lm + t1 * f.lw + s0), leer(luz, f.lm + t1 * f.lw + s1), fs)
+    mezcla(a, b, ft)
+}
+
+fn leer(luz: []i32, i: int) Brillo = {
+    let c = int(luz[i])
+    Brillo(float(c / 65_536) / 100.0, float(c / 256 % 256) / 100.0, float(c % 256) / 100.0)
+}
+
+fn mezcla(a: Brillo, b: Brillo, k: float) Brillo = Brillo(a.r + (b.r - a.r) * k, a.g + (b.g - a.g) * k, a.b + (b.b - a.b) * k)
+
+// ------------------------------------------------------------------ triángulos del nivel
+
+fn con_luz(x: Vertice, f: Cara) Vertice = {
+    let d = menos(x.p, f.o)
+    x with { s: punto(d, f.eu) / tam_luxel(), t: punto(d, f.ev) / tam_luxel() }
+}
+
+// Los dos triángulos de una cara, con sus coordenadas en el mapa de luz.
+fn triangulo_de_cara(cs: []Caja, f: Cara, mitad: int) Triangulo = {
+    let t = triangulo_de_caja(cs[f.caja], f.lado * 2 + mitad)
+    t with { a: con_luz(t.a, f), b: con_luz(t.b, f), c: con_luz(t.c, f) }
+}
+
+type Nivel { cajas: []Caja, caras: []Cara, tris: []Triangulo, luz: []i32 }
+
+// Todo el nivel listo para dibujar: los triángulos 2k y 2k + 1 son de la cara k.
+fn construir_nivel() Nivel = {
+    let cs = cajas()
+    let caras = hacer_caras(cs)
+    let tris = range(len(caras) * 2) |> map(k => triangulo_de_cara(cs, caras[k / 2], k % 2))
+    Nivel(cs, caras, tris, hornear(cs, luces(), caras))
+}

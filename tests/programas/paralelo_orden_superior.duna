@@ -1,0 +1,16 @@
+// Un map grande dentro de una fn que recibe funciones: el compilador lo expande en
+// cada llamada y aun así lo reparte entre hilos. Las lambdas capturan variables de
+// quien llama, y una fn la reenvía a otra.
+fn aplicar(n: int, f: fn(int) int) []int = range(n) |> map(i => f(i) + 1)
+fn reenviar(n: int, g: fn(int) int) []int = aplicar(n, g)
+fn sumar_con(n: int, k: int, f: fn(int, int) int) int = range(n) |> map(i => f(i, k)) |> sum
+
+init {
+    let base = 7
+    let tabla = [3, 1, 4, 1, 5]
+    let xs = aplicar(100_000, i => i * base + tabla[i % 5])
+    print(len(xs), xs[0], xs[99_999], xs |> sum)
+    let ys = reenviar(50_000, i => i % base)
+    print(ys |> sum)
+    print(sumar_con(30_000, base, (i, k) => (i * k) % 11 + tabla[k % 5]))
+}

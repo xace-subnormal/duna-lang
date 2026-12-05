@@ -16,7 +16,8 @@ const std::set<std::string> BUILTINS = {"print", "exit", "len",   "int",   "floa
                                         "filter", "sum", "count", "fold", "error",
                                         "str", "contains", "starts_with", "ends_with", "split", "join",
                                         "trim", "upper", "lower", "replace", "find",
-                                        "escuchar", "enviar", "difundir", "ptr", "as_slice", "es_nulo"};
+                                        "escuchar", "enviar", "difundir", "ptr", "as_slice", "es_nulo",
+                                        "sin", "cos", "tan", "atan2", "floor", "ventana", "capturar_raton"};
 const std::set<std::string> SCALARS = {"int", "i64", "float", "f64", "bool", "string", "i32", "u8", "f32"};
 const Type STR = Type::of(TK::Str);
 
@@ -456,7 +457,7 @@ void Sema::writeSlot(Slot* s, Loc l) {
         case CtxK::Guard: diag.error(l, "la condición de when no puede escribir datos"); break;
         case CtxK::DataInit: diag.error(l, "el valor inicial de un dato no puede escribir otros datos"); break;
         case CtxK::Init:
-            if (s->arena->isSystem) diag.error(l, "'" + s->name + "' lo escribe el sistema");
+            if (s->arena->isSystem && !s->sysOut) diag.error(l, "'" + s->name + "' lo escribe el sistema");
             checkInitLoaded(s, l);
             break;
         case CtxK::Proc: {
@@ -1463,7 +1464,36 @@ Type Sema::builtin(Expr* e) {
         }
         return STR;
     }
-    if (n == "int" || n == "float" || n == "abs" || n == "sqrt" || n == "i32" || n == "u8" || n == "f32") {
+    if (n == "atan2") {
+        if (!arity(2, 2)) return ERR;
+        for (auto& a : A) {
+            Type t = ex(a.get());
+            if (!t.err() && !t.numeric()) diag.error(a->loc, "'atan2' necesita números, pero recibió " + typeName(t));
+        }
+        return FLOAT;
+    }
+    if (n == "ventana") {
+        effects(l, "ventana");
+        if (!arity(3, 3)) return ERR;
+        Type t = ex(A[0].get());
+        if (!t.err() && !t.isStr()) diag.error(A[0]->loc, "el título de la ventana debe ser string, pero es " + typeName(t));
+        for (int i = 1; i < 3; i++) {
+            Type d = ex(A[i].get());
+            if (!d.err() && d.k != TK::Int)
+                diag.error(A[i]->loc, std::string(i == 1 ? "el ancho" : "el alto") + " de la ventana debe ser int, pero es " +
+                                          typeName(d));
+        }
+        return VOID;
+    }
+    if (n == "capturar_raton") {
+        effects(l, "capturar_raton");
+        if (!arity(1, 1)) return ERR;
+        Type t = ex(A[0].get());
+        if (!t.err() && t.k != TK::Bool) diag.error(A[0]->loc, "'capturar_raton' espera true o false, pero recibió " + typeName(t));
+        return VOID;
+    }
+    if (n == "int" || n == "float" || n == "abs" || n == "sqrt" || n == "i32" || n == "u8" || n == "f32" || n == "sin" ||
+        n == "cos" || n == "tan" || n == "floor") {
         if (!arity(1, 1)) return ERR;
         Type t = ex(A[0].get());
         if (t.err()) return ERR;
@@ -1478,7 +1508,7 @@ Type Sema::builtin(Expr* e) {
         if (n == "u8") return Type::of(TK::U8);
         if (n == "f32") return Type::of(TK::F32);
         if (n == "abs") return t;
-        if (n == "sqrt" && t.k == TK::F32) return t;
+        if ((n == "sqrt" || n == "sin" || n == "cos" || n == "tan" || n == "floor") && t.k == TK::F32) return t;
         return FLOAT;
     }
     if (n == "min" || n == "max") {
@@ -1783,7 +1813,7 @@ void Sema::checkProcess(Process* pr) {
             }
             r.slot = findSlot(r.name, r.qual, r.loc, true);
             if (!r.slot) continue;
-            if (r.slot->arena->isSystem && std::string(kind) != "read") {
+            if (r.slot->arena->isSystem && !r.slot->sysOut && std::string(kind) != "read") {
                 diag.error(r.loc, "'" + r.name + "' lo escribe el sistema; los procesos solo pueden leerlo",
                            "usa 'read " + r.name + "'");
                 continue;
@@ -2002,16 +2032,30 @@ void Sema::graph() {
 // Agrega la arena Sistema (al final, para no cambiar los ids de las arenas del
 // programa) y el struct MensajeRed.
 static void addSystem(Program& P) {
-    auto m = std::make_unique<StructDecl>();
-    m->name = "MensajeRed";
-    for (auto [n, t] : {std::pair{"cliente", "int"}, std::pair{"texto", "string"}}) {
-        Field f;
-        f.name = n;
-        f.ann.name = t;
-        f.ann.present = true;
-        m->fields.push_back(f);
-    }
-    P.structs.insert(P.structs.begin(), std::move(m));
+    using Campos = std::vector<std::pair<const char*, const char*>>;
+    // Los structs de los datos del sistema; el runtime los escribe con la misma forma.
+    auto tipo = [&](const char* nombre, const Campos& campos) {
+        auto m = std::make_unique<StructDecl>();
+        m->name = nombre;
+        for (auto [n, t] : campos) {
+            Field f;
+            f.name = n;
+            f.ann.name = t;
+            f.ann.present = true;
+            m->fields.push_back(f);
+        }
+        P.structs.insert(P.structs.begin(), std::move(m));
+    };
+    tipo("MensajeRed", {{"cliente", "int"}, {"texto", "string"}});
+    tipo("Fotograma", {{"numero", "int"}, {"dt", "float"}});
+    tipo("EstadoRaton", {{"x", "float"},
+                         {"y", "float"},
+                         {"dx", "float"},
+                         {"dy", "float"},
+                         {"izquierdo", "bool"},
+                         {"derecho", "bool"},
+                         {"medio", "bool"},
+                         {"rueda", "int"}});
     auto a = std::make_unique<Arena>();
     a->name = "Sistema";
     a->isSystem = true;
@@ -2023,6 +2067,7 @@ static void addSystem(Program& P) {
         s->ann.slice = t.rfind("[]", 0) == 0;
         s->ann.name = s->ann.slice ? t.substr(2) : t;
         s->arena = a.get();
+        s->sysOut = i == SYS_PANTALLA;
         a->slots.push_back(std::move(s));
     }
     P.arenas.push_back(std::move(a));

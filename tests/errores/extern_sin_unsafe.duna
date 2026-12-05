@@ -1,3 +1,3 @@
-// espera: 'cos' es una función extern (escrita en C): llamarla requiere unsafe
-extern fn cos(x: float) float
-init { print(cos(1.0)) }
+// espera: 'exp' es una función extern (escrita en C): llamarla requiere unsafe
+extern fn exp(x: float) float
+init { print(exp(1.0)) }
