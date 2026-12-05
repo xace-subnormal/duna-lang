@@ -1,0 +1,46 @@
+// Capítulo 10, ejercicio 1. Con la política por defecto, despachar se detiene
+// al fallar el pedido de 50, y el de 4 ya no se despacha. El programa termina
+// con código 101.
+fn retirar(stock: int, n: int) !int =
+    if n > stock { error("no hay stock para {n}") } else { stock - n }
+
+arena Almacen {
+    data Pedido:      int = 0
+    data Stock:       int = 10
+    data Despachados: int = 0
+    data Paso:        int = 0
+}
+
+process recibir
+    on     tick(10ms)
+    update Paso
+    write  Pedido
+= {
+    let pedidos = [3, 50, 4]
+    Pedido = pedidos[Paso]
+    Paso = Paso + 1
+    if Paso == len(pedidos) { stop recibir }
+}
+
+process despachar
+    on     each(Pedido)
+    update Stock, Despachados
+= if Pedido > 0 {
+    Despachados = Despachados + 1
+    Stock = try retirar(Stock, Pedido)
+    print("despacho {Pedido}: quedan {Stock}")
+}
+
+process informe
+    on   changed(Paso)
+    read Paso, Stock, Despachados
+= if Paso == 3 {
+    print("stock {Stock}, despachados {Despachados}")
+}
+
+init {
+    load Almacen
+    start recibir
+    start despachar
+    start informe
+}

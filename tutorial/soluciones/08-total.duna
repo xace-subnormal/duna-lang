@@ -1,0 +1,36 @@
+// Capítulo 8, ejercicio 2. Con each(Pago) el total es 30: los dos pagos de 5
+// cuentan. Con changed(Pago) daría 25, porque el segundo 5 no cambia el valor.
+arena Caja {
+    data Pago:  int = 0
+    data Paso:  int = 0
+    data Total: int = 0
+}
+
+process cobrar
+    on     tick(10ms)
+    update Paso
+    write  Pago
+= {
+    let pagos = [5, 5, 20]
+    Pago = pagos[Paso]
+    Paso = Paso + 1
+    if Paso == len(pagos) { stop cobrar }
+}
+
+process sumar
+    on     each(Pago)
+    read   Pago
+    update Total
+= Total + Pago
+
+process mostrar
+    on   changed(Total)
+    read Total
+= print("total:", Total)
+
+init {
+    load Caja
+    start cobrar
+    start sumar
+    start mostrar
+}

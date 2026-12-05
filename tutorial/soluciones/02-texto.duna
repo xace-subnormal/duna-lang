@@ -1,0 +1,9 @@
+// Capítulo 2, ejercicio 2.
+init {
+    let texto = "  Duna Es Un Lenguaje  "
+    let limpio = trim(texto)
+    print(limpio)
+    print(lower(limpio))
+    print("caracteres:", len(limpio))
+    print("palabras:", len(split(limpio, " ")))
+}

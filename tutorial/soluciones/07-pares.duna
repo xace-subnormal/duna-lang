@@ -1,0 +1,31 @@
+// Capítulo 7, ejercicio 2.
+arena Estado {
+    data Contador: int = 0
+    data Pares:    int = 0
+}
+
+process contar
+    on     tick(10ms)
+    update Contador
+= Contador + 1
+
+process contar_pares
+    on     changed(Contador)
+    read   Contador
+    update Pares
+= if Contador % 2 == 0 { Pares + 1 } else { Pares }
+
+process mostrar
+    on   changed(Contador)
+    read Contador, Pares
+= if Contador >= 6 {
+    print("contador {Contador}, pares {Pares}")
+    exit()
+}
+
+init {
+    load Estado
+    start contar
+    start contar_pares
+    start mostrar
+}

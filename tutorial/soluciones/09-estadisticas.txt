@@ -1,0 +1,1 @@
+suma 500018580612, máximo 1000001, mínimo 0, promedio 500018.580612, pares 504846

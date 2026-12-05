@@ -1,0 +1,8 @@
+// Capítulo 2, ejercicio 1: índice de masa corporal.
+init {
+    let peso = 70.0
+    let altura = 1.75
+    let imc = peso / (altura * altura)
+    print("con {peso} kg y {altura} m, el IMC es {imc}")
+    print("¿entre 18.5 y 25?", imc >= 18.5 and imc <= 25.0)
+}

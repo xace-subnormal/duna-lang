@@ -23,6 +23,23 @@ for f in tests/programas/*.duna; do
     if [ "$out" = "$(cat "${f%.duna}.txt")" ]; then pass; else bad "$f" "$out"; fi
 done
 
+# Tutorial: soluciones, ejemplos y proyecto final, con su salida en el .txt.
+# Corren en una carpeta temporal porque algunos escriben archivos.
+for f in tutorial/soluciones/*.duna tutorial/ejemplos/*.duna tutorial/proyecto/*.duna; do
+    [ -f "${f%.duna}.txt" ] || continue
+    in="$PWD/${f%.duna}.entrada"; [ -f "$in" ] || in=/dev/null
+    args=$(sed -n 's|^// args: ||p' "$f")
+    t=$(mktemp -d); raiz=$PWD
+    out=$(cd "$t" && eval "timeout 60 \"\$raiz/build/dunac\" run \"\$raiz/\$f\" -- $args" < "$in" 2>&1)
+    rm -rf "$t"
+    if [ "$out" = "$(cat "${f%.duna}.txt")" ]; then pass; else bad "$f" "$out"; fi
+done
+
+# Tutorial: los bloques de código de los capítulos (si hay python3).
+if command -v python3 > /dev/null; then
+    if out=$(python3 -I tests/tutorial.py ./build/dunac 2>&1); then pass; else bad "tutorial/*.md" "$out"; fi
+fi
+
 for f in tests/errores/*.duna; do
     want=$(sed -n 's|^// espera: ||p' "$f")
     out=$($DUNAC check "$f" 2>&1)
@@ -62,7 +79,7 @@ if out=$(timeout 30 python3 tests/lsp_cliente.py ./build/dunac 2>&1); then pass;
 if [ "$(./build/dunac run -march=native tests/programas/soa_paralelo.duna 2>&1)" = "$(cat tests/programas/soa_paralelo.txt)" ]; then pass; else bad "-march=native" "distinta salida"; fi
 
 # Formateador: el código ya formateado no cambia, y sin sangría se reconstruye.
-for f in examples/*.duna lib/*.duna tests/programas/*.duna; do
+for f in examples/*.duna lib/*.duna tests/programas/*.duna tutorial/*/*.duna tutorial/*/*/*.duna; do
     t=$(mktemp)
     sed -e 's/^[ \t]*//' "$f" > "$t"
     if [ "$(./build/dunac fmt "$f")" = "$(cat "$f")" ] &&

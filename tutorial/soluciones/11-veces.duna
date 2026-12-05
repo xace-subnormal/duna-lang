@@ -1,0 +1,11 @@
+// Capítulo 11, ejercicio 2. Cada vez que se corre, muestra un número más.
+arena Registro {
+    data Veces: int = 0
+}
+
+init {
+    load Registro from "contador.txt"
+    Veces = Veces + 1
+    print("veces que se corrió este programa:", Veces)
+    unload Registro to "contador.txt"
+}

@@ -1,0 +1,38 @@
+// Capítulo 8, ejercicio 1.
+arena Esquina {
+    data Luz:     string = "verde"
+    data Cambios: int = 0
+    data Rojos:   int = 0
+}
+
+process cambiar
+    on     tick(10ms)
+    update Luz, Cambios
+= {
+    Luz = match Luz {
+        "verde" => "amarillo"
+        "amarillo" => "rojo"
+        else => "verde"
+    }
+    Cambios = Cambios + 1
+}
+
+process contar_rojos
+    on     when(Luz == "rojo")
+    update Rojos
+= Rojos + 1
+
+process mostrar
+    on   changed(Cambios)
+    read Luz, Cambios, Rojos
+= {
+    print("cambio {Cambios}: {Luz} (rojos: {Rojos})")
+    if Cambios == 7 { exit() }
+}
+
+init {
+    load Esquina
+    start cambiar
+    start contar_rojos
+    start mostrar
+}

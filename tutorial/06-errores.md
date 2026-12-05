@@ -1,0 +1,120 @@
+# 6. Errores como valores
+
+Algunas operaciones pueden fallar: convertir `"abc"` en número, sacar la raíz de
+un negativo, leer un archivo mal escrito. En Duna, una función que puede fallar
+lo dice en su tipo, y el compilador no te deja olvidar el caso de error.
+
+## !T: un valor o un error
+
+El tipo `!T` significa «un `T`, o un error». Una función que devuelve `!T` falla
+con `error("mensaje")`:
+
+```duna
+fn raiz(x: float) !float =
+    if x < 0.0 { error("no hay raíz de {x}") } else { sqrt(x) }
+
+init {
+    print(raiz(9.0) else 0.0, raiz(-4.0) else 0.0)
+}
+```
+
+```salida
+3.0 0.0
+```
+
+## else: un valor alternativo
+
+`expresión else alternativa` usa la alternativa si la expresión falla. Las
+funciones que leen números de un texto, `int(s)` y `float(s)`, devuelven `!int`
+y `!float`, porque el texto puede no ser un número:
+
+```duna
+init {
+    print(int("42") else -1, int("cuarenta") else -1, float("2.5") else 0.0)
+}
+```
+
+```salida
+42 -1 2.5
+```
+
+## No se puede ignorar un error
+
+Un `!T` no se puede usar como si fuera un `T`: hay que decidir qué hacer si
+falla.
+
+```duna-error
+// espera: 'int' puede devolver un error (!int) y hay que manejarlo
+init {
+    let n = int("42")
+    print(n + 1)
+}
+```
+
+Tampoco se puede guardar un `!T` en una variable o en un dato. Así, un error no
+puede quedar escondido en el estado del programa, esperando a que alguien lo
+encuentre.
+
+## try: pasar el error hacia arriba
+
+Dentro de una función que devuelve `!T`, `try` dice «si esto falla, falla yo
+también con el mismo error». Sirve para encadenar pasos que pueden fallar:
+
+```duna
+type Producto { nombre: string, precio: float, stock: int }
+
+// "café;3.5;10" → Producto. Falla si falta un campo o un número no es válido.
+fn leer(linea: string) !Producto = {
+    let campos = split(linea, ";")
+    if len(campos) != 3 { error("se esperaban 3 campos en \"{linea}\"") }
+    Producto(campos[0], try float(campos[1]), try int(campos[2]))
+}
+
+init {
+    let lineas = ["café;3.5;10", "té;dos;5", "azúcar;1.25"]
+    let vacio = Producto("?", 0.0, 0)
+    print(lineas |> map(l => leer(l) else vacio))
+}
+```
+
+```salida
+[Producto(nombre: "café", precio: 3.5, stock: 10), Producto(nombre: "?", precio: 0.0, stock: 0), Producto(nombre: "?", precio: 0.0, stock: 0)]
+```
+
+`if ... { error(...) }` sin `else` termina la función con ese error si la
+condición se cumple; si no, sigue con la línea siguiente.
+
+## Cuando nadie maneja el error
+
+Si usas `try` en `init` y la operación falla, el programa termina con el
+mensaje del error y el código de salida 101:
+
+```duna
+fn raiz(x: float) !float =
+    if x < 0.0 { error("no hay raíz de {x}") } else { sqrt(x) }
+
+init {
+    print(try raiz(-1.0))
+}
+```
+
+```salida
+
+error en tiempo de ejecución: línea 2: no hay raíz de -1.0
+```
+
+En un proceso, en cambio, un error hace fallar solo esa activación del proceso,
+y el programa decide qué hacer: lo verás en el capítulo 10.
+
+## Ejercicios
+
+1. Escribe `fn dividir(a: int, b: int) !int` que falle con un mensaje claro si
+   `b` es 0. Muestra `dividir(10, 2)` y `dividir(1, 0)`, usando `else` para el
+   segundo.
+   ([solución](soluciones/06-dividir.duna))
+2. Dado el texto `"10, 20, x, 40, , 60"`, suma los números válidos e ignora los
+   que no lo son (pista: `split`, `trim` e `int(...) else 0`). Muestra también
+   cuántos no se pudieron leer.
+   ([solución](soluciones/06-sumar-texto.duna))
+
+Siguiente: [Arenas, datos y procesos](07-arenas-y-procesos.md).

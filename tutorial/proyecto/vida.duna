@@ -1,0 +1,96 @@
+// El juego de la vida de Conway, el proyecto final del tutorial.
+//
+//   dunac run vida.duna -- 4 < vida.entrada
+//
+// Lee un patrón de la entrada estándar ('#' viva, '.' muerta), lo simula
+// la cantidad de generaciones que dice el primer argumento (4 si no hay)
+// y dibuja cada generación.
+
+// Reglas de Conway: una celda viva sigue viva con 2 o 3 vecinas;
+// una muerta nace con exactamente 3.
+fn regla(viva: bool, vecinas: int) bool =
+    if viva { vecinas == 2 or vecinas == 3 } else { vecinas == 3 }
+
+// 1 si la celda (x, y) está viva. El tablero da la vuelta en los bordes:
+// la columna -1 es la última.
+fn viva(celdas: []bool, ancho: int, alto: int, x: int, y: int) int = {
+    let i = (y + alto) % alto * ancho + (x + ancho) % ancho
+    if celdas[i] { 1 } else { 0 }
+}
+
+// Vecinas vivas de la celda i: las 8 de alrededor (k de 0 a 8, sin el 4,
+// que es la celda misma).
+fn vecinas(celdas: []bool, ancho: int, alto: int, i: int) int = {
+    let x = i % ancho
+    let y = i / ancho
+    range(9) |> filter(k => k != 4) |> map(k => viva(celdas, ancho, alto, x + k % 3 - 1, y + k / 3 - 1)) |> sum
+}
+
+// La generación siguiente: cada celda se calcula sola, así que con tableros
+// grandes (10 000 celdas o más) el runtime reparte el map entre los hilos.
+fn siguiente(celdas: []bool, ancho: int, alto: int) []bool =
+    range(len(celdas)) |> map(i => regla(celdas[i], vecinas(celdas, ancho, alto, i)))
+
+// Una fila del tablero como texto.
+fn fila(celdas: []bool, ancho: int, y: int) string =
+    join(celdas[y * ancho:(y + 1) * ancho] |> map(c => if c { "#" } else { "." }), "")
+
+// El patrón leído (una línea por fila) como celdas.
+fn armar(filas: []string) []bool =
+    join(filas, "") |> split("") |> map(c => c == "#")
+
+arena Mundo {
+    data Filas:      []string = []
+    data Celdas:     []bool = []
+    data Ancho:      int = 0
+    data Alto:       int = 0
+    data Generacion: int = 0
+}
+
+// 1. Leer el patrón, una línea por vez. Las líneas vacías no cuentan.
+process leer
+    on     each(Linea)
+    read   Linea
+    update Filas
+= if len(trim(Linea)) > 0 { Filas + [trim(Linea)] } else { Filas }
+
+// 2. Al terminar la entrada, armar el tablero.
+process preparar
+    on    when(FinEntrada)
+    read  FinEntrada, Filas
+    write Celdas, Ancho, Alto
+= {
+    Ancho = len(Filas[0])
+    Alto = len(Filas)
+    Celdas = armar(Filas)
+}
+
+// 3. Avanzar una generación por tick, cuando ya hay tablero.
+process avanzar
+    on     tick(10ms)
+    read   Ancho, Alto
+    update Celdas, Generacion
+= if len(Celdas) > 0 {
+    Celdas = siguiente(Celdas, Ancho, Alto)
+    Generacion = Generacion + 1
+}
+
+// 4. Dibujar cada generación y terminar al llegar a la pedida.
+process dibujar
+    on   changed(Celdas)
+    read Celdas, Ancho, Alto, Generacion, Argumentos
+= if len(Celdas) > 0 {
+    let vivas = Celdas |> filter(c => c) |> count
+    print("generación {Generacion}: {vivas} vivas")
+    print(join(range(Alto) |> map(y => fila(Celdas, Ancho, y)), "\n"))
+    let ultima = if len(Argumentos) > 0 { int(Argumentos[0]) else 4 } else { 4 }
+    if Generacion >= ultima { exit() }
+}
+
+init {
+    load Mundo
+    start leer
+    start preparar
+    start avanzar
+    start dibujar
+}

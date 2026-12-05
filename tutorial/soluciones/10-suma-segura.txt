@@ -1,0 +1,3 @@
+error en tiempo de ejecución (proceso 'sumar'): línea 21: "x" no es un número entero; el proceso sigue activo
+error en tiempo de ejecución (proceso 'sumar'): línea 21: "siete" no es un número entero; el proceso sigue activo
+suma: 40

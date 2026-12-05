@@ -1,0 +1,13 @@
+// Capítulo 4, ejercicio 2: dos versiones de es_primo.
+
+// Con una tubería: ningún d de 2 a n-1 divide a n.
+fn es_primo(n: int) bool = n > 1 and (range(2, n) |> filter(d => n % d == 0) |> count) == 0
+
+// Con recursión de cola: prueba divisores d mientras d * d <= n.
+fn es_primo_rapido(n: int, d: int) bool =
+    if n < 2 { false } else if d * d > n { true } else if n % d == 0 { false } else { es_primo_rapido(n, d + 1) }
+
+init {
+    print(range(50) |> filter(es_primo))
+    print(range(50) |> filter(n => es_primo_rapido(n, 2)))
+}

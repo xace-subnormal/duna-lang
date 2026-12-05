@@ -1,0 +1,31 @@
+// Capítulo 13, ejercicio 2: raíz cúbica de 10 por el método de Newton.
+arena Calculo {
+    data Estimacion: float = 1.0
+    data Error:      float = 1.0
+    data Vueltas:    int = 0
+}
+
+unsafe process mejorar
+    on     changed(Error)
+    update Estimacion, Vueltas
+= if Error > 0.000000001 {
+    Estimacion = (2.0 * Estimacion + 10.0 / (Estimacion * Estimacion)) / 3.0
+    Vueltas = Vueltas + 1
+}
+
+process medir
+    on    changed(Estimacion)
+    write Error
+= abs(Estimacion * Estimacion * Estimacion - 10.0)
+
+process informar
+    on   when(Error <= 0.000000001)
+    read Estimacion, Vueltas
+= print("raíz cúbica de 10 ≈ {Estimacion} en {Vueltas} vueltas")
+
+init {
+    load Calculo
+    start mejorar
+    start medir
+    start informar
+}

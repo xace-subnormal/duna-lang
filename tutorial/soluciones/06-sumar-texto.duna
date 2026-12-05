@@ -1,0 +1,9 @@
+// Capítulo 6, ejercicio 2.
+init {
+    let partes = split("10, 20, x, 40, , 60", ",") |> map(p => trim(p))
+    let suma = partes |> map(p => int(p) else 0) |> sum
+    // -1 marca los que no se pudieron leer: en este texto no hay un -1 de verdad.
+    let invalidos = partes |> filter(p => (int(p) else -1) == -1) |> count
+    print("suma:", suma)
+    print("no se pudieron leer:", invalidos)
+}

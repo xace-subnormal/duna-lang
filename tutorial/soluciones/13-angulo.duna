@@ -1,0 +1,8 @@
+// Capítulo 13, ejercicio 1.
+extern fn atan2(y: float, x: float) float
+
+fn angulo(x: float, y: float) float = unsafe { atan2(y, x) } * 180.0 / 3.141592653589793
+
+init {
+    print(angulo(1.0, 1.0), angulo(-1.0, 0.0), angulo(0.0, -2.0))
+}

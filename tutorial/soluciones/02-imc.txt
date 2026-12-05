@@ -1,0 +1,2 @@
+con 70.0 kg y 1.75 m, el IMC es 22.857142857142858
+¿entre 18.5 y 25? true

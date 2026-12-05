@@ -1,0 +1,4 @@
+máxima: 25.0
+mínima: 17.0
+promedio: 20.642857142857142
+días de más de 20 grados: 3

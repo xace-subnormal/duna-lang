@@ -1,0 +1,38 @@
+// Capítulo 10, ejercicio 2.
+arena Entrada {
+    data Texto: string = ""
+    data Paso:  int = 0
+    data Suma:  int = 0
+}
+
+process enviar_textos
+    on     tick(10ms)
+    update Paso
+    write  Texto
+= {
+    let textos = ["10", "x", "25", "siete", "5"]
+    Texto = textos[Paso]
+    Paso = Paso + 1
+    if Paso == len(textos) { stop enviar_textos }
+}
+
+// Si el texto no es un número, try hace fallar la activación y la suma no
+// cambia; con on error continue, el proceso sigue con el texto siguiente.
+fn leer(t: string) !int = if t == "" { 0 } else { try int(t) }
+
+process sumar
+    on     each(Texto)
+    update Suma
+= Suma + try leer(Texto)
+
+process mostrar
+    on   changed(Paso)
+    read Paso, Suma
+= if Paso == 5 { print("suma:", Suma) }
+
+init {
+    load Entrada
+    start enviar_textos
+    start sumar on error continue
+    start mostrar
+}

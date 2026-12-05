@@ -1,0 +1,3 @@
+despacho 3: quedan 7
+error en tiempo de ejecución (proceso 'despachar'): línea 5: no hay stock para 50; el proceso se detiene
+stock 7, despachados 1
