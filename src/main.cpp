@@ -135,7 +135,7 @@ static std::string backend(const std::string& ir, int optLevel, const std::strin
 
     llvm::Triple triple(targetTriple.empty() ? llvm::sys::getDefaultTargetTriple() : targetTriple);
     std::string terr;
-    const llvm::Target* target = llvm::TargetRegistry::lookupTarget(triple.str(), terr);
+    const llvm::Target* target = llvm::TargetRegistry::lookupTarget(triple, terr);
     if (!target) internal("no encontré el target nativo: " + terr);
     llvm::TargetOptions opts;
     std::string cpu = "generic", features;
