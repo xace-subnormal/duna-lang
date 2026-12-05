@@ -15,7 +15,7 @@ syn keyword dunaSystem    Tiempo Argumentos Linea FinEntrada Tecla Mensaje Conex
 syn match   dunaNumber    "\<\d[0-9_]*\(\.\d[0-9_]*\)\?\([eE][+-]\?\d\+\)\?\>"
 syn match   dunaDuration  "\<\d\+\(ms\|s\)\>"
 syn region  dunaInterp    contained matchgroup=dunaSpecial start="{" end="}" contains=TOP
-syn match   dunaEscape    contained "\\[nt\"\\]\|{{\|}}"
+syn match   dunaEscape    contained "\\[nte\"\\]\|{{\|}}"
 syn region  dunaString    start=+"+ skip=+\\"+ end=+"+ contains=dunaEscape,dunaInterp
 syn match   dunaComment   "//.*$" contains=@Spell
 syn match   dunaOp        "|>\|=>\|!"

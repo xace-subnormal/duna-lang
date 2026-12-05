@@ -211,9 +211,10 @@ static std::vector<Token> lexRaw(const std::string& src, int line0, int col0) {
                         case 't': s += '\t'; break;
                         case '"': s += '"'; break;
                         case '\\': s += '\\'; break;
+                        case 'e': s += '\x1b'; break;  // ESC, para los códigos de la terminal
                         default:
                             lexFail({line, col}, std::string("secuencia de escape desconocida '\\") + e + "'",
-                                    "las secuencias válidas son \\n, \\t, \\\" y \\\\");
+                                    "las secuencias válidas son \\n, \\t, \\e, \\\" y \\\\");
                     }
                     adv();
                     continue;
