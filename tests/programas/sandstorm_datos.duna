@@ -21,4 +21,15 @@ init {
     Gpu = RecursosGpu([cubo], [textura_color(rgb(255, 0, 0))], [sombreador_basico()])
     Dibujo = Lienzo(rgb(1, 2, 3), [trazo_basico(0, 0, 0, cam, matriz_identidad(), v3(0.0, 1.0, 0.0), blanco())])
     print(len(Dibujo.trazos[0].valores), "valores en el trazo; sin ventana, Gpu y Dibujo no dibujan nada")
+    // Transparencia: el byte alto del color. rojo, verde y azul no cambian.
+    let vidrio = con_transparencia(rgb(10, 20, 30), 0.5)
+    print(transparencia(vidrio), rojo(vidrio), verde(vidrio), azul(vidrio), transparencia(rgb(10, 20, 30)))
+    print(transparencia(transparente()), con_transparencia(vidrio, 0.0) == rgb(10, 20, 30))
+    let t = trazo_basico(0, 0, 0, cam, matriz_identidad(), v3(0.0, 1.0, 0.0), vidrio)
+    print("mezcla", t.mezcla, "una cara", t.una_cara, "copias", len(t.copias))
+    // Copias: 11 valores por copia (posición, giro, escala y color con opacidad).
+    let cs = range(3) |> map(i => Copia(v3(float(i), 0.0, 0.0), 0.5, v3(1.0, 2.0, 1.0), rgb(255, 0, 0)))
+    let tc = trazo_copias(0, 0, 0, cam, matriz_identidad(), cs, v3(0.0, 1.0, 0.0), blanco())
+    print(len(tc.copias), tc.por_copia, tc.mezcla, ver(tc.copias[11:22]))
+    print(Trazo(sombreador: 1, malla: 0))
 }

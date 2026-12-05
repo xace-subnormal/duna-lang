@@ -332,6 +332,41 @@ Para mallas más grandes, `malla_de_cajas` arma una sola malla con muchas cajas 
 mueve la cámara con WASD entre 49 cubos y muestra los cuadros por segundo con
 `Pantalla`.
 
+### Transparencias y copias
+
+Un color puede ser **transparente**: `con_transparencia(c, 0.5)` es el color `c` a
+medias, y `transparente()`, invisible. Si el tinte de `trazo_basico` es transparente,
+el objeto también: sirve para vidrio, agua o un fantasma. La tarjeta dibuja primero
+todo lo opaco y después lo transparente, en el orden de la lista; si dos objetos
+transparentes se tapan, pon primero el más lejano. Para fuego o chispas, que suman
+su luz a lo que hay detrás, cambia la mezcla: `trazo_basico(...) with { mezcla:
+mezcla_suma() }`.
+
+Para dibujar **muchas veces la misma malla**, como un bosque, una multitud o
+partículas, no hace falta un trazo por objeto: `trazo_copias` dibuja todas las
+copias de una vez, y la tarjeta las reparte entre sus miles de núcleos. Cada
+`Copia` tiene su posición, su giro, su escala y su color:
+
+```duna-fragmento
+// Cada cubo sube y baja con una ola, y gira.
+fn cubo(i: int, t: float) Copia = {
+    let x = float(i % 20 - 10) * 2.0
+    let z = float(i / 20) * 2.0
+    let y = -0.3 + 0.5 * sin(t * 1.5 + x * 0.4 + z * 0.3)
+    Copia(v3(x, y, z), t * 0.5 + float(i), v3(1.0, 1.0, 1.0), rgb(255, 230 - i / 2, 200 + i % 50))
+}
+```
+
+```duna-fragmento
+    let cubos = trazo_copias(0, 0, 0, cam, matriz_identidad(), range(400) |> map(i => cubo(i, J.t)), luz, blanco())
+    let agua_m = matriz_por(matriz_traslacion(v3(0.0, -0.4, 15.0)), matriz_escala(v3(44.0, 0.05, 50.0)))
+    let agua = trazo_basico(0, 0, 1, cam, agua_m, luz, con_transparencia(rgb(60, 130, 210), 0.55))
+    Dibujo = Lienzo(rgb(40, 50, 80), [piso, cubos, agua])
+```
+
+Son 400 cubos que flotan en un agua transparente: tres trazos en total. El programa
+completo es [`examples/sandstorm/cubos.duna`](../examples/sandstorm/cubos.duna).
+
 ### Tus propios sombreadores
 
 Un sombreador son dos programas cortos que corren en la tarjeta: uno ubica cada
@@ -363,8 +398,10 @@ void main() {
 
 La lista del final dice en qué orden llegan los valores de cada trazo. Si
 `colores()` es el segundo sombreador de `Gpu`, un trazo que lo usa es
-`Trazo(1, 0, [], cam + modelo)`: el sombreador 1, la malla 0, ninguna textura, y los
-16 números de la cámara seguidos de los 16 del modelo (`+` une dos listas).
+`Trazo(sombreador: 1, malla: 0, valores: cam + modelo)`: el sombreador 1, la malla 0
+y los 16 números de la cámara seguidos de los 16 del modelo (`+` une dos listas).
+Los campos que no se nombran valen cero, y cero es siempre lo más simple: sin
+texturas, opaco, una sola copia.
 [`ejemplos/cubos_gpu.duna`](ejemplos/cubos_gpu.duna) dibuja un cubo con cada
 sombreador. Las
 mallas de `tres` traen en cada vértice la posición (`location = 0`), la normal (`1`),

@@ -45,7 +45,7 @@ for f in tests/gpu/*.duna; do
     case "$out" in
         *"no se pudo abrir la ventana"*|*"no se pudo usar la GPU"*) echo "(sin OpenGL o SDL3: se omite $f)"; rm -f "$t"; continue ;;
     esac
-    r=$(python3 -I tests/gpu/revisar.py "$t" 2>&1)
+    r=$(python3 -I tests/gpu/revisar.py "$f" "$t" 2>&1)
     if [ -z "$out" ] && [ "$r" = "ok" ]; then pass; else bad "$f" "$out$r"; fi
     rm -f "$t"
 done

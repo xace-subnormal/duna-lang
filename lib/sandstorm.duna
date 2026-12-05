@@ -19,7 +19,8 @@
 //   Textura     { ancho: int, alto: int, px: []i32, suave: bool }
 //   Sombreador  { vertices: string, pixeles: string, uniformes: []string }
 //   RecursosGpu { mallas: []Malla, texturas: []Textura, sombreadores: []Sombreador }
-//   Trazo       { sombreador: int, malla: int, texturas: []int, valores: []f32 }
+//   Trazo       { sombreador: int, malla: int, texturas: []int, valores: []f32,
+//                 mezcla: int, copias: []f32, por_copia: []int, una_cara: bool }
 //   Lienzo      { fondo: i32, trazos: []Trazo }
 //
 // Los sombreadores son GLSL 3.30 (el lenguaje de OpenGL), escritos entre comillas
@@ -90,8 +91,13 @@ fn malla_de_triangulos(ts: []Triangulo) Malla = {
 
 fn vertice_n(t: Triangulo, i: int) Vertice = if i == 0 { t.a } else if i == 1 { t.b } else { t.c }
 
+// Los vértices en el orden que va con la normal: así la GPU sabe qué cara es la de
+// frente (para una_cara en un Trazo).
+fn orientado(t: Triangulo) Triangulo =
+    if punto(cruz(menos(t.b.p, t.a.p), menos(t.c.p, t.a.p)), t.normal) < 0.0 { t with { b: t.c, c: t.b } } else { t }
+
 fn valor_de_vertice(ts: []Triangulo, k: int) f32 = {
-    let t = ts[k / 33]
+    let t = orientado(ts[k / 33])
     let v = vertice_n(t, k % 33 / 11)
     let x = match k % 11 {
         0 => v.p.x
@@ -120,51 +126,135 @@ fn textura_de(img: Imagen, suave: bool) Textura = Textura(img.ancho, img.alto, i
 
 fn textura_color(c: i32) Textura = Textura(1, 1, [c], false)
 
-// Para Pantalla encima del 3D: lo transparente deja ver lo de abajo.
+// El byte alto de un color es su transparencia: 0 es opaco (como los de rgb) y 255,
+// invisible. Lo usan Pantalla encima del 3D, las texturas y los tintes.
 fn transparente() i32 = i32(-16_777_216)
 
-// Un color como tres valores de 0 a 1 (para un uniforme vec3).
+// El color c con transparencia t, de 0.0 (opaco) a 1.0 (invisible).
+fn con_transparencia(c: i32, t: float) i32 =
+    i32((int(c) + 4_294_967_296) % 16_777_216 + min(max(int(t * 255.0 + 0.5), 0), 255) * 16_777_216)
+
+// La transparencia de un color, de 0.0 a 1.0.
+fn transparencia(c: i32) float = float((int(c) + 4_294_967_296) % 4_294_967_296 / 16_777_216) / 255.0
+
+// Un color como valores de 0 a 1 (para un uniforme vec3, o vec4 con la opacidad).
 fn color_f32(c: i32) []f32 = a_f32([float(rojo(c)) / 255.0, float(verde(c)) / 255.0, float(azul(c)) / 255.0])
 
+fn color4_f32(c: i32) []f32 = color_f32(c) + [f32(1.0 - transparencia(c))]
+
 fn v3_f32(v: V3) []f32 = a_f32([v.x, v.y, v.z])
+
+// Cómo se mezcla un trazo con lo que ya está dibujado (el campo mezcla de Trazo).
+fn mezcla_opaca() int = 0
+fn mezcla_alfa() int = 1     // transparencia: vidrio, agua, humo
+fn mezcla_suma() int = 2     // suma su luz: fuego, chispas, brillos
 
 // ------------------------------------------------------------------ el sombreador básico
 
 // Textura, un color que la tiñe y una luz que viene de una dirección, más un poco
 // de luz ambiente para que nada quede negro del todo. Sus uniformes: camara (mat4),
-// modelo (mat4), luz (vec3) y tinte (vec3): 38 valores.
-fn sombreador_basico() Sombreador = Sombreador(basico_vertices(), basico_pixeles(), ["camara", "modelo", "luz", "tinte"])
+// modelo (mat4), luz (vec3), tinte (vec4, con la opacidad) y con_copias (1.0 si el
+// trazo tiene copias): 40 valores. Las copias (ver trazo_copias) traen posición,
+// giro, escala y color, en location 8 a 11.
+fn sombreador_basico() Sombreador =
+    Sombreador(basico_vertices(), basico_pixeles(), ["camara", "modelo", "luz", "tinte", "con_copias"])
 
 fn basico_vertices() string = `
 layout(location = 0) in vec3 pos;
 layout(location = 1) in vec3 normal;
 layout(location = 2) in vec2 uv;
+layout(location = 8) in vec3 copia_pos;
+layout(location = 9) in float copia_giro;
+layout(location = 10) in vec3 copia_escala;
+layout(location = 11) in vec4 copia_color;
 uniform mat4 camara;
 uniform mat4 modelo;
+uniform float con_copias;
 out vec3 normal_mundo;
 out vec2 coord;
+out vec4 color_copia;
 
 void main() {
-    normal_mundo = mat3(modelo) * normal;
+    mat4 m = modelo;
+    color_copia = vec4(1.0);
+    if (con_copias > 0.5) {
+        float c = cos(copia_giro), s = sin(copia_giro);
+        mat4 copia = mat4(c * copia_escala.x, 0.0, -s * copia_escala.x, 0.0,
+                          0.0, copia_escala.y, 0.0, 0.0,
+                          s * copia_escala.z, 0.0, c * copia_escala.z, 0.0,
+                          copia_pos, 1.0);
+        m = modelo * copia;
+        color_copia = copia_color;
+    }
+    normal_mundo = mat3(m) * normal;
     coord = uv;
-    gl_Position = camara * modelo * vec4(pos, 1.0);
+    gl_Position = camara * m * vec4(pos, 1.0);
 }
 `
 
 fn basico_pixeles() string = `
 in vec3 normal_mundo;
 in vec2 coord;
+in vec4 color_copia;
 uniform vec3 luz;
-uniform vec3 tinte;
+uniform vec4 tinte;
 uniform sampler2D textura0;
 out vec4 color;
 
 void main() {
     float k = 0.3 + 0.7 * max(dot(normalize(normal_mundo), luz), 0.0);
-    color = vec4(texture(textura0, coord).rgb * tinte * k, 1.0);
+    vec4 t = texture(textura0, coord) * tinte * color_copia;
+    color = vec4(t.rgb * k, t.a);
 }
 `
 
-// Un trazo con el sombreador básico. luz es la dirección hacia la luz.
-fn trazo_basico(sombreador: int, malla: int, textura: int, camara: []f32, modelo: []f32, luz: V3, tinte: i32) Trazo =
-    Trazo(sombreador, malla, [textura], camara + modelo + v3_f32(unitario(luz)) + color_f32(tinte))
+// Un trazo con el sombreador básico. luz es la dirección hacia la luz. Si el tinte
+// tiene transparencia (con_transparencia), el trazo es transparente.
+fn trazo_basico(sombreador: int, malla: int, textura: int, camara: []f32, modelo: []f32, luz: V3, tinte: i32) Trazo = Trazo(
+    sombreador: sombreador,
+    malla: malla,
+    texturas: [textura],
+    valores: camara + modelo + v3_f32(unitario(luz)) + color4_f32(tinte) + [f32(0.0)],
+    mezcla: if transparencia(tinte) > 0.0 { mezcla_alfa() } else { mezcla_opaca() },
+    una_cara: true,
+)
+
+// ------------------------------------------------------------------ copias
+
+// Muchas copias de una malla en un solo trazo: la GPU las dibuja de una vez. Cada
+// una con su posición, su giro alrededor del eje y (en radianes), su escala y un
+// color que tiñe la textura.
+type Copia { pos: V3, giro: float, escala: V3, color: i32 }
+
+fn valor_de_copia(c: Copia, k: int) float = match k {
+    0 => c.pos.x
+    1 => c.pos.y
+    2 => c.pos.z
+    3 => c.giro
+    4 => c.escala.x
+    5 => c.escala.y
+    6 => c.escala.z
+    7 => float(rojo(c.color)) / 255.0
+    8 => float(verde(c.color)) / 255.0
+    9 => float(azul(c.color)) / 255.0
+    else => 1.0 - transparencia(c.color)
+}
+
+// Los datos de las copias, como los quiere Trazo.copias (11 valores por copia).
+fn datos_de_copias(cs: []Copia) []f32 = range(len(cs) * 11) |> map(k => f32(valor_de_copia(cs[k / 11], k % 11)))
+
+fn hay_transparencia(cs: []Copia, tinte: i32) bool =
+    transparencia(tinte) > 0.0 or (cs |> filter(c => transparencia(c.color) > 0.0) |> count) > 0
+
+// Un trazo con el sombreador básico que dibuja todas las copias. modelo se aplica a
+// todas (matriz_identidad() si no hace falta).
+fn trazo_copias(sombreador: int, malla: int, textura: int, camara: []f32, modelo: []f32, copias: []Copia, luz: V3, tinte: i32) Trazo = Trazo(
+    sombreador: sombreador,
+    malla: malla,
+    texturas: [textura],
+    valores: camara + modelo + v3_f32(unitario(luz)) + color4_f32(tinte) + [f32(1.0)],
+    mezcla: if hay_transparencia(copias, tinte) { mezcla_alfa() } else { mezcla_opaca() },
+    copias: datos_de_copias(copias),
+    por_copia: [3, 1, 3, 4],
+    una_cara: true,
+)

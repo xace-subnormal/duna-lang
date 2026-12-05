@@ -49,7 +49,7 @@ process dibujar
     let izq = matriz_por(matriz_traslacion(v3(-0.8, 0.0, 0.0)), matriz_giro_y(Angulo))
     let der = matriz_por(matriz_traslacion(v3(0.8, 0.0, 0.0)), matriz_giro_y(-Angulo))
     let basico = trazo_basico(0, 0, 0, cam, izq, v3(0.3, 1.0, -0.5), blanco())
-    Dibujo = Lienzo(rgb(30, 40, 70), [basico, Trazo(1, 0, [], cam + der)])
+    Dibujo = Lienzo(rgb(30, 40, 70), [basico, Trazo(sombreador: 1, malla: 0, valores: cam + der)])
 }
 
 process salir

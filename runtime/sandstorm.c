@@ -34,6 +34,9 @@ enum {
     GL_SRC_ALPHA = 0x0302,
     GL_ONE_MINUS_SRC_ALPHA = 0x0303,
     GL_DEPTH_TEST = 0x0B71,
+    GL_CULL_FACE = 0x0B44,
+    GL_BACK = 0x0405,
+    GL_CW = 0x0900,
     GL_BLEND = 0x0BE2,
     GL_SCISSOR_TEST = 0x0C11,
     GL_UNPACK_ALIGNMENT = 0x0CF5,
@@ -60,6 +63,8 @@ enum {
     GL_ARRAY_BUFFER = 0x8892,
     GL_ELEMENT_ARRAY_BUFFER = 0x8893,
     GL_STATIC_DRAW = 0x88E4,
+    GL_STREAM_DRAW = 0x88E0,
+    GL_ONE = 1,
     GL_FRAGMENT_SHADER = 0x8B30,
     GL_VERTEX_SHADER = 0x8B31,
     GL_FLOAT_VEC2 = 0x8B50,
@@ -119,6 +124,13 @@ enum {
     F(void, glBindVertexArray, (GLuint))                                                          \
     F(void, glVertexAttribPointer, (GLuint, GLint, GLenum, GLboolean, GLsizei, const void *))     \
     F(void, glEnableVertexAttribArray, (GLuint))                                                  \
+    F(void, glDisableVertexAttribArray, (GLuint))                                                 \
+    F(void, glVertexAttribDivisor, (GLuint, GLuint))                                              \
+    F(void, glDrawArraysInstanced, (GLenum, GLint, GLsizei, GLsizei))                             \
+    F(void, glDrawElementsInstanced, (GLenum, GLsizei, GLenum, const void *, GLsizei))            \
+    F(void, glDepthMask, (GLboolean))                                                             \
+    F(void, glCullFace, (GLenum))                                                                 \
+    F(void, glFrontFace, (GLenum))                                                                \
     F(void, glDrawArrays, (GLenum, GLint, GLsizei))                                               \
     F(void, glDrawElements, (GLenum, GLsizei, GLenum, const void *))                              \
     F(void, glGenTextures, (GLsizei, GLuint *))                                                   \
@@ -335,6 +347,9 @@ typedef struct {
     GLuint tex;
 } Tex;
 
+// Los atributos de una malla van en location 0 a 7; los de cada copia, desde la 8.
+enum { PRIMERA_COPIA = 8, MAX_COPIA = 8 };
+
 static Malla *mallas;
 static int64_t nmallas;
 static Tex *texs;
@@ -350,8 +365,8 @@ static void borrar_malla(Malla *m) {
 static bool armar_malla(Malla *m, const SsMalla *s, int64_t cual, char *error, size_t n) {
     const int64_t *ats = s->atributos.p;
     int64_t paso = 0;
-    if (s->atributos.len == 0 || s->atributos.len > 16) {
-        snprintf(error, n, "la malla %lld necesita entre 1 y 16 atributos (tiene %lld)", (long long)cual,
+    if (s->atributos.len == 0 || s->atributos.len > PRIMERA_COPIA) {
+        snprintf(error, n, "la malla %lld necesita entre 1 y 8 atributos (tiene %lld)", (long long)cual,
                  (long long)s->atributos.len);
         return false;
     }
@@ -433,7 +448,7 @@ static void *agrandar(void *p, int64_t *cap, int64_t n, size_t elem) {
 
 // ---------------------------------------------------------------- capa (Pantalla)
 
-static GLuint capa_prog, capa_tex, vao_vacio;
+static GLuint capa_prog, capa_tex, vao_vacio, vbo_copias;
 
 static const char *CAPA_VERTICES =
     "#version 330 core\n"
@@ -497,6 +512,11 @@ bool ss_iniciar(int w, int h, char *error, size_t n) {
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
     glGenVertexArrays(1, &vao_vacio);
+    glGenBuffers(1, &vbo_copias);
+    // Las coordenadas de Duna (las de tres) tienen z hacia adelante: una cara de
+    // frente gira en la pantalla como el reloj.
+    glFrontFace(GL_CW);
+    glCullFace(GL_BACK);
     captura = getenv("DUNA_CAPTURA");
     if (captura && *captura) atexit(guardar_captura);
     else captura = NULL;
@@ -555,6 +575,105 @@ bool ss_recursos(const SsRecursos *r, char *error, size_t n) {
     return true;
 }
 
+static bool dibujar_trazo(const SsTrazo *t, int64_t i, char *error, size_t n) {
+    if (t->sombreador < 0 || t->sombreador >= nprogs) {
+        snprintf(error, n, "el trazo %lld usa el sombreador %lld, pero Gpu tiene %lld", (long long)i,
+                 (long long)t->sombreador, (long long)nprogs);
+        return false;
+    }
+    if (t->malla < 0 || t->malla >= nmallas) {
+        snprintf(error, n, "el trazo %lld usa la malla %lld, pero Gpu tiene %lld", (long long)i, (long long)t->malla,
+                 (long long)nmallas);
+        return false;
+    }
+    if (t->mezcla < 0 || t->mezcla > 2) {
+        snprintf(error, n, "el trazo %lld tiene mezcla %lld: puede ser 0 (opaco), 1 (transparencia) o 2 (suma)",
+                 (long long)i, (long long)t->mezcla);
+        return false;
+    }
+    Prog *p = &progs[t->sombreador];
+    if (!p->prog) return true;  // no compiló: ya se dijo por qué
+    if (t->valores.len != p->floats) {
+        snprintf(error, n, "el trazo %lld da %lld valores, pero el sombreador %lld espera %d", (long long)i,
+                 (long long)t->valores.len, (long long)t->sombreador, p->floats);
+        return false;
+    }
+    if (t->texturas.len > 8) {
+        snprintf(error, n, "el trazo %lld usa %lld texturas; el máximo es 8", (long long)i, (long long)t->texturas.len);
+        return false;
+    }
+    // Las copias: cuántas hay y cómo se reparten sus valores en atributos.
+    const int64_t *pc = t->por_copia.p;
+    int64_t paso = 0, copias = 1;
+    if (t->por_copia.len > MAX_COPIA) {
+        snprintf(error, n, "el trazo %lld tiene %lld atributos por copia; el máximo es %d", (long long)i,
+                 (long long)t->por_copia.len, MAX_COPIA);
+        return false;
+    }
+    for (int64_t k = 0; k < t->por_copia.len; k++) {
+        if (pc[k] < 1 || pc[k] > 4) {
+            snprintf(error, n, "el trazo %lld: cada atributo de una copia tiene de 1 a 4 valores (el %lld tiene %lld)",
+                     (long long)i, (long long)k, (long long)pc[k]);
+            return false;
+        }
+        paso += pc[k];
+    }
+    if (paso == 0 && t->copias.len > 0) {
+        snprintf(error, n, "el trazo %lld tiene copias pero no dice su forma (por_copia está vacío)", (long long)i);
+        return false;
+    }
+    if (paso > 0) {
+        if (t->copias.len % paso != 0) {
+            snprintf(error, n, "el trazo %lld tiene %lld valores de copias, que no es múltiplo de %lld", (long long)i,
+                     (long long)t->copias.len, (long long)paso);
+            return false;
+        }
+        copias = t->copias.len / paso;
+        if (copias == 0) return true;  // cero copias: nada que dibujar
+    }
+    glUseProgram(p->prog);
+    const int64_t *tx = t->texturas.p;
+    for (int64_t k = 0; k < t->texturas.len; k++) {
+        if (tx[k] < 0 || tx[k] >= ntexs) {
+            snprintf(error, n, "el trazo %lld usa la textura %lld, pero Gpu tiene %lld", (long long)i, (long long)tx[k],
+                     (long long)ntexs);
+            return false;
+        }
+        glActiveTexture(GL_TEXTURE0 + (GLenum)k);
+        glBindTexture(GL_TEXTURE_2D, texs[tx[k]].tex);
+    }
+    const float *v = t->valores.p;
+    for (int k = 0; k < p->nus; k++) {
+        poner_uniforme(&p->us[k], v);
+        v += p->us[k].floats;
+    }
+    if (t->una_cara) glEnable(GL_CULL_FACE);
+    else glDisable(GL_CULL_FACE);
+    if (t->mezcla == 1) glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    else if (t->mezcla == 2) glBlendFunc(GL_SRC_ALPHA, GL_ONE);
+    Malla *m = &mallas[t->malla];
+    glBindVertexArray(m->vao);
+    if (paso > 0) {
+        glBindBuffer(GL_ARRAY_BUFFER, vbo_copias);
+        glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)(t->copias.len * 4), t->copias.p, GL_STREAM_DRAW);
+        int64_t desde = 0;
+        for (int64_t k = 0; k < t->por_copia.len; k++) {
+            GLuint lugar = (GLuint)(PRIMERA_COPIA + k);
+            glEnableVertexAttribArray(lugar);
+            glVertexAttribPointer(lugar, (GLint)pc[k], GL_FLOAT, 0, (GLsizei)(paso * 4), (const void *)(desde * 4));
+            glVertexAttribDivisor(lugar, 1);
+            desde += pc[k];
+        }
+    }
+    if (m->indices > 0) glDrawElementsInstanced(GL_TRIANGLES, (GLsizei)m->indices, GL_UNSIGNED_INT, 0, (GLsizei)copias);
+    else glDrawArraysInstanced(GL_TRIANGLES, 0, (GLsizei)m->vertices, (GLsizei)copias);
+    for (int64_t k = 0; k < t->por_copia.len; k++) {  // la malla queda como estaba
+        glVertexAttribDivisor((GLuint)(PRIMERA_COPIA + k), 0);
+        glDisableVertexAttribArray((GLuint)(PRIMERA_COPIA + k));
+    }
+    return true;
+}
+
 bool ss_cuadro(const SsLienzo *l, const int32_t *capa, char *error, size_t n) {
     if (!listo) return true;
     int zx, zy, zw, zh, tw, th;
@@ -571,53 +690,25 @@ bool ss_cuadro(const SsLienzo *l, const int32_t *capa, char *error, size_t n) {
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
     glEnable(GL_DEPTH_TEST);
     glDepthFunc(GL_LESS);
-    glDisable(GL_BLEND);
+    // Primero lo opaco; después lo transparente, en el orden de la lista, sin escribir
+    // la profundidad (así no tapa lo que está detrás y se dibuja después).
     const SsTrazo *trs = l ? l->trazos.p : NULL;
-    for (int64_t i = 0; l && i < l->trazos.len; i++) {
-        const SsTrazo *t = &trs[i];
-        if (t->sombreador < 0 || t->sombreador >= nprogs) {
-            snprintf(error, n, "el trazo %lld usa el sombreador %lld, pero Gpu tiene %lld", (long long)i,
-                     (long long)t->sombreador, (long long)nprogs);
-            return false;
+    for (int pasada = 0; pasada < 2; pasada++) {
+        if (pasada == 0) {
+            glDisable(GL_BLEND);
+            glDepthMask(1);
+        } else {
+            glEnable(GL_BLEND);
+            glDepthMask(0);
         }
-        if (t->malla < 0 || t->malla >= nmallas) {
-            snprintf(error, n, "el trazo %lld usa la malla %lld, pero Gpu tiene %lld", (long long)i,
-                     (long long)t->malla, (long long)nmallas);
-            return false;
-        }
-        Prog *p = &progs[t->sombreador];
-        if (!p->prog) continue;  // no compiló: ya se dijo por qué
-        if (t->valores.len != p->floats) {
-            snprintf(error, n, "el trazo %lld da %lld valores, pero el sombreador %lld espera %d", (long long)i,
-                     (long long)t->valores.len, (long long)t->sombreador, p->floats);
-            return false;
-        }
-        if (t->texturas.len > 8) {
-            snprintf(error, n, "el trazo %lld usa %lld texturas; el máximo es 8", (long long)i,
-                     (long long)t->texturas.len);
-            return false;
-        }
-        glUseProgram(p->prog);
-        const int64_t *tx = t->texturas.p;
-        for (int64_t k = 0; k < t->texturas.len; k++) {
-            if (tx[k] < 0 || tx[k] >= ntexs) {
-                snprintf(error, n, "el trazo %lld usa la textura %lld, pero Gpu tiene %lld", (long long)i,
-                         (long long)tx[k], (long long)ntexs);
+        for (int64_t i = 0; l && i < l->trazos.len; i++)
+            if ((trs[i].mezcla != 0) == (pasada == 1) && !dibujar_trazo(&trs[i], i, error, n)) {
+                glDepthMask(1);
                 return false;
             }
-            glActiveTexture(GL_TEXTURE0 + (GLenum)k);
-            glBindTexture(GL_TEXTURE_2D, texs[tx[k]].tex);
-        }
-        const float *v = t->valores.p;
-        for (int k = 0; k < p->nus; k++) {
-            poner_uniforme(&p->us[k], v);
-            v += p->us[k].floats;
-        }
-        Malla *m = &mallas[t->malla];
-        glBindVertexArray(m->vao);
-        if (m->indices > 0) glDrawElements(GL_TRIANGLES, (GLsizei)m->indices, GL_UNSIGNED_INT, 0);
-        else glDrawArrays(GL_TRIANGLES, 0, (GLsizei)m->vertices);
     }
+    glDepthMask(1);
+    glDisable(GL_CULL_FACE);
     if (capa) {
         glDisable(GL_DEPTH_TEST);
         glEnable(GL_BLEND);

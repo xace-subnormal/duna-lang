@@ -2063,7 +2063,14 @@ static void addSystem(Program& P) {
     // GPU (sandstorm). Lienzo primero: tipo() inserta al principio, y así cada
     // struct queda después de los que usa.
     tipo("Lienzo", {{"fondo", "i32"}, {"trazos", "[]Trazo"}});
-    tipo("Trazo", {{"sombreador", "int"}, {"malla", "int"}, {"texturas", "[]int"}, {"valores", "[]f32"}});
+    tipo("Trazo", {{"sombreador", "int"},
+                   {"malla", "int"},
+                   {"texturas", "[]int"},
+                   {"valores", "[]f32"},
+                   {"mezcla", "int"},
+                   {"copias", "[]f32"},
+                   {"por_copia", "[]int"},
+                   {"una_cara", "bool"}});
     tipo("RecursosGpu", {{"mallas", "[]Malla"}, {"texturas", "[]Textura"}, {"sombreadores", "[]Sombreador"}});
     tipo("Sombreador", {{"vertices", "string"}, {"pixeles", "string"}, {"uniformes", "[]string"}});
     tipo("Textura", {{"ancho", "int"}, {"alto", "int"}, {"px", "[]i32"}, {"suave", "bool"}});
