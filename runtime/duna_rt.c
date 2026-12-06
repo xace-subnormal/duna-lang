@@ -1544,10 +1544,11 @@ static void paso_ventana(void) {
     }
     double t = now();
     if (t < proximo_cuadro) return;
+    cuadros++;  // antes del inicializador: el orden dentro de { } no está definido
     struct {
         int64_t numero;
         double dt;
-    } c = {++cuadros, cuadros == 1 ? 1.0 / vt_hz() : t - ultimo_cuadro};
+    } c = {cuadros, cuadros == 1 ? 1.0 / vt_hz() : t - ultimo_cuadro};
     ultimo_cuadro = t;
     publicar_teclas();
     publicar_raton();

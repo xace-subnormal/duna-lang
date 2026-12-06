@@ -1,0 +1,5 @@
+#!/bin/sh
+# clang del NDK para aarch64-android, a través del entorno glibc.
+d=$(cd "$(dirname "$0")/.." && pwd)
+. "$d/config.sh"
+exec "$d/entorno.sh" "$NDK_BIN/clang" --target=aarch64-linux-android$ANDROID_API "$@"
