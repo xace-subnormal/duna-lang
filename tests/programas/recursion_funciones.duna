@@ -1,0 +1,24 @@
+// Una fn que recibe funciones puede llamarse a sí misma como último paso,
+// pasando las mismas funciones: su expansión se vuelve un bucle (sin pila).
+fn aplicar(f: fn(int) int, n: int, x: int) int = if n == 0 { x } else { aplicar(f, n - 1, f(x)) }
+
+fn hasta(cond: fn(int) bool, paso: fn(int) int, x: int) int = if cond(x) { x } else {
+    let y = paso(x)
+    hasta(cond, paso, y)
+}
+
+fn suma_si(xs: []int, ok: fn(int) bool, i: int, acc: int) int =
+    if i == len(xs) { acc } else if ok(xs[i]) { suma_si(xs, ok, i + 1, acc + xs[i]) } else { suma_si(xs, ok, i + 1, acc) }
+
+fn busca(xs: []string, ok: fn(string) bool, i: int) int =
+    if i == len(xs) { -1 } else if ok(xs[i]) { i } else { busca(xs, ok, i + 1) }
+
+init {
+    let k = 3
+    print(aplicar(x => x * 2, 10, 1), aplicar(x => x + k, 10000000, 0))
+    print(hasta(x => x > 100, x => x * k, 1))
+    print(suma_si([1, 2, 3, 4, 5, 6], x => x % 2 == 0, 0, 0))
+    print(aplicar(x => aplicar(y => y + 1, x, 0), 3, 5))
+    print(busca(["sol", "duna", "oasis"], s => len(s) > 3, 0), busca(["a"], s => s == "b", 0))
+    print(range(5) |> map(i => aplicar(x => x * 2, i, 1)))
+}

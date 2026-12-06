@@ -144,14 +144,43 @@ private:
         binds = std::move(savedBinds);
         return v;
     }
+    // Expansiones en curso de fn que se llaman a sí mismas en posición de cola: sus
+    // parámetros viven en variables y la llamada de cola vuelve al principio.
+    struct InlineLoop {
+        FnDecl* fd;
+        std::vector<std::string> slots;  // uno por parámetro ("" para los parámetros función)
+        std::string start;
+    };
+    std::vector<InlineLoop> inlineLoops;
+    Val inlineTailCall(Expr* e) {
+        FnDecl* fd = e->fn;
+        std::vector<Val> args(e->a.size());
+        for (size_t i = 0; i < e->a.size(); i++)  // todos antes de guardar: leen los parámetros actuales
+            if (!fd->params[i].isFn) args[i] = coerce(expr(e->a[i].get()), fd->params[i].ty);
+        // Después de los argumentos: evaluarlos puede expandir otros bucles (y mover el vector).
+        const InlineLoop& L = inlineLoops.back();
+        for (size_t i = 0; i < e->a.size(); i++)
+            if (!fd->params[i].isFn) emit("store " + lty(fd->params[i].ty) + " " + args[i].r + ", ptr " + L.slots[i]);
+        br(L.start);
+        label(blk("tras_cola"));  // bloque inalcanzable: el valor no se usa
+        return fd->ret.isVoid() ? Val{"", fd->ret} : Val{"poison", fd->ret};
+    }
     Val inlineCall(Expr* e) {
         FnDecl* fd = e->fn;
         std::map<std::string, Val> params;
         BindMap nb;
+        InlineLoop loop{fd, std::vector<std::string>(e->a.size()), ""};
         for (size_t i = 0; i < e->a.size(); i++) {
             Expr* a = e->a[i].get();
             if (!fd->params[i].isFn) {
-                params[fd->params[i].name] = coerce(expr(a), fd->params[i].ty);
+                Val v = coerce(expr(a), fd->params[i].ty);
+                if (fd->loops) {
+                    std::string slot = reservaLocal(lty(fd->params[i].ty));
+                    emit("store " + lty(v.ty) + " " + v.r + ", ptr " + slot);
+                    loop.slots[i] = slot;
+                    v = Val{slot, fd->params[i].ty, true};
+                }
+                params[fd->params[i].name] = v;
                 continue;
             }
             if (a->k == EK::Name && !a->fn && binds.count(a->s)) nb[fd->params[i].name] = binds[a->s];  // reenvío
@@ -161,7 +190,14 @@ private:
         auto savedBinds = std::move(binds);
         scopes = {params};
         binds = nb;
+        if (fd->loops) {
+            loop.start = blk("bucle_expandido");
+            br(loop.start);
+            label(loop.start);
+            inlineLoops.push_back(loop);
+        }
         Val v = coerce(expr(fd->body.get()), fd->ret);
+        if (fd->loops) inlineLoops.pop_back();
         scopes = std::move(savedScopes);
         binds = std::move(savedBinds);
         return v;
@@ -1348,6 +1384,7 @@ Val CG::call(Expr* e) {
         return coerce(applyBinding(*binds.at(e->s), args), e->ty);
     }
     if (!e->fn) return builtin(e);
+    if (e->inlineTail) return inlineTailCall(e);
     if (e->fn->isInline) return inlineCall(e);
     std::vector<Val> args;
     for (auto& a : e->a) args.push_back(expr(a.get()));

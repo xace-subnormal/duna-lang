@@ -45,6 +45,7 @@ struct Expr {
     bool isUnsafe = false;              // bloque unsafe { ... }
     bool range = false;                 // xs[a:b] (a[1] y a[2] pueden ser nulos)
     bool tail = false;                  // llamada en posición de cola (codegen)
+    bool inlineTail = false;            // llamada de cola de una fn que recibe funciones a sí misma: un salto
     bool callParam = false;             // f(x) donde f es un parámetro función
     std::vector<Pattern> pats;          // match: un patrón por caso; a[0] es el valor y a[i+1] el caso i
     // Resolución
@@ -135,6 +136,8 @@ struct FnDecl {
     ExprP body;
     bool isExtern = false;  // extern fn: función de C, sin cuerpo
     bool isInline = false;  // recibe funciones: se expande en cada llamada
+    std::vector<Expr*> selfCalls;  // fn que recibe funciones: sus llamadas a sí misma (deben ser de cola)
+    bool loops = false;     // fn que recibe funciones y se llama a sí misma: su expansión es un bucle
     int state = 0;          // 0 sin revisar, 1 revisando, 2 lista
 };
 

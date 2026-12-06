@@ -1,3 +1,3 @@
-// espera: 'repetir' takes functions, so it cannot call itself
-fn repetir(f: fn(int) int, n: int, x: int) int = if n == 0 { x } else { repetir(f, n - 1, f(x)) }
-init { print(repetir(v => v + 1, 3, 0)) }
+// espera: 'contar' takes functions, so it can only call itself as its last step
+fn contar(f: fn(int) bool, n: int) int = if n == 0 { 0 } else { (if f(n) { 1 } else { 0 }) + contar(f, n - 1) }
+init { print(contar(v => v % 2 == 0, 10)) }

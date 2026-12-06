@@ -218,8 +218,16 @@ mejor(puntos, p => p.y)
 
 Estas `fn` se expanden en cada llamada, igual que las funciones anónimas de `map`:
 no hay punteros a función ni memoria para capturar variables, y el optimizador ve
-todo junto. Por eso no pueden llamarse a sí mismas, y los parámetros función solo
-se pueden llamar o pasar a otra función (no guardar en variables ni datos).
+todo junto. Los parámetros función solo se pueden llamar o pasar a otra función
+(no guardar en variables ni datos). Una de estas `fn` puede llamarse a sí misma
+solo como último paso (recursión de cola) y pasando las mismas funciones que
+recibió, en la misma posición: la expansión se vuelve un bucle. Cualquier otra
+llamada a sí misma, o un ciclo entre varias, se expandiría sin fin, y es un error.
+
+```
+fn hasta(listo: fn(int) bool, paso: fn(int) int, x: int) int =
+    if listo(x) { x } else { hasta(listo, paso, paso(x)) }
+```
 
 **Triggers:**
 
