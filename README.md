@@ -150,7 +150,7 @@ a + b, a - b, -a                      // campo a campo
 a * 2.0, 2.0 * a, a / 2.0             // por un número del mismo tipo que los campos
 a == b, a != b
 a with { y: 0.0 }                     // copia de a con esos campos cambiados
-xs |> map(p => p.pos) |> sum          // sum y fold también funcionan con structs
+xs |> map(p => p.pos) |> sum          // sum y fold también funcionan con structs; fold, también con slices y diccionarios
 ```
 
 Los structs pueden anidarse (`Particula { pos: Vec2, vel: Vec2 }`) y tener campos
@@ -254,6 +254,34 @@ fn ultimo[T](xs: []T) T = xs[len(xs) - 1]
 fn par[A, B](a: A, b: B) string = "{a} y {b}"
 ultimo(["sol", "luna"])                   // T = string
 ```
+
+**Diccionarios:** `[K: V]` asocia claves `int` o `string` con valores de
+cualquier tipo. Se escriben `["pan": 3, "leche": 2]`, y vacío `[:]` (con el tipo
+anotado o esperado). Leer una clave puede fallar, así que `m[k]` es `!V` y se
+maneja como cualquier error: `m["pan"] else 0` o `try m["pan"]`; si la clave no
+está, el error dice «no hay "pan" en el diccionario». Como todo valor, un
+diccionario no se modifica: `m with ["pan": 4, "sal": 1]` es una copia con esas
+claves cambiadas o agregadas, y `remove(m, "pan")` una sin esa clave.
+`contains(m, k)` dice si está, `len(m)` cuántas hay, y `keys(m)` y `values(m)`
+las dan como slices.
+
+```
+let stock = ["pan": 3, "leche": 2]
+let n = stock["pan"] else 0               // 3
+let mas = stock with ["sal": 1]           // ["leche": 2, "pan": 3, "sal": 1]
+mas |> filter(e => e.value > 1) |> map(e => e.key)   // ["leche", "pan"]
+```
+
+Las claves están siempre **ordenadas** (números de menor a mayor, textos por
+bytes), sin importar en qué orden se agregaron, así que imprimir, recorrer y
+comparar con `==` dan lo mismo en cada corrida. Si una clave se repite en un
+literal, gana la última. Por dentro, un diccionario es un slice ordenado de
+entradas `{ key, value }`: buscar una clave es una búsqueda binaria, recorrerlo
+con `map`/`filter` recorre las entradas (`e.key`, `e.value`), y `with` y `remove`
+arman uno nuevo (costo lineal, como `Filas + [x]`). Pueden ser datos de una arena,
+campos de un struct, ir por `each` y guardarse en archivos, y las funciones
+genéricas los aceptan (`fn tamano[K, V](m: [K: V]) int`). No hay `+` entre
+diccionarios ni cortes `m[a:b]`; las claves no pueden ser `float` ni structs.
 
 **Funciones que reciben funciones:** un parámetro puede tener tipo función,
 `fn(tipos) resultado`. Se le pasa una función anónima o el nombre de una `fn`:
@@ -678,6 +706,7 @@ descargarla, uno por línea, con la misma sintaxis de Duna:
 Nivel = 3
 Titulo = "partida \"3\"\ncon ñ"
 Jugadores = [Jugador(nombre: "ana", pos: 1.25)]
+Stock = ["leche": 2, "pan": 3]
 ```
 
 `load Partida from "partida.txt"` carga la arena y toma de ahí los datos que
@@ -699,6 +728,8 @@ cambia:
   orden no importa. Sin `campo:`, los valores van en el orden de la declaración.
 - Cambiar el tipo de un dato o de un campo, o quitar una variante que el archivo
   usa, no se adivina: la carga falla con la línea del archivo.
+- Un diccionario se puede escribir con las claves en cualquier orden: al leerlo
+  se ordena, y si una clave se repite, gana la última.
 El archivo se escribe en uno temporal que luego se renombra, así que nunca queda a
 medias. Dentro de un proceso, para guardar una arena hay que leer todos sus
 datos. `from` y `to` no son palabras clave.

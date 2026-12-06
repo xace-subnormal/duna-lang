@@ -19,7 +19,8 @@ const std::set<std::string> BUILTINS = {"print", "exit", "len",   "int",   "floa
                                         "str", "contains", "starts_with", "ends_with", "split", "join",
                                         "trim", "upper", "lower", "replace", "find",
                                         "listen", "send", "broadcast", "ptr", "as_slice", "is_null",
-                                        "sin", "cos", "tan", "atan2", "floor", "window", "capture_mouse"};
+                                        "sin", "cos", "tan", "atan2", "floor", "window", "capture_mouse",
+                                        "keys", "values", "remove"};
 const std::set<std::string> SCALARS = {"int", "i64", "float", "f64", "bool", "string", "i32", "u8", "f32"};
 const Type STR = Type::of(TK::Str);
 
@@ -182,6 +183,12 @@ private:
     const StructDecl* genericCtor(Expr* e, const StructDecl* st, const Type* want, std::vector<Type>& pre);
     const StructDecl* genericVariant(const StructDecl* v, const Type* want, Loc l, const std::string& shown);
     const Type* nameWant = nullptr;  // el tipo esperado de un nombre (para Nada en un enum genérico)
+    // Diccionarios: [K: V] es un slice de entradas Entry[K, V] { key, value }.
+    Type mapOf(const Type& k, const Type& v);
+    ExprP entry(ExprP k, ExprP v, const Type& m, Loc l);
+    Type mapLit(Expr* e, const Type* want);
+    Type mapIndex(Expr* e, const Type& m);
+    Type mapWith(Expr* e, const Type& m);
     const Type* local(const std::string& n);
     Slot* findSlot(const std::string& name, const std::string& qual, Loc l, bool reportUnqualified);
     std::vector<std::string> visibleNames();
@@ -327,6 +334,20 @@ Type Sema::resolve(const TypeAnn& a) {
                    M("por ejemplo: fn aplicar(f: fn(int) int, x: int) int = f(x)"));
         return ERR;
     }
+    if (a.map) {  // [K: V]
+        Type k = resolve(a.args[0]), v = resolve(a.args[1]);
+        if (k.err() || v.err()) return ERR;
+        if (k != INT && k != STR) {
+            diag.error(a.args[0].loc, M("las claves de un diccionario son int o string, pero esta es ") + typeName(k));
+            return ERR;
+        }
+        if (v.fallible || v.k == TK::RawPtr) {
+            diag.error(a.args[1].loc, M("el valor de un diccionario no puede ser ") + typeName(v));
+            return ERR;
+        }
+        Type m = mapOf(k, v);
+        return a.fallible ? m.orError() : m;
+    }
     Type el;
     std::string tk = typeKey(a.name, a.qual, a.loc);
     if (!a.qual.empty() && tk.empty()) {
@@ -437,7 +458,7 @@ void Sema::resolveStruct(StructDecl* d) {
     int off = 0, al = 1;
     for (auto& f : d->fields) {
         if (!seen.insert(f.name).second) diag.error(f.loc, M("el campo '") + f.name + M("' está repetido"));
-        f.ty = resolve(f.ann);
+        if (f.ann.present) f.ty = resolve(f.ann);  // las entradas de un diccionario ya traen sus tipos
         if (f.ty.fallible) {
             noFallible(f.ty, f.ann, M("un campo"));
             f.ty = ERR;
@@ -518,6 +539,11 @@ StructDecl* Sema::instStruct(StructDecl* g, const std::vector<Type>& args) {
 std::string Sema::unify(const TypeAnn& a, Type t, std::map<std::string, Type>& b,
                         const std::function<bool(const std::string&)>& isTP) {
     t = valueOf(t).base();
+    if (a.map) {  // [K: V] con [string: int]
+        if (!isMap(t)) return M("se esperaba un diccionario, pero es ") + typeName(t);
+        std::string err = unify(a.args[0], t.s->fields[0].ty, b, isTP);
+        return err.empty() ? unify(a.args[1], t.s->fields[1].ty, b, isTP) : err;
+    }
     if (a.slice) {
         if (t.k != TK::Slice) return M("se esperaba un slice, pero es ") + typeName(t);
         t = t.elem(0);
@@ -604,6 +630,135 @@ const StructDecl* Sema::genericVariant(const StructDecl* v, const Type* want, Lo
     diag.error(l, M("no sé de qué tipo es '") + shown + "': " + example.substr(0, example.find('[')) + M(" es genérico"),
                M("escribe el tipo donde lo guardas, por ejemplo: let x: ") + example + " = " + shown);
     return nullptr;
+}
+
+// ---------------------------------------------------------------- diccionarios
+
+// [K: V]: un slice de Entry[K, V] { key: K, value: V }, ordenado por clave. El
+// struct de las entradas se crea una vez por par de tipos.
+Type Sema::mapOf(const Type& k, const Type& v) {
+    std::string key = "Entry[" + typeName(k) + ", " + typeName(v) + "]";
+    auto it = structInst.find(key);
+    if (it == structInst.end()) {
+        auto d = std::make_unique<StructDecl>();
+        d->name = key;
+        d->shown = "Entry";
+        d->mapEntry = true;
+        Field fk, fv;
+        fk.name = "key";
+        fk.ty = k;
+        fv.name = "value";
+        fv.ty = v;
+        d->fields = {fk, fv};
+        StructDecl* r = d.get();
+        structInst[key] = r;
+        structInsts.push_back(std::move(d));
+        resolveStruct(r);
+        it = structInst.find(key);
+    }
+    return Type::sliceOf(Type::structOf(it->second));
+}
+
+// La construcción de una entrada, Entry(k, v), ya revisada.
+ExprP Sema::entry(ExprP k, ExprP v, const Type& m, Loc l) {
+    auto c = std::make_unique<Expr>(EK::Call, l);
+    c->s = "Entry";
+    c->st = m.s;
+    c->fieldOf = {0, 1};
+    c->ty = Type::structOf(m.s);
+    c->a.push_back(std::move(k));
+    c->a.push_back(std::move(v));
+    return c;
+}
+
+// ["pan": 3, "leche": 2] y [:]. Los pares se vuelven entradas; codegen las ordena
+// por clave y, si una clave se repite, se queda con la última.
+Type Sema::mapLit(Expr* e, const Type* want) {
+    bool known = want && isMap(want->base());
+    Type w = known ? want->base() : ERR;
+    if (e->a.empty()) {
+        if (known) return w;
+        if (want && want->err()) return ERR;  // la anotación ya tenía un error
+        diag.error(e->loc, M("no puedo saber de qué tipo es este diccionario vacío"),
+                   M("anota el tipo, por ejemplo: let m: [string: int] = [:]"));
+        return ERR;
+    }
+    Type kw = known ? w.s->fields[0].ty : ERR, vw = known ? w.s->fields[1].ty : ERR;
+    std::vector<Type> ks, vs;
+    bool bad = false, anyFloat = false;
+    for (size_t i = 0; i < e->a.size(); i += 2) {
+        Type k = ex(e->a[i].get(), known ? &kw : nullptr);
+        Type v = ex(e->a[i + 1].get(), known ? &vw : nullptr);
+        if (k.err() || v.err()) bad = true;
+        if (v.k == TK::Float) anyFloat = true;
+        ks.push_back(k);
+        vs.push_back(v);
+    }
+    if (bad) return ERR;
+    Type kt = known ? kw : ks[0], vt = known ? vw : (anyFloat && vs[0].k == TK::Int ? FLOAT : vs[0]);
+    if (kt != INT && kt != STR) {
+        diag.error(e->a[0]->loc, M("las claves de un diccionario son int o string, pero esta es ") + typeName(kt));
+        return ERR;
+    }
+    if (vt.isVoid() || vt.k == TK::Stream || vt.k == TK::RawPtr) {
+        diag.error(e->a[1]->loc, M("el valor de un diccionario no puede ser ") + typeName(vt));
+        return ERR;
+    }
+    for (size_t j = 0; j < ks.size(); j++) {
+        Expr* ke = e->a[2 * j].get();
+        Expr* ve = e->a[2 * j + 1].get();
+        if (!assignable(ks[j], kt)) {
+            diag.error(ke->loc, M("todas las claves deben ser ") + typeName(kt) + M(", pero esta es ") + typeName(ks[j]));
+            bad = true;
+        }
+        if (vt.k == TK::Float && vs[j].k == TK::Int && ve->k == EK::Int) toFloat(ve);
+        else if (!assignable(vs[j], vt)) {
+            diag.error(ve->loc, M("todos los valores deben ser ") + typeName(vt) + M(", pero este es ") + typeName(vs[j]));
+            bad = true;
+        }
+    }
+    if (bad) return ERR;
+    Type m = mapOf(kt, vt);
+    std::vector<ExprP> pairs = std::move(e->a);
+    e->a.clear();
+    for (size_t i = 0; i < pairs.size(); i += 2) {
+        Loc l = pairs[i]->loc;
+        e->a.push_back(entry(std::move(pairs[i]), std::move(pairs[i + 1]), m, l));
+    }
+    return m;
+}
+
+// m[k]: !V, un error si la clave no está.
+Type Sema::mapIndex(Expr* e, const Type& m) {
+    if (e->range) {
+        diag.error(e->loc, M("un diccionario no se puede cortar"), M("para tomar una parte: m |> filter(e => ...)"));
+        return ERR;
+    }
+    const Type& kt = m.s->fields[0].ty;
+    Type k = ex(e->a[1].get(), &kt);
+    if (k.err()) return ERR;
+    if (!assignable(k, kt)) {
+        diag.error(e->a[1]->loc, M("las claves de este diccionario son ") + typeName(kt) + M(", pero esto es ") + typeName(k));
+        return ERR;
+    }
+    return m.s->fields[1].ty.orError();
+}
+
+// m with ["pan": 4, "sal": 1]: un diccionario nuevo con esas claves agregadas o
+// cambiadas. a[1] queda como un literal de diccionario con los cambios.
+Type Sema::mapWith(Expr* e, const Type& m) {
+    auto lit = std::make_unique<Expr>(EK::SliceLit, e->loc);
+    lit->isMap = true;
+    for (size_t i = 1; i < e->a.size(); i++) lit->a.push_back(std::move(e->a[i]));
+    e->a.resize(1);
+    Type t = ex(lit.get(), &m);
+    if (t.err()) return ERR;
+    if (t != m) {
+        diag.error(e->loc, M("los cambios son ") + typeName(t) + M(", pero el diccionario es ") + typeName(m));
+        return ERR;
+    }
+    e->a.push_back(std::move(lit));
+    return m;
 }
 
 // ---------------------------------------------------------------- utilidades
@@ -813,6 +968,7 @@ Type Sema::ex_(Expr* e, const Type* want) {
         case EK::Binary: return binary(e, want);
         case EK::Index: {
             Type b = valueOf(ex(e->a[0].get()));
+            if (isMap(b)) return mapIndex(e, b);
             bool bad = b.err();
             for (size_t k = 1; k < e->a.size(); k++) {
                 if (!e->a[k]) continue;
@@ -839,6 +995,18 @@ Type Sema::ex_(Expr* e, const Type* want) {
         case EK::With: {
             Type b = ex(e->a[0].get());
             if (b.err()) return ERR;
+            if (e->isMap) {
+                if (!isMap(b)) {
+                    diag.error(e->loc, M("with [...] se usa con diccionarios, pero esto es ") + typeName(b),
+                               b.isStruct() ? M("para un struct: p with { campo: valor }") : "");
+                    return ERR;
+                }
+                return mapWith(e, b);
+            }
+            if (isMap(b)) {
+                diag.error(e->loc, M("para cambiar claves de un diccionario usa corchetes"), M("por ejemplo: m with [\"pan\": 4]"));
+                return ERR;
+            }
             if (!b.isStruct()) {
                 diag.error(e->loc, M("with solo se usa con structs, pero esto es ") + typeName(b));
                 return ERR;
@@ -869,7 +1037,7 @@ Type Sema::ex_(Expr* e, const Type* want) {
             }
             return bad ? ERR : b;
         }
-        case EK::SliceLit: return sliceLit(e, want);
+        case EK::SliceLit: return e->isMap ? mapLit(e, want) : sliceLit(e, want);
         case EK::Lambda:
             diag.error(e->loc, M("las funciones anónimas solo se pueden usar como argumento de map, filter o fold"),
                        M("por ejemplo: xs |> map(x => x * 2)"));
@@ -1062,6 +1230,11 @@ Type Sema::binary(Expr* e, const Type* want) {
         return ERR;
     }
     if (lt.isStruct() || rt.isStruct()) return structBinary(e, lt, rt);
+    if ((isMap(lt) || isMap(valueOf(rt))) && op != "==" && op != "!=") {
+        diag.error(e->loc, "'" + op + M("' no se usa con diccionarios"),
+                   op == "+" ? M("para agregar claves: m with [\"pan\": 4]") : "");
+        return ERR;
+    }
     if ((lt.k == TK::Slice || valueOf(rt).k == TK::Slice) && op == "+") {  // concatenación de slices
         if (valueOf(rt) != lt) {
             diag.error(e->loc, M("'+' entre slices necesita dos del mismo tipo, pero recibió ") + typeName(lt) + M(" y ") +
@@ -1911,6 +2084,45 @@ Type Sema::builtin(Expr* e) {
         }
         return STR;
     }
+    // Diccionarios: contains(m, k), remove(m, k), keys(m), values(m). contains
+    // también es de texto: contains(s, t).
+    if (n == "contains" || n == "remove" || n == "keys" || n == "values") {
+        bool two = n == "contains" || n == "remove";
+        if (!arity(two ? 2 : 1, two ? 2 : 1)) return ERR;
+        Type m = valueOf(ex(A[0].get()));
+        if (m.err()) return ERR;
+        if (n == "contains" && !isMap(m)) {
+            Type t = ex(A[1].get());
+            if (t.err()) return ERR;
+            if (!m.isStr() || !t.isStr()) {
+                diag.error(l, M("'contains' necesita dos strings, o un diccionario y una clave, pero recibió ") + typeName(m) +
+                                  M(" y ") + typeName(t));
+                return ERR;
+            }
+            return BOOL;
+        }
+        if (!isMap(m)) {
+            diag.error(A[0]->loc, "'" + n + M("' necesita un diccionario, pero recibió ") + typeName(m));
+            return ERR;
+        }
+        const Type& kt = m.s->fields[0].ty;
+        const Type& vt = m.s->fields[1].ty;
+        if (two) {
+            Type k = ex(A[1].get(), &kt);
+            if (k.err()) return ERR;
+            if (!assignable(k, kt)) {
+                diag.error(A[1]->loc, M("las claves de este diccionario son ") + typeName(kt) + M(", pero esto es ") + typeName(k));
+                return ERR;
+            }
+            return n == "contains" ? BOOL : m;
+        }
+        if (n == "keys") return Type::sliceOf(kt);
+        if (!vt.element()) {
+            diag.error(l, M("values no puede armar un slice de ") + typeName(vt), M("recorre el diccionario: m |> map(e => ...)"));
+            return ERR;
+        }
+        return Type::sliceOf(vt);
+    }
     // Funciones de texto: (nombre, cantidad de argumentos string, tipo de retorno)
     static const std::map<std::string, std::pair<int, TK>> TEXT = {
         {"contains", {2, TK::Bool}}, {"starts_with", {2, TK::Bool}}, {"ends_with", {2, TK::Bool}},
@@ -2079,8 +2291,8 @@ Type Sema::builtin(Expr* e) {
         Type s = asStream(A[0].get(), n);
         Type init = ex(A[1].get());
         if (s.err() || init.err()) return ERR;
-        if (!init.element()) {
-            diag.error(A[1]->loc, M("el valor inicial de fold debe ser int, float, bool, string o un struct"));
+        if (!init.element() && init.k != TK::Slice) {  // un slice o un diccionario también
+            diag.error(A[1]->loc, M("el valor inicial de fold debe ser int, float, bool, string, un struct o un slice"));
             return ERR;
         }
         std::vector<Type> ps{init};
@@ -2887,7 +3099,7 @@ void Sema::run() {
             ann.soa = false;
             S->ty = resolve(ann);
             if (S->ann.soa && !S->ty.err()) {
-                if (S->ty.k != TK::Slice || S->ty.e1 != TK::Struct || !soaLeaves(S->ty.s))
+                if (S->ty.k != TK::Slice || S->ty.e1 != TK::Struct || isMap(S->ty) || !soaLeaves(S->ty.s))
                     diag.error(S->ann.loc, M("soa necesita un slice de structs cuyos campos sean números o bool"),
                                M("por ejemplo: type P { pos: Vec2, masa: float } y data Ps: soa []P = []"));
                 else

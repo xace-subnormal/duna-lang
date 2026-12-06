@@ -1,0 +1,5 @@
+// espera: this can be an error (!int) and it must be handled
+init {
+    let m = ["pan": 3]
+    let n = m["pan"]
+}

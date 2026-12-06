@@ -46,6 +46,7 @@ struct Expr {
     bool hasValue = false;              // el bloque produce el valor de su última expresión
     bool isUnsafe = false;              // bloque unsafe { ... }
     bool range = false;                 // xs[a:b] (a[1] y a[2] pueden ser nulos)
+    bool isMap = false;                 // ["pan": 3] o m with ["pan": 4]: claves y valores alternados en a
     bool tail = false;                  // llamada en posición de cola (codegen)
     bool inlineTail = false;            // llamada de cola de una fn que recibe funciones a sí misma: un salto
     bool callParam = false;             // f(x) donde f es un parámetro función

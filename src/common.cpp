@@ -30,8 +30,11 @@ static std::string tkName(TK k) {
     return "?";
 }
 
+bool isMap(const Type& t) { return t.k == TK::Slice && t.e1 == TK::Struct && t.s && t.s->mapEntry; }
+
 std::string typeName(const Type& t) {
     if (t.fallible) return "!" + typeName(t.base());
+    if (isMap(t)) return "[" + typeName(t.s->fields[0].ty) + ": " + typeName(t.s->fields[1].ty) + "]";
     if (t.k == TK::Struct || t.k == TK::Enum) return t.s->name;
     if (t.k == TK::RawPtr) return "*" + typeName(t.elem(0));
     if (t.k == TK::Slice) return "[]" + typeName(t.elem(0));

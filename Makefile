@@ -36,7 +36,7 @@ RTJIT_OBJ := build/obj/rtjit_duna_rt.o build/obj/rtjit_ventana.o build/obj/rtjit
 build/dunac$(EXE): $(OBJ) $(RTJIT_OBJ) build/obj/rtjit_simbolos.o
 	$(CXX) $(OBJ) $(RTJIT_OBJ) build/obj/rtjit_simbolos.o -o $@ $(LLVM_LD) -pthread -lm $(if $(EXE),,-ldl)
 
-build/obj/rtjit_%.o: runtime/%.c runtime/*.h | build/obj
+build/obj/rtjit_%.o: runtime/%.c runtime/*.h runtime/*.inc | build/obj
 	$(CC) $(CFLAGS) -std=c11 -Wall -Wextra -DDUNA_JIT -Dmain=duna_rt_main -c $< -o $@
 
 build/obj/rtjit_simbolos.c: $(RTJIT_OBJ)
@@ -58,7 +58,7 @@ RT_OBJ := build/obj/rt_nucleo.o build/obj/rt_ventana.o build/obj/rt_sandstorm.o
 build/duna_rt.o: $(RT_OBJ)
 	$(CC) -r -nostdlib $(RT_OBJ) -o $@
 
-build/obj/rt_nucleo.o: runtime/duna_rt.c runtime/ventana.h runtime/sandstorm.h | build/obj
+build/obj/rt_nucleo.o: runtime/duna_rt.c runtime/*.h runtime/*.inc | build/obj
 	$(CC) $(CFLAGS) -std=c11 -Wall -Wextra $(RTFLAGS) -c $< -o $@
 
 build/obj/rt_ventana.o: runtime/ventana.c runtime/ventana.h | build/obj

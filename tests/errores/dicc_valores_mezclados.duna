@@ -1,0 +1,4 @@
+// espera: all the values must be int, but this one is string
+init {
+    let m = ["pan": 3, "sal": "x"]
+}

@@ -1,0 +1,15 @@
+// Cuenta cuántas veces aparece cada palabra de un texto, con un diccionario.
+fn contar(texto: string) [string: int] = {
+    let vacio: [string: int] = [:]
+    split(lower(texto), " ")
+        |> map(p => trim(p))
+        |> filter(p => len(p) > 0)
+        |> fold(vacio, (m, p) => m with [p: (m[p] else 0) + 1])
+}
+
+init {
+    let veces = contar("la duna y la arena  y el viento de la duna")
+    print(veces)
+    let mas = veces |> fold("", (mejor, e) => if mejor == "" or e.value > (veces[mejor] else 0) { e.key } else { mejor })
+    print("la que más se repite: {mas}, {veces[mas] else 0} veces")
+}

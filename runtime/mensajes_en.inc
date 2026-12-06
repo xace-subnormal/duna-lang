@@ -97,3 +97,8 @@
 {"no se pudo crear el renderizador", "could not create the renderer"},
 {"no se pudo crear la textura", "could not create the texture"},
 {"'campo:'", "'field:'"},
+{"':' entre la clave y el valor", "':' between the key and the value"},
+{"'[' (un diccionario)", "'[' (a dictionary)"},
+{"']' después de [:", "']' after [:"},
+{"no hay %lld en el diccionario", "%lld is not in the dictionary"},
+{"no hay \"%.*s\" en el diccionario", "\"%.*s\" is not in the dictionary"},
