@@ -49,7 +49,8 @@ el editor, ver `editores/` (Vim y VS Code) y `dunac lsp`.
 | `-lfoo`                          | enlaza una biblioteca de C (para `extern fn`) |
 | `--lang=es` / `--lang=en`        | idioma de los mensajes (también `DUNA_LANG`; por omisión, el del sistema) |
 
-Al ejecutar, `DUNA_THREADS=n` fija la cantidad de hilos (`1` = todo secuencial).
+Al ejecutar, `DUNA_THREADS=n` fija la cantidad de hilos (`1` = todo secuencial) y
+`DUNA_TRACE=1` muestra cada oleada (ver [Oleadas](#oleadas)).
 
 ## El lenguaje en una página
 
@@ -502,6 +503,34 @@ que se escriban, así que el runtime los ejecuta a la vez en un pool de hilos
 - un dato puede tener varios escritores: corren en orden fijo (el de declaración)
   y nunca en paralelo entre sí. Si uno de ellos se activa con ese dato, corre
   después de los demás, para ver lo que escribieron.
+
+### Oleadas
+
+El runtime corre los procesos en **oleadas**. Cada una la empieza un solo evento
+de afuera (el fin de `init`, una línea, el fin de la entrada, una tecla, un
+mensaje, una conexión, un cuadro o un instante de los ticks) y recorre el plan
+nivel por nivel, corriendo los procesos activados. El evento siguiente espera a
+que termine. Los ticks van en una grilla de milisegundos exactos, contada desde la
+oleada en que arrancó cada proceso: los que arrancan juntos vencen en los mismos
+instantes, y los ticks del mismo instante comparten oleada (un `tick(10ms)` y un
+`tick(20ms)` coinciden cada 20 ms). Así el agrupamiento no depende de cuándo
+despierta el programa. Un proceso atrasado salta los vencimientos perdidos sin
+salirse de la grilla. Un proceso corre a lo sumo una vez por pasada. La única forma de despertar a uno que va antes en el plan es `load` (o
+`unsafe`), y entonces la oleada da otra pasada; `dunac plan` lo avisa
+(`↳ load Juego despierta a mostrar...`).
+
+`DUNA_TRACE=1` muestra en stderr cada oleada con su causa, los procesos que
+corrieron con su nivel y los datos que cambió cada uno, los `when` que no
+corrieron (y si fue por ser falsos o por ya ser verdaderos), los fallos y las
+segundas pasadas, intercalados con lo que imprime el programa:
+
+```
+── oleada 8: InputEnd
+   nivel 1  preparar  cambia: Celdas, Ancho, Alto
+── oleada 9: tick avanzar
+   nivel 2  avanzar  cambia: Celdas, Generacion
+   nivel 3  dibujar
+```
 
 ### Publicación atómica
 

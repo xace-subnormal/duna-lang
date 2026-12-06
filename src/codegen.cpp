@@ -2411,6 +2411,9 @@ void CG::genTables() {
     globals += "@duna_nslots = constant i64 " + std::to_string(P.slots.size()) + "\n";
     arr("duna_slot_trig_off", "i64", off);
     arr("duna_slot_trig", "i64", trig);
+    std::vector<std::string> snames;
+    for (Slot* s : P.slots) snames.push_back(str(s->name));
+    arr("duna_slot_names", "ptr", snames);
 
     // Datos del sistema: el runtime los escribe (Argumentos, Linea, Tecla, Mensaje...).
     {

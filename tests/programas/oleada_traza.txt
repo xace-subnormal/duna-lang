@@ -1,0 +1,29 @@
+── wave 1: init
+   level 1  par
+par 0
+   level 1  romper
+   level 1  fin
+── wave 2: tick rapido
+   level 0  rapido  changes: N
+   level 1  par  when: false, does not run
+   level 1  fin
+── wave 3: tick rapido, lento
+   level 0  rapido  changes: N
+   level 0  lento  changes: M
+   level 1  par
+par 2
+   level 1  romper  failed, publishes nothing
+runtime error (process 'romper'): line 28: uno; the process keeps running
+   level 1  fin
+── wave 4: tick rapido
+   level 0  rapido  changes: N
+   level 1  par  when: false, does not run
+   level 1  fin
+── wave 5: tick rapido, lento
+   level 0  rapido  changes: N
+   level 0  lento  changes: M
+   level 1  par
+par 4
+   level 1  romper
+   level 1  fin
+4 2

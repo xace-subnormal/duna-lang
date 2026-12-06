@@ -174,9 +174,11 @@ mensaje de red) y entonces empieza una oleada:
 3. cuando ya no queda ningún proceso activado, la oleada termina y el runtime
    espera el siguiente evento.
 
-Cada evento de afuera tiene **su propia oleada**: dos ticks, o un tick y una
-línea, nunca se juntan en una sola, aunque lleguen casi al mismo tiempo. Y el
-siguiente evento no se atiende hasta que la oleada anterior terminó.
+Cada evento de afuera tiene **su propia oleada**: un tick y una línea, o dos
+líneas, nunca se juntan en una sola, aunque lleguen casi al mismo tiempo. Y el
+siguiente evento no se atiende hasta que la oleada anterior terminó. La única
+excepción son los ticks que vencen en el mismo instante, como dos `tick(10ms)`
+que arrancaron juntos: esos comparten oleada (capítulo 9).
 
 En el ejemplo del banco, cada tick empieza una oleada: corre `mover`, publica
 `Saldo` y `Movimientos`, eso activa a `informar`, que imprime, y la oleada
@@ -187,6 +189,27 @@ que muestra el movimiento 0.
 Dentro de una oleada, un proceso que lee un dato siempre corre después del que
 lo escribe, para ver el valor nuevo. En el capítulo 9 verás cómo el compilador
 arma ese orden y qué procesos de una oleada corren a la vez.
+
+Para ver las oleadas de un programa mientras corre, usa la variable de entorno
+`DUNA_TRACE=1`. Por cada oleada, el programa muestra qué la empezó, qué procesos
+corrieron y qué datos cambió cada uno, y debajo, lo que imprimió cada proceso. Con
+el banco:
+
+```text
+$ DUNA_TRACE=1 dunac run banco.duna
+── oleada 1: init
+   nivel 1  informar
+movimiento 0: saldo 100
+── oleada 2: tick mover
+   nivel 0  mover  cambia: Saldo, Movimientos
+   nivel 1  informar
+movimiento 1: saldo 125
+...
+```
+
+La traza va a la salida de errores, así que no se mezcla con la salida del
+programa si la rediriges a un archivo. El nivel de cada proceso es su lugar en el
+orden de la oleada: lo vas a ver en el capítulo 9.
 
 ## init también puede poner valores
 

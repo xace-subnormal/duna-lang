@@ -1,0 +1,42 @@
+// Traza de oleadas (DUNA_TRACE=1): los ticks del mismo instante de la grilla
+// comparten oleada (cada 60 ms) y los demás no; when que no corre; un fallo.
+// entorno: DUNA_TRACE=1
+arena A {
+    data N: int = 0
+    data M: int = 0
+    data Eco: string = ""
+}
+
+process rapido
+    on     tick(30ms)
+    update N
+= N + 1
+
+process lento
+    on     tick(60ms)
+    update M
+= M + 1
+
+process par
+    on   when(N % 2 == 0)
+    read N
+= print("par", N)
+
+process romper
+    on   changed(M)
+    read M
+= if M == 1 { error("uno") }
+
+process fin
+    on   changed(N)
+    read N, M
+= if N >= 4 { print(N, M); exit() }
+
+init {
+    load A
+    start rapido
+    start lento
+    start par
+    start romper on error continue
+    start fin
+}

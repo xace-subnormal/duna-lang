@@ -53,14 +53,23 @@ for f in tests/gpu/*.duna; do
 done
 
 # Programas de prueba: la salida (stdout y stderr) debe coincidir con el .txt.
-# Si hay un .entrada, es la entrada estándar; "// args: ..." da los argumentos.
+# Si hay un .entrada, es la entrada estándar; "// args: ..." da los argumentos y
+# "// entorno: ..." variables de entorno (como DUNA_TRACE=1).
 for f in tests/programas/*.duna; do
     in="${f%.duna}.entrada"; [ -f "$in" ] || in=/dev/null
     args=$(sed -n 's|^// args: ||p' "$f")
     opts=$(sed -n 's|^// opciones: ||p' "$f")
-    out=$(eval "$DUNAC run $opts \"\$f\" -- $args" < "$in" 2>&1)
+    env=$(sed -n 's|^// entorno: ||p' "$f")
+    out=$(eval "$env $DUNAC run $opts \"\$f\" -- $args" < "$in" 2>&1)
     if [ "$out" = "$(cat "${f%.duna}.txt")" ]; then pass; else bad "$f" "$out"; fi
 done
+
+# dunac plan avisa cuando un load despierta a un proceso que va antes en el plan.
+out=$($DUNAC plan tests/programas/oleada_pasada.duna 2>&1)
+case "$out" in
+    *"load Juego wakes mostrar, which comes earlier in the plan"*) pass ;;
+    *) bad "plan oleada_pasada" "$out" ;;
+esac
 
 # dunac jit: los ejemplos y los programas de prueba otra vez, compilados en memoria y
 # corridos dentro de dunac; deben dar exactamente lo mismo. Y los fallos en ejecución,
@@ -72,7 +81,8 @@ for f in examples/*.duna tests/programas/*.duna; do
     in="${f%.duna}.entrada"; [ -f "$in" ] || in=/dev/null
     args=$(sed -n 's|^// args: ||p' "$f")
     opts=$(sed -n 's|^// opciones: ||p' "$f")
-    out=$(eval "$DUNAC jit $opts \"\$f\" -- $args" < "$in" 2>&1)
+    env=$(sed -n 's|^// entorno: ||p' "$f")
+    out=$(eval "$env $DUNAC jit $opts \"\$f\" -- $args" < "$in" 2>&1)
     if [ "$out" = "$(cat "$exp")" ]; then pass; else bad "jit $f" "$out"; fi
 done
 for f in tests/ejecucion/*.duna; do
