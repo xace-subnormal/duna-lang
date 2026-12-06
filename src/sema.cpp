@@ -223,6 +223,8 @@ private:
     Type fnRet(FnDecl* f, Loc l);
     void checkExternUse(FnDecl* f, Loc l);
     void checkFn(FnDecl* f);
+    void markInlineTail(Expr* e, FnDecl* f);
+    void inlineCycles();
     void stmt(Stmt* s);
     void checkProcess(Process* pr);
     void graph();
@@ -1211,9 +1213,23 @@ Type Sema::call(Expr* e, const Type* want) {
     e->fn = f;
     checkExternUse(f, e->loc);
     if (f->isInline && f->state == 1) {
-        diag.error(e->loc, "'" + f->name + M("' recibe funciones, así que no puede llamarse a sí misma"),
-                   M("las fn que reciben funciones se expanden en cada llamada"));
-        return ERR;
+        // Solo la recursión de cola que reenvía las mismas funciones: la expansión se
+        // vuelve un bucle. Si no es de cola, lo dice checkFn al terminar el cuerpo.
+        if (ctxs.empty() || C().k != CtxK::Fn || C().fn != f) {
+            diag.error(e->loc, "'" + f->name + M("' recibe funciones, así que no puede llamarse a sí misma"),
+                       M("las fn que reciben funciones se expanden en cada llamada"));
+            return ERR;
+        }
+        for (size_t i = 0; i < e->a.size() && i < f->params.size(); i++) {
+            if (!f->params[i].isFn) continue;
+            Expr* a = e->a[i].get();
+            if (a->k != EK::Name || !a->qual.empty() || a->s != f->params[i].name || !fnParam(a->s)) {
+                diag.error(a->loc, "'" + f->name + M("' solo puede llamarse a sí misma con las mismas funciones que recibió"),
+                           M("pasa '") + f->params[i].name + M("' tal cual, en la misma posición"));
+                return ERR;
+            }
+        }
+        f->selfCalls.push_back(e);
     }
     Type ret = fnRet(f, e->loc);
     if (e->a.size() != f->params.size()) {
@@ -1794,7 +1810,65 @@ void Sema::checkFn(FnDecl* f) {
         f->ret = valueOf(t);
     }
     ctxs.pop_back();
+    if (f->isInline && !f->selfCalls.empty()) {
+        markInlineTail(f->body.get(), f);
+        for (Expr* c : f->selfCalls)
+            if (!c->inlineTail)
+                diag.error(c->loc, "'" + f->name + M("' recibe funciones, así que solo puede llamarse a sí misma como último paso"),
+                           M("una llamada de cola se convierte en un bucle; las demás necesitarían expandirse sin fin"));
+        f->loops = true;
+    }
     f->state = 2;
+}
+
+// Marca las llamadas de f a sí misma en posición de cola: el valor del cuerpo, o de
+// una rama de un if (o del final de un bloque) que es ese valor.
+void Sema::markInlineTail(Expr* e, FnDecl* f) {
+    if (!e) return;
+    if (e->k == EK::Call && e->fn == f && !e->callParam) e->inlineTail = true;
+    if (e->k == EK::If && e->hasValue) {
+        markInlineTail(e->a[1].get(), f);
+        if (e->a.size() > 2) markInlineTail(e->a[2].get(), f);
+    }
+    if (e->k == EK::Block && e->hasValue && !e->stmts.empty() && e->stmts.back()->k == SK::Expr)
+        markInlineTail(e->stmts.back()->e.get(), f);
+}
+
+// Las fn que reciben funciones se expanden en cada llamada: si se llaman entre sí en
+// ciclo (a llama a b y b llama a a), la expansión no termina. Las llamadas de una a
+// sí misma ya las revisó checkFn.
+void Sema::inlineCycles() {
+    std::map<FnDecl*, std::vector<Expr*>> calls;  // llamadas a otras fn que reciben funciones
+    std::function<void(Expr*, FnDecl*)> walk = [&](Expr* e, FnDecl* from) {
+        if (!e) return;
+        if (e->k == EK::Call && e->fn && e->fn->isInline && e->fn != from) calls[from].push_back(e);
+        for (auto& a : e->a) walk(a.get(), from);
+        for (auto& st : e->stmts) walk(st->e.get(), from);
+    };
+    for (auto& F : P.fns)
+        if (F->isInline) walk(F->body.get(), F.get());
+    std::map<FnDecl*, int> color;  // 0 sin ver, 1 en el camino, 2 listo
+    std::vector<FnDecl*> path;
+    std::function<bool(FnDecl*)> dfs = [&](FnDecl* f) {
+        color[f] = 1;
+        path.push_back(f);
+        for (Expr* c : calls[f]) {
+            FnDecl* g = c->fn;
+            if (color[g] == 1) {
+                std::string chain;
+                for (auto it = std::find(path.begin(), path.end(), g); it != path.end(); ++it) chain += (*it)->name + " → ";
+                diag.error(c->loc, M("las fn que reciben funciones no pueden llamarse en ciclo: ") + chain + g->name,
+                           M("las fn que reciben funciones se expanden en cada llamada"));
+                return true;
+            }
+            if (color[g] == 0 && dfs(g)) return true;
+        }
+        path.pop_back();
+        color[f] = 2;
+        return false;
+    };
+    for (auto& F : P.fns)
+        if (F->isInline && color[F.get()] == 0 && dfs(F.get())) return;
 }
 
 void Sema::checkProcess(Process* pr) {
@@ -2213,6 +2287,7 @@ void Sema::run() {
     }
 
     for (auto& F : P.fns) checkFn(F.get());
+    inlineCycles();
     for (auto& pr : P.procs) checkProcess(pr.get());
 
     if (P.init) {

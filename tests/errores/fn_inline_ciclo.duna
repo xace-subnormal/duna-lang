@@ -1,0 +1,4 @@
+// espera: fns that take functions cannot call each other in a cycle: ida → vuelta → ida
+fn ida(f: fn(int) int, n: int) int = if n == 0 { 0 } else { vuelta(f, n) }
+fn vuelta(f: fn(int) int, n: int) int = ida(f, n - 1)
+init { print(ida(v => v, 3)) }

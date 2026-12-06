@@ -1,0 +1,3 @@
+// espera: 'repetir' can only call itself with the same functions it received
+fn repetir(f: fn(int) int, n: int, x: int) int = if n == 0 { x } else { repetir(v => f(f(v)), n - 1, x) }
+init { print(repetir(v => v + 1, 3, 0)) }

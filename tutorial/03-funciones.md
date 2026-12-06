@@ -158,8 +158,34 @@ init {
 
 La función anónima `x => x * k` usa `k`, que es de afuera: puede leer los
 nombres que tiene alrededor. El compilador copia estas funciones en cada
-llamada, así que no hay costo extra. Por eso mismo, una `fn` que recibe
-funciones no puede llamarse a sí misma.
+llamada, así que no hay costo extra.
+
+Por eso mismo, una `fn` que recibe funciones solo puede llamarse a sí misma con
+recursión de cola, y pasando las mismas funciones que recibió: así la copia se
+vuelve un bucle. Cualquier otra llamada a sí misma tendría que copiarse sin fin, y
+el compilador la rechaza.
+
+```duna
+fn hasta(listo: fn(int) bool, paso: fn(int) int, x: int) int =
+    if listo(x) { x } else { hasta(listo, paso, paso(x)) }
+
+init {
+    print(hasta(x => x > 100, x => x * 3, 1))
+}
+```
+
+```salida
+243
+```
+
+```duna-error
+// espera: solo puede llamarse a sí misma como último paso
+fn contar(f: fn(int) bool, n: int) int = if n == 0 { 0 } else { (if f(n) { 1 } else { 0 }) + contar(f, n - 1) }
+
+init {
+    print(contar(x => x % 2 == 0, 10))
+}
+```
 
 ## Ejercicios
 
