@@ -472,6 +472,10 @@ public class Editor extends Activity {
             } catch (IOException e) { return "[]"; }
         }
 
+        @JavascriptInterface public String licencias() {
+            try { return leerTodo(getAssets().open("licencias.txt")); } catch (IOException e) { return e.getMessage(); }
+        }
+
         @JavascriptInterface public String leerTutorial(String c) {
             try { return leerTodo(getAssets().open("tutorial/" + c)); } catch (IOException e) { return ""; }
         }

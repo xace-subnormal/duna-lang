@@ -115,10 +115,36 @@ public class Lanzador extends Activity {
             }
         } catch (IOException ignorado) {
         }
+        Button licencias = new Button(this);
+        licencias.setText(espanol() ? "Licencias y código fuente" : "Licenses and source code");
+        licencias.setAllCaps(false);
+        licencias.setBackgroundColor(Color.TRANSPARENT);
+        licencias.setTextColor(Color.GRAY);
+        licencias.setOnClickListener(v -> mostrarLicencias());
+        lista.addView(licencias);
         ScrollView s = new ScrollView(this);
         s.setBackgroundColor(Color.rgb(18, 18, 24));
         s.addView(lista);
         setContentView(s);
+    }
+
+    private void mostrarLicencias() {
+        TextView t = new TextView(this);
+        t.setTypeface(android.graphics.Typeface.MONOSPACE);
+        t.setTextSize(11);
+        t.setPadding(32, 24, 32, 24);
+        t.setTextIsSelectable(true);
+        android.text.util.Linkify.addLinks(t, android.text.util.Linkify.WEB_URLS);
+        try (InputStream in = getAssets().open("licencias.txt")) {
+            t.setText(new String(in.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8));
+            android.text.util.Linkify.addLinks(t, android.text.util.Linkify.WEB_URLS);
+        } catch (IOException e) {
+            t.setText(e.getMessage());
+        }
+        ScrollView s = new ScrollView(this);
+        s.addView(t);
+        new android.app.AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                .setView(s).setPositiveButton(android.R.string.ok, null).show();
     }
 
     // Un ejemplo es un .duna suelto o una carpeta con el principal (el de su nombre).

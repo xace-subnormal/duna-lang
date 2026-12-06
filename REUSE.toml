@@ -1,0 +1,21 @@
+# La licencia de cada archivo, en el formato de https://reuse.software (ver LICENSE).
+# Si varias reglas coinciden con un archivo, vale la última.
+version = 1
+
+[[annotations]]
+path = "**"
+precedence = "aggregate"
+SPDX-FileCopyrightText = "2026 xace-subnormal y los colaboradores de Duna"
+SPDX-License-Identifier = "Apache-2.0"
+
+[[annotations]]
+path = ["src/**", "mlir/**", "android/ide/**"]
+precedence = "aggregate"
+SPDX-FileCopyrightText = "2026 xace-subnormal y los colaboradores de Duna"
+SPDX-License-Identifier = "MPL-2.0"
+
+[[annotations]]
+path = ["**/*.md", "*.md"]
+precedence = "aggregate"
+SPDX-FileCopyrightText = "2026 xace-subnormal y los colaboradores de Duna"
+SPDX-License-Identifier = "CC-BY-4.0"

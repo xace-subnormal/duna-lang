@@ -29,6 +29,7 @@ for ej in bastion bastion_gpu; do mkdir -p "$o/assets/ejemplos/$ej" && cp "$r"/e
 
 # El tutorial (los capítulos; sus programas se prueban desde el IDE).
 cp "$r"/tutorial/*.md "$o/assets/tutorial/"
+"$d/licencias.sh" ide "$o/assets/licencias.txt"
 
 find "$d/ide/java" -name '*.java' > "$o/fuentes.txt"
 "$E" javac -nowarn --release 11 -encoding UTF-8 -classpath "$JAR" -d "$o/clases" @"$o/fuentes.txt" \

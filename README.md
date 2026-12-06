@@ -988,3 +988,16 @@ Windows real la consola interactiva (`Key` y `Line` escritas a mano) y
   la API de GPU de SDL3 (Vulkan, Direct3D 12, Metal).
 - `dunac run --live` en Windows.
 - Ampliar el dialecto MLIR más allá de las tuberías puras sobre `range`.
+
+## Licencia
+
+Licencia mixta (ver [LICENSE](LICENSE)):
+
+- **MPL-2.0**: el compilador y el IDE (`src/`, `mlir/`, `android/ide/`).
+- **Apache-2.0**: el runtime, la biblioteca estándar y el ejecutor de Android
+  (`runtime/`, `lib/`, `android/ejecutor/`), más el código de los ejemplos, las
+  pruebas y las herramientas.
+- **CC-BY-4.0**: los textos (este README, el tutorial y las guías).
+
+Los programas que escribas en Duna son tuyos: el runtime que llevan adentro es
+Apache-2.0, sin copyleft.
