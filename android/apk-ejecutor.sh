@@ -34,8 +34,11 @@ find "$SDL_ANDROID/java" "$d/ejecutor/java" -name '*.java' > "$o/fuentes.txt"
 "$E" sh -c "cd '$o/clases' && $BT/d8 --release --min-api $ANDROID_API --lib $JAR --output '$o' \$(find . -name '*.class')"
 
 # Manifiesto + assets → apk; después el dex y las nativas.
-"$E" $BT/aapt2 link -o "$o/base.apk" --manifest "$d/ejecutor/AndroidManifest.xml" -I "$JAR" \
-    --min-sdk-version $ANDROID_API --target-sdk-version 36 -A "$o/assets"
+# Los recursos (el ícono, en vectores).
+"$E" $BT/aapt2 compile --dir "$d/ejecutor/res" -o "$o/res.zip"
+"$E" $BT/aapt2 link -o "$o/base.apk" --manifest "$d/ejecutor/AndroidManifest.xml" -I "$JAR" -R "$o/res.zip" --auto-add-overlay \
+    --min-sdk-version $ANDROID_API --target-sdk-version 36 \
+    --version-name $VERSION --version-code $VERSION_CODIGO -A "$o/assets"
 python3 - "$o" <<'PY'
 import sys, zipfile, os
 o = sys.argv[1]
@@ -47,11 +50,5 @@ with zipfile.ZipFile(o + "/base.apk", "a") as z:
 PY
 "$E" $BT/zipalign -P 16 -f 4 "$o/base.apk" "$o/alineado.apk"
 
-if [ ! -f "$FIRMA" ]; then
-    mkdir -p "$(dirname "$FIRMA")"
-    "$E" keytool -genkeypair -keystore "$FIRMA" -alias duna -storepass "$FIRMA_CLAVE" -keypass "$FIRMA_CLAVE" \
-        -dname "CN=Duna (prueba)" -keyalg RSA -keysize 2048 -validity 10000 2>/dev/null
-fi
-"$E" $BT/apksigner sign --ks "$FIRMA" --ks-pass pass:"$FIRMA_CLAVE" --out "$r/build/android/duna-ejecutor.apk" \
-    "$o/alineado.apk"
+firmar "$o/alineado.apk" "$r/build/android/duna-ejecutor.apk"
 ls -la "$r/build/android/duna-ejecutor.apk"

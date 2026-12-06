@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- El ícono del IDE: dunas y < > (código). Lienzo de 108, lo visible es el círculo
+     central de 66. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <!-- Dunas de noche (las dos apps las comparten) -->
+    <path android:fillColor="#B9772F" android:pathData="M8,74 C26,60 46,60 62,68 C76,75 88,71 100,63 L100,108 L8,108 Z" />
+    <path android:fillColor="#E8AE4C" android:pathData="M4,84 C24,72 46,74 62,82 C76,89 90,86 104,78 L104,108 L4,108 Z" />
+    <path android:strokeColor="#FFF3D6" android:strokeWidth="5" android:strokeLineCap="round" android:strokeLineJoin="round"
+        android:pathData="M45,31 L34,43 L45,55 M63,31 L74,43 L63,55" />
+</vector>

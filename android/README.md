@@ -94,6 +94,10 @@ internet). El código está en `ide/`:
 - `ide/java/`: la actividad `Editor` (el WebView y el puente `Duna` con los
   archivos) y `Archivos`, que presta el `.zip` del proyecto al ejecutor.
 
+El panel ☰ también abre el **tutorial** «Duna: de cero a experto» (`tutorial/*.md`,
+mostrado con `marked`): el código sale resaltado y cada programa tiene **▶ Probar**,
+que lo copia al proyecto `tutorial` y lo abre en el editor.
+
 Cada proyecto es una carpeta en el almacenamiento de la app, con sus `.duna` (puede
 tener subcarpetas); la ★ marca desde qué archivo se corre. Se pueden copiar los
 ejemplos (con las carpetas vecinas que usan, como `bastion_gpu` con `bastion`) y
@@ -109,3 +113,29 @@ línea del cursor sobre los símbolos y los cuenta arriba (tocar la cuenta los l
 y lleva a cada uno). Solo se revisa lo que el archivo ★ usa. El servicio pide el
 permiso `org.duna.permiso.REVISAR`, de nivel *signature*: solo lo usan apps firmadas
 con la misma llave (las dos lo declaran, así no importa cuál se instala primero).
+
+## Versión, íconos y firma
+
+La versión de las dos apps está en `config.sh` (`VERSION`, `VERSION_CODIGO`); los
+íconos son vectores adaptables en `ejecutor/res` e `ide/res` (dunas de noche, con ▶
+o con `< >`).
+
+Sin más, los APK se firman con una **llave de prueba** que se crea sola en
+`~/android-toolchain/firma`: sirve para instalar en un teléfono propio, no para
+publicar. Para un release, una vez:
+
+```sh
+android/firma-release.sh ~/duna-release.jks     # pide la contraseña
+```
+
+y después:
+
+```sh
+DUNA_FIRMA=~/duna-release.jks DUNA_FIRMA_CLAVE='...' android/apk-ejecutor.sh
+DUNA_FIRMA=~/duna-release.jks DUNA_FIRMA_CLAVE='...' android/apk-ide.sh
+```
+
+Las dos apps van con la misma llave (el IDE usa el revisor del ejecutor con un
+permiso de firma). Un teléfono con las versiones de prueba instaladas tiene que
+desinstalarlas antes de instalar las de release: Android no acepta una
+actualización firmada con otra llave.

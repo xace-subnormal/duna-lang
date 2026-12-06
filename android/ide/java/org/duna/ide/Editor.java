@@ -124,9 +124,8 @@ public class Editor extends Activity {
     @Override
     public void onBackPressed() {
         // Si el panel de proyectos está abierto, atrás lo cierra.
-        web.evaluateJavascript("(function(){var p=document.getElementById('panel');"
-                + "if(p.classList.contains('abierto')){p.classList.remove('abierto');return 1}return 0})()",
-                r -> { if (!"1".equals(r)) Editor.super.onBackPressed(); });
+        // Si hay algo abierto encima (menú, tutorial, panel), atrás lo cierra.
+        web.evaluateJavascript("window.atras ? atras() : 0", r -> { if (!"1".equals(r)) Editor.super.onBackPressed(); });
     }
 
     // alert, confirm y prompt de la página como diálogos de Android, sin el título
@@ -461,6 +460,29 @@ public class Editor extends Activity {
             } catch (IOException | RemoteException e) {
                 return false;
             }
+        }
+
+        // El tutorial, en assets/tutorial: los capítulos (y su README como índice).
+        @JavascriptInterface public String tutorial() {
+            try {
+                List<String> xs = new ArrayList<>();
+                for (String n : getAssets().list("tutorial")) if (n.endsWith(".md")) xs.add(n);
+                Collections.sort(xs);
+                return json(xs);
+            } catch (IOException e) { return "[]"; }
+        }
+
+        @JavascriptInterface public String leerTutorial(String c) {
+            try { return leerTodo(getAssets().open("tutorial/" + c)); } catch (IOException e) { return ""; }
+        }
+
+        // Un programa del tutorial al proyecto «tutorial», como archivo principal.
+        @JavascriptInterface public String probar(String f, String codigo) {
+            try {
+                escribirTodo(archivo("tutorial", f), codigo);
+                escribirTodo(new File(proyecto("tutorial"), ".principal"), f);
+                return "";
+            } catch (IOException e) { return e.getMessage(); }
         }
 
         @JavascriptInterface public String compartir(String p) {

@@ -11,6 +11,7 @@
     "@codemirror/state": "^6",
     "@codemirror/view": "^6",
     "@lezer/highlight": "^1",
-    "esbuild": "^0.25"
+    "esbuild": "^0.25",
+    "marked": "^15.0.12"
   }
 }
