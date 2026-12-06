@@ -14,6 +14,8 @@
 #include <string>
 
 int dunac_main(int argc, char** argv);  // src/main.cpp compilado con -Dmain=dunac_main
+std::string dunacRevisar(const std::string& path);  // src/lsp.h
+void setLanguage(const std::string& lang);         // src/idioma.h
 
 static JavaVM* vm;
 static jclass clase;  // org.duna.ejecutor.Programa
@@ -49,6 +51,41 @@ extern "C" JNIEXPORT void JNICALL Java_org_duna_ejecutor_Programa_nativeEntrada(
         hecho += (jsize)k;
     }
     e->ReleaseByteArrayElements(b, p, JNI_ABORT);
+}
+
+// El servicio Revisor (proceso ":revisor"): los errores y avisos de un programa, en
+// JSON, sin compilarlo. Corre en un hilo con pila grande, como dunac.
+struct Revision {
+    std::string ruta, json;
+};
+
+static void* revisar_hilo(void* arg) {
+    Revision* r = (Revision*)arg;
+    r->json = dunacRevisar(r->ruta);
+    return nullptr;
+}
+
+extern "C" JNIEXPORT jbyteArray JNICALL Java_org_duna_ejecutor_Revisor_revisar(JNIEnv* e, jclass, jstring ruta, jstring lib,
+                                                                         jstring idioma) {
+    auto texto = [&](jstring s) {
+        const char* c = e->GetStringUTFChars(s, nullptr);
+        std::string r = c;
+        e->ReleaseStringUTFChars(s, c);
+        return r;
+    };
+    setenv("DUNA_LIB", texto(lib).c_str(), 1);
+    setLanguage(texto(idioma));
+    Revision r{texto(ruta), "[]"};
+    pthread_attr_t a;
+    pthread_attr_init(&a);
+    pthread_attr_setstacksize(&a, 256u << 20);
+    pthread_t t;
+    if (pthread_create(&t, &a, revisar_hilo, &r) == 0) pthread_join(t, nullptr);
+    pthread_attr_destroy(&a);
+    // En bytes UTF-8: NewStringUTF no acepta caracteres de 4 bytes (emoji).
+    jbyteArray b = e->NewByteArray((jsize)r.json.size());
+    e->SetByteArrayRegion(b, 0, (jsize)r.json.size(), (const jbyte*)r.json.data());
+    return b;
 }
 
 // Lee la salida del programa (stdout y stderr juntos) y la pasa a la consola.

@@ -1,0 +1,1 @@
+[{"file":"tests/json/modulo/doble.duna","line":0,"start":25,"end":26,"severity":1,"message":"'*' between int and string is not defined\nconvert with str(x)"},{"file":"tests/json/revisar.duna","line":5,"start":22,"end":23,"severity":1,"message":"there is no 'y'\ndid you mean 'x'?"}]

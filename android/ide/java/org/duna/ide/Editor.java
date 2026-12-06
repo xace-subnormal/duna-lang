@@ -4,6 +4,13 @@ import android.app.Activity;
 import android.content.ActivityNotFoundException;
 import android.content.ComponentName;
 import android.content.Intent;
+import android.content.ServiceConnection;
+import android.os.Handler;
+import android.os.IBinder;
+import android.os.Looper;
+import android.os.Message;
+import android.os.Messenger;
+import android.os.RemoteException;
 import android.content.res.AssetManager;
 import android.graphics.Color;
 import android.graphics.Insets;
@@ -12,7 +19,12 @@ import android.os.Build;
 import android.os.Bundle;
 import android.view.View;
 import android.view.WindowInsets;
+import android.app.AlertDialog;
+import android.text.InputType;
 import android.webkit.JavascriptInterface;
+import android.webkit.JsPromptResult;
+import android.webkit.JsResult;
+import android.widget.EditText;
 import android.webkit.WebChromeClient;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
@@ -44,6 +56,39 @@ public class Editor extends Activity {
     private WebView web;
     private File raiz;
 
+    // El servicio Revisor del ejecutor: los errores del proyecto mientras se escribe.
+    private Messenger revisor;
+    private final Messenger respuestas = new Messenger(new Handler(Looper.getMainLooper(), m -> {
+        String json = m.getData().getString("json", "[]");
+        web.evaluateJavascript("window.recibirErrores && recibirErrores(" + m.getData().getInt("id") + "," + json + ")", null);
+        return true;
+    }));
+    private final ServiceConnection conexion = new ServiceConnection() {
+        @Override public void onServiceConnected(ComponentName n, IBinder b) {
+            revisor = new Messenger(b);
+            web.evaluateJavascript("window.revisarAhora && revisarAhora()", null);
+        }
+        @Override public void onServiceDisconnected(ComponentName n) { revisor = null; }
+    };
+
+    @Override
+    protected void onStart() {
+        super.onStart();
+        try {
+            Intent i = new Intent().setComponent(new ComponentName(EJECUTOR, EJECUTOR + ".Revisor"));
+            bindService(i, conexion, BIND_AUTO_CREATE);
+        } catch (SecurityException e) {
+            // Sin el permiso (otra firma): el editor anda igual, sin marcar errores.
+        }
+    }
+
+    @Override
+    protected void onStop() {
+        super.onStop();
+        try { unbindService(conexion); } catch (IllegalArgumentException ignorado) { }
+        revisor = null;
+    }
+
     @Override
     protected void onCreate(Bundle guardado) {
         super.onCreate(guardado);
@@ -55,7 +100,7 @@ public class Editor extends Activity {
         s.setJavaScriptEnabled(true);
         s.setDomStorageEnabled(true);
         s.setAllowFileAccess(true);
-        web.setWebChromeClient(new WebChromeClient());  // alert, confirm y prompt
+        web.setWebChromeClient(new Dialogos());  // alert, confirm y prompt
         web.addJavascriptInterface(new Puente(), "Duna");
         // Lo que tapan las barras del sistema y el teclado, como margen.
         web.setOnApplyWindowInsetsListener((v, ins) -> {
@@ -82,6 +127,43 @@ public class Editor extends Activity {
         web.evaluateJavascript("(function(){var p=document.getElementById('panel');"
                 + "if(p.classList.contains('abierto')){p.classList.remove('abierto');return 1}return 0})()",
                 r -> { if (!"1".equals(r)) Editor.super.onBackPressed(); });
+    }
+
+    // alert, confirm y prompt de la página como diálogos de Android, sin el título
+    // «La página file:// dice».
+    class Dialogos extends WebChromeClient {
+        private AlertDialog.Builder dialogo(String mensaje) {
+            return new AlertDialog.Builder(Editor.this, android.R.style.Theme_DeviceDefault_Dialog_Alert).setMessage(mensaje);
+        }
+
+        @Override public boolean onJsAlert(WebView v, String url, String mensaje, JsResult r) {
+            dialogo(mensaje).setPositiveButton(android.R.string.ok, (d, w) -> r.confirm())
+                    .setOnCancelListener(d -> r.confirm()).show();
+            return true;
+        }
+
+        @Override public boolean onJsConfirm(WebView v, String url, String mensaje, JsResult r) {
+            dialogo(mensaje).setPositiveButton(android.R.string.ok, (d, w) -> r.confirm())
+                    .setNegativeButton(android.R.string.cancel, (d, w) -> r.cancel())
+                    .setOnCancelListener(d -> r.cancel()).show();
+            return true;
+        }
+
+        @Override public boolean onJsPrompt(WebView v, String url, String mensaje, String inicial, JsPromptResult r) {
+            EditText campo = new EditText(Editor.this);
+            campo.setSingleLine(true);
+            campo.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+            campo.setText(inicial);
+            campo.selectAll();
+            AlertDialog d = dialogo(mensaje).setView(campo)
+                    .setPositiveButton(android.R.string.ok, (x, w) -> r.confirm(campo.getText().toString()))
+                    .setNegativeButton(android.R.string.cancel, (x, w) -> r.cancel())
+                    .setOnCancelListener(x -> r.cancel()).create();
+            d.getWindow().setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE);
+            d.show();
+            campo.requestFocus();
+            return true;
+        }
     }
 
     private boolean espanol() { return !Locale.getDefault().getLanguage().equals("en"); }
@@ -349,6 +431,36 @@ public class Editor extends Activity {
                 return tr("Para correr programas hace falta el ejecutor de Duna (duna-ejecutor.apk).",
                         "Running programs needs the Duna runner (duna-ejecutor.apk).");
             } catch (IOException e) { return e.getMessage(); }
+        }
+
+        // Pide revisar el proyecto; la respuesta llega a recibirErrores(id, lista).
+        // Devuelve false si no hay ejecutor con quien revisar.
+        @JavascriptInterface public boolean revisar(String p, int id) {
+            Messenger r = revisor;
+            if (r == null) return false;
+            try {
+                List<String> fs = new ArrayList<>();
+                listar(proyecto(p), "", fs);
+                List<String> duna = new ArrayList<>(), textos = new ArrayList<>();
+                for (String f : fs) {
+                    if (!f.endsWith(".duna")) continue;
+                    duna.add(f);
+                    textos.add(leerTodo(new FileInputStream(archivo(p, f))));
+                }
+                Bundle b = new Bundle();
+                b.putStringArray("archivos", duna.toArray(new String[0]));
+                b.putStringArray("textos", textos.toArray(new String[0]));
+                b.putString("principal", Editor.this.principal(p));
+                b.putString("idioma", espanol() ? "es" : "en");
+                b.putInt("id", id);
+                Message m = Message.obtain(null, 1);
+                m.setData(b);
+                m.replyTo = respuestas;
+                r.send(m);
+                return true;
+            } catch (IOException | RemoteException e) {
+                return false;
+            }
         }
 
         @JavascriptInterface public String compartir(String p) {

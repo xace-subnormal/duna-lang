@@ -10,6 +10,9 @@
     <queries>
         <package android:name="org.duna.ejecutor" />
     </queries>
+    <!-- Para usar el servicio Revisor del ejecutor (errores mientras se escribe). -->
+    <permission android:name="org.duna.permiso.REVISAR" android:protectionLevel="signature" />
+    <uses-permission android:name="org.duna.permiso.REVISAR" />
 
     <application
         android:label="Duna IDE"

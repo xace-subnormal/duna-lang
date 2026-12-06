@@ -15,6 +15,16 @@ header button { padding: 8px 10px; border-radius: 6px; font-size: 18px; }
 .pestana.activa { color: #fff; border-bottom-color: #ffcc00; }
 .pestana.mas { color: #ffcc00; font-size: 18px; padding: 4px 14px; }
 
+#estado { font-size: 15px; padding: 6px 10px; }
+#estado.bien { color: #8bc34a; }
+#estado.aviso { color: #ffcb6b; }
+#estado.mal { color: #ff5370; font-weight: bold; }
+.pestana.con-error { color: #ff7a8a; }
+#aviso { padding: 6px 12px; font-size: 13px; white-space: pre-wrap; max-height: 25vh; overflow-y: auto; border-top: 1px solid #262636; }
+#aviso[hidden] { display: none; }
+#aviso.mal { background: #3a1820; color: #ffb3bd; }
+#aviso.aviso { background: #3a3018; color: #ffe0a0; }
+
 #editor { flex: 1; min-height: 0; }
 #editor .cm-editor { height: 100%; }
 #editor .cm-scroller { overflow: auto; }

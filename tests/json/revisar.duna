@@ -1,0 +1,7 @@
+// dunac check --json: errores en el programa y en un módulo, para un editor.
+use "modulo/doble.duna"
+
+init {
+    let x = 3
+    print(doble.doble(y))
+}
