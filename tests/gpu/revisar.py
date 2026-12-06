@@ -1,4 +1,4 @@
-# Revisa el cuadro que guardó una prueba de tests/gpu (DUNA_CAPTURA, en formato
+# Revisa el cuadro que guardó una prueba de tests/gpu (DUNA_CAPTURE, en formato
 # PPM). Los colores esperados están en el .duna, en líneas como
 #     // píxel: 0.5 0.5 255 0 0     (x e y de 0 a 1 desde arriba a la izquierda; r g b)
 # Uso: python3 revisar.py prueba.duna cuadro.ppm

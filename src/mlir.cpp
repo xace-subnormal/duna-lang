@@ -21,7 +21,7 @@ public:
     std::vector<std::map<std::string, V>> env;
 
     std::string ty(const Type& t) {
-        if (t.fallible) throw Unsupported{"usa valores que pueden ser errores"};
+        if (t.fallible) throw Unsupported{"uses values that can be errors"};
         switch (t.k) {
             case TK::Int: return "i64";
             case TK::Float: return "f64";
@@ -29,7 +29,7 @@ public:
             case TK::I32: return "i32";
             case TK::F32: return "f32";
             case TK::U8: return "i8";
-            default: throw Unsupported{"usa el tipo " + typeName(t)};
+            default: throw Unsupported{"uses the type " + typeName(t)};
         }
     }
     static std::string sym(const std::string& s) { return "@\"" + s + "\""; }
@@ -72,14 +72,14 @@ public:
             r = op("func.call " + sym(f->fn->name) + "(" + a + ") : (" + argTy + ") -> " + ty(f->fn->ret), ty(f->fn->ret),
                    ind + 2);
         } else {
-            throw Unsupported{"pasa una función que no es anónima ni una fn con nombre"};
+            throw Unsupported{"passes a function that is neither anonymous nor a named fn"};
         }
         out += std::string(ind + 2, ' ') + "duna.yield " + r.r + " : " + r.ty + "\n" + std::string(ind, ' ') + "}\n";
     }
 
     // Un flujo: range |> map |> filter. Devuelve el valor !duna.stream<T>.
     V stream(Expr* e, int ind) {
-        if (e->k != EK::Call || e->fn || e->st) throw Unsupported{"usa un slice (solo se admiten tuberías sobre range)"};
+        if (e->k != EK::Call || e->fn || e->st) throw Unsupported{"uses a slice (only pipelines over range are supported)"};
         if (e->s == "range") {
             V lo = e->a.size() == 1 ? op("arith.constant 0 : i64", "i64", ind) : expr(e->a[0].get(), ind);
             V hi = expr(e->a[e->a.size() == 1 ? 0 : 1].get(), ind);
@@ -94,7 +94,7 @@ public:
             region(e->a[1].get(), in, ind);
             return {r, outT};
         }
-        throw Unsupported{"usa '" + e->s + "' en una tubería"};
+        throw Unsupported{"uses '" + e->s + "' in a pipeline"};
     }
 
     V expr(Expr* e, int ind) {
@@ -103,7 +103,7 @@ public:
             case EK::Float:
             case EK::Bool: return constant(e, ind);
             case EK::Name:
-                if (e->slot || e->st) throw Unsupported{"usa datos o enums"};
+                if (e->slot || e->st) throw Unsupported{"uses data or enums"};
                 return lookup(e->s);
             case EK::Unary: {
                 V v = expr(e->a[0].get(), ind);
@@ -119,7 +119,7 @@ public:
                 throw Unsupported{"usa '" + e->s + "'"};
             }
             case EK::Binary: {
-                if (e->s == "else") throw Unsupported{"usa else con errores"};
+                if (e->s == "else") throw Unsupported{"uses else with errors"};
                 V l = expr(e->a[0].get(), ind), r = expr(e->a[1].get(), ind);
                 const std::string& o = e->s;
                 if (o == "and" || o == "or") return op("arith." + std::string(o == "and" ? "andi " : "ori ") + l.r + ", " + r.r + " : i1", "i1", ind);
@@ -140,7 +140,7 @@ public:
                 return op("arith.cmpi " + (u ? uc : ic).at(o) + ", " + l.r + ", " + r.r + " : " + l.ty, "i1", ind);
             }
             case EK::If: {
-                if (!e->hasValue) throw Unsupported{"usa un if sin valor"};
+                if (!e->hasValue) throw Unsupported{"uses an if without a value"};
                 V c = expr(e->a[0].get(), ind);
                 std::string t = ty(e->ty), r = fresh();
                 out += std::string(ind, ' ') + r + " = scf.if " + c.r + " -> (" + t + ") {\n";
@@ -158,21 +158,21 @@ public:
                     Stmt* s = e->stmts[i].get();
                     if (s->k == SK::Let) env.back()[s->name] = expr(s->e.get(), ind);
                     else if (s->k == SK::Expr && i + 1 == e->stmts.size()) v = expr(s->e.get(), ind);
-                    else throw Unsupported{"tiene instrucciones que no son let"};
+                    else throw Unsupported{"has statements that are not let"};
                 }
                 env.pop_back();
-                if (v.r.empty()) throw Unsupported{"tiene un bloque sin valor"};
+                if (v.r.empty()) throw Unsupported{"has a block without a value"};
                 return v;
             }
             case EK::Call: return call(e, ind);
-            default: throw Unsupported{"usa una expresión que el dialecto no representa"};
+            default: throw Unsupported{"uses an expression the dialect cannot represent"};
         }
     }
 
     V call(Expr* e, int ind) {
-        if (e->st || e->callParam) throw Unsupported{"crea structs o llama parámetros función"};
+        if (e->st || e->callParam) throw Unsupported{"creates structs or calls function parameters"};
         if (e->fn) {
-            if (e->fn->isInline || e->fn->isExtern) throw Unsupported{"llama a '" + e->fn->name + "'"};
+            if (e->fn->isInline || e->fn->isExtern) throw Unsupported{"calls '" + e->fn->name + "'"};
             std::string args, tys;
             for (size_t i = 0; i < e->a.size(); i++) {
                 V a = expr(e->a[i].get(), ind);
@@ -218,12 +218,12 @@ public:
 }  // namespace
 
 std::string emitMlir(Program& P) {
-    std::string res = "// Dialecto duna generado por dunac. Bájalo con:\n"
+    std::string res = "// duna dialect generated by dunac. Lower it with:\n"
                       "//   duna-opt --duna-fuse --duna-lower --convert-scf-to-cf --convert-to-llvm --reconcile-unrealized-casts\n"
                       "module {\n";
     for (auto& f : P.fns) {
         if (f->isExtern || f->isInline) {
-            res += "  // fn " + f->name + ": " + (f->isExtern ? "es extern" : "recibe funciones") + "\n";
+            res += "  // fn " + f->name + ": " + (f->isExtern ? "is extern" : "takes functions") + "\n";
             continue;
         }
         Emitter em;

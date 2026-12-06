@@ -1,6 +1,6 @@
 // Usa el módulo geometria.duna, que está en la misma carpeta.
 use "geometria.duna"
-use mate
+use math
 
 init {
     let triangulo = [Punto(0.0, 0.0), Punto(3.0, 0.0), Punto(3.0, 4.0)]

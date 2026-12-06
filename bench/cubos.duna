@@ -67,22 +67,22 @@ arena Mundo {
 
 process simular
     on     tick(1ms)
-    read   Tiempo
+    read   Time
     update Cubos, Cuadro, Inicio, Anterior
 = {
     // Los informes van al principio del cuadro: miden de un inicio de cuadro a otro.
     if Cuadro == 0 {
-        Inicio = Tiempo
-        Anterior = Tiempo
+        Inicio = Time
+        Anterior = Time
         print("cuadro      cubos     FPS   en el aire   en reposo")
     } else if Cuadro % informe() == 0 {
-        let fps = float(informe()) / (Tiempo - Anterior)
+        let fps = float(informe()) / (Time - Anterior)
         let quietos = Cubos |> filter(c => c.vy == 0.0 and c.y == medio()) |> count
         print("{Cuadro}  {len(Cubos)}  {fps}  {len(Cubos) - quietos}  {quietos}")
-        Anterior = Tiempo
+        Anterior = Time
     }
     if Cuadro == cuadros() {
-        let s = Tiempo - Inicio
+        let s = Time - Inicio
         print("total: {Cuadro} cuadros en {s} s, {float(Cuadro) / s} FPS promedio")
         exit()
     } else {

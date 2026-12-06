@@ -1,4 +1,4 @@
-// espera: las funciones fn son puras: no pueden usar print
+// espera: fn functions are pure: they cannot use print
 fn f(x: int) int = {
     print(x)
     x

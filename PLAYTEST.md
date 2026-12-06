@@ -13,6 +13,14 @@ instalaste antes, corre de nuevo
 salir del lenguaje, también con la tarjeta gráfica (`sandstorm`). Hay un capítulo
 nuevo en el tutorial (el 14) y un juego de disparos en 3D para probar, Bastión.
 
+**Cambio importante:** el lenguaje ahora se escribe en inglés. Los datos del
+sistema, las funciones incorporadas, las teclas y las bibliotecas tienen nombres en
+inglés (`Screen`, `Keys`, `window`, `use graphics`, `"left"`...); el tutorial y
+esta guía siguen en español. Los mensajes de error salen en español si Windows
+está en español, y si no, en inglés; con `--lang=es` o `--lang=en` se elige a
+mano. Si el idioma que te sale no es el que esperabas, o un mensaje se lee raro
+en alguno de los dos, anótalo.
+
 ## Qué hacer
 
 Unas 4 o 5 horas, en el orden que quieras:
@@ -28,8 +36,9 @@ Unas 4 o 5 horas, en el orden que quieras:
      ratón; clic o Ctrl dispara; espacio salta; shift corre; Esc pausa (y suelta
      el ratón); R empieza de nuevo; X, en pausa, sale. Llega al portal de la
      cripta. Arriba a la izquierda dice cuántos cuadros por segundo (cps) va.
-   - `dunac run examples/sandstorm/cubos.duna`: 49 cubos dibujados por la tarjeta
-     gráfica. WASD se mueve, las flechas giran. Arriba dice los cps.
+   - `dunac run examples/sandstorm/cubos.duna`: 400 cubos que flotan en un agua
+     transparente, dibujados por la tarjeta gráfica. WASD se mueve, las flechas
+     giran. Arriba dice los cps.
    - Después, hazle un cambio a Atrapa o a Bastión (otra velocidad, otro color,
      una caja más en `nivel.duna`) o escribe tu propio programa con ventana.
 4. **Intenta romperlo.** Programas raros, valores extremos, errores a propósito,
@@ -103,5 +112,5 @@ Y en la terminal, sin ventana:
 - Que los programas con `tick` no vayan a tirones.
 - Cualquier diferencia con lo que dice el tutorial.
 
-`dunac run --vivo` (recarga en caliente, capítulo 14) todavía no funciona en
+`dunac run --live` (recarga en caliente, capítulo 14) todavía no funciona en
 Windows: es esperable que diga eso.

@@ -8,4 +8,4 @@ true true
 1.0 true
 mezcla 1 una cara true copias 0
 33 [3, 1, 3, 4] 0 [1.0, 0.0, 0.0, 0.5, 1.0, 2.0, 1.0, 1.0, 0.0, 0.0, 1.0]
-Trazo(sombreador: 1, malla: 0, texturas: [], valores: [], mezcla: 0, copias: [], por_copia: [], una_cara: false)
+Draw(shader: 1, mesh: 0, textures: [], values: [], blend: 0, instances: [], per_instance: [], one_sided: false)

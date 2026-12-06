@@ -1,4 +1,4 @@
-// espera: 'A' es write (solo escritura) en el proceso 'p'
+// espera: 'A' is write (write only) in process 'p'
 arena X {
     data A: int = 0
 }

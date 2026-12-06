@@ -49,15 +49,15 @@ arena Mundo {
 
 // 1. Leer el patrón, una línea por vez. Las líneas vacías no cuentan.
 process leer
-    on     each(Linea)
-    read   Linea
+    on     each(Line)
+    read   Line
     update Filas
-= if len(trim(Linea)) > 0 { Filas + [trim(Linea)] } else { Filas }
+= if len(trim(Line)) > 0 { Filas + [trim(Line)] } else { Filas }
 
 // 2. Al terminar la entrada, armar el tablero.
 process preparar
-    on    when(FinEntrada)
-    read  FinEntrada, Filas
+    on    when(InputEnd)
+    read  InputEnd, Filas
     write Celdas, Ancho, Alto
 = {
     Ancho = len(Filas[0])
@@ -78,12 +78,12 @@ process avanzar
 // 4. Dibujar cada generación y terminar al llegar a la pedida.
 process dibujar
     on   changed(Celdas)
-    read Celdas, Ancho, Alto, Generacion, Argumentos
+    read Celdas, Ancho, Alto, Generacion, Args
 = if len(Celdas) > 0 {
     let vivas = Celdas |> filter(c => c) |> count
     print("generación {Generacion}: {vivas} vivas")
     print(join(range(Alto) |> map(y => fila(Celdas, Ancho, y)), "\n"))
-    let ultima = if len(Argumentos) > 0 { int(Argumentos[0]) else 4 } else { 4 }
+    let ultima = if len(Args) > 0 { int(Args[0]) else 4 } else { 4 }
     if Generacion >= ultima { exit() }
 }
 

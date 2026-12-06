@@ -1,4 +1,4 @@
-// espera: al match le falta el caso else
+// espera: the match is missing the else case
 fn nombre(n: int) string = match n {
     0 => "cero"
 }

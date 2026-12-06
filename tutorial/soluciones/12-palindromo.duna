@@ -1,10 +1,10 @@
 // Capítulo 12, ejercicio 2. invertir_texto recorre las posiciones de 0 a
 // len(s) - 1, toma para cada una el carácter del otro extremo y une todo.
-use texto
+use text
 
 fn es_palindromo(s: string) bool = {
     let limpio = lower(replace(s, " ", ""))
-    limpio == invertir_texto(limpio)
+    limpio == reverse_text(limpio)
 }
 
 init {

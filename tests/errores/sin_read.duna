@@ -1,4 +1,4 @@
-// espera: el proceso 'p' no declara que lee 'B'
+// espera: process 'p' does not declare that it reads 'B'
 arena X {
     data A: int = 0
     data B: int = 0

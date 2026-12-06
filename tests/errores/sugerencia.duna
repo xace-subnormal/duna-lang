@@ -1,4 +1,4 @@
-// espera: ¿quisiste decir 'Contador'?
+// espera: did you mean 'Contador'?
 arena X {
     data Contador: int = 0
 }

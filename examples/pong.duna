@@ -32,22 +32,22 @@ arena Juego {
 fn limitar(y: int) int = max(1, min(y, alto() - 1 - pala()))
 
 process teclado
-    on     each(Tecla)
-    read   Tecla
+    on     each(Key)
+    read   Key
     update PalaIzq, PalaDer
     write  DosJugadores
 = {
-    if Tecla == "q" or Tecla == "esc" {
+    if Key == "q" or Key == "esc" {
         print("\e[?25h\e[{alto() + 3};1H")   // muestra el cursor y baja
         exit()
     }
-    if Tecla == "w" { PalaIzq = limitar(PalaIzq - 2) }
-    if Tecla == "s" { PalaIzq = limitar(PalaIzq + 2) }
-    if Tecla == "arriba" {
+    if Key == "w" { PalaIzq = limitar(PalaIzq - 2) }
+    if Key == "s" { PalaIzq = limitar(PalaIzq + 2) }
+    if Key == "up" {
         DosJugadores = true
         PalaDer = limitar(PalaDer - 2)
     }
-    if Tecla == "abajo" {
+    if Key == "down" {
         DosJugadores = true
         PalaDer = limitar(PalaDer + 2)
     }

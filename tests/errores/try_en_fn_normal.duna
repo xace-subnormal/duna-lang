@@ -1,4 +1,4 @@
-// espera: try propaga el error, pero la función 'g' no devuelve !T
+// espera: try propagates the error, but function 'g' does not return !T
 fn raiz(x: float) !float = if x < 0.0 { error("negativo") } else { sqrt(x) }
 fn g(x: float) float = try raiz(x)
 init { print(g(2.0)) }

@@ -1,3 +1,3 @@
-// espera: no se pueden mezclar i32 y int
+// espera: cannot mix i32 and int in '+'
 fn f(a: i32, b: int) int = a + b
 init { print(f(1, 2)) }

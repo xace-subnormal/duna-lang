@@ -1,3 +1,3 @@
-// espera: no puedo deducir el tipo de retorno de 'f' porque es recursiva
+// espera: cannot infer the return type of 'f' because it is recursive
 fn f(n: int) = if n == 0 { 0 } else { f(n - 1) }
 init { print(f(3)) }

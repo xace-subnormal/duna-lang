@@ -9,6 +9,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "idioma.h"
 #include "ventana.h"
 
 #if defined(_WIN32) && !defined(_WIN64)
@@ -169,7 +170,7 @@ static void *buffer_temporal(size_t n) {
         cap = n * 2;
         p = malloc(cap);
         if (!p) {
-            fprintf(stderr, "sandstorm: sin memoria\n");
+            fprintf(stderr, M("sandstorm: sin memoria\n"));
             exit(1);
         }
     }
@@ -229,7 +230,7 @@ static GLuint compilar(GLenum tipo, SsStr src, int64_t cual, const char *que) {
     if (!ok) {
         char log[2000] = "";
         glGetShaderInfoLog(s, sizeof log, NULL, log);
-        fprintf(stderr, "error en tiempo de ejecución: el sombreador %lld no compila (%s):\n%s\n", (long long)cual, que,
+        fprintf(stderr, M("error en tiempo de ejecución: el sombreador %lld no compila (%s):\n%s\n"), (long long)cual, que,
                 log);
         glDeleteShader(s);
         return 0;
@@ -261,7 +262,7 @@ static void armar_prog(Prog *p, const SsSombreador *s, int64_t cual) {
     if (!ok) {
         char log[2000] = "";
         glGetProgramInfoLog(pr, sizeof log, NULL, log);
-        fprintf(stderr, "error en tiempo de ejecución: el sombreador %lld no enlaza:\n%s\n", (long long)cual, log);
+        fprintf(stderr, M("error en tiempo de ejecución: el sombreador %lld no enlaza:\n%s\n"), (long long)cual, log);
         glDeleteProgram(pr);
         return;
     }
@@ -293,8 +294,7 @@ static void armar_prog(Prog *p, const SsSombreador *s, int64_t cual) {
         }
         if (u->lugar < 0 || u->floats == 0) {
             fprintf(stderr,
-                    "error en tiempo de ejecución: el sombreador %lld no tiene el uniforme '%s' (o no lo usa, y "
-                    "OpenGL lo quitó; o no es float, int, vec o mat)\n",
+                    M("error en tiempo de ejecución: el sombreador %lld no tiene el uniforme '%s' (o no lo usa, y OpenGL lo quitó; o no es float, int, vec o mat)\n"),
                     (long long)cual, nombre);
             glDeleteProgram(pr);
             free(p->us);
@@ -308,7 +308,7 @@ static void armar_prog(Prog *p, const SsSombreador *s, int64_t cual) {
     glUseProgram(pr);
     for (int k = 0; k < 8; k++) {
         char n[16];
-        snprintf(n, sizeof n, "textura%d", k);
+        snprintf(n, sizeof n, "texture%d", k);
         GLint l = glGetUniformLocation(pr, n);
         if (l >= 0) glUniform1i(l, k);
     }
@@ -366,20 +366,20 @@ static bool armar_malla(Malla *m, const SsMalla *s, int64_t cual, char *error, s
     const int64_t *ats = s->atributos.p;
     int64_t paso = 0;
     if (s->atributos.len == 0 || s->atributos.len > PRIMERA_COPIA) {
-        snprintf(error, n, "la malla %lld necesita entre 1 y 8 atributos (tiene %lld)", (long long)cual,
+        snprintf(error, n, M("la malla %lld necesita entre 1 y 8 atributos (tiene %lld)"), (long long)cual,
                  (long long)s->atributos.len);
         return false;
     }
     for (int64_t i = 0; i < s->atributos.len; i++) {
         if (ats[i] < 1 || ats[i] > 4) {
-            snprintf(error, n, "la malla %lld: cada atributo tiene de 1 a 4 valores (el %lld tiene %lld)",
+            snprintf(error, n, M("la malla %lld: cada atributo tiene de 1 a 4 valores (el %lld tiene %lld)"),
                      (long long)cual, (long long)i, (long long)ats[i]);
             return false;
         }
         paso += ats[i];
     }
     if (s->datos.len % paso != 0) {
-        snprintf(error, n, "la malla %lld tiene %lld valores, que no es múltiplo de %lld (los valores de un vértice)",
+        snprintf(error, n, M("la malla %lld tiene %lld valores, que no es múltiplo de %lld (los valores de un vértice)"),
                  (long long)cual, (long long)s->datos.len, (long long)paso);
         return false;
     }
@@ -387,7 +387,7 @@ static bool armar_malla(Malla *m, const SsMalla *s, int64_t cual, char *error, s
     const int32_t *is = s->indices.p;
     for (int64_t i = 0; i < s->indices.len; i++)
         if (is[i] < 0 || is[i] >= nv) {
-            snprintf(error, n, "la malla %lld: el índice %lld es %d, pero hay %lld vértices", (long long)cual,
+            snprintf(error, n, M("la malla %lld: el índice %lld es %d, pero hay %lld vértices"), (long long)cual,
                      (long long)i, is[i], (long long)nv);
             return false;
         }
@@ -415,7 +415,7 @@ static bool armar_malla(Malla *m, const SsMalla *s, int64_t cual, char *error, s
 
 static bool armar_textura(Tex *t, const SsTextura *s, int64_t cual, char *error, size_t n) {
     if (s->ancho <= 0 || s->alto <= 0 || s->ancho > 16384 || s->alto > 16384 || s->px.len != s->ancho * s->alto) {
-        snprintf(error, n, "la textura %lld es de %lld × %lld, pero tiene %lld píxeles", (long long)cual,
+        snprintf(error, n, M("la textura %lld es de %lld × %lld, pero tiene %lld píxeles"), (long long)cual,
                  (long long)s->ancho, (long long)s->alto, (long long)s->px.len);
         return false;
     }
@@ -467,7 +467,7 @@ static const char *CAPA_PIXELES =
 
 // ---------------------------------------------------------------- captura
 
-// DUNA_CAPTURA=archivo.ppm guarda el último cuadro al terminar (para pruebas).
+// DUNA_CAPTURE=archivo.ppm guarda el último cuadro al terminar (para pruebas).
 static const char *captura;
 static unsigned char *captura_px;
 static int captura_w, captura_h;
@@ -487,7 +487,7 @@ static void guardar_captura(void) {
 bool ss_iniciar(int w, int h, char *error, size_t n) {
 #define CARGAR_GL(r, nombre, a)                                                                        \
     if (!(*(void **)&nombre = vt_gl_funcion(#nombre))) {                                               \
-        snprintf(error, n, "OpenGL no tiene %s (hace falta la versión 3.3)", #nombre);                \
+        snprintf(error, n, M("OpenGL no tiene %s (hace falta la versión 3.3)"), #nombre);                \
         return false;                                                                                  \
     }
     FUNCIONES_GL(CARGAR_GL)
@@ -499,7 +499,7 @@ bool ss_iniciar(int w, int h, char *error, size_t n) {
     Prog p = {0};
     armar_prog(&p, &s, -1);
     if (!p.prog) {
-        snprintf(error, n, "no se pudo preparar la capa de Pantalla");
+        snprintf(error, n, M("no se pudo preparar la capa de Pantalla"));
         return false;
     }
     capa_prog = p.prog;
@@ -517,7 +517,7 @@ bool ss_iniciar(int w, int h, char *error, size_t n) {
     // frente gira en la pantalla como el reloj.
     glFrontFace(GL_CW);
     glCullFace(GL_BACK);
-    captura = getenv("DUNA_CAPTURA");
+    captura = getenv("DUNA_CAPTURE");
     if (captura && *captura) atexit(guardar_captura);
     else captura = NULL;
     listo = true;
@@ -577,54 +577,54 @@ bool ss_recursos(const SsRecursos *r, char *error, size_t n) {
 
 static bool dibujar_trazo(const SsTrazo *t, int64_t i, char *error, size_t n) {
     if (t->sombreador < 0 || t->sombreador >= nprogs) {
-        snprintf(error, n, "el trazo %lld usa el sombreador %lld, pero Gpu tiene %lld", (long long)i,
+        snprintf(error, n, M("el trazo %lld usa el sombreador %lld, pero Gpu tiene %lld"), (long long)i,
                  (long long)t->sombreador, (long long)nprogs);
         return false;
     }
     if (t->malla < 0 || t->malla >= nmallas) {
-        snprintf(error, n, "el trazo %lld usa la malla %lld, pero Gpu tiene %lld", (long long)i, (long long)t->malla,
+        snprintf(error, n, M("el trazo %lld usa la malla %lld, pero Gpu tiene %lld"), (long long)i, (long long)t->malla,
                  (long long)nmallas);
         return false;
     }
     if (t->mezcla < 0 || t->mezcla > 2) {
-        snprintf(error, n, "el trazo %lld tiene mezcla %lld: puede ser 0 (opaco), 1 (transparencia) o 2 (suma)",
+        snprintf(error, n, M("el trazo %lld tiene mezcla %lld: puede ser 0 (opaco), 1 (transparencia) o 2 (suma)"),
                  (long long)i, (long long)t->mezcla);
         return false;
     }
     Prog *p = &progs[t->sombreador];
     if (!p->prog) return true;  // no compiló: ya se dijo por qué
     if (t->valores.len != p->floats) {
-        snprintf(error, n, "el trazo %lld da %lld valores, pero el sombreador %lld espera %d", (long long)i,
+        snprintf(error, n, M("el trazo %lld da %lld valores, pero el sombreador %lld espera %d"), (long long)i,
                  (long long)t->valores.len, (long long)t->sombreador, p->floats);
         return false;
     }
     if (t->texturas.len > 8) {
-        snprintf(error, n, "el trazo %lld usa %lld texturas; el máximo es 8", (long long)i, (long long)t->texturas.len);
+        snprintf(error, n, M("el trazo %lld usa %lld texturas; el máximo es 8"), (long long)i, (long long)t->texturas.len);
         return false;
     }
     // Las copias: cuántas hay y cómo se reparten sus valores en atributos.
     const int64_t *pc = t->por_copia.p;
     int64_t paso = 0, copias = 1;
     if (t->por_copia.len > MAX_COPIA) {
-        snprintf(error, n, "el trazo %lld tiene %lld atributos por copia; el máximo es %d", (long long)i,
+        snprintf(error, n, M("el trazo %lld tiene %lld atributos por copia; el máximo es %d"), (long long)i,
                  (long long)t->por_copia.len, MAX_COPIA);
         return false;
     }
     for (int64_t k = 0; k < t->por_copia.len; k++) {
         if (pc[k] < 1 || pc[k] > 4) {
-            snprintf(error, n, "el trazo %lld: cada atributo de una copia tiene de 1 a 4 valores (el %lld tiene %lld)",
+            snprintf(error, n, M("el trazo %lld: cada atributo de una copia tiene de 1 a 4 valores (el %lld tiene %lld)"),
                      (long long)i, (long long)k, (long long)pc[k]);
             return false;
         }
         paso += pc[k];
     }
     if (paso == 0 && t->copias.len > 0) {
-        snprintf(error, n, "el trazo %lld tiene copias pero no dice su forma (por_copia está vacío)", (long long)i);
+        snprintf(error, n, M("el trazo %lld tiene copias pero no dice su forma (por_copia está vacío)"), (long long)i);
         return false;
     }
     if (paso > 0) {
         if (t->copias.len % paso != 0) {
-            snprintf(error, n, "el trazo %lld tiene %lld valores de copias, que no es múltiplo de %lld", (long long)i,
+            snprintf(error, n, M("el trazo %lld tiene %lld valores de copias, que no es múltiplo de %lld"), (long long)i,
                      (long long)t->copias.len, (long long)paso);
             return false;
         }
@@ -635,7 +635,7 @@ static bool dibujar_trazo(const SsTrazo *t, int64_t i, char *error, size_t n) {
     const int64_t *tx = t->texturas.p;
     for (int64_t k = 0; k < t->texturas.len; k++) {
         if (tx[k] < 0 || tx[k] >= ntexs) {
-            snprintf(error, n, "el trazo %lld usa la textura %lld, pero Gpu tiene %lld", (long long)i, (long long)tx[k],
+            snprintf(error, n, M("el trazo %lld usa la textura %lld, pero Gpu tiene %lld"), (long long)i, (long long)tx[k],
                      (long long)ntexs);
             return false;
         }

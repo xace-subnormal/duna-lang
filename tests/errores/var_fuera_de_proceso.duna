@@ -1,4 +1,4 @@
-// espera: var solo se puede usar dentro de un proceso
+// espera: var can only be used inside a process
 fn f(x: int) int = {
     var y = x
     y

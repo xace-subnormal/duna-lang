@@ -1,4 +1,4 @@
-// espera: las funciones fn son puras: no pueden leer el dato 'A'
+// espera: fn functions are pure: they cannot read the data 'A'
 arena X {
     data A: int = 0
 }

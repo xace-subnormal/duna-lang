@@ -1,10 +1,11 @@
 #!/bin/sh
-# dunac run --vivo: cambia el programa mientras corre y comprueba que sigue con
+# dunac run --live: cambia el programa mientras corre y comprueba que sigue con
 # el código nuevo y conserva el estado. Imprime "ok" o lo que salió mal.
+export DUNA_LANG=en  # los mensajes, en inglés
 cd "$(dirname "$0")/.." || exit 1
 d=$(mktemp -d) || exit 1
 cp tests/vivo/contador.duna "$d/c.duna"
-./build/dunac run --vivo "$d/c.duna" > "$d/salida" 2> "$d/errores" &
+./build/dunac run --live "$d/c.duna" > "$d/salida" 2> "$d/errores" &
 pid=$!
 esperar() {  # hasta que aparezca el texto en el archivo (como mucho 20 s)
     i=0
@@ -22,7 +23,7 @@ sed -e 's/x: int, nombre: string/x: int, vel: float/' -e 's/Bicho(1, "uno"), Bic
 esperar "^v2" "$d/salida" || { echo "no recargó"; cat "$d/errores"; fin; exit 1; }
 # Un error: sigue la versión anterior.
 sed "s/print(\"v2/print((\"v2/" "$d/c.duna" > "$d/nuevo" && cat "$d/nuevo" > "$d/c.duna"
-esperar "sigue corriendo la versión anterior" "$d/errores" || { echo "no avisó del error"; cat "$d/errores"; fin; exit 1; }
+esperar "the previous version keeps running" "$d/errores" || { echo "no avisó del error"; cat "$d/errores"; fin; exit 1; }
 sleep 0.3
 v1=$(grep '^v1' "$d/salida" | tail -1)
 v2=$(grep '^v2' "$d/salida" | head -1)

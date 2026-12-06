@@ -1,4 +1,4 @@
-// espera: el máximo es 62
+// espera: too many arenas: the maximum is 62, and 'A62' is number 63
 // 63 arenas propias: la máscara del runtime tiene 64 bits y dos son de la temporal y del sistema.
 arena A0 { data D0: int = 0 }
 arena A1 { data D1: int = 1 }

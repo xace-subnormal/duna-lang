@@ -5,6 +5,7 @@
 #
 # Necesita: x86_64-w64-mingw32ucrt-gcc (en Void: cross-x86_64-w64-mingw32ucrt) y wine.
 # Uso: make windows
+export DUNA_LANG=en  # los mensajes, en inglés (el tutorial, en español)
 cd "$(dirname "$0")/.." || exit 1
 MINGW=${MINGW:-x86_64-w64-mingw32ucrt}
 command -v "$MINGW-gcc" > /dev/null || { echo "falta $MINGW-gcc"; exit 1; }
@@ -45,8 +46,9 @@ for f in tests/programas/*.duna tutorial/soluciones/*.duna tutorial/ejemplos/*.d
     args=$(sed -n 's|^// args: ||p' "$f")
     opts=$(sed -n 's|^// opciones: ||p' "$f")
     # tests/programas escribe en build/ (como en run.sh); el tutorial, en una carpeta temporal.
-    case $f in tests/*) t=$raiz ;; *) t=$(mktemp -d) ;; esac
-    out=$(cd "$t" && eval "$DUNAC run $opts \"\$raiz/\$f\" -- $args" < "$in" 2>&1)
+    # El tutorial está en español, y sus mensajes también.
+    case $f in tests/*) t=$raiz; lang=en ;; *) t=$(mktemp -d); lang=es ;; esac
+    out=$(cd "$t" && eval "DUNA_LANG=$lang $DUNAC run $opts \"\$raiz/\$f\" -- $args" < "$in" 2>&1)
     [ "$t" = "$raiz" ] || rm -rf "$t"
     if [ "$out" = "$(cat "${f%.duna}.txt")" ]; then pass; else bad "$f" "$out"; fi
 done

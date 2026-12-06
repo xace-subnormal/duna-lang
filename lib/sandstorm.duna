@@ -1,104 +1,104 @@
-// Biblioteca estándar de Duna: la GPU.  Uso: use sandstorm
+// Duna standard library: the GPU.  Usage: use sandstorm
 //
-// Con sandstorm, la tarjeta gráfica dibuja en 3D. El programa no llama a funciones
-// de dibujo: escribe dos datos del sistema, como escribe Pantalla.
+// With sandstorm, the graphics card draws in 3D. The program does not call drawing
+// functions: it writes two system data, the same way it writes Screen.
 //
-//   Gpu: RecursosGpu   las mallas, texturas y sombreadores. Se escribe pocas veces
-//                      (al empezar, al cambiar de nivel); el runtime sube a la GPU
-//                      solo lo que cambió.
-//   Dibujo: Lienzo     lo que se dibuja en este cuadro: un color de fondo y una lista
-//                      de trazos. Cada trazo dice qué sombreador, qué malla y qué
-//                      texturas usa (por su posición en Gpu) y los valores de sus
-//                      uniformes.
+//   Gpu: GpuResources  the meshes, textures and shaders. Written rarely (at the
+//                      start, when the level changes); the runtime uploads to the
+//                      GPU only what changed.
+//   Drawing: Canvas    what is drawn in this frame: a background color and a list
+//                      of draws. Each draw says which shader, mesh and textures it
+//                      uses (by their position in Gpu) and the values of its
+//                      uniforms.
 //
-// Si el programa también escribe Pantalla, va encima, como una capa: los píxeles
-// transparente() dejan ver el 3D. Así se hace el HUD con lib/grafico.
+// If the program also writes Screen, it goes on top, as a layer: transparent()
+// pixels let the 3D show through. That is how a HUD is made with lib/graphics.
 //
-// Los tipos son del sistema (el runtime los lee):
-//   Malla       { datos: []f32, atributos: []int, indices: []i32 }
-//   Textura     { ancho: int, alto: int, px: []i32, suave: bool }
-//   Sombreador  { vertices: string, pixeles: string, uniformes: []string }
-//   RecursosGpu { mallas: []Malla, texturas: []Textura, sombreadores: []Sombreador }
-//   Trazo       { sombreador: int, malla: int, texturas: []int, valores: []f32,
-//                 mezcla: int, copias: []f32, por_copia: []int, una_cara: bool }
-//   Lienzo      { fondo: i32, trazos: []Trazo }
+// The types belong to the system (the runtime reads them):
+//   Mesh         { vertices: []f32, attributes: []int, indices: []i32 }
+//   Texture      { width: int, height: int, px: []i32, smooth: bool }
+//   Shader       { vertex: string, fragment: string, uniforms: []string }
+//   GpuResources { meshes: []Mesh, textures: []Texture, shaders: []Shader }
+//   Draw         { shader: int, mesh: int, textures: []int, values: []f32,
+//                  blend: int, instances: []f32, per_instance: []int, one_sided: bool }
+//   Canvas       { background: i32, draws: []Draw }
 //
-// Los sombreadores son GLSL 3.30 (el lenguaje de OpenGL), escritos entre comillas
-// invertidas `...`, que admiten varias líneas. Cada atributo de la malla
-// llega en layout(location = 0), 1, 2...; las texturas del trazo, en los uniformes
-// sampler2D textura0, textura1...; y los valores del trazo, en los uniformes que
-// nombra Sombreador.uniformes, en ese orden (un mat4 consume 16 valores; un vec3,
-// 3). Esta biblioteca trae uno listo, sombreador_basico().
+// Shaders are GLSL 3.30 (the OpenGL language), written between backticks `...`,
+// which allow several lines. Each mesh attribute arrives at layout(location = 0),
+// 1, 2...; the draw's textures, at the uniforms sampler2D texture0, texture1...;
+// and the draw's values, at the uniforms named in Shader.uniforms, in that order
+// (a mat4 takes 16 values; a vec3, 3). This library has one ready to use,
+// basic_shader().
 //
-// Las coordenadas son las de lib/tres: y hacia arriba, y la cámara (Camara) mira
-// hacia +z con yaw = 0. Las mallas se pueden armar con las cajas de tres.
+// Coordinates are those of lib/three: y points up, and the camera (Camera) looks
+// towards +z with yaw = 0. Meshes can be built from the boxes of three.
 
-use tres
-use grafico
+use three
+use graphics
 
 // ------------------------------------------------------------------ matrices
 
-// Una matriz 4 × 4 es un []f32 de 16 valores, por columnas (como en OpenGL).
+// A 4 × 4 matrix is a []f32 of 16 values, column by column (as in OpenGL).
 
-fn matriz_identidad() []f32 = range(16) |> map(i => if i % 5 == 0 { f32(1.0) } else { f32(0.0) })
+fn identity_matrix() []f32 = range(16) |> map(i => if i % 5 == 0 { f32(1.0) } else { f32(0.0) })
 
-fn celda_por(a: []f32, b: []f32, f: int, c: int) f32 =
+fn cell_product(a: []f32, b: []f32, f: int, c: int) f32 =
     a[f] * b[c * 4] + a[4 + f] * b[c * 4 + 1] + a[8 + f] * b[c * 4 + 2] + a[12 + f] * b[c * 4 + 3]
 
-// a * b: aplica primero b y después a.
-fn matriz_por(a: []f32, b: []f32) []f32 = range(16) |> map(i => celda_por(a, b, i % 4, i / 4))
+// a * b: applies b first, then a.
+fn matrix_mul(a: []f32, b: []f32) []f32 = range(16) |> map(i => cell_product(a, b, i % 4, i / 4))
 
-fn a_f32(xs: []float) []f32 = xs |> map(x => f32(x))
+fn to_f32(xs: []float) []f32 = xs |> map(x => f32(x))
 
-fn matriz_traslacion(v: V3) []f32 = a_f32([1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, v.x, v.y, v.z, 1.0])
+fn translation_matrix(v: V3) []f32 = to_f32([1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, v.x, v.y, v.z, 1.0])
 
-fn matriz_escala(v: V3) []f32 = a_f32([v.x, 0.0, 0.0, 0.0, 0.0, v.y, 0.0, 0.0, 0.0, 0.0, v.z, 0.0, 0.0, 0.0, 0.0, 1.0])
+fn scale_matrix(v: V3) []f32 = to_f32([v.x, 0.0, 0.0, 0.0, 0.0, v.y, 0.0, 0.0, 0.0, 0.0, v.z, 0.0, 0.0, 0.0, 0.0, 1.0])
 
-// Giros en radianes, con el mismo sentido que yaw y pitch de una Camara.
-fn matriz_giro_y(a: float) []f32 =
-    a_f32([cos(a), 0.0, -sin(a), 0.0, 0.0, 1.0, 0.0, 0.0, sin(a), 0.0, cos(a), 0.0, 0.0, 0.0, 0.0, 1.0])
+// Rotations in radians, in the same direction as the yaw and pitch of a Camera.
+fn rotation_y(a: float) []f32 =
+    to_f32([cos(a), 0.0, -sin(a), 0.0, 0.0, 1.0, 0.0, 0.0, sin(a), 0.0, cos(a), 0.0, 0.0, 0.0, 0.0, 1.0])
 
-fn matriz_giro_x(a: float) []f32 =
-    a_f32([1.0, 0.0, 0.0, 0.0, 0.0, cos(a), -sin(a), 0.0, 0.0, sin(a), cos(a), 0.0, 0.0, 0.0, 0.0, 1.0])
+fn rotation_x(a: float) []f32 =
+    to_f32([1.0, 0.0, 0.0, 0.0, 0.0, cos(a), -sin(a), 0.0, 0.0, sin(a), cos(a), 0.0, 0.0, 0.0, 0.0, 1.0])
 
-// Lo que ve la cámara: del mundo a la pantalla. aspecto es ancho / alto; se ve de
-// 0.05 a 1000 metros.
-fn matriz_camara(c: Camara, aspecto: float) []f32 = {
-    let de = derecha(c)
-    let ar = arriba(c)
-    let ad = adelante(c)
+// What the camera sees: from the world to the screen. aspect is width / height;
+// it sees from 0.05 to 1000 meters.
+fn camera_matrix(c: Camera, aspect: float) []f32 = {
+    let rt = right(c)
+    let upv = up(c)
+    let fw = forward(c)
     let f = 1.0 / tan(c.fov / 2.0)
-    let fy = f * aspecto
+    let fy = f * aspect
     let a = (1000.0 + 0.05) / (1000.0 - 0.05)
     let b = -2.0 * 1000.0 * 0.05 / (1000.0 - 0.05)
     let m = [
-        f * de.x, fy * ar.x, a * ad.x, ad.x,
-        f * de.y, fy * ar.y, a * ad.y, ad.y,
-        f * de.z, fy * ar.z, a * ad.z, ad.z,
-        -f * punto(de, c.pos), -fy * punto(ar, c.pos), b - a * punto(ad, c.pos), -punto(ad, c.pos),
+        f * rt.x, fy * upv.x, a * fw.x, fw.x,
+        f * rt.y, fy * upv.y, a * fw.y, fw.y,
+        f * rt.z, fy * upv.z, a * fw.z, fw.z,
+        -f * dot(rt, c.pos), -fy * dot(upv, c.pos), b - a * dot(fw, c.pos), -dot(fw, c.pos),
     ]
-    a_f32(m)
+    to_f32(m)
 }
 
-// ------------------------------------------------------------------ mallas
+// ------------------------------------------------------------------ meshes
 
-// Los triángulos de tres como malla. Cada vértice tiene 11 valores: posición (3),
-// normal (3), textura u, v (2), el segundo par s, t (2) y el material (1).
-fn malla_de_triangulos(ts: []Triangulo) Malla = {
-    let sin_indices: []i32 = []
-    Malla(range(len(ts) * 33) |> map(k => valor_de_vertice(ts, k)), [3, 3, 2, 2, 1], sin_indices)
+// The triangles of three as a mesh. Each vertex has 11 values: position (3),
+// normal (3), texture u, v (2), the second pair s, t (2) and the material (1).
+fn mesh_of_triangles(ts: []Triangle) Mesh = {
+    let no_indices: []i32 = []
+    Mesh(range(len(ts) * 33) |> map(k => vertex_value(ts, k)), [3, 3, 2, 2, 1], no_indices)
 }
 
-fn vertice_n(t: Triangulo, i: int) Vertice = if i == 0 { t.a } else if i == 1 { t.b } else { t.c }
+fn vertex_n(t: Triangle, i: int) Vertex = if i == 0 { t.a } else if i == 1 { t.b } else { t.c }
 
-// Los vértices en el orden que va con la normal: así la GPU sabe qué cara es la de
-// frente (para una_cara en un Trazo).
-fn orientado(t: Triangulo) Triangulo =
-    if punto(cruz(menos(t.b.p, t.a.p), menos(t.c.p, t.a.p)), t.normal) < 0.0 { t with { b: t.c, c: t.b } } else { t }
+// The vertices in the order that matches the normal, so the GPU knows which side
+// is the front (for one_sided in a Draw).
+fn oriented(t: Triangle) Triangle =
+    if dot(cross(sub(t.b.p, t.a.p), sub(t.c.p, t.a.p)), t.normal) < 0.0 { t with { b: t.c, c: t.b } } else { t }
 
-fn valor_de_vertice(ts: []Triangulo, k: int) f32 = {
-    let t = orientado(ts[k / 33])
-    let v = vertice_n(t, k % 33 / 11)
+fn vertex_value(ts: []Triangle, k: int) f32 = {
+    let t = oriented(ts[k / 33])
+    let v = vertex_n(t, k % 33 / 11)
     let x = match k % 11 {
         0 => v.p.x
         1 => v.p.y
@@ -115,146 +115,146 @@ fn valor_de_vertice(ts: []Triangulo, k: int) f32 = {
     f32(x)
 }
 
-fn malla_de_cajas(cs: []Caja) Malla = malla_de_triangulos(triangulos_de_cajas(cs))
+fn mesh_of_boxes(cs: []Box) Mesh = mesh_of_triangles(box_triangles(cs))
 
-// Un cubo de 1 × 1 × 1 con el centro en el origen.
-fn malla_cubo() Malla = malla_de_cajas([Caja(v3(-0.5, -0.5, -0.5), v3(0.5, 0.5, 0.5), 0, 1.0)])
+// A 1 × 1 × 1 cube centered at the origin.
+fn cube_mesh() Mesh = mesh_of_boxes([Box(v3(-0.5, -0.5, -0.5), v3(0.5, 0.5, 0.5), 0, 1.0)])
 
-// ------------------------------------------------------------------ texturas y colores
+// ------------------------------------------------------------------ textures and colors
 
-fn textura_de(img: Imagen, suave: bool) Textura = Textura(img.ancho, img.alto, img.px, suave)
+fn texture_of(img: Image, smooth: bool) Texture = Texture(img.width, img.height, img.px, smooth)
 
-fn textura_color(c: i32) Textura = Textura(1, 1, [c], false)
+fn color_texture(c: i32) Texture = Texture(1, 1, [c], false)
 
-// El byte alto de un color es su transparencia: 0 es opaco (como los de rgb) y 255,
-// invisible. Lo usan Pantalla encima del 3D, las texturas y los tintes.
-fn transparente() i32 = i32(-16_777_216)
+// The high byte of a color is its transparency: 0 is opaque (like those of rgb) and
+// 255, invisible. Screen on top of the 3D, textures and tints use it.
+fn transparent() i32 = i32(-16_777_216)
 
-// El color c con transparencia t, de 0.0 (opaco) a 1.0 (invisible).
-fn con_transparencia(c: i32, t: float) i32 =
+// The color c with transparency t, from 0.0 (opaque) to 1.0 (invisible).
+fn with_transparency(c: i32, t: float) i32 =
     i32((int(c) + 4_294_967_296) % 16_777_216 + min(max(int(t * 255.0 + 0.5), 0), 255) * 16_777_216)
 
-// La transparencia de un color, de 0.0 a 1.0.
-fn transparencia(c: i32) float = float((int(c) + 4_294_967_296) % 4_294_967_296 / 16_777_216) / 255.0
+// The transparency of a color, from 0.0 to 1.0.
+fn transparency(c: i32) float = float((int(c) + 4_294_967_296) % 4_294_967_296 / 16_777_216) / 255.0
 
-// Un color como valores de 0 a 1 (para un uniforme vec3, o vec4 con la opacidad).
-fn color_f32(c: i32) []f32 = a_f32([float(rojo(c)) / 255.0, float(verde(c)) / 255.0, float(azul(c)) / 255.0])
+// A color as values from 0 to 1 (for a vec3 uniform, or a vec4 with the opacity).
+fn color_f32(c: i32) []f32 = to_f32([float(red(c)) / 255.0, float(green(c)) / 255.0, float(blue(c)) / 255.0])
 
-fn color4_f32(c: i32) []f32 = color_f32(c) + [f32(1.0 - transparencia(c))]
+fn color4_f32(c: i32) []f32 = color_f32(c) + [f32(1.0 - transparency(c))]
 
-fn v3_f32(v: V3) []f32 = a_f32([v.x, v.y, v.z])
+fn v3_f32(v: V3) []f32 = to_f32([v.x, v.y, v.z])
 
-// Cómo se mezcla un trazo con lo que ya está dibujado (el campo mezcla de Trazo).
-fn mezcla_opaca() int = 0
-fn mezcla_alfa() int = 1     // transparencia: vidrio, agua, humo
-fn mezcla_suma() int = 2     // suma su luz: fuego, chispas, brillos
+// How a draw blends with what is already drawn (the blend field of Draw).
+fn blend_opaque() int = 0
+fn blend_alpha() int = 1   // transparency: glass, water, smoke
+fn blend_add() int = 2     // adds its light: fire, sparks, glows
 
-// ------------------------------------------------------------------ el sombreador básico
+// ------------------------------------------------------------------ the basic shader
 
-// Textura, un color que la tiñe y una luz que viene de una dirección, más un poco
-// de luz ambiente para que nada quede negro del todo. Sus uniformes: camara (mat4),
-// modelo (mat4), luz (vec3), tinte (vec4, con la opacidad) y con_copias (1.0 si el
-// trazo tiene copias): 40 valores. Las copias (ver trazo_copias) traen posición,
-// giro, escala y color, en location 8 a 11.
-fn sombreador_basico() Sombreador =
-    Sombreador(basico_vertices(), basico_pixeles(), ["camara", "modelo", "luz", "tinte", "con_copias"])
+// A texture, a color that tints it and a light that comes from one direction, plus
+// a little ambient light so nothing is completely black. Its uniforms: camera
+// (mat4), model (mat4), light (vec3), tint (vec4, with the opacity) and instanced
+// (1.0 if the draw has instances): 40 values. Instances (see instanced_draw) bring
+// position, turn, scale and color, at locations 8 to 11.
+fn basic_shader() Shader =
+    Shader(basic_vertex(), basic_fragment(), ["camera", "model", "light", "tint", "instanced"])
 
-fn basico_vertices() string = `
+fn basic_vertex() string = `
 layout(location = 0) in vec3 pos;
 layout(location = 1) in vec3 normal;
 layout(location = 2) in vec2 uv;
-layout(location = 8) in vec3 copia_pos;
-layout(location = 9) in float copia_giro;
-layout(location = 10) in vec3 copia_escala;
-layout(location = 11) in vec4 copia_color;
-uniform mat4 camara;
-uniform mat4 modelo;
-uniform float con_copias;
-out vec3 normal_mundo;
+layout(location = 8) in vec3 instance_pos;
+layout(location = 9) in float instance_turn;
+layout(location = 10) in vec3 instance_scale;
+layout(location = 11) in vec4 instance_color;
+uniform mat4 camera;
+uniform mat4 model;
+uniform float instanced;
+out vec3 world_normal;
 out vec2 coord;
-out vec4 color_copia;
+out vec4 color_mul;
 
 void main() {
-    mat4 m = modelo;
-    color_copia = vec4(1.0);
-    if (con_copias > 0.5) {
-        float c = cos(copia_giro), s = sin(copia_giro);
-        mat4 copia = mat4(c * copia_escala.x, 0.0, -s * copia_escala.x, 0.0,
-                          0.0, copia_escala.y, 0.0, 0.0,
-                          s * copia_escala.z, 0.0, c * copia_escala.z, 0.0,
-                          copia_pos, 1.0);
-        m = modelo * copia;
-        color_copia = copia_color;
+    mat4 m = model;
+    color_mul = vec4(1.0);
+    if (instanced > 0.5) {
+        float c = cos(instance_turn), s = sin(instance_turn);
+        mat4 inst = mat4(c * instance_scale.x, 0.0, -s * instance_scale.x, 0.0,
+                         0.0, instance_scale.y, 0.0, 0.0,
+                         s * instance_scale.z, 0.0, c * instance_scale.z, 0.0,
+                         instance_pos, 1.0);
+        m = model * inst;
+        color_mul = instance_color;
     }
-    normal_mundo = mat3(m) * normal;
+    world_normal = mat3(m) * normal;
     coord = uv;
-    gl_Position = camara * m * vec4(pos, 1.0);
+    gl_Position = camera * m * vec4(pos, 1.0);
 }
 `
 
-fn basico_pixeles() string = `
-in vec3 normal_mundo;
+fn basic_fragment() string = `
+in vec3 world_normal;
 in vec2 coord;
-in vec4 color_copia;
-uniform vec3 luz;
-uniform vec4 tinte;
-uniform sampler2D textura0;
+in vec4 color_mul;
+uniform vec3 light;
+uniform vec4 tint;
+uniform sampler2D texture0;
 out vec4 color;
 
 void main() {
-    float k = 0.3 + 0.7 * max(dot(normalize(normal_mundo), luz), 0.0);
-    vec4 t = texture(textura0, coord) * tinte * color_copia;
+    float k = 0.3 + 0.7 * max(dot(normalize(world_normal), light), 0.0);
+    vec4 t = texture(texture0, coord) * tint * color_mul;
     color = vec4(t.rgb * k, t.a);
 }
 `
 
-// Un trazo con el sombreador básico. luz es la dirección hacia la luz. Si el tinte
-// tiene transparencia (con_transparencia), el trazo es transparente.
-fn trazo_basico(sombreador: int, malla: int, textura: int, camara: []f32, modelo: []f32, luz: V3, tinte: i32) Trazo = Trazo(
-    sombreador: sombreador,
-    malla: malla,
-    texturas: [textura],
-    valores: camara + modelo + v3_f32(unitario(luz)) + color4_f32(tinte) + [f32(0.0)],
-    mezcla: if transparencia(tinte) > 0.0 { mezcla_alfa() } else { mezcla_opaca() },
-    una_cara: true,
+// A draw with the basic shader. light is the direction towards the light. If the
+// tint has transparency (with_transparency), the draw is transparent.
+fn basic_draw(shader: int, mesh: int, texture: int, camera: []f32, model: []f32, light: V3, tint: i32) Draw = Draw(
+    shader: shader,
+    mesh: mesh,
+    textures: [texture],
+    values: camera + model + v3_f32(normalize(light)) + color4_f32(tint) + [f32(0.0)],
+    blend: if transparency(tint) > 0.0 { blend_alpha() } else { blend_opaque() },
+    one_sided: true,
 )
 
-// ------------------------------------------------------------------ copias
+// ------------------------------------------------------------------ instances
 
-// Muchas copias de una malla en un solo trazo: la GPU las dibuja de una vez. Cada
-// una con su posición, su giro alrededor del eje y (en radianes), su escala y un
-// color que tiñe la textura.
-type Copia { pos: V3, giro: float, escala: V3, color: i32 }
+// Many copies of a mesh in a single draw: the GPU draws them all at once. Each one
+// has its position, its turn around the y axis (in radians), its scale and a color
+// that tints the texture.
+type Instance { pos: V3, turn: float, scale: V3, color: i32 }
 
-fn valor_de_copia(c: Copia, k: int) float = match k {
+fn instance_value(c: Instance, k: int) float = match k {
     0 => c.pos.x
     1 => c.pos.y
     2 => c.pos.z
-    3 => c.giro
-    4 => c.escala.x
-    5 => c.escala.y
-    6 => c.escala.z
-    7 => float(rojo(c.color)) / 255.0
-    8 => float(verde(c.color)) / 255.0
-    9 => float(azul(c.color)) / 255.0
-    else => 1.0 - transparencia(c.color)
+    3 => c.turn
+    4 => c.scale.x
+    5 => c.scale.y
+    6 => c.scale.z
+    7 => float(red(c.color)) / 255.0
+    8 => float(green(c.color)) / 255.0
+    9 => float(blue(c.color)) / 255.0
+    else => 1.0 - transparency(c.color)
 }
 
-// Los datos de las copias, como los quiere Trazo.copias (11 valores por copia).
-fn datos_de_copias(cs: []Copia) []f32 = range(len(cs) * 11) |> map(k => f32(valor_de_copia(cs[k / 11], k % 11)))
+// The instance data, as Draw.instances wants it (11 values per instance).
+fn instance_data(cs: []Instance) []f32 = range(len(cs) * 11) |> map(k => f32(instance_value(cs[k / 11], k % 11)))
 
-fn hay_transparencia(cs: []Copia, tinte: i32) bool =
-    transparencia(tinte) > 0.0 or (cs |> filter(c => transparencia(c.color) > 0.0) |> count) > 0
+fn has_transparency(cs: []Instance, tint: i32) bool =
+    transparency(tint) > 0.0 or (cs |> filter(c => transparency(c.color) > 0.0) |> count) > 0
 
-// Un trazo con el sombreador básico que dibuja todas las copias. modelo se aplica a
-// todas (matriz_identidad() si no hace falta).
-fn trazo_copias(sombreador: int, malla: int, textura: int, camara: []f32, modelo: []f32, copias: []Copia, luz: V3, tinte: i32) Trazo = Trazo(
-    sombreador: sombreador,
-    malla: malla,
-    texturas: [textura],
-    valores: camara + modelo + v3_f32(unitario(luz)) + color4_f32(tinte) + [f32(1.0)],
-    mezcla: if hay_transparencia(copias, tinte) { mezcla_alfa() } else { mezcla_opaca() },
-    copias: datos_de_copias(copias),
-    por_copia: [3, 1, 3, 4],
-    una_cara: true,
+// A draw with the basic shader that draws every instance. model applies to all of
+// them (identity_matrix() if not needed).
+fn instanced_draw(shader: int, mesh: int, texture: int, camera: []f32, model: []f32, instances: []Instance, light: V3, tint: i32) Draw = Draw(
+    shader: shader,
+    mesh: mesh,
+    textures: [texture],
+    values: camera + model + v3_f32(normalize(light)) + color4_f32(tint) + [f32(1.0)],
+    blend: if has_transparency(instances, tint) { blend_alpha() } else { blend_opaque() },
+    instances: instance_data(instances),
+    per_instance: [3, 1, 3, 4],
+    one_sided: true,
 )

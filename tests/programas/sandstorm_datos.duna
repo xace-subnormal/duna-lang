@@ -6,30 +6,30 @@ fn redondear(x: f32) float = floor(float(x) * 1000.0 + 0.5) / 1000.0
 fn ver(m: []f32) []float = m |> map(x => redondear(x))
 
 init {
-    let a = matriz_por(matriz_traslacion(v3(1.0, 2.0, 3.0)), matriz_escala(v3(2.0, 2.0, 2.0)))
+    let a = matrix_mul(translation_matrix(v3(1.0, 2.0, 3.0)), scale_matrix(v3(2.0, 2.0, 2.0)))
     print(ver(a))
-    print(ver(matriz_por(matriz_identidad(), a)) == ver(a), ver(matriz_por(a, matriz_identidad())) == ver(a))
+    print(ver(matrix_mul(identity_matrix(), a)) == ver(a), ver(matrix_mul(a, identity_matrix())) == ver(a))
     // Un giro de 90° lleva +z a +x, como el yaw de una cámara.
-    let g = matriz_giro_y(1.5707963267948966)
+    let g = rotation_y(1.5707963267948966)
     print(redondear(g[8]), redondear(g[9]), redondear(g[10]))
     // Un punto 5 m delante de la cámara cae en el centro de la pantalla.
-    let cam = matriz_camara(Camara(v3(0.0, 0.0, 0.0), 0.0, 0.0, 1.5), 1.6)
+    let cam = camera_matrix(Camera(v3(0.0, 0.0, 0.0), 0.0, 0.0, 1.5), 1.6)
     let w = cam[11] * f32(5.0) + cam[15]
     print(redondear(cam[8] * f32(5.0) / w), redondear(cam[9] * f32(5.0) / w), redondear(w))
-    let cubo = malla_cubo()
-    print(len(cubo.datos), "valores,", len(cubo.datos) / 11, "vértices", cubo.atributos, len(cubo.indices))
-    Gpu = RecursosGpu([cubo], [textura_color(rgb(255, 0, 0))], [sombreador_basico()])
-    Dibujo = Lienzo(rgb(1, 2, 3), [trazo_basico(0, 0, 0, cam, matriz_identidad(), v3(0.0, 1.0, 0.0), blanco())])
-    print(len(Dibujo.trazos[0].valores), "valores en el trazo; sin ventana, Gpu y Dibujo no dibujan nada")
+    let cubo = cube_mesh()
+    print(len(cubo.vertices), "valores,", len(cubo.vertices) / 11, "vértices", cubo.attributes, len(cubo.indices))
+    Gpu = GpuResources([cubo], [color_texture(rgb(255, 0, 0))], [basic_shader()])
+    Drawing = Canvas(rgb(1, 2, 3), [basic_draw(0, 0, 0, cam, identity_matrix(), v3(0.0, 1.0, 0.0), white())])
+    print(len(Drawing.draws[0].values), "valores en el trazo; sin ventana, Gpu y Dibujo no dibujan nada")
     // Transparencia: el byte alto del color. rojo, verde y azul no cambian.
-    let vidrio = con_transparencia(rgb(10, 20, 30), 0.5)
-    print(transparencia(vidrio), rojo(vidrio), verde(vidrio), azul(vidrio), transparencia(rgb(10, 20, 30)))
-    print(transparencia(transparente()), con_transparencia(vidrio, 0.0) == rgb(10, 20, 30))
-    let t = trazo_basico(0, 0, 0, cam, matriz_identidad(), v3(0.0, 1.0, 0.0), vidrio)
-    print("mezcla", t.mezcla, "una cara", t.una_cara, "copias", len(t.copias))
+    let vidrio = with_transparency(rgb(10, 20, 30), 0.5)
+    print(transparency(vidrio), red(vidrio), green(vidrio), blue(vidrio), transparency(rgb(10, 20, 30)))
+    print(transparency(transparent()), with_transparency(vidrio, 0.0) == rgb(10, 20, 30))
+    let t = basic_draw(0, 0, 0, cam, identity_matrix(), v3(0.0, 1.0, 0.0), vidrio)
+    print("mezcla", t.blend, "una cara", t.one_sided, "copias", len(t.instances))
     // Copias: 11 valores por copia (posición, giro, escala y color con opacidad).
-    let cs = range(3) |> map(i => Copia(v3(float(i), 0.0, 0.0), 0.5, v3(1.0, 2.0, 1.0), rgb(255, 0, 0)))
-    let tc = trazo_copias(0, 0, 0, cam, matriz_identidad(), cs, v3(0.0, 1.0, 0.0), blanco())
-    print(len(tc.copias), tc.por_copia, tc.mezcla, ver(tc.copias[11:22]))
-    print(Trazo(sombreador: 1, malla: 0))
+    let cs = range(3) |> map(i => Instance(v3(float(i), 0.0, 0.0), 0.5, v3(1.0, 2.0, 1.0), rgb(255, 0, 0)))
+    let tc = instanced_draw(0, 0, 0, cam, identity_matrix(), cs, v3(0.0, 1.0, 0.0), white())
+    print(len(tc.instances), tc.per_instance, tc.blend, ver(tc.instances[11:22]))
+    print(Draw(shader: 1, mesh: 0))
 }

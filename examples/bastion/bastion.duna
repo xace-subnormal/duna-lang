@@ -42,44 +42,44 @@ arena Control {
 }
 
 process simular
-    on     changed(Cuadro)
-    read   Cuadro, Teclas, Raton, Mundo, Pausa
+    on     changed(Frame)
+    read   Frame, Keys, Mouse, Mundo, Pausa
     update Juego
 = if not Pausa {
-    Juego = paso(Mundo.cajas, Juego, leer_entrada(Cuadro.dt, Teclas, Raton))
+    Juego = paso(Mundo.cajas, Juego, leer_entrada(Frame.dt, Keys, Mouse))
 }
 
 process medir
-    on     changed(Cuadro)
-    read   Cuadro
+    on     changed(Frame)
+    read   Frame
     update Fps
 = {
     // Promedio móvil de cuadros por segundo.
-    let ahora = if Cuadro.dt > 0.0 { 1.0 / Cuadro.dt } else { 60.0 }
+    let ahora = if Frame.dt > 0.0 { 1.0 / Frame.dt } else { 60.0 }
     Fps = int(float(Fps) * 0.9 + ahora * 0.1)
 }
 
 process dibujar
     on    changed(Juego), changed(Pausa)
     read  Juego, Mundo, Tex, Pausa, Fps
-    write Pantalla
+    write Screen
 = {
-    Pantalla = cuadro_final(Juego, Mundo, Tex, Pausa, Fps)
+    Screen = cuadro_final(Juego, Mundo, Tex, Pausa, Fps)
 }
 
 process teclas
-    on     each(Tecla)
-    read   Tecla
+    on     each(Key)
+    read   Key
     update Pausa
 = {
-    if Tecla == "esc" {
+    if Key == "esc" {
         Pausa = not Pausa
-        capturar_raton(not Pausa)
-    } else if Tecla == "r" {
+        capture_mouse(not Pausa)
+    } else if Key == "r" {
         load Partida
         Pausa = false
-        capturar_raton(true)
-    } else if Tecla == "x" and Pausa {
+        capture_mouse(true)
+    } else if Key == "x" and Pausa {
         exit()
     }
 }
@@ -95,7 +95,7 @@ fn entrada_bench(k: int) Entrada =
 fn simular_bench(n: Nivel) Sim = range(cuadros_bench()) |> fold(sim_inicial(), (s, k) => paso(n.cajas, s, entrada_bench(k)))
 
 init {
-    if len(Argumentos) > 0 and Argumentos[0] == "bench" {
+    if len(Args) > 0 and Args[0] == "bench" {
         let n = construir_nivel()
         let tex = generar_texturas()
         let s = simular_bench(n)
@@ -104,8 +104,8 @@ init {
         print("cuadro: {px |> map(c => int(c) % 1_000) |> sum}")
         exit()     // Tecla queda escuchando la entrada: sin esto, esperaría su fin
     } else {
-        ventana("Bastión", ancho(), alto())
-        capturar_raton(true)
+        window("Bastión", ancho(), alto())
+        capture_mouse(true)
         load Recursos
         load Partida
         load Control

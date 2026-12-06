@@ -1,8 +1,8 @@
 # 14. Gráficos
 
 Un juego necesita una ventana, el teclado, el ratón y una forma de dibujar 60
-veces por segundo. En Duna todo eso son **datos del sistema**, como `Tecla` y
-`Linea` (capítulo 11): el programa no llama a ninguna biblioteca de C ni usa
+veces por segundo. En Duna todo eso son **datos del sistema**, como `Key` y
+`Line` (capítulo 11): el programa no llama a ninguna biblioteca de C ni usa
 `unsafe`.
 
 Al final del capítulo verás cómo usar la tarjeta gráfica con `sandstorm`.
@@ -14,23 +14,23 @@ MSYS2: `mingw-w64-ucrt-x86_64-sdl3`.
 
 ## Una ventana
 
-`ventana(titulo, ancho, alto)` abre una ventana con ese tamaño en píxeles. El
+`window(titulo, ancho, alto)` abre una ventana con ese tamaño en píxeles. El
 runtime la agranda al mayor múltiplo entero que entre en el monitor, así que un
 juego de 160 × 100 se ve nítido, con píxeles grandes. A partir de ahí hay cuatro
 datos nuevos:
 
 | Dato | Contenido |
 |---|---|
-| `Cuadro: Fotograma` | se publica una vez por cuadro del monitor: `{ numero: int, dt: float }`; `dt` son los segundos desde el anterior |
-| `Pantalla: []i32` | la **escribe el programa**: ancho × alto colores, fila por fila |
-| `Teclas: []string` | las teclas apretadas en este momento |
-| `Raton: EstadoRaton` | `{ x, y, dx, dy: float, izquierdo, derecho, medio: bool, rueda: int }` |
+| `Frame: FrameInfo` | se publica una vez por cuadro del monitor: `{ number: int, dt: float }`; `dt` son los segundos desde el anterior |
+| `Screen: []i32` | la **escribe el programa**: ancho × alto colores, fila por fila |
+| `Keys: []string` | las teclas apretadas en este momento |
+| `Mouse: MouseState` | `{ x, y, dx, dy: float, left, right, middle: bool, wheel: int }` |
 
 Este programa pinta un degradé que se mueve con el tiempo y se aclara cerca del
 ratón:
 
 ```duna
-use grafico
+use graphics
 
 fn ancho() int = 160
 fn alto() int = 100
@@ -40,22 +40,22 @@ arena Escena {
 }
 
 process avanzar
-    on     changed(Cuadro)
-    read   Cuadro
+    on     changed(Frame)
+    read   Frame
     update T
 = {
-    T = T + Cuadro.dt
+    T = T + Frame.dt
 }
 
 process dibujar
     on    changed(T)
-    read  T, Raton
-    write Pantalla
+    read  T, Mouse
+    write Screen
 = {
-    Pantalla = range(ancho() * alto()) |> map(i => pixel(i % ancho(), i / ancho(), T, Raton))
+    Screen = range(ancho() * alto()) |> map(i => pixel(i % ancho(), i / ancho(), T, Mouse))
 }
 
-fn pixel(x: int, y: int, t: float, r: EstadoRaton) i32 = {
+fn pixel(x: int, y: int, t: float, r: MouseState) i32 = {
     let ola = 0.5 + 0.5 * sin(float(x) / 20.0 + t * 2.0)
     let dx = float(x) - r.x
     let dy = float(y) - r.y
@@ -64,14 +64,14 @@ fn pixel(x: int, y: int, t: float, r: EstadoRaton) i32 = {
 }
 
 process salir
-    on   each(Tecla)
-    read Tecla
+    on   each(Key)
+    read Key
 = {
-    if Tecla == "esc" { exit() }
+    if Key == "esc" { exit() }
 }
 
 init {
-    ventana("Mi primera ventana", ancho(), alto())
+    window("Mi primera ventana", ancho(), alto())
     load Escena
     start avanzar
     start dibujar
@@ -79,13 +79,13 @@ init {
 }
 ```
 
-Fíjate en el bucle del juego: no hay ninguno. `Cuadro` cambia una vez por cuadro
+Fíjate en el bucle del juego: no hay ninguno. `Frame` cambia una vez por cuadro
 del monitor; eso despierta a `avanzar`, que cambia `T`; eso despierta a
-`dibujar`, que escribe `Pantalla`; y el runtime muestra `Pantalla` cuando cambia.
+`dibujar`, que escribe `Screen`; y el runtime muestra `Screen` cuando cambia.
 Es el mismo modelo de datos y procesos de los capítulos 7 y 8, con otra fuente de
 eventos. Cerrar la ventana termina el programa.
 
-Si `Pantalla` no tiene exactamente ancho × alto elementos, el programa falla con
+Si `Screen` no tiene exactamente ancho × alto elementos, el programa falla con
 un mensaje que dice cuántos tiene y cuántos debería tener.
 
 ## Dibujar es calcular
@@ -99,19 +99,19 @@ Para los gráficos hay cinco funciones matemáticas incluidas, además de `sqrt`
 `abs`: `sin`, `cos`, `tan`, `atan2(y, x)` y `floor`.
 
 Que el dibujo sea una función pura tiene otra ventaja: se puede probar sin
-ventana. Este programa usa la fuente de [`lib/grafico`](../lib/grafico.duna) y,
+ventana. Este programa usa la fuente de [`lib/graphics`](../lib/graphics.duna) y,
 en vez de mandar los píxeles a la pantalla, los imprime con `#` y `.`:
 
 ```duna
-use grafico
+use graphics
 
-fn fila(t: Texto, y: int) string = range(ancho_texto(t.n, 1)) |> map(x => if en_texto(t, x, y) { "#" } else { "." }) |> join("")
+fn fila(t: Text, y: int) string = range(text_width(t.n, 1)) |> map(x => if in_text(t, x, y) { "#" } else { "." }) |> join("")
 
 init {
-    let t = texto("¡Hola!", 0, 0, 1, blanco())
-    print(range(alto_texto(1)) |> map(y => fila(t, y)) |> join("\n"))
-    let violeta = mezclar_color(rgb(255, 0, 0), rgb(0, 0, 255), 0.5)
-    print(rojo(violeta), verde(violeta), azul(violeta))
+    let t = text("¡Hola!", 0, 0, 1, white())
+    print(range(text_height(1)) |> map(y => fila(t, y)) |> join("\n"))
+    let violeta = mix_color(rgb(255, 0, 0), rgb(0, 0, 255), 0.5)
+    print(red(violeta), green(violeta), blue(violeta))
 }
 ```
 
@@ -126,22 +126,22 @@ init {
 128 0 127
 ```
 
-## La biblioteca grafico
+## La biblioteca graphics
 
-`use grafico` trae lo básico para dibujar en 2D:
+`use graphics` trae lo básico para dibujar en 2D:
 
 - **Colores.** Un color es un `i32` con la forma `0xRRGGBB`. `rgb(r, g, b)` va
-  de 0 a 255 y `rgbf` de 0.0 a 1.0; `rojo`, `verde` y `azul` lo desarman.
-  `mezclar_color(a, b, t)`, `escalar_color(c, k)` y `sumar_color(a, b)` sirven
+  de 0 a 255 y `rgbf` de 0.0 a 1.0; `red`, `green` y `blue` lo desarman.
+  `mix_color(a, b, t)`, `scale_color(c, k)` y `add_color(a, b)` sirven
   para sombras, luces y transparencias.
-- **Imágenes.** `imagen(ancho, alto, f)` crea una `Imagen` llamando a
-  `f(x, y)` por cada píxel: así se generan texturas con código. `muestrear(img,
+- **Imágenes.** `image(ancho, alto, f)` crea una `Image` llamando a
+  `f(x, y)` por cada píxel: así se generan texturas con código. `sample(img,
   u, v)` lee el color en las coordenadas `u` y `v` (de 0 a 1, y se repiten).
-- **Texto.** `texto(s, x, y, escala, color)` prepara un texto con una fuente de
-  5 × 7 píxeles que tiene acentos, ñ, ¿ y ¡. `en_texto(t, x, y)` dice si el
-  píxel `(x, y)` cae sobre una letra, y `sobre_texto(t, x, y, fondo)` da su
-  color: el del texto si cae encima y `fondo` si no. `ancho_texto(n, escala)` y
-  `alto_texto(escala)` miden un texto de `n` caracteres. Las letras
+- **Texto.** `text(s, x, y, escala, color)` prepara un texto con una fuente de
+  5 × 7 píxeles que tiene acentos, ñ, ¿ y ¡. `in_text(t, x, y)` dice si el
+  píxel `(x, y)` cae sobre una letra, y `over_text(t, x, y, fondo)` da su
+  color: el del texto si cae encima y `fondo` si no. `text_width(n, escala)` y
+  `text_height(escala)` miden un texto de `n` caracteres. Las letras
   minúsculas se dibujan como mayúsculas.
 
 Prepara los textos **una vez por cuadro**, fuera del `map`, y pásalos a la
@@ -151,53 +151,53 @@ función de cada píxel. Si los preparas dentro, se calculan una vez por píxel.
 
 Hay dos formas de leer el teclado, y sirven para cosas distintas:
 
-- `Teclas` dice qué está apretado **ahora**. Es lo que sirve para moverse:
+- `Keys` dice qué está apretado **ahora**. Es lo que sirve para moverse:
   mientras `"w"` esté en la lista, el personaje avanza. Los nombres son de la
   posición física de la tecla (en un teclado francés, la tecla de la W también es
-  `"w"`), y los especiales son `"espacio"`, `"shift"`, `"ctrl"`, `"alt"`, `"esc"`,
+  `"w"`), y los especiales son `"space"`, `"shift"`, `"ctrl"`, `"alt"`, `"esc"`,
   `"enter"` y las flechas.
-- `Tecla` llega **una vez por pulsación**, con `on each(Tecla)`, igual que en la
+- `Key` llega **una vez por pulsación**, con `on each(Key)`, igual que en la
   terminal. Es lo que sirve para acciones: pausar, saltar, escribir. Con una
   ventana abierta, las teclas vienen de la ventana.
 
-`Raton` tiene la posición en píxeles de tu `Pantalla` (no de la ventana
+`Mouse` tiene la posición en píxeles de tu `Screen` (no de la ventana
 agrandada), cuánto se movió desde el cuadro anterior (`dx`, `dy`), los botones y
-la rueda. `capturar_raton(true)` esconde el cursor y lo deja fijo, para mirar
+la rueda. `capture_mouse(true)` esconde el cursor y lo deja fijo, para mirar
 alrededor como en un juego en primera persona: ahí solo importan `dx` y `dy`.
 
-## 3D con tres
+## 3D con three
 
-`use tres` dibuja en 3D por software: le das triángulos, una cámara y una
+`use three` dibuja en 3D por software: le das triángulos, una cámara y una
 función que decide el color de cada píxel, y devuelve los píxeles. Los
-triángulos se arman fácil con cajas: `triangulos_de_cajas`. Esta escena es una
+triángulos se arman fácil con cajas: `box_triangles`. Esta escena es una
 caja sobre un piso, dibujada en 48 × 20 caracteres:
 
 ```duna
-use tres
-use grafico
+use three
+use graphics
 
 fn ancho() int = 48
 fn alto() int = 20
 
 // Cuánta luz recibe cada punto: depende del ángulo entre su cara y la luz.
-fn sombrear(f: Fragmento) i32 = if f.tri < 0 { negro() } else {
-    let luz = unitario(v3(-0.8, 0.5, -0.6))
-    let k = 0.15 + 0.85 * max(punto(f.normal, luz), 0.0)
+fn sombrear(f: Fragment) i32 = if f.tri < 0 { black() } else {
+    let luz = normalize(v3(-0.8, 0.5, -0.6))
+    let k = 0.15 + 0.85 * max(dot(f.normal, luz), 0.0)
     rgbf(k, k, k)
 }
 
 fn caracter(c: i32) string = {
     let tonos = " .:-=+*#%@"
-    tonos[min(rojo(c) * len(tonos) / 256, len(tonos) - 1)]
+    tonos[min(red(c) * len(tonos) / 256, len(tonos) - 1)]
 }
 
 fn fila(px: []i32, y: int) string = range(ancho()) |> map(x => caracter(px[y * ancho() + x])) |> join("")
 
 init {
-    let caja = Caja(v3(-1.0, 0.0, -1.0), v3(1.0, 2.0, 1.0), 1, 1.0)
-    let piso = Caja(v3(-4.0, -0.2, -4.0), v3(4.0, 0.0, 4.0), 1, 1.0)
-    let cam = Camara(v3(3.0, 3.0, -4.5), -0.6, -0.4, 1.2)
-    let px = dibujar3d(triangulos_de_cajas([caja, piso]), cam, ancho(), alto(), sombrear)
+    let caja = Box(v3(-1.0, 0.0, -1.0), v3(1.0, 2.0, 1.0), 1, 1.0)
+    let piso = Box(v3(-4.0, -0.2, -4.0), v3(4.0, 0.0, 4.0), 1, 1.0)
+    let cam = Camera(v3(3.0, 3.0, -4.5), -0.6, -0.4, 1.2)
+    let px = draw3d(box_triangles([caja, piso]), cam, ancho(), alto(), sombrear)
     print(range(alto()) |> map(y => fila(px, y)) |> join("\n"))
 }
 ```
@@ -227,16 +227,16 @@ init {
 
 Las piezas:
 
-- Una `Caja` va de la esquina `lo` a la `hi`; el tercer campo es su material (un
+- Una `Box` va de la esquina `lo` a la `hi`; el tercer campo es su material (un
   número que tu sombreador interpreta como quiera) y el cuarto, cada cuántos
   metros se repite la textura.
-- La `Camara` tiene posición, `yaw` (girar a los lados), `pitch` (mirar arriba o
+- La `Camera` tiene posición, `yaw` (girar a los lados), `pitch` (mirar arriba o
   abajo) y el ángulo de visión horizontal, en radianes.
-- El sombreador recibe un `Fragmento`: qué triángulo se ve en ese píxel (`tri`, o
+- El sombreador recibe un `Fragment`: qué triángulo se ve en ese píxel (`tri`, o
   -1 si no hay ninguno), su `material`, el punto del mundo (`pos`), la `normal`
-  de la cara, la distancia (`prof`) y las coordenadas de textura (`u`, `v`).
+  de la cara, la distancia (`depth`) y las coordenadas de textura (`u`, `v`).
 
-`dibujar3d` recorta los triángulos que cruzan la cámara, descarta las caras de
+`draw3d` recorta los triángulos que cruzan la cámara, descarta las caras de
 espaldas, parte la pantalla en bloques y, en cada píxel, se queda con el
 triángulo más cercano. Todo son `map`, así que corre en todos los núcleos. Con
 eso se puede hacer bastante: [`examples/bastion/`](../examples/bastion/) es un
@@ -244,20 +244,20 @@ juego de disparos estilo Quake con texturas, luces con sombras, enemigos y HUD.
 
 ## 3D en la tarjeta gráfica: sandstorm
 
-`tres` dibuja con el procesador: cada píxel lo calcula una función tuya, repartida
+`three` dibuja con el procesador: cada píxel lo calcula una función tuya, repartida
 entre los núcleos. Es simple y se puede probar sin ventana, pero el costo crece con
 la cantidad de píxeles, y por eso Bastión usa una resolución baja.
 
 `use sandstorm` dibuja con la **tarjeta gráfica** (la GPU), que está hecha para eso:
 la ventana se ve a su resolución real y con miles de triángulos. Tu programa sigue
-siendo solo Duna, y la idea es la misma que con `Pantalla`: no llamas a funciones de
+siendo solo Duna, y la idea es la misma que con `Screen`: no llamas a funciones de
 dibujo, escribes datos. Son dos:
 
 - **`Gpu`**: lo que la tarjeta tiene que conocer. Las **mallas** (las formas, hechas
   de triángulos), las **texturas** (las imágenes que se pegan sobre ellas) y los
   **sombreadores** (los programas que deciden el color de cada píxel). Se escribe
   pocas veces, por ejemplo en `init`.
-- **`Dibujo`**: lo que se dibuja en este cuadro. Un color de fondo y una lista de
+- **`Drawing`**: lo que se dibuja en este cuadro. Un color de fondo y una lista de
   **trazos**; cada trazo es «esta malla, con esta textura y este sombreador, en esta
   posición».
 
@@ -276,33 +276,33 @@ arena Escena {
 }
 
 process girar
-    on     changed(Cuadro)
-    read   Cuadro
+    on     changed(Frame)
+    read   Frame
     update Angulo
 = {
-    Angulo = Angulo + Cuadro.dt
+    Angulo = Angulo + Frame.dt
 }
 
 process dibujar
     on    changed(Angulo)
     read  Angulo
-    write Dibujo
+    write Drawing
 = {
-    let cam = matriz_camara(Camara(v3(0.0, 1.5, -3.0), 0.0, -0.4, 1.2), float(ancho()) / float(alto()))
-    let modelo = matriz_giro_y(Angulo)
-    Dibujo = Lienzo(rgb(30, 40, 70), [trazo_basico(0, 0, 0, cam, modelo, v3(0.3, 1.0, -0.5), blanco())])
+    let cam = camera_matrix(Camera(v3(0.0, 1.5, -3.0), 0.0, -0.4, 1.2), float(ancho()) / float(alto()))
+    let modelo = rotation_y(Angulo)
+    Drawing = Canvas(rgb(30, 40, 70), [basic_draw(0, 0, 0, cam, modelo, v3(0.3, 1.0, -0.5), white())])
 }
 
 process salir
-    on   each(Tecla)
-    read Tecla
+    on   each(Key)
+    read Key
 = {
-    if Tecla == "esc" { exit() }
+    if Key == "esc" { exit() }
 }
 
 init {
-    ventana("Un cubo en la GPU", ancho(), alto())
-    Gpu = RecursosGpu([malla_cubo()], [textura_de(imagen(32, 32, ajedrez), false)], [sombreador_basico()])
+    window("Un cubo en la GPU", ancho(), alto())
+    Gpu = GpuResources([cube_mesh()], [texture_of(image(32, 32, ajedrez), false)], [basic_shader()])
     load Escena
     start girar
     start dibujar
@@ -312,56 +312,56 @@ init {
 
 Las piezas:
 
-- `RecursosGpu(mallas, texturas, sombreadores)` son tres listas. Aquí, un cubo, una
-  textura de ajedrez hecha con `imagen` (como en `grafico`) y el sombreador que trae
+- `GpuResources(meshes, textures, shaders)` son tres listas. Aquí, un cubo, una
+  textura de ajedrez hecha con `image` (como en `graphics`) y el sombreador que trae
   la biblioteca, con textura y una luz.
-- `trazo_basico(0, 0, 0, ...)` usa el sombreador 0, la malla 0 y la textura 0: los
+- `basic_draw(0, 0, 0, ...)` usa el sombreador 0, la malla 0 y la textura 0: los
   trazos se refieren a lo que hay en `Gpu` por su **posición** en cada lista. Después
   van la cámara, el **modelo** (dónde está y cómo está girado el objeto), de dónde
   viene la luz y un color que tiñe la textura.
 - Las posiciones y los giros son **matrices**, listas de 16 números. No hace falta
-  entenderlas para usarlas: `matriz_camara` sale de una `Camara` de `tres`, y
-  `matriz_traslacion`, `matriz_giro_y` y `matriz_escala` mueven, giran y agrandan.
-  `matriz_por(a, b)` junta dos: primero `b`, después `a`.
-- `ancho()` y `alto()` siguen siendo el tamaño de `Pantalla`, pero la tarjeta dibuja
-  con todos los píxeles de la ventana. Si además escribes `Pantalla`, se dibuja
-  encima, y los píxeles `transparente()` dejan ver el 3D: así se hace el marcador.
+  entenderlas para usarlas: `camera_matrix` sale de una `Camera` de `three`, y
+  `translation_matrix`, `rotation_y` y `scale_matrix` mueven, giran y agrandan.
+  `matrix_mul(a, b)` junta dos: primero `b`, después `a`.
+- `ancho()` y `alto()` siguen siendo el tamaño de `Screen`, pero la tarjeta dibuja
+  con todos los píxeles de la ventana. Si además escribes `Screen`, se dibuja
+  encima, y los píxeles `transparent()` dejan ver el 3D: así se hace el marcador.
 
-Para mallas más grandes, `malla_de_cajas` arma una sola malla con muchas cajas de
-`tres`, como los niveles de Bastión. [`examples/sandstorm/cubos.duna`](../examples/sandstorm/cubos.duna)
+Para mallas más grandes, `mesh_of_boxes` arma una sola malla con muchas cajas de
+`three`, como los niveles de Bastión. [`examples/sandstorm/cubos.duna`](../examples/sandstorm/cubos.duna)
 mueve la cámara con WASD entre 49 cubos y muestra los cuadros por segundo con
-`Pantalla`.
+`Screen`.
 
 ### Transparencias y copias
 
-Un color puede ser **transparente**: `con_transparencia(c, 0.5)` es el color `c` a
-medias, y `transparente()`, invisible. Si el tinte de `trazo_basico` es transparente,
+Un color puede ser **transparente**: `with_transparency(c, 0.5)` es el color `c` a
+medias, y `transparent()`, invisible. Si el tinte de `basic_draw` es transparente,
 el objeto también: sirve para vidrio, agua o un fantasma. La tarjeta dibuja primero
 todo lo opaco y después lo transparente, en el orden de la lista; si dos objetos
 transparentes se tapan, pon primero el más lejano. Para fuego o chispas, que suman
-su luz a lo que hay detrás, cambia la mezcla: `trazo_basico(...) with { mezcla:
-mezcla_suma() }`.
+su luz a lo que hay detrás, cambia la mezcla: `basic_draw(...) with { blend:
+blend_add() }`.
 
 Para dibujar **muchas veces la misma malla**, como un bosque, una multitud o
-partículas, no hace falta un trazo por objeto: `trazo_copias` dibuja todas las
+partículas, no hace falta un trazo por objeto: `instanced_draw` dibuja todas las
 copias de una vez, y la tarjeta las reparte entre sus miles de núcleos. Cada
-`Copia` tiene su posición, su giro, su escala y su color:
+`Instance` tiene su posición, su giro, su escala y su color:
 
 ```duna-fragmento
 // Cada cubo sube y baja con una ola, y gira.
-fn cubo(i: int, t: float) Copia = {
+fn cubo(i: int, t: float) Instance = {
     let x = float(i % 20 - 10) * 2.0
     let z = float(i / 20) * 2.0
     let y = -0.3 + 0.5 * sin(t * 1.5 + x * 0.4 + z * 0.3)
-    Copia(v3(x, y, z), t * 0.5 + float(i), v3(1.0, 1.0, 1.0), rgb(255, 230 - i / 2, 200 + i % 50))
+    Instance(v3(x, y, z), t * 0.5 + float(i), v3(1.0, 1.0, 1.0), rgb(255, 230 - i / 2, 200 + i % 50))
 }
 ```
 
 ```duna-fragmento
-    let cubos = trazo_copias(0, 0, 0, cam, matriz_identidad(), range(400) |> map(i => cubo(i, J.t)), luz, blanco())
-    let agua_m = matriz_por(matriz_traslacion(v3(0.0, -0.4, 15.0)), matriz_escala(v3(44.0, 0.05, 50.0)))
-    let agua = trazo_basico(0, 0, 1, cam, agua_m, luz, con_transparencia(rgb(60, 130, 210), 0.55))
-    Dibujo = Lienzo(rgb(40, 50, 80), [piso, cubos, agua])
+    let cubos = instanced_draw(0, 0, 0, cam, identity_matrix(), range(400) |> map(i => cubo(i, J.t)), luz, white())
+    let agua_m = matrix_mul(translation_matrix(v3(0.0, -0.4, 15.0)), scale_matrix(v3(44.0, 0.05, 50.0)))
+    let agua = basic_draw(0, 0, 1, cam, agua_m, luz, with_transparency(rgb(60, 130, 210), 0.55))
+    Drawing = Canvas(rgb(40, 50, 80), [piso, cubos, agua])
 ```
 
 Son 400 cubos que flotan en un agua transparente: tres trazos en total. El programa
@@ -375,7 +375,7 @@ el lenguaje de OpenGL, dentro de un texto entre comillas invertidas `` `...` ``,
 puede ocupar varias líneas (capítulo 2). Este pinta cada cara según hacia dónde mira:
 
 ```duna-fragmento
-fn colores() Sombreador = Sombreador(`
+fn colores() Shader = Shader(`
 layout(location = 0) in vec3 pos;
 layout(location = 1) in vec3 normal;
 uniform mat4 camara;
@@ -398,20 +398,20 @@ void main() {
 
 La lista del final dice en qué orden llegan los valores de cada trazo. Si
 `colores()` es el segundo sombreador de `Gpu`, un trazo que lo usa es
-`Trazo(sombreador: 1, malla: 0, valores: cam + modelo)`: el sombreador 1, la malla 0
+`Draw(shader: 1, mesh: 0, values: cam + modelo)`: el sombreador 1, la malla 0
 y los 16 números de la cámara seguidos de los 16 del modelo (`+` une dos listas).
 Los campos que no se nombran valen cero, y cero es siempre lo más simple: sin
 texturas, opaco, una sola copia.
 [`ejemplos/cubos_gpu.duna`](ejemplos/cubos_gpu.duna) dibuja un cubo con cada
 sombreador. Las
-mallas de `tres` traen en cada vértice la posición (`location = 0`), la normal (`1`),
+mallas de `three` traen en cada vértice la posición (`location = 0`), la normal (`1`),
 las coordenadas de textura (`2`), el segundo par de coordenadas (`3`) y el material
 (`4`).
 
 El compilador de Duna no revisa el GLSL: lo compila la tarjeta cuando el programa
 escribe `Gpu`.
 Si tiene un error, el programa sigue, muestra el mensaje de OpenGL y no dibuja lo
-que usa ese sombreador. Con `--vivo` puedes corregirlo y guardar.
+que usa ese sombreador. Con `--live` puedes corregirlo y guardar.
 
 ## Cómo organizar un juego
 
@@ -443,19 +443,19 @@ tiene más que tres procesos cortos: `jugar` y `dibujar`, que son estos, y
 
 ```duna-fragmento
 process jugar
-    on     changed(Cuadro)
-    read   Cuadro, Teclas
+    on     changed(Frame)
+    read   Frame, Keys
     update J
 = {
-    J = mover(J, Teclas, Cuadro.dt)
+    J = mover(J, Keys, Frame.dt)
 }
 
 process dibujar
     on    changed(J)
     read  J
-    write Pantalla
+    write Screen
 = {
-    Pantalla = cuadro(J)
+    Screen = cuadro(J)
 }
 ```
 
@@ -479,15 +479,15 @@ x 25, y 16, puntos 1, próximo punto en 63, 41
 ## Cambiar el juego mientras corre (experimental)
 
 Ajustar un juego es probar mucho: un poco más de velocidad, otro color. Cerrar,
-compilar y volver a llegar al mismo lugar cada vez cansa. Con `--vivo`, `dunac`
+compilar y volver a llegar al mismo lugar cada vez cansa. Con `--live`, `dunac`
 vigila tus archivos y, al guardar uno, sigue con el código nuevo **sin perder el
 estado**:
 
 ```text
-$ dunac run --vivo atrapa.duna
-[vivo] vigilando 3 archivos: guarda uno para recargar (experimental)
-[vivo] recompilando...
-[vivo] recargado
+$ dunac run --live atrapa.duna
+[live] vigilando 3 archivos: guarda uno para recargar (experimental)
+[live] recompilando...
+[live] recargado
 ```
 
 Cambia `velocidad()` en `atrapa_logica.duna`, guarda, y el cuadrado sigue donde
@@ -516,12 +516,12 @@ Es una función experimental: puede cambiar, y por ahora no funciona en Windows.
    ([solución](soluciones/14-anillo.duna))
 2. Agrega a la escena 3D una segunda caja, más chica, encima de la primera, y
    mueve la cámara para verla desde el otro lado. ([solución](soluciones/14-torre.duna))
-3. Con sandstorm: agrega al cubo que gira un piso hecho con `malla_de_cajas` y una
-   segunda textura, y un marcador con `Pantalla` que diga cuántas vueltas dio.
+3. Con sandstorm: agrega al cubo que gira un piso hecho con `mesh_of_boxes` y una
+   segunda textura, y un marcador con `Screen` que diga cuántas vueltas dio.
    (Sin solución.)
 4. Con ventana: agrega a Atrapa un tiempo límite de 30 segundos que se vea en el
    marcador, y que al terminar el cuadrado no se mueva más. Pruébalo primero con
-   `atrapa_prueba.duna`, sin ventana, y después juega con `--vivo` para ajustar
+   `atrapa_prueba.duna`, sin ventana, y después juega con `--live` para ajustar
    el tiempo. (Sin solución: hay muchas formas.)
 
 Siguiente: [Proyecto final: el juego de la vida](15-proyecto-final.md).

@@ -1,4 +1,4 @@
-// espera: hay un ciclo entre procesos: a → b → a
+// espera: there is a cycle between processes: a → b → a
 arena X {
     data A: int = 0
     data B: int = 0

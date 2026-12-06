@@ -1,2 +1,2 @@
-// espera: para armar un texto con valores usa interpolación
+// espera: to build a string with values use interpolation: "total: {x}"
 init { print("total: " + 5) }

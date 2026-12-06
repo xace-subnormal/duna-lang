@@ -5,6 +5,7 @@
 // un programa que abre una ventana. Se declaran a mano las pocas funciones y
 // estructuras que se usan; SDL3 mantiene estable su ABI dentro de la versión 3.
 #define _GNU_SOURCE
+#include "idioma.h"
 #include "ventana.h"
 
 #include <stdio.h>
@@ -117,14 +118,13 @@ static bool cargar(void) {
     for (int i = 0; LIBS[i] && !lib; i++) lib = abrir_lib(LIBS[i]);
     if (!lib) {
         snprintf(error, sizeof error,
-                 "falta la biblioteca SDL3 (%s). En Linux, instala el paquete SDL3 de tu distribución; en "
-                 "Windows, SDL3.dll debe estar junto al programa o en el PATH",
+                 M("falta la biblioteca SDL3 (%s). En Linux, instala el paquete SDL3 de tu distribución; en Windows, SDL3.dll debe estar junto al programa o en el PATH"),
                  LIBS[0]);
         return false;
     }
 #define CARGAR(r, n, a)                                                                            \
     if (!(*(void **)&n = simbolo(lib, #n))) {                                                      \
-        snprintf(error, sizeof error, "la biblioteca SDL3 no tiene %s (¿versión muy vieja?)", #n); \
+        snprintf(error, sizeof error, M("la biblioteca SDL3 no tiene %s (¿versión muy vieja?)"), #n); \
         return false;                                                                              \
     }
     FUNCIONES(CARGAR)
@@ -139,17 +139,17 @@ static bool fallo(const char *que) {
 
 bool vt_abrir(const char *titulo, int w, int h, bool gpu) {
     if (ventana) {
-        snprintf(error, sizeof error, "ya hay una ventana abierta");
+        snprintf(error, sizeof error, M("ya hay una ventana abierta"));
         return false;
     }
     if (w <= 0 || h <= 0 || w > 16384 || h > 16384) {
-        snprintf(error, sizeof error, "tamaño inválido: %d × %d", w, h);
+        snprintf(error, sizeof error, M("tamaño inválido: %d × %d"), w, h);
         return false;
     }
     if (!lib && !cargar()) return false;
     // El runtime maneja Ctrl-C a su manera: SDL no debe convertirlo en un evento.
     SDL_SetHint("SDL_NO_SIGNAL_HANDLERS", "1");
-    if (!SDL_Init(SDL_INIT_VIDEO)) return fallo("no se pudo iniciar el video");
+    if (!SDL_Init(SDL_INIT_VIDEO)) return fallo(M("no se pudo iniciar el video"));
     // La ventana empieza con la mayor escala entera que entra en el 85 % de la pantalla.
     int escala = 1;
     const ModoPantalla *m = SDL_GetDesktopDisplayMode(SDL_GetPrimaryDisplay());
@@ -168,9 +168,9 @@ bool vt_abrir(const char *titulo, int w, int h, bool gpu) {
         SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 24);
         ventana = SDL_CreateWindow(titulo, w * escala, h * escala,
                                    SDL_WINDOW_RESIZABLE | SDL_WINDOW_OPENGL | SDL_WINDOW_HIGH_PIXEL_DENSITY);
-        if (!ventana) return fallo("no se pudo crear la ventana con OpenGL");
+        if (!ventana) return fallo(M("no se pudo crear la ventana con OpenGL"));
         contexto_gl = SDL_GL_CreateContext(ventana);
-        if (!contexto_gl) return fallo("no se pudo usar OpenGL 3.3");
+        if (!contexto_gl) return fallo(M("no se pudo usar OpenGL 3.3"));
         SDL_GL_MakeCurrent(ventana, contexto_gl);
         SDL_GL_SetSwapInterval(1);  // si no se puede, el runtime marca el ritmo con su reloj
         ancho = w;
@@ -180,13 +180,13 @@ bool vt_abrir(const char *titulo, int w, int h, bool gpu) {
         return true;
     }
     ventana = SDL_CreateWindow(titulo, w * escala, h * escala, SDL_WINDOW_RESIZABLE);
-    if (!ventana) return fallo("no se pudo crear la ventana");
+    if (!ventana) return fallo(M("no se pudo crear la ventana"));
     render = SDL_CreateRenderer(ventana, NULL);
-    if (!render) return fallo("no se pudo crear el renderizador");
+    if (!render) return fallo(M("no se pudo crear el renderizador"));
     SDL_SetRenderVSync(render, 1);  // si no se puede, el runtime marca el ritmo con su reloj
     SDL_SetRenderLogicalPresentation(render, w, h, SDL_LOGICAL_PRESENTATION_LETTERBOX);
     textura = SDL_CreateTexture(render, SDL_PIXELFORMAT_XRGB8888, SDL_TEXTUREACCESS_STREAMING, w, h);
-    if (!textura) return fallo("no se pudo crear la textura");
+    if (!textura) return fallo(M("no se pudo crear la textura"));
     SDL_SetTextureScaleMode(textura, SDL_SCALEMODE_NEAREST);
     ancho = w;
     alto = h;
@@ -217,9 +217,9 @@ static const char *nombre_scancode(uint32_t sc) {
     switch (sc) {
         case 40: return "enter";
         case 41: return "esc";
-        case 42: return "borrar";
+        case 42: return "backspace";
         case 43: return "tab";
-        case 44: return "espacio";
+        case 44: return "space";
         case 45: return "-";
         case 46: return "=";
         case 47: return "[";
@@ -231,15 +231,15 @@ static const char *nombre_scancode(uint32_t sc) {
         case 54: return ",";
         case 55: return ".";
         case 56: return "/";
-        case 74: return "inicio";
-        case 75: return "repag";
-        case 76: return "suprimir";
-        case 77: return "fin";
-        case 78: return "avpag";
-        case 79: return "derecha";
-        case 80: return "izquierda";
-        case 81: return "abajo";
-        case 82: return "arriba";
+        case 74: return "home";
+        case 75: return "pageup";
+        case 76: return "delete";
+        case 77: return "end";
+        case 78: return "pagedown";
+        case 79: return "right";
+        case 80: return "left";
+        case 81: return "down";
+        case 82: return "up";
         case 224: case 228: return "ctrl";
         case 225: case 229: return "shift";
         case 226: case 230: return "alt";

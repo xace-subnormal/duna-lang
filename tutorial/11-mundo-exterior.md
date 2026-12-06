@@ -6,29 +6,29 @@ que escribe el runtime y que los procesos leen como cualquier otro dato.
 
 | Dato | Contenido | Uso típico |
 |---|---|---|
-| `Argumentos: []string` | los argumentos del programa | `read Argumentos` |
-| `Linea: string` | cada línea de la entrada estándar | `on each(Linea)` |
-| `FinEntrada: bool` | se vuelve `true` al terminar la entrada | `on when(FinEntrada)` |
-| `Tecla: string` | cada tecla, sin esperar Enter | `on each(Tecla)` |
-| `Tiempo: float` | segundos desde el inicio | `read Tiempo` |
-| `Mensaje: MensajeRed` | cada línea recibida por red | `on each(Mensaje)` |
-| `Conexiones: int` | clientes de red conectados | `on changed(Conexiones)` |
+| `Args: []string` | los argumentos del programa | `read Args` |
+| `Line: string` | cada línea de la entrada estándar | `on each(Line)` |
+| `InputEnd: bool` | se vuelve `true` al terminar la entrada | `on when(InputEnd)` |
+| `Key: string` | cada tecla, sin esperar Enter | `on each(Key)` |
+| `Time: float` | segundos desde el inicio | `read Time` |
+| `Message: NetMessage` | cada línea recibida por red | `on each(Message)` |
+| `Connections: int` | clientes de red conectados | `on changed(Connections)` |
 
 Los procesos no pueden escribirlos: solo el runtime.
 
 ## Argumentos
 
 Lo que va después de `--` en `dunac run` (o después del nombre de un ejecutable
-hecho con `dunac build`) llega en `Argumentos`:
+hecho con `dunac build`) llega en `Args`:
 
 ```duna
 // args: Ana 3
 process saludar
     on   tick(10ms)
-    read Argumentos
+    read Args
 = {
-    let nombre = if len(Argumentos) > 0 { Argumentos[0] } else { "mundo" }
-    let veces = if len(Argumentos) > 1 { int(Argumentos[1]) else 1 } else { 1 }
+    let nombre = if len(Args) > 0 { Args[0] } else { "mundo" }
+    let veces = if len(Args) > 1 { int(Args[1]) else 1 } else { 1 }
     print(range(veces) |> map(i => "hola, {nombre}"))
     exit()
 }
@@ -47,7 +47,7 @@ arena propia: los datos del sistema siempre están cargados.
 
 ## Leer la entrada estándar
 
-`each(Linea)` se activa una vez por línea, en orden, y `when(FinEntrada)` cuando
+`each(Line)` se activa una vez por línea, en orden, y `when(InputEnd)` cuando
 ya no quedan:
 
 ```duna
@@ -57,17 +57,17 @@ arena Conteo {
 }
 
 process contar
-    on     each(Linea)
-    read   Linea
+    on     each(Line)
+    read   Line
     update Lineas, Palabras
 = {
     Lineas = Lineas + 1
-    Palabras = Palabras + (split(Linea, " ") |> filter(p => len(p) > 0) |> count)
+    Palabras = Palabras + (split(Line, " ") |> filter(p => len(p) > 0) |> count)
 }
 
 process total
-    on   when(FinEntrada)
-    read FinEntrada, Lineas, Palabras
+    on   when(InputEnd)
+    read InputEnd, Lineas, Palabras
 = print("{Lineas} líneas, {Palabras} palabras")
 
 init {
@@ -93,9 +93,9 @@ corriendo.
 
 ## Teclas
 
-`Tecla` da cada tecla apenas se pulsa, sin esperar Enter: letras como `"a"` o
-`"ñ"`, y nombres como `"enter"`, `"espacio"`, `"esc"`, `"arriba"`, `"abajo"`,
-`"izquierda"` y `"derecha"`. La terminal pasa a un modo especial mientras el
+`Key` da cada tecla apenas se pulsa, sin esperar Enter: letras como `"a"` o
+`"ñ"`, y nombres como `"enter"`, `"space"`, `"esc"`, `"up"`, `"down"`,
+`"left"` y `"right"`. La terminal pasa a un modo especial mientras el
 programa corre y se restaura al terminar.
 
 ```duna
@@ -104,14 +104,14 @@ arena Juego {
 }
 
 process mover
-    on     each(Tecla)
-    read   Tecla
+    on     each(Key)
+    read   Key
     update X
 = {
-    if Tecla == "q" { exit() }
+    if Key == "q" { exit() }
     var dx = 0
-    if Tecla == "d" or Tecla == "derecha" { dx = 1 }
-    if Tecla == "a" or Tecla == "izquierda" { dx = -1 }
+    if Key == "d" or Key == "right" { dx = 1 }
+    if Key == "a" or Key == "left" { dx = -1 }
     X = X + dx
     print(join(range(8) |> map(i => if i == X { "@" } else { "." }), ""))
 }
@@ -132,9 +132,9 @@ ddaq
 ....@...
 ```
 
-Un programa no puede leer `Linea` y `Tecla` a la vez: son dos formas de leer la
+Un programa no puede leer `Line` y `Key` a la vez: son dos formas de leer la
 misma entrada. Para un juego completo con teclado, física y dibujo en la
-terminal, mira `examples/pong.duna`. Con una ventana (capítulo 14), `Tecla` trae
+terminal, mira `examples/pong.duna`. Con una ventana (capítulo 14), `Key` trae
 las teclas de la ventana.
 
 ## Archivos
@@ -203,21 +203,21 @@ pausa hasta que se vuelve a cargar.
 
 ## Red
 
-`escuchar(puerto)` abre un puerto TCP en esta máquina. Cada línea que llega es
-un `Mensaje` con el número de `cliente` y el `texto`; `enviar(cliente, texto)`
-le responde a uno y `difundir(texto)` a todos. Un servidor de eco:
+`listen(puerto)` abre un puerto TCP en esta máquina. Cada línea que llega es
+un `Message` con el número de `client` y el `text`; `send(client, text)`
+le responde a uno y `broadcast(text)` a todos. Un servidor de eco:
 
 ```duna
 process eco
-    on   each(Mensaje)
-    read Mensaje
+    on   each(Message)
+    read Message
 = {
-    if Mensaje.texto == "salir" { exit() }
-    enviar(Mensaje.cliente, "eco: {Mensaje.texto}")
+    if Message.text == "salir" { exit() }
+    send(Message.client, "eco: {Message.text}")
 }
 
 init {
-    escuchar(9000)
+    listen(9000)
     start eco
 }
 ```

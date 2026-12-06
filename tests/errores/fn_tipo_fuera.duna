@@ -1,4 +1,4 @@
-// espera: un tipo función solo puede ser el de un parámetro de fn
+// espera: a function type can only be the type of a fn parameter
 arena A {
     data F: fn(int) int = 0
 }

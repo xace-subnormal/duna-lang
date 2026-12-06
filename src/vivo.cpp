@@ -1,6 +1,6 @@
-// dunac run --vivo: recarga en caliente (experimental, solo POSIX).
+// dunac run --live: recarga en caliente (experimental, solo POSIX).
 //
-// El programa corre como un proceso hijo con DUNA_VIVO=<carpeta>. Cuando cambia un
+// El programa corre como un proceso hijo con DUNA_LIVE=<carpeta>. Cuando cambia un
 // archivo fuente, dunac lo recompila a otro ejecutable. Si compila, le manda
 // SIGUSR1 al hijo: el runtime termina la onda en curso, guarda en la carpeta las
 // arenas que escriben sus procesos (como unload ... to), crea ".listo.estado" y
@@ -8,6 +8,8 @@
 // de la carpeta en vez de usar sus valores iniciales. Si no compila, sigue la
 // versión anterior y se muestran los errores.
 #include "vivo.h"
+
+#include "idioma.h"
 
 #include <cstdio>
 #include <map>
@@ -18,7 +20,7 @@
 
 int vivo(const std::string&, const std::string&, const std::vector<std::string>&, const std::vector<std::string>&,
          const std::vector<std::string>&) {
-    fprintf(stderr, "dunac: --vivo todavía no funciona en Windows\n");
+    fprintf(stderr, M("dunac: --live todavía no funciona en Windows\n"));
     return 1;
 }
 
@@ -74,7 +76,7 @@ static pid_t lanzar(const std::string& exe, const std::string& dir, const std::v
         signal(SIGINT, SIG_DFL);  // dunac ignora Ctrl+C; el programa no
         signal(SIGTERM, SIG_DFL);
         signal(SIGHUP, SIG_DFL);
-        setenv("DUNA_VIVO", dir.c_str(), 1);
+        setenv("DUNA_LIVE", dir.c_str(), 1);
         std::vector<char*> av{const_cast<char*>(exe.c_str())};
         for (auto& a : args) av.push_back(const_cast<char*>(a.c_str()));
         av.push_back(nullptr);
@@ -101,7 +103,7 @@ int vivo(const std::string& dunac, const std::string& file, const std::vector<st
     std::vector<char> buf(plantilla.begin(), plantilla.end());
     buf.push_back(0);
     if (!mkdtemp(buf.data())) {
-        perror("dunac: no pude crear la carpeta temporal");
+        perror(M("dunac: no pude crear la carpeta temporal"));
         return 1;
     }
     std::string dir = buf.data();
@@ -121,7 +123,7 @@ int vivo(const std::string& dunac, const std::string& file, const std::vector<st
     auto antes = firmas(fuentes);
     int cual = 0;
     pid_t hijo = lanzar(exe[cual], dir, args);
-    fprintf(stderr, "[vivo] vigilando %zu archivo%s: guarda uno para recargar (experimental)\n", fuentes.size(),
+    fprintf(stderr, M("[live] vigilando %zu archivo%s: guarda uno para recargar (experimental)\n"), fuentes.size(),
             fuentes.size() == 1 ? "" : "s");
     for (;;) {
         dormir(200);
@@ -140,9 +142,9 @@ int vivo(const std::string& dunac, const std::string& file, const std::vector<st
         if (ahora == antes) continue;
         dormir(100);  // algunos editores guardan en dos pasos
         antes = firmas(fuentes);
-        fprintf(stderr, "[vivo] recompilando...\n");
+        fprintf(stderr, M("[live] recompilando...\n"));
         if (!compilar(exe[1 - cual])) {
-            fprintf(stderr, "[vivo] hay errores: sigue corriendo la versión anterior\n");
+            fprintf(stderr, M("[live] hay errores: sigue corriendo la versión anterior\n"));
             continue;
         }
         borrar_estado(dir);
@@ -154,7 +156,7 @@ int vivo(const std::string& dunac, const std::string& file, const std::vector<st
             else dormir(50);
         }
         if (!salio) {
-            fprintf(stderr, "[vivo] el programa no respondió en 5 s: se reinicia sin su estado\n");
+            fprintf(stderr, M("[live] el programa no respondió en 5 s: se reinicia sin su estado\n"));
             kill(hijo, SIGKILL);
             waitpid(hijo, &st, 0);
             borrar_estado(dir);
@@ -165,7 +167,7 @@ int vivo(const std::string& dunac, const std::string& file, const std::vector<st
         unlink(listo.c_str());  // los .estado quedan: los lee el programa nuevo
         cual = 1 - cual;
         hijo = lanzar(exe[cual], dir, args);
-        fprintf(stderr, "[vivo] recargado\n");
+        fprintf(stderr, M("[live] recargado\n"));
     }
 }
 

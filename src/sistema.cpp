@@ -2,6 +2,8 @@
 // windows.h define macros (min, max, ERROR...) que chocan con LLVM y con el resto.
 #include "sistema.h"
 
+#include "idioma.h"
+
 #include <pthread.h>
 
 #include <cstdio>
@@ -124,7 +126,7 @@ std::string tempFile(const char* suffix) {
         }
         if (GetLastError() != ERROR_FILE_EXISTS) break;
     }
-    fprintf(stderr, "dunac: no pude crear un archivo temporal en %s\n", base.c_str());
+    fprintf(stderr, M("dunac: no pude crear un archivo temporal en %s\n"), base.c_str());
     exit(1);
 }
 
@@ -158,7 +160,7 @@ int run(const std::vector<std::string>& argv) {
     fflush(stdout);
     fflush(stderr);
     if (!CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, TRUE, 0, nullptr, nullptr, &si, &pi)) {
-        fprintf(stderr, "dunac: no pude ejecutar '%s' (error %lu)\n", argv[0].c_str(), GetLastError());
+        fprintf(stderr, M("dunac: no pude ejecutar '%s' (error %lu)\n"), argv[0].c_str(), GetLastError());
         return 127;
     }
     WaitForSingleObject(pi.hProcess, INFINITE);
@@ -238,7 +240,7 @@ int run(const std::vector<std::string>& argv) {
         for (auto& s : argv) a.push_back(const_cast<char*>(s.c_str()));
         a.push_back(nullptr);
         execvp(a[0], a.data());
-        fprintf(stderr, "dunac: no pude ejecutar '%s'\n", a[0]);
+        fprintf(stderr, M("dunac: no pude ejecutar '%s'\n"), a[0]);
         _exit(127);
     }
     int st = 0;

@@ -1,4 +1,4 @@
-// espera: un dato no puede ser un puntero
+// espera: a data cannot be a pointer
 arena A {
     data P: *int = 0
 }

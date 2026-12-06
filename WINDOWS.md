@@ -85,13 +85,13 @@ Para VS Code hay resaltado y diagnósticos en `editores/`. El servidor LSP es
 ## Diferencias con Linux
 
 - **Fin de la entrada:** en la consola es **Ctrl-Z y Enter** (en Linux, Ctrl-D).
-- **Teclado (`Tecla`):** funciona en la Terminal de Windows y en la consola
+- **Teclado (`Key`):** funciona en la Terminal de Windows y en la consola
   clásica, con las flechas incluidas. La ventana de MSYS2 (mintty) no es una consola
-  de Windows: para programas con `Tecla`, como `examples/pong.duna`, abre el `.exe`
+  de Windows: para programas con `Key`, como `examples/pong.duna`, abre el `.exe`
   desde PowerShell o desde la Terminal de Windows.
 - **Ticks:** Windows es menos preciso que Linux con los tiempos; un `tick(10ms)`
   puede variar en uno o dos milisegundos.
-- **Red:** la primera vez que un programa usa `escuchar(...)`, el Firewall de
+- **Red:** la primera vez que un programa usa `listen(...)`, el Firewall de
   Windows puede preguntar. Duna solo escucha en `127.0.0.1` (esta máquina), así que
   no hace falta permitir el acceso desde redes.
 - **Antivirus:** Windows Defender a veces analiza cada `.exe` nuevo antes de

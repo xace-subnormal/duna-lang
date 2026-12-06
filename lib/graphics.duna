@@ -1,0 +1,145 @@
+// Duna standard library: colors, images and text for Screen.  Usage: use graphics
+//
+// In Duna you don't draw on a canvas. A frame is a function that gives the color of
+// each pixel, and Screen is the result of applying it to all of them:
+//
+//     Screen = range(width * height) |> map(i => color(i % width, i / width))
+//
+// The runtime splits that map among the cores. The functions here are pieces for
+// writing color(x, y): mixing colors, reading an image, putting text on top.
+
+// ------------------------------------------------------------------ colors
+// A color is an i32 with 0xRRGGBB (what Screen expects).
+
+fn color_channel(x: int) int = min(max(x, 0), 255)
+
+fn rgb(r: int, g: int, b: int) i32 = i32(color_channel(r) * 65_536 + color_channel(g) * 256 + color_channel(b))
+// With channels between 0.0 and 1.0 (anything above 1 saturates).
+fn rgbf(r: float, g: float, b: float) i32 = rgb(int(r * 255.0), int(g * 255.0), int(b * 255.0))
+
+// (2^32 is added so that a color with transparency, which is negative as an i32,
+// gives the same as without it.)
+fn red(c: i32) int = (int(c) + 4_294_967_296) / 65_536 % 256
+fn green(c: i32) int = (int(c) + 4_294_967_296) / 256 % 256
+fn blue(c: i32) int = (int(c) + 4_294_967_296) % 256
+
+// a when t = 0, b when t = 1.
+fn mix_color(a: i32, b: i32, t: float) i32 = rgb(
+    red(a) + int(float(red(b) - red(a)) * t),
+    green(a) + int(float(green(b) - green(a)) * t),
+    blue(a) + int(float(blue(b) - blue(a)) * t),
+)
+
+// Multiplies each channel by k (k < 1 darkens, k > 1 brightens).
+fn scale_color(c: i32, k: float) i32 = rgb(int(float(red(c)) * k), int(float(green(c)) * k), int(float(blue(c)) * k))
+
+// Multiplies channel by channel by a light (r, g, b), each between 0 and 2 or more.
+fn light_color(c: i32, r: float, g: float, b: float) i32 = rgb(int(float(red(c)) * r), int(float(green(c)) * g), int(float(blue(c)) * b))
+
+// Adds the light of b to that of a (up to 255).
+fn add_color(a: i32, b: i32) i32 = rgb(red(a) + red(b), green(a) + green(b), blue(a) + blue(b))
+
+fn black() i32 = i32(0)
+fn white() i32 = rgb(255, 255, 255)
+
+// ------------------------------------------------------------------ images
+
+type Image { width: int, height: int, px: []i32 }
+
+// An image computed pixel by pixel: color(x, y).
+fn image(width: int, height: int, color: fn(int, int) i32) Image =
+    Image(width, height, range(width * height) |> map(i => color(i % width, i / width)))
+
+// The pixel (x, y); outside the image it repeats like a tile.
+fn texel(img: Image, x: int, y: int) i32 = {
+    let tx = (x % img.width + img.width) % img.width
+    let ty = (y % img.height + img.height) % img.height
+    img.px[ty * img.width + tx]
+}
+
+// The image as a tile in texture coordinates: (0, 0) to (1, 1) is the whole image.
+fn sample(img: Image, u: float, v: float) i32 =
+    texel(img, int(floor(u * float(img.width))), int(floor(v * float(img.height))))
+
+// ------------------------------------------------------------------ text
+// A 5 × 7 pixel font with capital letters, digits, punctuation and Ñ. Lowercase
+// letters are drawn in uppercase, and accented vowels without the accent.
+
+type Text { bits: []int, n: int, x: int, y: int, scale: int, color: i32 }
+
+fn alphabet() string = " ABCDEFGHIJKLMNÑOPQRSTUVWXYZ0123456789.,:;!?¡¿-+/%()'\"_<>=*#"
+
+// Each glyph is 7 rows of 5 dots, from top to bottom.
+fn glyphs() []string = [
+    "...................................",
+    "..#...#.#.#...#######...##...##...#", "####.#...##...#####.#...##...#####.", ".###.#...##....#....#....#...#.###.",
+    "####.#...##...##...##...##...#####.", "######....#....####.#....#....#####", "######....#....####.#....#....#....",
+    ".###.#...##....#.####...##...#.####", "#...##...##...#######...##...##...#", ".###...#....#....#....#....#...###.",
+    "..###...#....#....#....#.#..#..##..", "#...##..#.#.#..##...#.#..#..#.#...#", "#....#....#....#....#....#....#####",
+    "#...###.###.#.##.#.##...##...##...#", "#...##...###..##.#.##..###...##...#", ".##.##..#.#...###..##.#.##..###...#",
+    ".###.#...##...##...##...##...#.###.", "####.#...##...#####.#....#....#....", ".###.#...##...##...##.#.##..#..##.#",
+    "####.#...##...#####.#.#..#..#.#...#", ".#####....#.....###.....#....#####.", "#####..#....#....#....#....#....#..",
+    "#...##...##...##...##...##...#.###.", "#...##...##...##...##...#.#.#...#..", "#...##...##...##.#.##.#.##.#.#.#.#.",
+    "#...##...#.#.#...#...#.#.#...##...#", "#...##...#.#.#...#....#....#....#..", "#####....#...#...#...#...#....#####",
+    ".###.#...##..###.#.###..##...#.###.", "..#...##....#....#....#....#...###.", ".###.#...#....#...#...#...#...#####",
+    "#####...#...#.....#.....##...#.###.", "...#...##..#.#.#..#.#####...#....#.", "######....####.....#....##...#.###.",
+    "..##..#...#....####.#...##...#.###.", "#####....#...#...#...#....#....#...", ".###.#...##...#.###.#...##...#.###.",
+    ".###.#...##...#.####....#...#..##..",
+    "..........................##...##..", ".....................##....#...#...", "......##...##.........##...##......",
+    "......##...##.........##....#..#...", "..#....#....#....#....#.........#..", ".###.#...#....#...#...#.........#..",
+    "..#.........#....#....#....#....#..", "..#.........#...#...#....#...#.###.",
+    "...............#####...............", ".......#....#..#####..#....#.......", "....#...#...#...#...#...#...#....#.",
+    "##..###.#....#...#...#....#.###..##", "...#...#...#....#....#.....#.....#.", ".#.....#.....#....#....#...#...#...",
+    "..#....#...........................", ".#.#..#.#..........................", "..............................#####",
+    "...#...#...#...#.....#.....#.....#.", ".#.....#.....#.....#...#...#...#...", "..........#####.....#####..........",
+    ".......#..#.#.#.###.#.#.#..#.......", ".#.#..#.#.#####.#.#.#####.#.#..#.#.",
+]
+
+// Ñ and accented vowels as letters of the font.
+fn base_letter(c: string) string = if c == "Á" { "A" } else if c == "É" { "E" } else if c == "Í" { "I" } else if c == "Ó" { "O" }
+    else if c == "Ú" or c == "Ü" { "U" } else { c }
+
+fn glyph_index(a: string, c: string) int = {
+    let k = range(len(a)) |> filter(i => a[i] == c) |> fold(-1, (r, i) => if r >= 0 { r } else { i })
+    if k < 0 { len(a) - 2 } else { k }    // a missing character is shown as '*'
+}
+
+// Row f of a glyph as a 5-bit number (bit 4 is the left column).
+fn glyph_row(g: string, f: int) int = range(5) |> fold(0, (b, c) => b * 2 + if g[f * 5 + c] == "#" { 1 } else { 0 })
+
+// Prepares a text to draw it with over_text: top left corner at (x, y), and each
+// dot of the font as a square of scale × scale pixels.
+fn text(s: string, x: int, y: int, scale: int, color: i32) Text = {
+    let a = alphabet()
+    let gs = glyphs()
+    let t = upper(s)
+    let which = range(len(t)) |> map(i => glyph_index(a, base_letter(t[i])))
+    let bits = range(len(t) * 7) |> map(k => glyph_row(gs[which[k / 7]], k % 7))
+    Text(bits, len(t), x, y, max(scale, 1), color)
+}
+
+// Width and height in pixels of a text of n characters.
+fn text_width(n: int, scale: int) int = max(n * 6 - 1, 0) * scale
+fn text_height(scale: int) int = 7 * scale
+
+fn pow2(n: int) int = if n <= 0 { 1 } else { 2 * pow2(n - 1) }
+
+// Does the pixel (x, y) fall on a dot of the text?
+fn in_text(t: Text, x: int, y: int) bool = {
+    let lx = x - t.x
+    let ly = y - t.y
+    if lx < 0 or ly < 0 or ly >= 7 * t.scale or lx >= t.n * 6 * t.scale {
+        false
+    } else {
+        let cx = lx / t.scale
+        let row = ly / t.scale
+        let col = cx % 6
+        col < 5 and t.bits[cx / 6 * 7 + row] / pow2(4 - col) % 2 == 1
+    }
+}
+
+// The color of the pixel (x, y) with the text over background, with a dark shadow
+// so it can be read over any image.
+fn over_text(t: Text, x: int, y: int, background: i32) i32 = if in_text(t, x, y) { t.color }
+    else if in_text(t, x - t.scale, y - t.scale) { scale_color(background, 0.25) }
+    else { background }

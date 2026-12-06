@@ -1,0 +1,17 @@
+// Duna standard library: strings.  Usage: use text
+
+fn repeat(s: string, n: int) string = range(n) |> map(i => s) |> join("")
+
+// Pads on the left (or the right) with c up to n characters
+fn pad_left(s: string, n: int, c: string) string = repeat(c, max(n - len(s), 0)) + s
+fn pad_right(s: string, n: int, c: string) string = s + repeat(c, max(n - len(s), 0))
+
+// First letter in uppercase
+fn capitalize(s: string) string = if len(s) == 0 { s } else { upper(s[0]) + s[1:] }
+
+// How many times t appears in s (without overlapping)
+fn count_of(s: string, t: string) int = if len(t) == 0 { 0 } else { len(split(s, t)) - 1 }
+
+fn reverse_text(s: string) string = range(len(s)) |> map(i => s[len(s) - 1 - i]) |> join("")
+
+fn words(s: string) []string = split(trim(s), " ") |> filter(w => len(w) > 0)

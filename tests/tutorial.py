@@ -46,8 +46,10 @@ def bloques(ruta):
 
 
 def correr(args, entrada="", cwd=None):
+    # El tutorial está en español: sus mensajes, también.
     r = subprocess.run(args, input=entrada.encode(), stdout=subprocess.PIPE,
-                       stderr=subprocess.STDOUT, cwd=cwd, timeout=60)
+                       stderr=subprocess.STDOUT, cwd=cwd, timeout=60,
+                       env=dict(os.environ, DUNA_LANG="es"))
     return r.returncode, r.stdout.decode(errors="replace")
 
 

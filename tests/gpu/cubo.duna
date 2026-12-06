@@ -11,18 +11,18 @@ fn ancho() int = 64
 fn alto() int = 40
 
 process dibujar
-    on    changed(Cuadro)
-    read  Cuadro
-    write Dibujo, Pantalla
+    on    changed(Frame)
+    read  Frame
+    write Drawing, Screen
 = {
-    let cam = matriz_camara(Camara(v3(0.0, 0.0, -3.0), 0.0, 0.0, 1.2), float(ancho()) / float(alto()))
-    Dibujo = Lienzo(rgb(10, 20, 30), [trazo_basico(0, 0, 0, cam, matriz_identidad(), v3(0.0, 0.0, -1.0), blanco())])
-    Pantalla = range(ancho() * alto()) |> map(i => if i % ancho() < 8 and i / ancho() < 8 { blanco() } else { transparente() })
-    if Cuadro.numero >= 3 { exit() }
+    let cam = camera_matrix(Camera(v3(0.0, 0.0, -3.0), 0.0, 0.0, 1.2), float(ancho()) / float(alto()))
+    Drawing = Canvas(rgb(10, 20, 30), [basic_draw(0, 0, 0, cam, identity_matrix(), v3(0.0, 0.0, -1.0), white())])
+    Screen = range(ancho() * alto()) |> map(i => if i % ancho() < 8 and i / ancho() < 8 { white() } else { transparent() })
+    if Frame.number >= 3 { exit() }
 }
 
 init {
-    ventana("prueba de sandstorm", ancho(), alto())
-    Gpu = RecursosGpu([malla_cubo()], [textura_color(rgb(255, 0, 0))], [sombreador_basico()])
+    window("prueba de sandstorm", ancho(), alto())
+    Gpu = GpuResources([cube_mesh()], [color_texture(rgb(255, 0, 0))], [basic_shader()])
     start dibujar
 }

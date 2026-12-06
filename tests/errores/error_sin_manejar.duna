@@ -1,3 +1,3 @@
-// espera: 'raiz' puede devolver un error (!float) y hay que manejarlo
+// espera: 'raiz' can return an error (!float) and it must be handled
 fn raiz(x: float) !float = if x < 0.0 { error("negativo") } else { sqrt(x) }
 init { print(raiz(2.0) + 1.0) }

@@ -1,4 +1,4 @@
-// espera: el dato 'Puntos' necesita un valor inicial
+// espera: data 'Puntos' needs an initial value
 arena A {
     data Puntos: int
 }

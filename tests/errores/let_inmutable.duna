@@ -1,4 +1,4 @@
-// espera: las variables let no se pueden reasignar
+// espera: let variables cannot be reassigned ('x')
 init {
     let x = 1
     x = 2

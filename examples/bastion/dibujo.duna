@@ -4,8 +4,8 @@
 // No sabe nada de ventanas: el mismo cuadro sirve para la pantalla, para el modo
 // bench y para las pruebas.
 
-use tres
-use grafico
+use three
+use graphics
 use "nivel.duna"
 use "texturas.duna"
 use "luz.duna"
@@ -17,21 +17,21 @@ fn alto() int = 300
 // ------------------------------------------------------------------ geometría que se mueve
 
 // El triángulo k (0..7) de un octaedro de radio r alrededor de c, girado el ángulo a.
-fn octaedro(c: V3, r: float, a: float, m: int, k: int) Triangulo = {
+fn octaedro(c: V3, r: float, a: float, m: int, k: int) Triangle = {
     let a0 = a + float(k % 4) * 1.570_796
     let a1 = a0 + 1.570_796
     let p0 = v3(cos(a0) * r, 0.0, sin(a0) * r)
     let p1 = v3(cos(a1) * r, 0.0, sin(a1) * r)
     let sube = k < 4
     let punta = v3(0.0, if sube { r * 1.3 } else { -r * 1.3 }, 0.0)
-    let pa = mas(c, p0)
-    let pb = mas(c, p1)
-    let pp = mas(c, punta)
+    let pa = add(c, p0)
+    let pb = add(c, p1)
+    let pp = add(c, punta)
     // Las de arriba van a, b, punta y las de abajo a, punta, b: todas miran hacia afuera.
     if sube {
-        Triangulo(vertice(pa, 0.0, 1.0), vertice(pb, 1.0, 1.0), vertice(pp, 0.5, 0.0), unitario(cruz(menos(pp, pa), menos(pb, pa))), m, false)
+        Triangle(vertex(pa, 0.0, 1.0), vertex(pb, 1.0, 1.0), vertex(pp, 0.5, 0.0), normalize(cross(sub(pp, pa), sub(pb, pa))), m, false)
     } else {
-        Triangulo(vertice(pa, 0.0, 0.0), vertice(pp, 0.5, 1.0), vertice(pb, 1.0, 0.0), unitario(cruz(menos(pb, pa), menos(pp, pa))), m, false)
+        Triangle(vertex(pa, 0.0, 0.0), vertex(pp, 0.5, 1.0), vertex(pb, 1.0, 0.0), normalize(cross(sub(pb, pa), sub(pp, pa))), m, false)
     }
 }
 
@@ -42,28 +42,28 @@ fn m_botiquin() int = 11
 fn m_golpeado() int = 12       // un centinela recién herido: casco teñido de blanco
 
 // Cada centinela son dos octaedros: el casco y el ojo que brilla adentro.
-fn centinela(c: Centinela, t: float, k: int) Triangulo = if k < 8 {
+fn centinela(c: Centinela, t: float, k: int) Triangle = if k < 8 {
     octaedro(c.pos, 0.55, c.fase * 1.4, if c.destello > 0.0 { m_golpeado() } else { m_casco() }, k)
 } else {
     octaedro(c.pos, if c.despierto { 0.24 } else { 0.14 }, -t * 3.0, m_brillo(), k - 8)
 }
 
-fn caja_botiquin(b: Botiquin, t: float) Caja = {
+fn caja_botiquin(b: Botiquin, t: float) Box = {
     let y = 0.1 * sin(t * 2.0)
-    Caja(mas(b.pos, v3(-0.3, y - 0.2, -0.3)), mas(b.pos, v3(0.3, y + 0.2, 0.3)), m_botiquin(), 0.6)
+    Box(add(b.pos, v3(-0.3, y - 0.2, -0.3)), add(b.pos, v3(0.3, y + 0.2, 0.3)), m_botiquin(), 0.6)
 }
 
-fn dinamicos(s: Sim) []Triangulo = {
+fn dinamicos(s: Sim) []Triangle = {
     let t = s.est.tiempo
     let bs = s.botiq |> filter(b => not b.tomado)
     let a = range(len(s.cents) * 16) |> map(i => centinela(s.cents[i / 16], t, i % 16))
     let b = range(len(s.balas) * 8) |> map(i => octaedro(s.balas[i / 8].pos, 0.18, t * 9.0, m_brillo(), i % 8))
-    let c = range(len(bs) * 12) |> map(i => triangulo_de_caja(caja_botiquin(bs[i / 12], t), i % 12))
+    let c = range(len(bs) * 12) |> map(i => box_triangle(caja_botiquin(bs[i / 12], t), i % 12))
     let d = range(len(s.chispas) * 8) |> map(i => chispa(s.chispas[i / 8], i % 8))
     a + b + c + d
 }
 
-fn chispa(c: Chispa, k: int) Triangulo = octaedro(c.pos, c.tam * c.vida * 2.5, c.vida * 20.0, m_brillo(), k)
+fn chispa(c: Chispa, k: int) Triangle = octaedro(c.pos, c.tam * c.vida * 2.5, c.vida * 20.0, m_brillo(), k)
 
 // ------------------------------------------------------------------ sombreado
 
@@ -76,16 +76,16 @@ fn destellos(s: Sim) []Destello = {
 }
 
 fn sumar_destello(b: Brillo, d: Destello, p: V3, n: V3) Brillo = {
-    let v = menos(d.pos, p)
-    let l = largo(v)
+    let v = sub(d.pos, p)
+    let l = length(v)
     if l >= d.radio { b } else {
-        let k = (1.0 - l / d.radio) * (1.0 - l / d.radio) * max(0.25, punto(n, v) / max(l, 0.001))
+        let k = (1.0 - l / d.radio) * (1.0 - l / d.radio) * max(0.25, dot(n, v) / max(l, 0.001))
         Brillo(b.r + d.r * k, b.g + d.g * k, b.b + d.b * k)
     }
 }
 
 fn aplicar(c: i32, b: Brillo) i32 =
-    rgbf(float(rojo(c)) / 255.0 * b.r, float(verde(c)) / 255.0 * b.g, float(azul(c)) / 255.0 * b.b)
+    rgbf(float(red(c)) / 255.0 * b.r, float(green(c)) / 255.0 * b.g, float(blue(c)) / 255.0 * b.b)
 
 // El cielo, por la abertura del techo: un degradé con estrellas.
 fn cielo(d: V3) i32 = {
@@ -95,7 +95,7 @@ fn cielo(d: V3) i32 = {
 }
 
 // Lo que se ve en un píxel del mundo.
-fn sombrear(f: Fragmento, n: Nivel, tex: []i32, ds: []Destello, t: float) i32 = if f.tri < 0 { cielo(f.dir) } else {
+fn sombrear(f: Fragment, n: Nivel, tex: []i32, ds: []Destello, t: float) i32 = if f.tri < 0 { cielo(f.dir) } else {
     let nivel = f.tri < len(n.tris)
     let m = if f.material == m_golpeado() { m_casco() } else { f.material }
     // La lava y el portal se mueven.
@@ -109,9 +109,9 @@ fn sombrear(f: Fragmento, n: Nivel, tex: []i32, ds: []Destello, t: float) i32 = 
     }
     let b = ds |> fold(base, (acc, d) => sumar_destello(acc, d, f.pos, f.normal))
     let propio = m == m_lava() or m == m_portal() or m == m_brillo()
-    let color = if propio { c } else if f.material == m_golpeado() { mezclar_color(aplicar(c, b), blanco(), 0.6) } else { aplicar(c, b) }
+    let color = if propio { c } else if f.material == m_golpeado() { mix_color(aplicar(c, b), white(), 0.6) } else { aplicar(c, b) }
     // Niebla: lo lejano se oscurece.
-    escalar_color(color, 1.0 / (1.0 + f.prof * f.prof * 0.0012))
+    scale_color(color, 1.0 / (1.0 + f.depth * f.depth * 0.0012))
 }
 
 fn mundo(s: Sim, n: Nivel, tex: []i32) []i32 = {
@@ -120,13 +120,13 @@ fn mundo(s: Sim, n: Nivel, tex: []i32) []i32 = {
     let j = s.j
     // El paso hace que la cámara se mueva apenas al caminar.
     let vaiven = if j.en_suelo { sin(j.paso) * 0.04 } else { 0.0 }
-    let cam = camara(j) with { pos: mas(ojo(j), v3(0.0, vaiven, 0.0)) }
-    dibujar3d(n.tris + dinamicos(s), cam, ancho(), alto(), f => sombrear(f, n, tex, ds, t))
+    let cam = camara(j) with { pos: add(ojo(j), v3(0.0, vaiven, 0.0)) }
+    draw3d(n.tris + dinamicos(s), cam, ancho(), alto(), f => sombrear(f, n, tex, ds, t))
 }
 
 // ------------------------------------------------------------------ HUD
 
-type Hud { textos: []Texto, salud: float, herido: float, retroceso: float, destello: float, paso: float, oscuro: float, pausa: bool }
+type Hud { textos: []Text, salud: float, herido: float, retroceso: float, destello: float, paso: float, oscuro: float, pausa: bool }
 
 fn barra(x: int, y: int, h: Hud) i32 = {
     // La barra de salud, abajo a la izquierda.
@@ -170,34 +170,34 @@ fn hud(c: i32, x: int, y: int, h: Hud) i32 = {
     let b = barra(x, y, h)
     let c1 = if a >= 0 { a } else if b >= 0 { b } else if mira(x, y) { rgb(240, 240, 200) } else { c }
     // Rojo al recibir un golpe, oscuro al terminar o en pausa.
-    let c2 = if h.herido < 0.35 { mezclar_color(c1, rgb(200, 0, 0), (0.35 - h.herido) * 1.4) } else { c1 }
-    let c3 = if h.oscuro > 0.0 { escalar_color(c2, 1.0 - h.oscuro) } else { c2 }
-    h.textos |> fold(c3, (color, tx) => sobre_texto(tx, x, y, color))
+    let c2 = if h.herido < 0.35 { mix_color(c1, rgb(200, 0, 0), (0.35 - h.herido) * 1.4) } else { c1 }
+    let c3 = if h.oscuro > 0.0 { scale_color(c2, 1.0 - h.oscuro) } else { c2 }
+    h.textos |> fold(c3, (color, tx) => over_text(tx, x, y, color))
 }
 
-fn centrado(s: string, y: int, escala: int, color: i32) Texto = {
-    let t = texto(s, 0, y, escala, color)
-    t with { x: (ancho() - ancho_texto(t.n, escala)) / 2 }
+fn centrado(s: string, y: int, escala: int, color: i32) Text = {
+    let t = text(s, 0, y, escala, color)
+    t with { x: (ancho() - text_width(t.n, escala)) / 2 }
 }
 
-fn textos_hud(s: Sim, pausa: bool, fps: int) []Texto = {
+fn textos_hud(s: Sim, pausa: bool, fps: int) []Text = {
     let e = s.est
     let fijos = [
-        texto("{int(s.j.salud)}", 136, alto() - 17, 1, blanco()),
-        texto("centinelas {len(s.cents)}/{s.total}", ancho() - 108, 6, 1, rgb(230, 120, 90)),
-        texto("{fps} cps", 6, 6, 1, rgb(150, 150, 150)),
+        text("{int(s.j.salud)}", 136, alto() - 17, 1, white()),
+        text("centinelas {len(s.cents)}/{s.total}", ancho() - 108, 6, 1, rgb(230, 120, 90)),
+        text("{fps} cps", 6, 6, 1, rgb(150, 150, 150)),
     ]
-    let nada: []Texto = []
+    let nada: []Text = []
     let aviso = if e.tiempo - e.t_mensaje < 3.5 or e.fin != 0 { [centrado(e.mensaje, 40, 1, rgb(255, 235, 180))] } else { nada }
     fijos + aviso + grandes(e.fin, pausa)
 }
 
-fn grandes(fin: int, pausa: bool) []Texto = {
-    let nada: []Texto = []
+fn grandes(fin: int, pausa: bool) []Text = {
+    let nada: []Text = []
     let ayuda = centrado("Esc: seguir   R: empezar otra vez   X: salir", 160, 1, rgb(200, 200, 200))
     if fin == 1 { [centrado("CAÍSTE", 110, 4, rgb(220, 50, 40))] } else if fin == 2 {
         [centrado("¡ESCAPASTE!", 110, 4, rgb(120, 230, 255))]
-    } else if pausa { [centrado("PAUSA", 110, 4, blanco()), ayuda] } else { nada }
+    } else if pausa { [centrado("PAUSA", 110, 4, white()), ayuda] } else { nada }
 }
 
 fn cuadro_final(s: Sim, n: Nivel, tex: []i32, pausa: bool, fps: int) []i32 = {

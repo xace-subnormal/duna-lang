@@ -2,7 +2,7 @@
 // Todas son de 64 × 64 y van juntas en un slice: la del material m empieza en
 // (m - 1) * 64 * 64.
 
-use grafico
+use graphics
 
 fn lado() int = 64
 fn num_texturas() int = 11
@@ -87,7 +87,7 @@ fn tex_portal(u: int, v: int) i32 = {
 fn musgo(u: int, v: int) i32 = {
     let base = piedra(u, v)
     let m = ruido_suave(u, v, 8, 13)
-    if m > 0.55 { mezclar_color(base, rgbf(0.2, 0.35, 0.12), (m - 0.55) * 2.5) } else { base }
+    if m > 0.55 { mix_color(base, rgbf(0.2, 0.35, 0.12), (m - 0.55) * 2.5) } else { base }
 }
 
 // Enemigos y objetos.

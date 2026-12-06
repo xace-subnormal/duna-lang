@@ -1,4 +1,4 @@
-// espera: Vec2 tiene campos float, así que '*' necesita un float, pero recibió int
+// espera: Vec2 has fields float, so '*' needs a float, but got int
 type Vec2 { x: float, y: float }
 fn f(a: Vec2, n: int) Vec2 = a * n
 init { print(f(Vec2(1.0, 2.0), 3)) }

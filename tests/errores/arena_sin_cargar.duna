@@ -1,4 +1,4 @@
-// espera: esa arena nunca se carga, así que el proceso nunca correría
+// espera: process 'mostrar' uses data of arena 'Nivel', but that arena is never loaded, so the process would never run
 arena Nivel {
     data Vidas: int = 3
 }

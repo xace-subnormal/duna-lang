@@ -1,5 +1,7 @@
 #include "common.h"
 
+#include "idioma.h"
+
 #include <unistd.h>
 
 #include <algorithm>
@@ -17,13 +19,13 @@ static std::string tkName(TK k) {
         case TK::Bool: return "bool";
         case TK::Str: return "string";
         case TK::Ptr: return "ptr";
-        case TK::Void: return "nada";
+        case TK::Void: return M("nada");
         case TK::Error: return "<error>";
         case TK::Struct: return "struct";
         case TK::Enum: return "enum";
-        case TK::RawPtr: return "puntero";
+        case TK::RawPtr: return M("puntero");
         case TK::Slice: return "slice";
-        case TK::Stream: return "flujo";
+        case TK::Stream: return M("flujo");
     }
     return "?";
 }
@@ -34,8 +36,8 @@ std::string typeName(const Type& t) {
     if (t.k == TK::RawPtr) return "*" + typeName(t.elem(0));
     if (t.k == TK::Slice) return "[]" + typeName(t.elem(0));
     if (t.k == TK::Stream) {
-        if (t.width == 2) return "flujo de (" + typeName(t.elem(0)) + ", " + typeName(t.elem(1)) + ")";
-        return "flujo de " + typeName(t.elem(0));
+        if (t.width == 2) return M("flujo de (") + typeName(t.elem(0)) + ", " + typeName(t.elem(1)) + ")";
+        return M("flujo de ") + typeName(t.elem(0));
     }
     return tkName(t.k);
 }
@@ -126,7 +128,7 @@ void Diagnostics::report(bool isErr, Loc l, const std::string& msg, const std::s
     const char* L = color ? "\033[1;34m" : "";
     const char* H = color ? "\033[1;36m" : "";
 
-    fprintf(stderr, "%s%s%s%s: %s%s\n", K, isErr ? "error" : "aviso", R, B, msg.c_str(), R);
+    fprintf(stderr, "%s%s%s%s: %s%s\n", K, isErr ? "error" : M("aviso"), R, B, msg.c_str(), R);
     std::string pad = " ";
     if (l.line > 0) {
         std::string num = std::to_string(l.line);
@@ -151,7 +153,7 @@ void Diagnostics::report(bool isErr, Loc l, const std::string& msg, const std::s
             fprintf(stderr, "%s %s|%s %s%s^%s\n", pad.c_str(), L, R, caret.c_str(), K, R);
         }
     }
-    if (!hint.empty()) fprintf(stderr, "%s %s= ayuda:%s %s\n", pad.c_str(), H, R, hint.c_str());
+    if (!hint.empty()) fprintf(stderr, "%s %s= %s:%s %s\n", pad.c_str(), H, M("ayuda"), R, hint.c_str());
     fputc('\n', stderr);
 }
 

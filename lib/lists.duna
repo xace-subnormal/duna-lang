@@ -1,0 +1,24 @@
+// Duna standard library: operations on slices of int.  Usage: use lists
+// (Duna has no generics yet: for other types, write the pipeline directly.)
+
+// Do all elements satisfy p? Does any?
+fn all(xs: []int, p: fn(int) bool) bool = xs |> filter(x => not p(x)) |> count == 0
+fn any(xs: []int, p: fn(int) bool) bool = xs |> filter(p) |> count > 0
+fn count_if(xs: []int, p: fn(int) bool) int = xs |> filter(p) |> count
+
+// Position of the first element that satisfies p, or -1
+fn position(xs: []int, p: fn(int) bool) int = {
+    let i = range(len(xs)) |> filter(i => p(xs[i])) |> fold(-1, (r, i) => if r >= 0 { r } else { i })
+    i
+}
+
+// Position of x, or -1
+fn index_of(xs: []int, x: int) int = position(xs, v => v == x)
+fn has(xs: []int, x: int) bool = index_of(xs, x) >= 0
+
+fn reverse(xs: []int) []int = range(len(xs)) |> map(i => xs[len(xs) - 1 - i])
+fn take(xs: []int, n: int) []int = xs[:min(max(n, 0), len(xs))]
+fn skip(xs: []int, n: int) []int = xs[min(max(n, 0), len(xs)):]
+
+// [a, a+step, ...] while less than b
+fn step_range(a: int, b: int, step: int) []int = range((b - a + step - 1) / step) |> map(i => a + i * step)

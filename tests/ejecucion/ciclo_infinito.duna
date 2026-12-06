@@ -1,4 +1,4 @@
-// espera: un ciclo entre procesos (unsafe) no se estabiliza
+// espera: too many activations in a row: a cycle between processes (unsafe) does not settle
 arena X {
     data A: int = 0
     data B: int = 0

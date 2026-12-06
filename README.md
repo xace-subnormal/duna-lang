@@ -12,6 +12,12 @@ make test                             # ejemplos + pruebas de errores
 ¿Primera vez con Duna? Empieza por el tutorial [Duna: de cero a experto](tutorial/README.md):
 15 capítulos con ejercicios, desde el primer `print` hasta un juego de la vida en paralelo.
 
+**Idioma.** El lenguaje se escribe en inglés: las palabras clave, los datos del
+sistema (`Screen`, `Keys`, `Frame`...), las funciones incorporadas y la biblioteca
+estándar. Los mensajes de error salen en inglés, o en español si el sistema está en
+español (`LANG=es_...`); `DUNA_LANG=es` o `--lang=es` (y `en`) lo eligen a mano.
+Esta documentación y el tutorial están en español, con los mensajes en español.
+
 ### Instalación
 
 Hace falta LLVM 21 o 23 con sus archivos de desarrollo (`llvm-config` en el PATH), un
@@ -40,8 +46,9 @@ el editor, ver `editores/` (Vim y VS Code) y `dunac lsp`.
 | `-O0`                            | desactiva las optimizaciones                |
 | `-march=native`                  | usa todas las instrucciones de este procesador (AVX2, AVX-512...) |
 | `-lfoo`                          | enlaza una biblioteca de C (para `extern fn`) |
+| `--lang=es` / `--lang=en`        | idioma de los mensajes (también `DUNA_LANG`; por omisión, el del sistema) |
 
-Al ejecutar, `DUNA_HILOS=n` fija la cantidad de hilos (`1` = todo secuencial).
+Al ejecutar, `DUNA_THREADS=n` fija la cantidad de hilos (`1` = todo secuencial).
 
 ## El lenguaje en una página
 
@@ -182,7 +189,7 @@ bool) o `else`. El compilador exige cubrir todas las variantes de un enum (o pon
 guardar en datos y slices, enviar por `each` y guardar en archivos.
 
 **Módulos:** `use "geometria.duna"` suma al programa las declaraciones de otro
-archivo (la ruta es relativa al archivo que lo usa); `use mate` carga un módulo de
+archivo (la ruta es relativa al archivo que lo usa); `use math` carga un módulo de
 la biblioteca estándar (`lib/`, o la carpeta de `DUNA_LIB`). Cada archivo se carga
 una sola vez aunque varios lo usen, todos los nombres son comunes, y los errores
 señalan el archivo donde ocurren. Un módulo puede declarar tipos, arenas, `fn` y
@@ -190,9 +197,9 @@ procesos, pero no `init`.
 
 | Módulo | Contenido |
 |---|---|
-| `mate` | `pi`, `tau`, `limitar`, `limitar_int`, `mezclar`, `signo`, `radianes`, `grados`, `potencia`, `potencia_int`, `mcd`, `mcm`, `factorial`, `es_primo`, `promedio` |
-| `listas` | para `[]int`: `todos`, `alguno`, `contar_si`, `posicion`, `indice`, `contiene`, `invertir`, `tomar`, `saltar`, `de_a` |
-| `texto` | `repetir`, `rellenar_izq`, `rellenar_der`, `capitalizar`, `contar`, `invertir_texto`, `palabras` |
+| `math` | `pi`, `tau`, `clamp`, `clamp_int`, `lerp`, `sign`, `radians`, `degrees`, `pow`, `pow_int`, `gcd`, `lcm`, `factorial`, `is_prime`, `mean` |
+| `lists` | para `[]int`: `all`, `any`, `count_if`, `position`, `index_of`, `has`, `reverse`, `take`, `skip`, `step_range` |
+| `text` | `repeat`, `pad_left`, `pad_right`, `capitalize`, `count_of`, `reverse_text`, `words` |
 
 **Funciones que reciben funciones:** un parámetro puede tener tipo función,
 `fn(tipos) resultado`. Se le pasa una función anónima o el nombre de una `fn`:
@@ -261,63 +268,63 @@ sin slices intermedios; LLVM además suele vectorizarla. Puedes verlo con
 
 | Dato | Contenido | Uso típico |
 |---|---|---|
-| `Tiempo: float` | segundos desde el inicio | `read Tiempo` |
-| `Argumentos: []string` | argumentos del programa (`dunac run x.duna -- a b`) | `read Argumentos` |
-| `Linea: string` | cada línea de la entrada estándar | `on each(Linea)` |
-| `FinEntrada: bool` | se vuelve `true` al terminar la entrada | `on when(FinEntrada)` |
-| `Tecla: string` | cada tecla, sin esperar Enter: `"a"`, `"ñ"`, `"enter"`, `"espacio"`, `"tab"`, `"borrar"`, `"esc"`, `"arriba"`, `"abajo"`, `"izquierda"`, `"derecha"`... | `on each(Tecla)` |
-| `Mensaje: MensajeRed` | cada línea recibida por red: `{ cliente: int, texto: string }` | `on each(Mensaje)` |
-| `Conexiones: int` | clientes conectados | `on changed(Conexiones)` |
+| `Time: float` | segundos desde el inicio | `read Time` |
+| `Args: []string` | argumentos del programa (`dunac run x.duna -- a b`) | `read Args` |
+| `Line: string` | cada línea de la entrada estándar | `on each(Line)` |
+| `InputEnd: bool` | se vuelve `true` al terminar la entrada | `on when(InputEnd)` |
+| `Key: string` | cada tecla, sin esperar Enter: `"a"`, `"ñ"`, `"enter"`, `"space"`, `"tab"`, `"backspace"`, `"esc"`, `"up"`, `"down"`, `"left"`, `"right"`... | `on each(Key)` |
+| `Message: NetMessage` | cada línea recibida por red: `{ client: int, text: string }` | `on each(Message)` |
+| `Connections: int` | clientes conectados | `on changed(Connections)` |
 
-`escuchar(puerto)` abre un puerto TCP (solo en esta máquina, 127.0.0.1);
-`enviar(cliente, texto)` le escribe una línea a un cliente y `difundir(texto)`, a
-todos. Un programa no puede leer `Linea` y `Tecla` a la vez. Mientras haya
+`listen(puerto)` abre un puerto TCP (solo en esta máquina, 127.0.0.1);
+`send(client, text)` le escribe una línea a un cliente y `broadcast(text)`, a
+todos. Un programa no puede leer `Line` y `Key` a la vez. Mientras haya
 entrada por leer, un puerto abierto o ticks activos, el programa sigue corriendo.
-Con `Tecla`, la terminal pasa a modo raw y se restaura al terminar. Ver
+Con `Key`, la terminal pasa a modo raw y se restaura al terminar. Ver
 `examples/chat.duna` y `examples/pong.duna` (un pong en la terminal: teclado,
 física por ticks y dibujo con códigos ANSI, cada uno en su proceso).
 
 Otras funciones: `print(...)`, `exit(código?)`, `error("...")`, `len`, `abs`, `sqrt`,
 `sin`, `cos`, `tan`, `atan2(y, x)`, `floor`, `min(a, b)`, `max(a, b)`, `int`, `float`,
-`i32`, `u8`, `f32`, `escuchar`, `enviar`, `difundir`, `ventana` y `capturar_raton`.
+`i32`, `u8`, `f32`, `listen`, `send`, `broadcast`, `window` y `capture_mouse`.
 
 ## Gráficos
 
-Una ventana es otra fuente de datos del sistema, como `Tecla`: el programa no
+Una ventana es otra fuente de datos del sistema, como `Key`: el programa no
 llama a ninguna biblioteca de C ni usa `unsafe`.
 
 | Dato | Contenido | Uso típico |
 |---|---|---|
-| `Cuadro: Fotograma` | `{ numero: int, dt: float }`, una vez por cuadro del monitor | `on changed(Cuadro)` |
-| `Pantalla: []i32` | la escribe el programa: ancho × alto colores `0xRRGGBB` | `write Pantalla` |
-| `Teclas: []string` | las teclas apretadas ahora, por posición física (`"w"`, `"espacio"`, `"shift"`, `"ctrl"`...) | `read Teclas` |
-| `Raton: EstadoRaton` | `{ x, y, dx, dy: float, izquierdo, derecho, medio: bool, rueda: int }`, en píxeles de `Pantalla` | `read Raton` |
+| `Frame: FrameInfo` | `{ number: int, dt: float }`, una vez por cuadro del monitor | `on changed(Frame)` |
+| `Screen: []i32` | la escribe el programa: ancho × alto colores `0xRRGGBB` | `write Screen` |
+| `Keys: []string` | las teclas apretadas ahora, por posición física (`"w"`, `"space"`, `"shift"`, `"ctrl"`...) | `read Keys` |
+| `Mouse: MouseState` | `{ x, y, dx, dy: float, left, right, middle: bool, wheel: int }`, en píxeles de `Screen` | `read Mouse` |
 
-`ventana(titulo, ancho, alto)` (en `init` o en un proceso) abre la ventana con ese
+`window(titulo, ancho, alto)` (en `init` o en un proceso) abre la ventana con ese
 tamaño lógico, escalada al mayor múltiplo entero que entre en el monitor. Con la
-ventana abierta, `Tecla` trae las teclas de la ventana (con la distribución del
-teclado: `"ñ"`, `"?"`). `capturar_raton(true)` esconde el cursor y lo deja fijo,
+ventana abierta, `Key` trae las teclas de la ventana (con la distribución del
+teclado: `"ñ"`, `"?"`). `capture_mouse(true)` esconde el cursor y lo deja fijo,
 para mirar con el ratón (entonces solo valen `dx` y `dy`). Cerrar la ventana
 termina el programa.
 
-Un proceso que escribe `Pantalla` en cada `Cuadro` es todo el bucle de dibujo; el
-runtime muestra `Pantalla` cuando cambia y espera el próximo cuadro del monitor
-(sincronización vertical). Como `Pantalla` se calcula con un `map`, cada cuadro se
-reparte entre todos los núcleos. El tamaño de `Pantalla` tiene que ser ancho × alto:
+Un proceso que escribe `Screen` en cada `Frame` es todo el bucle de dibujo; el
+runtime muestra `Screen` cuando cambia y espera el próximo cuadro del monitor
+(sincronización vertical). Como `Screen` se calcula con un `map`, cada cuadro se
+reparte entre todos los núcleos. El tamaño de `Screen` tiene que ser ancho × alto:
 si no, es un fallo que lo dice.
 
 Dos bibliotecas, escritas en Duna:
 
-- **`use grafico`**: colores (`rgb`, `rgbf`, `rojo`, `mezclar_color`,
-  `escalar_color`...), imágenes y texturas (`Imagen`, `muestrear`) y texto con una
-  fuente propia de 5 × 7 con acentos, ñ, ¿ y ¡ (`texto`, `sobre_texto`).
-- **`use tres`**: 3D por software (para 3D en la tarjeta gráfica, ver
-  [GPU: sandstorm](#gpu-sandstorm)). `dibujar3d(triangulos, camara, ancho, alto,
+- **`use graphics`**: colores (`rgb`, `rgbf`, `red`, `mix_color`,
+  `scale_color`...), imágenes y texturas (`Image`, `sample`) y texto con una
+  fuente propia de 5 × 7 con acentos, ñ, ¿ y ¡ (`text`, `over_text`).
+- **`use three`**: 3D por software (para 3D en la tarjeta gráfica, ver
+  [GPU: sandstorm](#gpu-sandstorm)). `draw3d(triangulos, camara, ancho, alto,
   sombrear)` recorta contra el plano cercano, descarta las caras de espaldas, parte
   la pantalla en bloques de 32 × 32 y, en cada píxel, se queda con el triángulo más
-  cercano y llama a `sombrear(Fragmento)`: el sombreador es una función tuya que
+  cercano y llama a `sombrear(Fragment)`: el sombreador es una función tuya que
   recibe el punto, la normal, la textura (`u`, `v`) y una segunda coordenada (`s`,
-  `t`) para mapas de luz, con corrección de perspectiva. `triangulos_de_cajas`
+  `t`) para mapas de luz, con corrección de perspectiva. `box_triangles`
   arma mundos con cajas.
 
 Ejemplos: `examples/ventana.duna` (fondo animado, el ratón y las teclas, en unas 80
@@ -331,7 +338,7 @@ tiene los procesos. A 480 × 300 un cuadro tarda unos 6 ms con 8 hilos.
 
 La ventana la abre el runtime con **SDL3**, que se carga al abrirla
 (`libSDL3.so.0`, `SDL3.dll` o `libSDL3.0.dylib`): compilar no la necesita, y un
-programa sin ventana tampoco. Si no está, `ventana` falla con un mensaje claro. En
+programa sin ventana tampoco. Si no está, `window` falla con un mensaje claro. En
 Void: `xbps-install SDL3`; en Debian y Ubuntu: `libsdl3-0`; en MSYS2:
 `mingw-w64-ucrt-x86_64-sdl3`. Las pruebas usan `SDL_VIDEODRIVER=dummy`, que no
 necesita pantalla.
@@ -339,69 +346,69 @@ necesita pantalla.
 ## GPU: sandstorm
 
 `use sandstorm` dibuja con la tarjeta gráfica (OpenGL 3.3), a la resolución real de
-la ventana. Igual que con `Pantalla`, el programa no llama a funciones de dibujo:
+la ventana. Igual que con `Screen`, el programa no llama a funciones de dibujo:
 escribe dos datos del sistema.
 
 | Dato | Contenido | Se escribe |
 |---|---|---|
-| `Gpu: RecursosGpu` | `{ mallas: []Malla, texturas: []Textura, sombreadores: []Sombreador }` | pocas veces (al empezar, al cambiar de nivel) |
-| `Dibujo: Lienzo` | `{ fondo: i32, trazos: []Trazo }`: lo que se dibuja en este cuadro | en cada cuadro |
+| `Gpu: GpuResources` | `{ meshes: []Mesh, textures: []Texture, shaders: []Shader }` | pocas veces (al empezar, al cambiar de nivel) |
+| `Drawing: Canvas` | `{ background: i32, draws: []Draw }`: lo que se dibuja en este cuadro | en cada cuadro |
 
 ```
-Malla       { datos: []f32, atributos: []int, indices: []i32 }   // atributos: f32 por vértice de cada uno
-Textura     { ancho: int, alto: int, px: []i32, suave: bool }    // suave: filtrado lineal y mipmaps
-Sombreador  { vertices: string, pixeles: string, uniformes: []string }   // GLSL 3.30
-Trazo       { sombreador: int, malla: int, texturas: []int, valores: []f32,
-              mezcla: int, copias: []f32, por_copia: []int, una_cara: bool }
+Mesh     { vertices: []f32, attributes: []int, indices: []i32 }   // attributes: f32 por vértice de cada uno
+Texture  { width: int, height: int, px: []i32, smooth: bool }     // smooth: filtrado lineal y mipmaps
+Shader   { vertex: string, fragment: string, uniforms: []string } // GLSL 3.30
+Draw     { shader: int, mesh: int, textures: []int, values: []f32,
+           blend: int, instances: []f32, per_instance: []int, one_sided: bool }
 ```
 
-Un `Trazo` se refiere a los recursos de `Gpu` por su posición. Cada atributo de la
+Un `Draw` se refiere a los recursos de `Gpu` por su posición. Cada atributo de la
 malla llega al sombreador en `layout(location = 0)`, `1`...; las texturas, en
-`sampler2D textura0`, `textura1`...; y `valores`, en los uniformes que nombra
-`Sombreador.uniformes`, en ese orden (un `mat4` consume 16, un `vec3` 3). El tipo de
+`sampler2D texture0`, `texture1`...; y `values`, en los uniformes que nombra
+`Shader.uniforms`, en ese orden (un `mat4` consume 16, un `vec3` 3). El tipo de
 cada uniforme lo dice el sombreador. Si el texto GLSL no empieza con `#version`, se
 agrega `#version 330 core`. Los sombreadores se escriben cómodos con texto crudo
 (`` `...` ``).
 
-Lo que vale cero en un `Trazo` es lo más simple (opaco, una sola copia, las dos caras),
-así que se puede escribir solo lo que hace falta: `Trazo(sombreador: 1, malla: 0,
-valores: cam)`.
+Lo que vale cero en un `Draw` es lo más simple (opaco, una sola copia, las dos caras),
+así que se puede escribir solo lo que hace falta: `Draw(shader: 1, mesh: 0,
+values: cam)`.
 
-- **`mezcla`**: `0` opaco, `1` transparencia (vidrio, agua: según la opacidad que
+- **`blend`**: `0` opaco, `1` transparencia (vidrio, agua: según la opacidad que
   da el sombreador) y `2` suma (fuego, chispas). Se dibuja primero todo lo opaco y
   después lo demás, en el orden de la lista y sin escribir la profundidad: si dos
   transparentes se tapan, conviene ponerlos del más lejano al más cercano.
-- **`copias`** y **`por_copia`**: la misma malla muchas veces en un solo trazo.
-  `copias` tiene los valores de todas, una tras otra, y `por_copia` cuántos tiene
+- **`instances`** y **`per_instance`**: la misma malla muchas veces en un solo trazo.
+  `instances` tiene los valores de todas las copias, una tras otra, y `per_instance` cuántos tiene
   cada atributo; llegan al sombreador desde `layout(location = 8)`, distintos en
-  cada copia. Con `por_copia` vacío hay una sola copia.
-- **`una_cara`**: no dibuja las caras de espaldas (las que en pantalla giran al
-  revés que el reloj). Las mallas de `tres` ya vienen orientadas.
+  cada copia. Con `per_instance` vacío hay una sola copia.
+- **`one_sided`**: no dibuja las caras de espaldas (las que en pantalla giran al
+  revés que el reloj). Las mallas de `three` ya vienen orientadas.
 
 El runtime sube a la GPU solo lo que cambió de `Gpu` (compara el contenido de cada
 recurso) y borra lo que ya no está. Un sombreador que no compila se informa con el
 mensaje de OpenGL y no dibuja; un trazo que se refiere a un recurso que no existe, o
 que da otra cantidad de valores, es un fallo que lo dice. Si el programa también
-escribe `Pantalla`, se dibuja encima, como una capa: el byte alto del color es la
-transparencia, y `transparente()` deja ver el 3D (para el HUD). La ventana se abre
-en modo GPU si el programa escribe `Gpu` o `Dibujo`.
+escribe `Screen`, se dibuja encima, como una capa: el byte alto del color es la
+transparencia, y `transparent()` deja ver el 3D (para el HUD). La ventana se abre
+en modo GPU si el programa escribe `Gpu` o `Drawing`.
 
-La biblioteca trae matrices (`matriz_camara` con la `Camara` de `tres`,
-`matriz_traslacion`, `matriz_giro_y`, `matriz_por`...), mallas desde los triángulos
-y las cajas de `tres` (`malla_de_cajas`, `malla_cubo`), `textura_de(Imagen, suave)`,
+La biblioteca trae matrices (`camera_matrix` con la `Camera` de `three`,
+`translation_matrix`, `rotation_y`, `matrix_mul`...), mallas desde los triángulos
+y las cajas de `three` (`mesh_of_boxes`, `cube_mesh`), `texture_of(Image, smooth)`,
 y un sombreador listo con textura, una luz, transparencia y copias:
-`sombreador_basico()`, `trazo_basico` y `trazo_copias` (con un `[]Copia`: posición,
+`basic_shader()`, `basic_draw` y `instanced_draw` (con un `[]Instance`: posición,
 giro, escala y color de cada una). Los colores llevan la transparencia en el byte
-alto: `con_transparencia(c, 0.5)`, y un tinte transparente hace transparente el
+alto: `with_transparency(c, 0.5)`, y un tinte transparente hace transparente el
 trazo. Ejemplo: `examples/sandstorm/cubos.duna` (400 cubos en un solo trazo, dentro
 de un agua transparente, a 960 × 600 y al ritmo del monitor en una Intel Iris Xe).
 
-`DUNA_CAPTURA=cuadro.ppm` guarda el último cuadro al terminar; `tests/gpu/` lo usa
+`DUNA_CAPTURE=cuadro.ppm` guarda el último cuadro al terminar; `tests/gpu/` lo usa
 para revisar colores en una ventana de verdad (se omite si no hay pantalla).
 
 ## Recarga en caliente (experimental)
 
-`dunac run --vivo programa.duna` ejecuta el programa y vigila sus archivos (el
+`dunac run --live programa.duna` ejecuta el programa y vigila sus archivos (el
 programa y los módulos que usa). Al guardar uno, recompila y el programa sigue con
 el código nuevo **sin perder su estado**: en Bastión, cambias la gravedad y sigues
 en el mismo lugar, con la misma salud y los mismos centinelas.
@@ -422,7 +429,7 @@ cargarlas. Lo que conviene saber:
   cambió de tipo y no se puede leer vuelve a cero. Renombrar un campo es quitarlo
   y agregar otro: pierde su valor.
 - **`init` se vuelve a ejecutar** (las arenas se cargan con lo guardado). Por eso
-  una ventana se cierra y se vuelve a abrir, y `Tiempo` empieza de nuevo.
+  una ventana se cierra y se vuelve a abrir, y `Time` empieza de nuevo.
 - **Si el código nuevo tiene errores**, se muestran y sigue corriendo la versión
   anterior.
 - Si el programa no termina su onda en 5 segundos (un bucle infinito), se
@@ -472,7 +479,7 @@ El error se informa con el proceso y la línea. Si algún proceso se detuvo por 
 fallo, el programa termina con código 101. Fuera de los procesos (en `init`), un
 fallo termina el programa.
 
-`examples/paralelo.duna`: unos 130 ms con `DUNA_HILOS=1` y 45 ms con 4 hilos.
+`examples/paralelo.duna`: unos 130 ms con `DUNA_THREADS=1` y 45 ms con 4 hilos.
 
 `tests/hilos/fallos.duna` hace fallar procesos en hilos trabajadores mientras
 reciben eventos con `each`, y debe dar la misma salida con 1 y con 4 hilos.
@@ -545,7 +552,7 @@ fn rapido(xs: []float, i: int) float = unsafe { xs[i] }  // sin comprobar rangos
       let q = p + 3                 // aritmética en elementos; q - p es 3
       let buf: *int = malloc(32)    // *u8 se convierte a cualquier *T (como void*)
       buf[0] = 42                   // escribir a través del puntero
-      print(as_slice(buf, 4), es_nulo(buf))
+      print(as_slice(buf, 4), is_null(buf))
       free(buf)
   }
   ```
@@ -598,7 +605,7 @@ espacio:
 
 Así, la memoria de una arena queda acotada a un múltiplo pequeño del tamaño máximo
 de sus datos, aunque un proceso con `tick` corra durante horas. Con
-`DUNA_MEMORIA=1`, el programa informa al terminar cuánta memoria usó y reservó
+`DUNA_MEMORY=1`, el programa informa al terminar cuánta memoria usó y reservó
 cada arena. `make test` incluye pruebas con límites (`tests/memoria/`).
 
 | `tests/memoria/`   | sin duplicar | un buffer | dos buffers (actual) |
@@ -668,7 +675,7 @@ ni choques entre cubos). Paso fijo de 1/60 s; los cuadros corren sin esperar y l
 FPS son cuadros simulados por segundo de reloj, sin dibujar.
 
 ```sh
-dunac run bench/cubos.duna             # DUNA_HILOS=1 para un solo hilo
+dunac run bench/cubos.duna             # DUNA_THREADS=1 para un solo hilo
 ```
 
 En un i7-1165G7 (4 núcleos, 8 hilos), con 3 millones de cubos:
@@ -732,12 +739,15 @@ src/main.cpp      LLVM como biblioteca: verifica, optimiza (-O2), emite .o y enl
 src/mlir.cpp      dunac mlir: fn numéricas → dialecto duna (mlir/: ODS, pases, duna-opt)
 src/fmt.cpp       dunac fmt: sangría y espacios
 src/lsp.cpp       dunac lsp: diagnósticos y formato por JSON-RPC
-src/vivo.cpp      dunac run --vivo: vigila los archivos, recompila y relanza
+src/vivo.cpp      dunac run --live: vigila los archivos, recompila y relanza
 src/sistema.cpp   lo que cambia entre sistemas: procesos, rutas y argumentos
+src/idioma.cpp    el idioma de los mensajes: M("texto en español") da su traducción de
+                  src/mensajes_en.inc si el idioma es inglés (el runtime, igual, con
+                  runtime/mensajes_en.inc)
 runtime/duna_rt.c arenas, planificador por niveles con pool de hilos, ticks, colas de each,
                   fallos (setjmp/longjmp) y supervisor, print, archivos y recarga en caliente
-runtime/ventana.c la ventana: carga SDL3 al abrirla y publica Cuadro, Teclas y Raton
-runtime/sandstorm.c la GPU con OpenGL 3.3: sube Gpu y dibuja Dibujo (y Pantalla encima)
+runtime/ventana.c la ventana: carga SDL3 al abrirla y publica Frame, Keys y Mouse
+runtime/sandstorm.c la GPU con OpenGL 3.3: sube Gpu y dibuja Drawing (y Screen encima)
 ```
 
 Cada dato es una variable global; cada proceso es una función
@@ -776,7 +786,7 @@ desenrolla la pila con SEH. Los `.exe` se enlazan estáticos y con pila de 8 MiB
 `make windows` lo prueba desde Linux: `dunac --target=x86_64-w64-windows-gnu`
 genera ejecutables de Windows, que se enlazan con MinGW-w64 y se corren con wine
 (ejemplos, `tests/programas`, `tests/ejecucion` y el tutorial). Falta probar en un
-Windows real la consola interactiva (`Tecla` y `Linea` escritas a mano) y
+Windows real la consola interactiva (`Key` y `Line` escritas a mano) y
 `dunac.exe` mismo.
 
 ## Pendiente
@@ -786,5 +796,5 @@ Windows real la consola interactiva (`Tecla` y `Linea` escritas a mano) y
   (también sandstorm).
 - sandstorm: dibujar a una textura, Bastión en la GPU y un segundo motor sobre
   la API de GPU de SDL3 (Vulkan, Direct3D 12, Metal).
-- `dunac run --vivo` en Windows.
+- `dunac run --live` en Windows.
 - Ampliar el dialecto MLIR más allá de las tuberías puras sobre `range`.

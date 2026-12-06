@@ -9,23 +9,23 @@ suma a tu programa las declaraciones de otro.
 
 | Módulo | Contenido |
 |---|---|
-| `mate` | `pi`, `tau`, `limitar`, `limitar_int`, `mezclar`, `signo`, `radianes`, `grados`, `potencia`, `potencia_int`, `mcd`, `mcm`, `factorial`, `es_primo`, `promedio` |
-| `listas` | para `[]int`: `todos`, `alguno`, `contar_si`, `posicion`, `indice`, `contiene`, `invertir`, `tomar`, `saltar`, `de_a` |
-| `texto` | `repetir`, `rellenar_izq`, `rellenar_der`, `capitalizar`, `contar`, `invertir_texto`, `palabras` |
-| `grafico` | colores (`rgb`, `mezclar_color`...), imágenes y texto para dibujar (capítulo 14) |
-| `tres` | 3D por software: vectores, cámara, cajas y `dibujar3d` (capítulo 14) |
+| `math` | `pi`, `tau`, `clamp`, `clamp_int`, `lerp`, `sign`, `radians`, `degrees`, `pow`, `pow_int`, `gcd`, `lcm`, `factorial`, `is_prime`, `mean` |
+| `lists` | para `[]int`: `all`, `any`, `count_if`, `position`, `index_of`, `has`, `reverse`, `take`, `skip`, `step_range` |
+| `text` | `repeat`, `pad_left`, `pad_right`, `capitalize`, `count_of`, `reverse_text`, `words` |
+| `graphics` | colores (`rgb`, `mix_color`...), imágenes y texto para dibujar (capítulo 14) |
+| `three` | 3D por software: vectores, cámara, cajas y `draw3d` (capítulo 14) |
 | `sandstorm` | 3D en la tarjeta gráfica: mallas, texturas, sombreadores y matrices (capítulo 14) |
 
 ```duna
-use mate
-use listas
-use texto
+use math
+use lists
+use text
 
 init {
-    print(mcd(84, 36), es_primo(97), potencia_int(2, 10), limitar(7.5, 0.0, 5.0))
+    print(gcd(84, 36), is_prime(97), pow_int(2, 10), clamp(7.5, 0.0, 5.0))
     let xs = [3, 8, 1, 9, 4]
-    print(alguno(xs, x => x > 8), invertir(xs), tomar(xs, 2))
-    print(repetir("ab", 3), rellenar_izq("7", 3, "0"), capitalizar("árbol"))
+    print(any(xs, x => x > 8), reverse(xs), take(xs, 2))
+    print(repeat("ab", 3), pad_left("7", 3, "0"), capitalize("árbol"))
 }
 ```
 
@@ -64,7 +64,7 @@ Y [`ejemplos/figuras.duna`](ejemplos/figuras.duna) lo usa:
 
 ```duna-fragmento
 use "geometria.duna"
-use mate
+use math
 
 init {
     let triangulo = [Punto(0.0, 0.0), Punto(3.0, 0.0), Punto(3.0, 4.0)]
@@ -93,7 +93,7 @@ Algunas reglas:
    100 grados Celsius de 20 en 20.
    ([solución](soluciones/12-temperaturas.duna) y su
    [módulo](soluciones/modulos/temperaturas.duna))
-2. Lee `lib/texto.duna` y explica cómo funciona `invertir_texto`. Después
+2. Lee `lib/text.duna` y explica cómo funciona `reverse_text`. Después
    escribe `es_palindromo(s: string) bool` usándola (sin distinguir mayúsculas).
    ([solución](soluciones/12-palindromo.duna))
 

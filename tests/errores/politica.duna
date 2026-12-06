@@ -1,4 +1,4 @@
-// espera: qué hacer ante un error: se esperaba stop, continue o exit
+// espera: what to do on an error: expected stop, continue or exit, but found 'reintentar'
 arena A {
     data X: int = 0
 }

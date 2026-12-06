@@ -1,4 +1,4 @@
-// espera: Forma no tiene una variante 'Circlo'
+// espera: Forma has no variant 'Circlo'
 type Forma { Circulo(r: float), Vacio }
 fn area(f: Forma) float = match f {
     Circlo(r) => r * r

@@ -95,7 +95,7 @@ init {
 - `p[i]` lee o escribe; `p + n` avanza `n` elementos.
 - `ptr(xs)` da la dirección del primer elemento de un slice, y `as_slice(p, n)`
   mira `n` elementos como un slice.
-- `es_nulo(p)` dice si el puntero es nulo.
+- `is_null(p)` dice si el puntero es nulo.
 
 Los punteros pueden estar en variables y parámetros, pero nunca en datos, campos
 ni slices: así no sobreviven a la activación del proceso que los creó, ni

@@ -3,4 +3,4 @@ m aña árbol mañana 8 -1 5
 P(x: 1.0, y: 2.0, nombre: "a") P(x: 1.0, y: 5.0, nombre: "b") P(x: 10.0, y: 5.0, nombre: "b")
 [1, 3, 4]
 
-error en tiempo de ejecución: línea 12: trozo 4:9 fuera de rango (el slice tiene 5 elementos)
+runtime error: line 12: slice 4:9 out of range (the slice has 5 elements)

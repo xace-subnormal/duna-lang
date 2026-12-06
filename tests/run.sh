@@ -2,6 +2,8 @@
 # Pruebas de dunac: ejemplos (salida esperada), errores de compilación y de ejecución.
 cd "$(dirname "$0")/.." || exit 1
 DUNAC="timeout 60 ./build/dunac"
+# Los mensajes, en inglés (el idioma por omisión), aunque el sistema esté en español.
+export DUNA_LANG=en
 ok=0; fail=0
 pass() { ok=$((ok + 1)); }
 bad()  { fail=$((fail + 1)); echo "FALLA: $1"; [ -n "$2" ] && printf '%s\n' "$2" | sed 's/^/    /'; }
@@ -27,7 +29,7 @@ if [ "$out" = "$(cat tests/salidas/bastion.txt)" ]; then pass; else bad "bastion
 for f in tests/ventana/*.duna; do
     out=$(SDL_VIDEODRIVER=dummy $DUNAC run "$f" 2>&1 < /dev/null)
     case "$out" in
-        *"no se pudo abrir la ventana"*) echo "(sin SDL3: se omite $f)"; continue ;;
+        *"could not open the window"*) echo "(sin SDL3: se omite $f)"; continue ;;
     esac
     if [ "$out" = "$(cat "${f%.duna}.txt")" ]; then pass; else bad "$f" "$out"; fi
 done
@@ -41,9 +43,9 @@ for f in tests/gpu/*.duna; do
         continue
     fi
     t=$(mktemp)
-    out=$(DUNA_CAPTURA="$t" $DUNAC run "$f" 2>&1 < /dev/null)
+    out=$(DUNA_CAPTURE="$t" $DUNAC run "$f" 2>&1 < /dev/null)
     case "$out" in
-        *"no se pudo abrir la ventana"*|*"no se pudo usar la GPU"*) echo "(sin OpenGL o SDL3: se omite $f)"; rm -f "$t"; continue ;;
+        *"could not open the window"*|*"could not use the GPU"*) echo "(sin OpenGL o SDL3: se omite $f)"; rm -f "$t"; continue ;;
     esac
     r=$(python3 -I tests/gpu/revisar.py "$f" "$t" 2>&1)
     if [ -z "$out" ] && [ "$r" = "ok" ]; then pass; else bad "$f" "$out$r"; fi
@@ -68,13 +70,14 @@ for f in tutorial/ejemplos/*.duna; do
 done
 
 # Tutorial: soluciones, ejemplos y proyecto final, con su salida en el .txt.
-# Corren en una carpeta temporal porque algunos escriben archivos.
+# Corren en una carpeta temporal porque algunos escriben archivos. El tutorial está
+# en español, y sus mensajes también.
 for f in tutorial/soluciones/*.duna tutorial/ejemplos/*.duna tutorial/proyecto/*.duna; do
     [ -f "${f%.duna}.txt" ] || continue
     in="$PWD/${f%.duna}.entrada"; [ -f "$in" ] || in=/dev/null
     args=$(sed -n 's|^// args: ||p' "$f")
     t=$(mktemp -d); raiz=$PWD
-    out=$(cd "$t" && eval "timeout 60 \"\$raiz/build/dunac\" run \"\$raiz/\$f\" -- $args" < "$in" 2>&1)
+    out=$(cd "$t" && eval "DUNA_LANG=es timeout 60 \"\$raiz/build/dunac\" run \"\$raiz/\$f\" -- $args" < "$in" 2>&1)
     rm -rf "$t"
     if [ "$out" = "$(cat "${f%.duna}.txt")" ]; then pass; else bad "$f" "$out"; fi
 done
@@ -99,7 +102,7 @@ done
 # Memoria: la arena no debe reservar más que el límite indicado en el archivo.
 for f in tests/memoria/*.duna; do
     max=$(sed -n 's|^// max-kib: ||p' "$f")
-    out=$(DUNA_MEMORIA=1 $DUNAC run "$f" 2>&1)
+    out=$(DUNA_MEMORY=1 $DUNAC run "$f" 2>&1)
     kib=$(printf '%s\n' "$out" | awk '/^  [^ ]/ && $1 != "arena" {if ($3 > m) m = $3} END {print m + 0}')
     if [ $? -eq 0 ] && [ "$kib" -gt 0 ] && [ "$kib" -le "$max" ]; then pass; else bad "$f (reservó $kib KiB, máximo $max)" "$out"; fi
 done
@@ -134,7 +137,7 @@ for f in examples/*.duna examples/*/*.duna lib/*.duna tests/programas/*.duna tes
     rm -f "$t"
 done
 
-# Recarga en caliente (dunac run --vivo): cambia un programa mientras corre.
+# Recarga en caliente (dunac run --live): cambia un programa mientras corre.
 out=$(sh tests/vivo.sh 2>&1)
 if [ "$out" = "ok" ]; then pass; else bad "vivo (tests/vivo.sh)" "$out"; fi
 
