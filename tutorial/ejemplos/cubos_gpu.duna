@@ -3,8 +3,8 @@
 
 use sandstorm
 
-fn ancho() int = 320
-fn alto() int = 200
+const ancho = 320
+const alto = 200
 
 fn ajedrez(x: int, y: int) i32 = if (x / 8 + y / 8) % 2 == 0 { rgb(230, 180, 60) } else { rgb(120, 60, 30) }
 
@@ -45,7 +45,7 @@ process dibujar
     read  Angulo
     write Drawing
 = {
-    let cam = camera_matrix(Camera(v3(0.0, 1.5, -3.0), 0.0, -0.4, 1.2), float(ancho()) / float(alto()))
+    let cam = camera_matrix(Camera(v3(0.0, 1.5, -3.0), 0.0, -0.4, 1.2), float(ancho) / float(alto))
     let izq = matrix_mul(translation_matrix(v3(-0.8, 0.0, 0.0)), rotation_y(Angulo))
     let der = matrix_mul(translation_matrix(v3(0.8, 0.0, 0.0)), rotation_y(-Angulo))
     let basico = basic_draw(0, 0, 0, cam, izq, v3(0.3, 1.0, -0.5), white())
@@ -60,7 +60,7 @@ process salir
 }
 
 init {
-    window("Un cubo en la GPU", ancho(), alto())
+    window("Un cubo en la GPU", ancho, alto)
     Gpu = GpuResources([cube_mesh()], [texture_of(image(32, 32, ajedrez), false)], [basic_shader(), colores()])
     load Escena
     start girar

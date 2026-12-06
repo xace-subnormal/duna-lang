@@ -1,7 +1,7 @@
 " Resaltado de sintaxis de Duna.  Instalar: copiar editores/vim/* a ~/.vim/
 if exists("b:current_syntax") | finish | endif
 
-syn keyword dunaDecl      type arena data fn extern process init use
+syn keyword dunaDecl      type arena data fn const extern process init use
 syn keyword dunaKeyword   on read write update load unload start stop let var unsafe with match try
 syn keyword dunaCond      if else
 syn keyword dunaOperator  and or not

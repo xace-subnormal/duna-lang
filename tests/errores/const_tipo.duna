@@ -1,0 +1,3 @@
+// espera: the constant 'velocidad' is int, but its value is float
+const velocidad: int = 80.5
+init { print(velocidad) }

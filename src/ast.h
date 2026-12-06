@@ -136,6 +136,7 @@ struct FnDecl {
     ExprP body;
     bool isExtern = false;  // extern fn: función de C, sin cuerpo
     bool isInline = false;  // recibe funciones: se expande en cada llamada
+    bool isConst = false;   // const nombre = valor: una fn sin parámetros que se usa sin paréntesis
     std::vector<Expr*> selfCalls;  // fn que recibe funciones: sus llamadas a sí misma (deben ser de cola)
     bool loops = false;     // fn que recibe funciones y se llama a sí misma: su expansión es un bucle
     int state = 0;          // 0 sin revisar, 1 revisando, 2 lista

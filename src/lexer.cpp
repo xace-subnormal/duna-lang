@@ -7,7 +7,7 @@
 static const std::set<std::string> KEYWORDS = {
     "arena", "data",  "fn",   "process", "on",    "read", "write", "update",
     "init",  "load",  "unload", "start", "stop",  "let",  "if",    "else",
-    "and",   "or",    "not",  "true",    "false", "unsafe", "type", "extern", "var", "try", "with", "match", "use",
+    "and",   "or",    "not",  "true",    "false", "unsafe", "type", "extern", "const", "var", "try", "with", "match", "use",
 };
 
 std::string describe(const Token& t) {

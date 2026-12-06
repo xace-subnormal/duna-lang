@@ -31,7 +31,7 @@ process salir
 }
 
 init {
-    window("Atrapa", ancho(), alto())
+    window("Atrapa", ancho, alto)
     load Partida
     start jugar
     start dibujar

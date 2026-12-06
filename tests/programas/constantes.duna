@@ -1,0 +1,43 @@
+// Constantes: en funciones, procesos, init, valores iniciales de datos y tuberías.
+use graphics
+
+const ancho = 160
+const alto: int = 100
+const pixeles = ancho * alto
+const nombre = "Duna"
+const rojo = rgb(255, 0, 0)
+const radio: float = 2.5
+const area = 3.14159 * radio * radio
+const chico: u8 = 200
+
+type Vec2 { x: float, y: float }
+const origen = Vec2(1.0, 2.0)
+
+type Modo {
+    Quieto
+    Andando
+}
+const inicial = Andando
+
+arena Estado {
+    data Cuenta: int = pixeles
+}
+
+fn doble_ancho() int = ancho * 2
+
+process mostrar
+    on   changed(Cuenta)
+    read Cuenta
+= {
+    print(Cuenta, doble_ancho(), nombre, red(rojo), area, origen.y, chico + 100)
+    print(range(3) |> map(i => i * ancho), match inicial { Quieto => "quieto", Andando => "andando" })
+    let ancho = 5
+    print(ancho)
+    exit()
+}
+
+init {
+    print("{nombre}: {ancho} × {alto}")
+    load Estado
+    start mostrar
+}

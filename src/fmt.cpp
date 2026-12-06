@@ -150,7 +150,7 @@ std::string formatSource(const std::string& src) {
             // Dentro de ( o [ las líneas ya van un nivel adentro: no se suma otro.
             char last = c.back();
             prevOpen = endsOpen(c) && last != '(' && last != '[' && last != '{' && last != ',';
-            if (startsWord(c, "fn") || startsWord(c, "data") || startsWord(c, "let") || startsWord(c, "var")) prevOpen = endsOpen(c) && last == '=';
+            if (startsWord(c, "fn") || startsWord(c, "const") || startsWord(c, "data") || startsWord(c, "let") || startsWord(c, "var")) prevOpen = endsOpen(c) && last == '=';
         }
     }
     return out;

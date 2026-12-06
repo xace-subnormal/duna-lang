@@ -7,5 +7,5 @@ init {
     let j = range(60) |> fold(juego_inicial(), (j, k) => mover(j, teclas(k), 1.0 / 60.0))
     print("x {int(j.x)}, y {int(j.y)}, puntos {j.puntos}, próximo punto en {j.ox}, {j.oy}")
     let px = cuadro(j)
-    print("{len(px)} píxeles; el centro del jugador es amarillo: {px[int(j.y + 4.0) * ancho() + int(j.x + 4.0)] == amarillo()}")
+    print("{len(px)} píxeles; el centro del jugador es amarillo: {px[int(j.y + 4.0) * ancho + int(j.x + 4.0)] == amarillo}")
 }

@@ -63,6 +63,34 @@ init {
 Si necesitas mostrar algo, la función devuelve el valor y quien la llama lo
 imprime. En el capítulo 7 verás que lo que tiene efectos vive en los procesos.
 
+## Constantes
+
+Un valor fijo que se usa en varios lugares, como el tamaño de un tablero o una
+velocidad, se declara con `const`, fuera de las funciones. Se usa por su nombre,
+en cualquier parte del programa:
+
+```duna
+const lado = 8
+const casillas = lado * lado
+const nombre = "Duna"
+
+fn en_tablero(x: int, y: int) bool = x >= 0 and x < lado and y >= 0 and y < lado
+
+init {
+    print(nombre, casillas, en_tablero(3, 9))
+}
+```
+
+```salida
+Duna 64 false
+```
+
+Como con `let`, el tipo se deduce, o se escribe: `const velocidad: float = 80.0`.
+Una constante puede usar otras constantes y llamar funciones, pero, igual que una
+`fn`, no puede leer datos ni tener efectos: vale siempre lo mismo. Tampoco puede
+ser una lista, porque su valor se calcula donde se usa y armarla cada vez saldría
+caro; para eso están los datos (capítulo 7).
+
 ## Repetir: recursión
 
 Duna no tiene `for` ni `while`. Para repetir hay dos herramientas: las

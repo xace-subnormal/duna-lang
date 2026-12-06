@@ -61,6 +61,8 @@ arena Estado {                       // datos con el mismo tiempo de vida
     data Muestras: []float = []
 }
 
+const lado = 8                       // constante: un valor fijo, sin paréntesis al usarla
+
 fn doble(x: int) int = x * 2         // función pura, de una expresión
 fn cuadrado(x: float) = x * x        // el tipo de retorno se puede deducir
 
@@ -86,7 +88,7 @@ init {                               // configuración inicial, no es un main
 }
 ```
 
-**Palabras clave (29):** `use type arena data fn extern process on read write update
+**Palabras clave (30):** `use type arena data fn const extern process on read write update
 init load unload start stop let var if else and or not true false try unsafe with match`.
 
 **Tipos:** `int` (i64), `float` (f64), `bool`, `string`, structs declarados con
@@ -201,6 +203,14 @@ procesos, pero no `init`.
 | `math` | `pi`, `tau`, `clamp`, `clamp_int`, `lerp`, `sign`, `radians`, `degrees`, `pow`, `pow_int`, `gcd`, `lcm`, `factorial`, `is_prime`, `mean` |
 | `lists` | para `[]int`: `all`, `any`, `count_if`, `position`, `index_of`, `has`, `reverse`, `take`, `skip`, `step_range` |
 | `text` | `repeat`, `pad_left`, `pad_right`, `capitalize`, `count_of`, `reverse_text`, `words` |
+
+**Constantes:** `const nombre = valor` o `const nombre: tipo = valor`, fuera de
+las funciones. Se usan sin paréntesis en funciones, procesos, `init` y valores
+iniciales de datos. El valor es una expresión pura, como el cuerpo de una `fn`
+sin parámetros (de hecho, se compila así y el optimizador lo reduce a un
+literal): puede usar otras constantes y llamar funciones, pero no leer datos ni
+`Time`. No puede ser un slice, porque se armaría en cada uso; ni depender de sí
+misma, tampoco a través de funciones.
 
 **Funciones que reciben funciones:** un parámetro puede tener tipo función,
 `fn(tipos) resultado`. Se le pasa una función anónima o el nombre de una `fn`:
