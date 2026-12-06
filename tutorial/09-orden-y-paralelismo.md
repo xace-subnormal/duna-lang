@@ -92,8 +92,9 @@ nivel 2
   informe          on changed(Suma), changed(Maximo), changed(Pares) read Suma, Maximo, Pares
 ```
 
-La regla principal es: **si un proceso escribe un dato que otro lee, va en un
-nivel anterior**. Los niveles corren en orden, y dentro de un nivel los procesos
+Cada oleada (capítulo 7) recorre el plan nivel por nivel, y en cada nivel corren
+los procesos que esa oleada activó. La regla principal es: **si un proceso
+escribe un dato que otro lee, va en un nivel anterior**. Los niveles corren en orden, y dentro de un nivel los procesos
 no comparten datos escritos, así que corren a la vez en un grupo de hilos.
 `sumar`, `maximo` y `pares` leen lo mismo, pero cada uno escribe lo suyo: no se
 pisan.

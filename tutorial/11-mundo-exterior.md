@@ -16,6 +16,9 @@ que escribe el runtime y que los procesos leen como cualquier otro dato.
 
 Los procesos no pueden escribirlos: solo el runtime.
 
+Cada vez que el runtime publica uno de estos datos empieza una oleada (capítulo
+7): cada línea, cada tecla y cada mensaje tiene la suya, igual que cada tick.
+
 Hay una excepción, que verás en el capítulo 14: los datos de los gráficos van en
 la otra dirección. `Screen` (los píxeles de la ventana), `Gpu` (lo que la tarjeta
 gráfica tiene que conocer) y `Drawing` (lo que dibuja en cada cuadro) los

@@ -181,8 +181,8 @@ pero nunca corren a la vez: `preparar` escribe `Ancho` y `Alto`, que `avanzar`
 lee, así que siempre va en un nivel anterior. Queda otra duda: si el fin de la
 entrada y un tick llegaran juntos, `avanzar` calcularía la generación 1 en la
 misma oleada en que se armó el tablero, y `dibujar` nunca mostraría la 0. Eso
-tampoco pasa, porque el runtime corre una oleada aparte por cada evento que llega
-de afuera: cada línea, el fin de la entrada y cada tick. En la oleada del fin de
+tampoco pasa, porque cada evento de afuera tiene su propia oleada (capítulo 7):
+cada línea, el fin de la entrada y cada tick. En la oleada del fin de
 la entrada solo se activan `preparar` y, después, `dibujar`; `avanzar` espera al
 tick siguiente. Por eso la salida es la misma con cualquier cantidad de hilos y
 aunque la entrada llegue lenta.

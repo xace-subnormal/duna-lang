@@ -17,8 +17,9 @@ changed(B)` se activa cuando cambia cualquiera de los dos.
 ## changed o each
 
 `changed` sirve para **estado**: le interesa el valor actual. Si el dato se
-publica con el mismo valor, no se activa; y si cambia varias veces antes de que
-el proceso corra, corre una sola vez con el último valor.
+publica con el mismo valor, no se activa; y si cambia varias veces en la misma
+oleada (capítulo 7) antes de que el proceso corra, corre una sola vez con el
+último valor.
 
 `each` sirve para **eventos**: le interesa cada valor publicado, aunque se
 repita. Los valores esperan en una cola hasta que el proceso los atiende.
@@ -128,9 +129,9 @@ bucle infinito.
 
 ## Varios escritores
 
-Dos procesos pueden escribir el mismo dato. Nunca corren a la vez: corren en
-orden fijo, el de su declaración en el archivo, y cada uno ve lo que escribió el
-anterior.
+Dos procesos pueden escribir el mismo dato. Nunca corren a la vez: dentro de una
+oleada corren en orden fijo, el de su declaración en el archivo, y cada uno ve lo
+que escribió el anterior.
 
 ```duna
 arena Cuenta {
