@@ -1,0 +1,10 @@
+// espera: the when condition reads no data, so 'saludar' will never activate
+const listo = true
+
+process saludar
+    on when(listo)
+= print("hola")
+
+init {
+    start saludar
+}

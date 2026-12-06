@@ -706,3 +706,6 @@
 {"with [...] se usa con diccionarios, pero esto es ", "with [...] is used with dictionaries, but this is "},
 {", pero esto es ", ", but this is "},
 {"se esperaba un diccionario, pero es ", "expected a dictionary, but it is "},
+{"la condición de when no lee ningún dato, así que '", "the when condition reads no data, so '"},
+{"' nunca se va a activar", "' will never activate"},
+{"when se activa cuando cambia un dato de su condición; para correr seguido usa on tick(100ms)", "when activates when a datum in its condition changes; to run repeatedly use on tick(100ms)"},

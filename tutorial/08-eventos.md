@@ -120,6 +120,11 @@ El nivel pasa por 4, 5 y 6, y la condición `Nivel >= 4` es verdadera en los tre
 pero `alarma` corre una sola vez: cuando la condición pasó de falsa a
 verdadera.
 
+La condición se vuelve a mirar solo cuando cambia alguno de los datos que lee.
+Por eso una condición sin datos, como `when(true)`, nunca activa al proceso, y el
+compilador lo avisa: «la condición de when no lee ningún dato, así que 'p' nunca
+se va a activar». Para que un proceso corra seguido, usa `tick`.
+
 ## Un proceso no se despierta a sí mismo
 
 `llenar` escribe `Nivel` y la condición de `alarma` lo lee, pero ¿qué pasa con
