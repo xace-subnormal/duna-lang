@@ -222,8 +222,8 @@ std::string emitMlir(Program& P) {
                       "//   duna-opt --duna-fuse --duna-lower --convert-scf-to-cf --convert-to-llvm --reconcile-unrealized-casts\n"
                       "module {\n";
     for (auto& f : P.fns) {
-        if (f->isExtern || f->isInline) {
-            res += "  // fn " + f->name + ": " + (f->isExtern ? "is extern" : "takes functions") + "\n";
+        if (f->isExtern || f->isInline || f->isGeneric()) {
+            res += "  // fn " + f->name + ": " + (f->isExtern ? "is extern" : f->isInline ? "takes functions" : "is generic") + "\n";
             continue;
         }
         Emitter em;

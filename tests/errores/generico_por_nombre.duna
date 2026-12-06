@@ -1,0 +1,3 @@
+// espera: 'uno' is generic, so it cannot be passed by name
+fn uno[T](x: T) T = x
+init { print([1, 2] |> map(uno)) }

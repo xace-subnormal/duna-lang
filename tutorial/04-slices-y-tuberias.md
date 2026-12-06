@@ -137,6 +137,46 @@ compilador **fusiona** toda la tubería en un solo recorrido, sin listas
 intermedias, y LLVM suele vectorizarla. `dunac ir --opt programa.duna` muestra el
 código que genera, si tienes curiosidad.
 
+## Funciones genéricas
+
+Una función que da vuelta un `[]int` sirve igual para un `[]string`: solo cambia
+el tipo. En vez de escribirla dos veces, se escribe una vez con un **tipo
+genérico**, entre corchetes después del nombre:
+
+```duna
+fn al_reves[T](xs: []T) []T = range(len(xs)) |> map(i => xs[len(xs) - 1 - i])
+fn ultimo[T](xs: []T) T = xs[len(xs) - 1]
+
+init {
+    print(al_reves([1, 2, 3]), al_reves(["a", "b"]))
+    print(ultimo([2.5, 7.0]), ultimo(["sol", "luna"]))
+}
+```
+
+```salida
+[3, 2, 1] ["b", "a"]
+7.0 luna
+```
+
+`T` es «algún tipo». No hace falta decir cuál: el compilador lo deduce de los
+argumentos (con `[1, 2, 3]`, `T` es `int`) y arma una versión de la función para
+cada tipo que se usa. Por eso no cuesta nada: es como si la hubieras escrito para
+cada tipo.
+
+Algunas reglas:
+
+- Cada tipo genérico tiene que aparecer en un parámetro (que no sea una función),
+  para poder deducirlo. Puede haber varios: `fn par[A, B](a: A, b: B) ...`.
+- Todo lo que el cuerpo haga con `T` tiene que valer para el tipo que se use. Si
+  una función compara con `>` y la usas con un tipo que no se puede comparar, el
+  error lo dice, por ejemplo con un struct (capítulo 5): «'mayor' no funciona
+  con T = Punto».
+- Una función genérica no se puede pasar por nombre a `map`; usa una función
+  anónima: `map(x => ultimo(x))`.
+
+La biblioteca `lists` (capítulo 12) está hecha así: `reverse`, `take` o `has`
+sirven para slices de cualquier tipo.
+
 ## Ejercicios
 
 1. Dadas las temperaturas de una semana `[18.5, 21.0, 19.5, 25.0, 23.5, 17.0, 20.0]`,

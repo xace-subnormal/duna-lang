@@ -1,5 +1,7 @@
 #include "sema.h"
 
+#include "parser.h"
+
 #include <algorithm>
 #include <functional>
 
@@ -226,6 +228,10 @@ private:
     void markInlineTail(Expr* e, FnDecl* f);
     void inlineCycles();
     void constCycles();
+    void declareParams(FnDecl* F);
+    FnDecl* instantiate(FnDecl* g, Expr* e, std::vector<Type>& pre, std::vector<bool>& checked);
+    std::vector<std::unique_ptr<FnDecl>> instances;     // versiones de las fn genéricas
+    const std::map<std::string, Type>* subst = nullptr;  // T → tipo, al revisar una versión
     void stmt(Stmt* s);
     void checkProcess(Process* pr);
     void graph();
@@ -256,7 +262,14 @@ Type Sema::resolve(const TypeAnn& a) {
         return ERR;
     }
     Type el;
-    if (a.name == "int" || a.name == "i64") el = INT;
+    if (subst && subst->count(a.name)) {  // un tipo genérico, en una versión
+        el = subst->at(a.name);
+        if (el.k == TK::Slice && (a.slice || a.ptr)) {
+            diag.error(a.loc, M("aquí ") + a.name + M(" es ") + typeName(el) + M(", y no hay slices de slices ni punteros a slices"));
+            return ERR;
+        }
+        if (!a.slice && !a.ptr) return a.fallible ? el.orError() : el;
+    } else if (a.name == "int" || a.name == "i64") el = INT;
     else if (a.name == "float" || a.name == "f64") el = FLOAT;
     else if (a.name == "i32") el = Type::of(TK::I32);
     else if (a.name == "u8") el = Type::of(TK::U8);
@@ -1118,8 +1131,12 @@ Type Sema::errorE(Expr* e, const Type* want) {
 Type Sema::fnRet(FnDecl* f, Loc l) {
     if (f->retAnn.present || f->state == 2 || f->isExtern) return f->ret;
     if (f->state == 1) {
-        diag.error(l, M("no puedo deducir el tipo de retorno de '") + f->name + M("' porque es recursiva"),
-                   M("anota el tipo, por ejemplo: fn ") + f->name + "(...) int = ...");
+        const std::string& n = f->genericOf ? f->genericOf->name : f->name;
+        std::string tps;
+        if (f->genericOf)
+            for (size_t k = 0; k < f->genericOf->typeParams.size(); k++) tps += (k ? ", " : "") + f->genericOf->typeParams[k];
+        diag.error(l, M("no puedo deducir el tipo de retorno de '") + n + M("' porque es recursiva"),
+                   M("anota el tipo, por ejemplo: fn ") + n + (tps.empty() ? "" : "[" + tps + "]") + "(...) int = ...");
         return ERR;
     }
     checkFn(f);
@@ -1238,6 +1255,16 @@ Type Sema::call(Expr* e, const Type* want) {
         return ERR;
     }
     FnDecl* f = it->second;
+    std::vector<Type> pre(e->a.size());
+    std::vector<bool> checked(e->a.size(), false);
+    if (f->isGeneric()) {
+        f = instantiate(f, e, pre, checked);
+        if (!f) {
+            for (size_t i = 0; i < e->a.size(); i++)  // revisa los demás argumentos, por sus errores
+                if (!checked[i] && e->a[i]->k != EK::Lambda) ex(e->a[i].get());
+            return ERR;
+        }
+    }
     if (f->isConst) {
         diag.error(e->loc, "'" + f->name + M("' es una constante: escribe ") + f->name + M(", sin paréntesis"));
         return ERR;
@@ -1282,7 +1309,11 @@ Type Sema::call(Expr* e, const Type* want) {
             }
             continue;
         }
-        Type t = ex(e->a[i].get(), &f->params[i].ty);
+        Type t = checked[i] ? pre[i] : ex(e->a[i].get(), &f->params[i].ty);
+        if (t.err()) {
+            bad = true;
+            continue;
+        }
         if (!assignable(t, f->params[i].ty)) {
             diag.error(e->a[i]->loc, M("el parámetro '") + f->params[i].name + M("' de '") + f->name + M("' es ") +
                                          typeName(f->params[i].ty) + M(", pero recibió ") + typeName(t));
@@ -1345,6 +1376,11 @@ Type Sema::fnArg(Expr* f, const std::vector<Type>& params, const std::string& wh
         auto it = fns.find(f->s);
         if (it != fns.end()) {
             FnDecl* fd = it->second;
+            if (fd->isGeneric()) {
+                diag.error(f->loc, "'" + fd->name + M("' es genérica, así que no se puede pasar por nombre"),
+                           M("usa una función anónima: x => ") + fd->name + "(x)");
+                return ERR;
+            }
             if (fd->isConst) {
                 diag.error(f->loc, "'" + fd->name + M("' es una constante, no una función"),
                            M("usa una función anónima: x => ..."));
@@ -1817,6 +1853,10 @@ void Sema::stmt(Stmt* s) {
 
 void Sema::checkFn(FnDecl* f) {
     if (f->state != 0) return;
+    if (f->isGeneric()) {  // plantilla: se revisa cada versión
+        f->state = 2;
+        return;
+    }
     if (f->isExtern) {
         f->state = 2;
         for (auto& p : f->params)
@@ -1828,6 +1868,8 @@ void Sema::checkFn(FnDecl* f) {
         return;
     }
     f->state = 1;
+    auto savedSubst = subst;
+    subst = f->typeArgs.empty() ? nullptr : &f->typeArgs;
     pushCtx(CtxK::Fn, nullptr, f);
     for (auto& p : f->params)
         if (!p.isFn) C().scopes.back()[p.name] = p.ty;
@@ -1870,7 +1912,120 @@ void Sema::checkFn(FnDecl* f) {
                            M("una llamada de cola se convierte en un bucle; las demás necesitarían expandirse sin fin"));
         f->loops = true;
     }
+    subst = savedSubst;
     f->state = 2;
+}
+
+// Resuelve los tipos de los parámetros y del resultado de una fn (en una versión de
+// una genérica, con subst puesto).
+void Sema::declareParams(FnDecl* F) {
+    std::set<std::string> seen;
+    for (auto& p : F->params) {
+        if (!seen.insert(p.name).second) diag.error(p.loc, M("el parámetro '") + p.name + M("' está repetido"));
+        if (p.ann.fn) {
+            if (F->isExtern) diag.error(p.ann.loc, M("una función extern no puede recibir funciones"));
+            p.isFn = true;
+            F->isInline = true;
+            for (auto& a : p.ann.fn->params) {
+                Type t = resolve(a);
+                noFallible(t, a, M("un parámetro"));
+                p.sigParams.push_back(t);
+            }
+            p.sigRet = resolve(p.ann.fn->ret);
+            p.ty = VOID;
+            continue;
+        }
+        p.ty = resolve(p.ann);
+        noFallible(p.ty, p.ann, M("un parámetro"));
+        if (p.ty.fallible) p.ty = ERR;
+    }
+    if (F->retAnn.present) F->ret = resolve(F->retAnn);
+}
+
+// La versión de la fn genérica g para los argumentos de la llamada e. Deduce cada
+// tipo genérico de los argumentos que no son funciones (en orden: una vez deducido,
+// los siguientes se revisan con ese tipo, así los literales se adaptan) y deja sus
+// tipos en pre (checked[i] dice cuáles ya se revisaron). nullptr si no se pudo.
+FnDecl* Sema::instantiate(FnDecl* g, Expr* e, std::vector<Type>& pre, std::vector<bool>& checked) {
+    if (e->a.size() != g->params.size()) {
+        diag.error(e->loc, "'" + g->name + M("' recibe ") + plural(g->params.size(), M("argumento"), M("argumentos")) +
+                               M(", pero le pasaste ") + std::to_string(e->a.size()));
+        return nullptr;
+    }
+    auto isTP = [&](const std::string& n) { return std::find(g->typeParams.begin(), g->typeParams.end(), n) != g->typeParams.end(); };
+    std::map<std::string, Type> b;
+    std::map<std::string, size_t> from;
+    bool bad = false;
+    for (size_t i = 0; i < e->a.size(); i++) {
+        const TypeAnn& a = g->params[i].ann;
+        if (a.fn || !isTP(a.name)) continue;
+        Type t;
+        if (b.count(a.name)) {
+            Type want = a.slice ? Type::sliceOf(b[a.name]) : b[a.name];
+            t = ex(e->a[i].get(), &want);
+        } else {
+            t = ex(e->a[i].get());
+        }
+        pre[i] = t;
+        checked[i] = true;
+        if (t.err()) {
+            bad = true;
+            continue;
+        }
+        Type v = valueOf(t).base();
+        Type bound = v;
+        if (a.slice) {
+            if (v.k != TK::Slice) {
+                diag.error(e->a[i]->loc, "'" + g->name + M("' espera un slice en el argumento ") + std::to_string(i + 1) +
+                                             M(", pero recibió ") + typeName(t));
+                bad = true;
+                continue;
+            }
+            bound = v.elem(0);
+        }
+        if (bound.isVoid()) {
+            diag.error(e->a[i]->loc, M("no puedo deducir ") + a.name + M(" de este argumento"));
+            bad = true;
+            continue;
+        }
+        if (!b.count(a.name)) {
+            b[a.name] = bound;
+            from[a.name] = i + 1;
+        } else if (b[a.name] != bound) {
+            diag.error(e->a[i]->loc, "'" + g->name + M("': por el argumento ") + std::to_string(from[a.name]) + " " + a.name +
+                                         M(" es ") + typeName(b[a.name]) + M(", pero por el argumento ") + std::to_string(i + 1) +
+                                         M(" sería ") + typeName(bound));
+            bad = true;
+        }
+    }
+    if (bad) return nullptr;
+    std::string key = g->name + "[", desc;
+    for (size_t k = 0; k < g->typeParams.size(); k++) {
+        const std::string& tp = g->typeParams[k];
+        key += (k ? ", " : "") + typeName(b[tp]);
+        desc += (k ? ", " : "") + tp + " = " + typeName(b[tp]);
+    }
+    key += "]";
+    auto it = g->instances.find(key);
+    if (it != g->instances.end()) return it->second;
+    std::unique_ptr<FnDecl> inst = reparseFn(g->tokens);
+    if (!inst) return nullptr;
+    inst->name = key;
+    inst->typeParams.clear();
+    inst->typeArgs = b;
+    inst->genericOf = g;
+    FnDecl* r = inst.get();
+    instances.push_back(std::move(inst));
+    g->instances[key] = r;
+    auto saved = subst;
+    subst = &r->typeArgs;
+    declareParams(r);
+    subst = saved;
+    int before = diag.errors;
+    checkFn(r);
+    if (diag.errors > before)
+        diag.error(e->loc, "'" + g->name + M("' no funciona con ") + desc, M("los errores de arriba son de esa versión"));
+    return r;
 }
 
 // Marca las llamadas de f a sí misma en posición de cola: el valor del cuerpo, o de
@@ -2327,27 +2482,24 @@ void Sema::run() {
             for (Slot* s : P.slots)
                 if (s->name == F->name) diag.error(F->loc, M("ya existe un dato llamado '") + F->name + "'", M("elige otro nombre para la constante"));
         fns[F->name] = F.get();
-        std::set<std::string> seen;
-        for (auto& p : F->params) {
-            if (!seen.insert(p.name).second) diag.error(p.loc, M("el parámetro '") + p.name + M("' está repetido"));
-            if (p.ann.fn) {
-                if (F->isExtern) diag.error(p.ann.loc, M("una función extern no puede recibir funciones"));
-                p.isFn = true;
-                F->isInline = true;
-                for (auto& a : p.ann.fn->params) {
-                    Type t = resolve(a);
-                    noFallible(t, a, M("un parámetro"));
-                    p.sigParams.push_back(t);
-                }
-                p.sigRet = resolve(p.ann.fn->ret);
-                p.ty = VOID;
-                continue;
+        if (F->isGeneric()) {
+            // Plantilla: los tipos se resuelven en cada versión. Cada tipo genérico
+            // tiene que aparecer en un parámetro que no sea función, para deducirlo.
+            std::set<std::string> tseen;
+            for (auto& tp : F->typeParams) {
+                if (!tseen.insert(tp).second) diag.error(F->loc, M("el tipo genérico '") + tp + M("' está repetido"));
+                else if (structs.count(tp) || SCALARS.count(tp))
+                    diag.error(F->loc, "'" + tp + M("' ya es un tipo"), M("los tipos genéricos suelen llamarse T, U..."));
+                bool used = false;
+                for (auto& p : F->params)
+                    if (!p.ann.fn && p.ann.name == tp) used = true;
+                if (!used)
+                    diag.error(F->loc, M("el tipo genérico '") + tp + M("' de '") + F->name + M("' no aparece en ningún parámetro"),
+                               M("se deduce de los argumentos: usa ") + tp + M(" o []") + tp + M(" en un parámetro que no sea función"));
             }
-            p.ty = resolve(p.ann);
-            noFallible(p.ty, p.ann, M("un parámetro"));
-            if (p.ty.fallible) p.ty = ERR;
+            continue;
         }
-        if (F->retAnn.present) F->ret = resolve(F->retAnn);
+        declareParams(F.get());
     }
     for (size_t i = 0; i < P.procs.size(); i++) {
         Process* pr = P.procs[i].get();
@@ -2373,8 +2525,6 @@ void Sema::run() {
     }
 
     for (auto& F : P.fns) checkFn(F.get());
-    inlineCycles();
-    constCycles();
     for (auto& pr : P.procs) checkProcess(pr.get());
 
     if (P.init) {
@@ -2385,6 +2535,12 @@ void Sema::run() {
         diag.warning(Loc{}, M("no hay bloque init: el programa no hará nada"),
                      M("agrega init { load MiArena  start miProceso }"));
     }
+
+    // Las versiones de las fn genéricas se generan como cualquier otra fn.
+    for (auto& f : instances) P.fns.push_back(std::move(f));
+    instances.clear();
+    inlineCycles();
+    constCycles();
 
     graph();
 

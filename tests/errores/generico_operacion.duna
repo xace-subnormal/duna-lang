@@ -1,0 +1,4 @@
+// espera: 'mayor' does not work with T = Punto
+type Punto { x: float, y: float }
+fn mayor[T](a: T, b: T) T = if a > b { a } else { b }
+init { print(mayor(Punto(1.0, 2.0), Punto(0.0, 0.0))) }

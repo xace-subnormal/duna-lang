@@ -1,0 +1,3 @@
+// espera: the generic type 'T' of 'vacio' does not appear in any parameter
+fn vacio[T]() []T = []
+init { print(0) }

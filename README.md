@@ -201,7 +201,7 @@ procesos, pero no `init`.
 | Módulo | Contenido |
 |---|---|
 | `math` | `pi`, `tau`, `clamp`, `clamp_int`, `lerp`, `sign`, `radians`, `degrees`, `pow`, `pow_int`, `gcd`, `lcm`, `factorial`, `is_prime`, `mean` |
-| `lists` | para `[]int`: `all`, `any`, `count_if`, `position`, `index_of`, `has`, `reverse`, `take`, `skip`, `step_range` |
+| `lists` | para slices de cualquier tipo (genéricas): `all`, `any`, `count_if`, `position`, `index_of`, `has`, `reverse`, `take`, `skip`, `step_range` |
 | `text` | `repeat`, `pad_left`, `pad_right`, `capitalize`, `count_of`, `reverse_text`, `words` |
 
 **Constantes:** `const nombre = valor` o `const nombre: tipo = valor`, fuera de
@@ -211,6 +211,22 @@ sin parámetros (de hecho, se compila así y el optimizador lo reduce a un
 literal): puede usar otras constantes y llamar funciones, pero no leer datos ni
 `Time`. No puede ser un slice, porque se armaría en cada uso; ni depender de sí
 misma, tampoco a través de funciones.
+
+**Funciones genéricas:** `fn nombre[T](xs: []T) T = ...`. Los tipos genéricos
+van entre corchetes después del nombre y se deducen de los argumentos; cada uno
+tiene que aparecer en algún parámetro que no sea función (como `T` o `[]T`). Cada
+combinación de tipos crea una versión de la función (monomorfización), así que no
+hay costo en tiempo de ejecución. El cuerpo se revisa en cada versión: si algo no
+vale para ese tipo (comparar structs con `<`, por ejemplo), el error se muestra en
+el cuerpo y en la llamada, «'mayor' no funciona con T = Punto». Una genérica no
+se puede pasar por nombre; usa una función anónima. Por ahora no hay tipos
+genéricos (`type Par[A, B]`), solo funciones.
+
+```
+fn ultimo[T](xs: []T) T = xs[len(xs) - 1]
+fn par[A, B](a: A, b: B) string = "{a} y {b}"
+ultimo(["sol", "luna"])                   // T = string
+```
 
 **Funciones que reciben funciones:** un parámetro puede tener tipo función,
 `fn(tipos) resultado`. Se le pasa una función anónima o el nombre de una `fn`:

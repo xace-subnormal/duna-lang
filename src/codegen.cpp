@@ -2086,6 +2086,7 @@ void CG::stmt0(Stmt* s) {
 
 void CG::genFn(FnDecl* f) {
     if (f->isInline) return;  // se expande en cada llamada
+    if (f->isGeneric()) return;  // plantilla: se generan sus versiones
     if (f->isExtern) {
         std::string ps;
         for (size_t i = 0; i < f->params.size(); i++) {
