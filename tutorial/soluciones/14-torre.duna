@@ -2,8 +2,8 @@
 use three
 use graphics
 
-fn ancho() int = 48
-fn alto() int = 20
+const ancho = 48
+const alto = 20
 
 fn sombrear(f: Fragment) i32 = if f.tri < 0 { black() } else {
     let luz = normalize(v3(-0.8, 0.5, -0.6))
@@ -16,7 +16,7 @@ fn caracter(c: i32) string = {
     tonos[min(red(c) * len(tonos) / 256, len(tonos) - 1)]
 }
 
-fn fila(px: []i32, y: int) string = range(ancho()) |> map(x => caracter(px[y * ancho() + x])) |> join("")
+fn fila(px: []i32, y: int) string = range(ancho) |> map(x => caracter(px[y * ancho + x])) |> join("")
 
 init {
     let caja = Box(v3(-1.0, 0.0, -1.0), v3(1.0, 2.0, 1.0), 1, 1.0)
@@ -24,6 +24,6 @@ init {
     let piso = Box(v3(-4.0, -0.2, -4.0), v3(4.0, 0.0, 4.0), 1, 1.0)
     // Del lado opuesto: la cámara en -x, +z, mirando hacia el centro (yaw de unos 140°).
     let cam = Camera(v3(-4.5, 4.5, 6.5), 2.5, -0.45, 1.2)
-    let px = draw3d(box_triangles([caja, arriba, piso]), cam, ancho(), alto(), sombrear)
-    print(range(alto()) |> map(y => fila(px, y)) |> join("\n"))
+    let px = draw3d(box_triangles([caja, arriba, piso]), cam, ancho, alto, sombrear)
+    print(range(alto) |> map(y => fila(px, y)) |> join("\n"))
 }

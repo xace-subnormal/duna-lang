@@ -1,0 +1,4 @@
+// espera: the constant 'a' depends on itself
+const a: int = siguiente()
+fn siguiente() int = a + 1
+init { print(a) }

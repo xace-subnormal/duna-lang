@@ -90,6 +90,7 @@ private:
     void arena(Program& P);
     void structDecl(Program& P);
     void fn(Program& P, bool isExtern);
+    void constDecl(Program& P);
     void process(Program& P, bool isUnsafe);
     Trigger trigger();
     NameRef nameRef();
@@ -135,6 +136,7 @@ Program Parser::program() {
         } else if (is("arena")) arena(P);
         else if (is("type")) structDecl(P);
         else if (is("fn")) fn(P, false);
+        else if (is("const")) constDecl(P);
         else if (accept("extern")) {
             if (!is("fn")) fail(cur().loc, M("se esperaba 'fn' después de extern"), M("por ejemplo: extern fn cos(x: float) float"));
             fn(P, true);
@@ -150,7 +152,7 @@ Program Parser::program() {
                      M("unsafe se usa como 'unsafe process ...' o como bloque 'unsafe { ... }'"));
             process(P, true);
         } else {
-            fail(l, M("se esperaba una declaración (use, type, arena, fn, extern, process o init), pero encontré ") +
+            fail(l, M("se esperaba una declaración (use, type, arena, fn, const, extern, process o init), pero encontré ") +
                         describe(cur()));
         }
         if (!atEnd() && cur().t != Tk::NL)
@@ -160,7 +162,7 @@ Program Parser::program() {
         // principio de una línea) y sigue.
         if (diag.errors >= 20) throw;
         if (!atEnd() && p == start) p++;  // siempre avanza
-        static const std::set<std::string> decl = {"use", "type", "arena", "fn", "extern", "process", "init", "unsafe"};
+        static const std::set<std::string> decl = {"use", "type", "arena", "fn", "const", "extern", "process", "init", "unsafe"};
         while (!atEnd() && !(cur().loc.col == 1 && cur().t == Tk::Kw && decl.count(cur().s))) p++;
       }
         skipNL();
@@ -314,6 +316,19 @@ void Parser::fn(Program& P, bool isExtern) {
     }
     if (!is("=")) F->retAnn = type();
     expect("=", M("antes del cuerpo de la función"), M("por ejemplo: fn doble(x: int) int = x * 2"));
+    F->body = expr();
+    P.fns.push_back(std::move(F));
+}
+
+// const nombre = valor, o const nombre: tipo = valor
+void Parser::constDecl(Program& P) {
+    auto F = std::make_unique<FnDecl>();
+    F->loc = cur().loc;
+    F->isConst = true;
+    p++;
+    F->name = ident(M("el nombre de la constante"));
+    if (accept(":")) F->retAnn = type();
+    expect("=", M("antes del valor de la constante"), M("por ejemplo: const ancho = 160"));
     F->body = expr();
     P.fns.push_back(std::move(F));
 }

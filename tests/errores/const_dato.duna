@@ -1,0 +1,9 @@
+// espera: a constant cannot read the data 'Nivel'
+arena Juego {
+    data Nivel: int = 1
+}
+const doble = Nivel * 2
+init {
+    load Juego
+    print(doble)
+}

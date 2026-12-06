@@ -1,0 +1,3 @@
+// espera: 'lado' is a constant: write lado, without parentheses
+const lado = 8
+init { print(lado()) }

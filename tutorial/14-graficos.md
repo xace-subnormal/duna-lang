@@ -32,8 +32,8 @@ ratón:
 ```duna
 use graphics
 
-fn ancho() int = 160
-fn alto() int = 100
+const ancho = 160
+const alto = 100
 
 arena Escena {
     data T: float = 0.0
@@ -52,7 +52,7 @@ process dibujar
     read  T, Mouse
     write Screen
 = {
-    Screen = range(ancho() * alto()) |> map(i => pixel(i % ancho(), i / ancho(), T, Mouse))
+    Screen = range(ancho * alto) |> map(i => pixel(i % ancho, i / ancho, T, Mouse))
 }
 
 fn pixel(x: int, y: int, t: float, r: MouseState) i32 = {
@@ -71,7 +71,7 @@ process salir
 }
 
 init {
-    window("Mi primera ventana", ancho(), alto())
+    window("Mi primera ventana", ancho, alto)
     load Escena
     start avanzar
     start dibujar
@@ -181,8 +181,8 @@ caja sobre un piso, dibujada en 48 × 20 caracteres:
 use three
 use graphics
 
-fn ancho() int = 48
-fn alto() int = 20
+const ancho = 48
+const alto = 20
 
 // Cuánta luz recibe cada punto: depende del ángulo entre su cara y la luz.
 fn sombrear(f: Fragment) i32 = if f.tri < 0 { black() } else {
@@ -196,14 +196,14 @@ fn caracter(c: i32) string = {
     tonos[min(red(c) * len(tonos) / 256, len(tonos) - 1)]
 }
 
-fn fila(px: []i32, y: int) string = range(ancho()) |> map(x => caracter(px[y * ancho() + x])) |> join("")
+fn fila(px: []i32, y: int) string = range(ancho) |> map(x => caracter(px[y * ancho + x])) |> join("")
 
 init {
     let caja = Box(v3(-1.0, 0.0, -1.0), v3(1.0, 2.0, 1.0), 1, 1.0)
     let piso = Box(v3(-4.0, -0.2, -4.0), v3(4.0, 0.0, 4.0), 1, 1.0)
     let cam = Camera(v3(3.0, 3.0, -4.5), -0.6, -0.4, 1.2)
-    let px = draw3d(box_triangles([caja, piso]), cam, ancho(), alto(), sombrear)
-    print(range(alto()) |> map(y => fila(px, y)) |> join("\n"))
+    let px = draw3d(box_triangles([caja, piso]), cam, ancho, alto, sombrear)
+    print(range(alto) |> map(y => fila(px, y)) |> join("\n"))
 }
 ```
 
@@ -274,8 +274,8 @@ Un cubo que gira:
 ```duna
 use sandstorm
 
-fn ancho() int = 320
-fn alto() int = 200
+const ancho = 320
+const alto = 200
 
 fn ajedrez(x: int, y: int) i32 = if (x / 8 + y / 8) % 2 == 0 { rgb(230, 180, 60) } else { rgb(120, 60, 30) }
 
@@ -296,7 +296,7 @@ process dibujar
     read  Angulo
     write Drawing
 = {
-    let cam = camera_matrix(Camera(v3(0.0, 1.5, -3.0), 0.0, -0.4, 1.2), float(ancho()) / float(alto()))
+    let cam = camera_matrix(Camera(v3(0.0, 1.5, -3.0), 0.0, -0.4, 1.2), float(ancho) / float(alto))
     let modelo = rotation_y(Angulo)
     Drawing = Canvas(rgb(30, 40, 70), [basic_draw(0, 0, 0, cam, modelo, v3(0.3, 1.0, -0.5), white())])
 }
@@ -309,7 +309,7 @@ process salir
 }
 
 init {
-    window("Un cubo en la GPU", ancho(), alto())
+    window("Un cubo en la GPU", ancho, alto)
     Gpu = GpuResources([cube_mesh()], [texture_of(image(32, 32, ajedrez), false)], [basic_shader()])
     load Escena
     start girar
@@ -331,7 +331,7 @@ Las piezas:
   entenderlas para usarlas: `camera_matrix` sale de una `Camera` de `three`, y
   `translation_matrix`, `rotation_y` y `scale_matrix` mueven, giran y agrandan.
   `matrix_mul(a, b)` junta dos: primero `b`, después `a`.
-- `ancho()` y `alto()` siguen siendo el tamaño de `Screen`, pero la tarjeta dibuja
+- `ancho` y `alto` siguen siendo el tamaño de `Screen`, pero la tarjeta dibuja
   con todos los píxeles de la ventana. Si además escribes `Screen`, se dibuja
   encima, y los píxeles `transparent()` dejan ver el 3D: así se hace el marcador.
 
@@ -438,8 +438,8 @@ función pura:
 
 ```duna-fragmento
 fn mover(j: Juego, teclas: []string, dt: float) Juego = {
-    let x = min(max(j.x + eje(teclas, "d", "a") * velocidad() * dt, 0.0), float(ancho() - 8))
-    let y = min(max(j.y + eje(teclas, "s", "w") * velocidad() * dt, 0.0), float(alto() - 8))
+    let x = min(max(j.x + eje(teclas, "d", "a") * velocidad * dt, 0.0), float(ancho - 8))
+    let y = min(max(j.y + eje(teclas, "s", "w") * velocidad * dt, 0.0), float(alto - 8))
     let atrapo = abs(x + 4.0 - float(j.ox)) < 6.0 and abs(y + 4.0 - float(j.oy)) < 6.0
     if atrapo { Juego(x, y, j.puntos + 1, punto_x(j.puntos + 1), punto_y(j.puntos + 1)) } else { j with { x: x, y: y } }
 }
@@ -498,7 +498,7 @@ $ dunac run --live atrapa.duna
 [live] recargado
 ```
 
-Cambia `velocidad()` en `atrapa_logica.duna`, guarda, y el cuadrado sigue donde
+Cambia `velocidad` en `atrapa_logica.duna`, guarda, y el cuadrado sigue donde
 estaba, con los mismos puntos, pero más rápido. Funciona por lo que separamos en
 la sección anterior: el estado vive en las arenas y la lógica no guarda nada, así
 que se puede cambiar una sin tocar la otra.

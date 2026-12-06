@@ -1,18 +1,18 @@
 // Capítulo 14, ejercicio 1: un anillo dibujado con una función por píxel.
 
-fn ancho() int = 24
-fn alto() int = 12
+const ancho = 24
+const alto = 12
 
 fn pixel(x: int, y: int) string = {
     // Distancia al centro; la vertical cuenta doble porque los caracteres son altos.
-    let dx = float(x) - float(ancho()) / 2.0 + 0.5
-    let dy = (float(y) - float(alto()) / 2.0 + 0.5) * 2.0
+    let dx = float(x) - float(ancho) / 2.0 + 0.5
+    let dy = (float(y) - float(alto) / 2.0 + 0.5) * 2.0
     let d = sqrt(dx * dx + dy * dy)
     if d >= 6.0 and d <= 9.0 { "#" } else { "." }
 }
 
-fn fila(y: int) string = range(ancho()) |> map(x => pixel(x, y)) |> join("")
+fn fila(y: int) string = range(ancho) |> map(x => pixel(x, y)) |> join("")
 
 init {
-    print(range(alto()) |> map(y => fila(y)) |> join("\n"))
+    print(range(alto) |> map(y => fila(y)) |> join("\n"))
 }

@@ -225,6 +225,7 @@ private:
     void checkFn(FnDecl* f);
     void markInlineTail(Expr* e, FnDecl* f);
     void inlineCycles();
+    void constCycles();
     void stmt(Stmt* s);
     void checkProcess(Process* pr);
     void graph();
@@ -394,8 +395,10 @@ bool Sema::effects(Loc l, const std::string& what) {
             return true;
         case CtxK::Init: return true;
         case CtxK::Fn:
-            diag.error(l, M("las funciones fn son puras: no pueden usar ") + what,
-                       M("mueve este efecto a un proceso; la función puede devolver el valor a usar"));
+            if (C().fn->isConst) diag.error(l, M("una constante no puede usar ") + what, M("mueve este efecto a un proceso"));
+            else
+                diag.error(l, M("las funciones fn son puras: no pueden usar ") + what,
+                           M("mueve este efecto a un proceso; la función puede devolver el valor a usar"));
             return false;
         case CtxK::Guard:
             diag.error(l, M("la condición de when no puede usar ") + what);
@@ -410,8 +413,12 @@ bool Sema::effects(Loc l, const std::string& what) {
 void Sema::readSlot(Slot* s, Loc l) {
     switch (C().k) {
         case CtxK::Fn:
-            diag.error(l, M("las funciones fn son puras: no pueden leer el dato '") + s->name + "'",
-                       M("pásalo como parámetro desde el proceso que lo lee"));
+            if (C().fn->isConst)
+                diag.error(l, M("una constante no puede leer el dato '") + s->name + "'",
+                           M("una constante vale siempre lo mismo; para un valor que cambia usa el dato"));
+            else
+                diag.error(l, M("las funciones fn son puras: no pueden leer el dato '") + s->name + "'",
+                           M("pásalo como parámetro desde el proceso que lo lee"));
             break;
         case CtxK::DataInit:
             diag.error(l, M("el valor inicial de un dato no puede leer otros datos ('") + s->name + "')");
@@ -435,7 +442,10 @@ void Sema::readSlot(Slot* s, Loc l) {
 
 void Sema::readTime(Loc l) {
     switch (C().k) {
-        case CtxK::Fn: diag.error(l, M("las funciones fn son puras: no pueden leer Time"), M("pásalo como parámetro")); break;
+        case CtxK::Fn:
+            if (C().fn->isConst) diag.error(l, M("una constante no puede leer Time"));
+            else diag.error(l, M("las funciones fn son puras: no pueden leer Time"), M("pásalo como parámetro"));
+            break;
         case CtxK::DataInit: diag.error(l, M("el valor inicial de un dato no puede leer Time")); break;
         case CtxK::Guard:
             diag.error(l, M("when no puede depender de Time"), M("usa on tick(100ms) para activarte con el tiempo"));
@@ -453,8 +463,10 @@ void Sema::readTime(Loc l) {
 void Sema::writeSlot(Slot* s, Loc l) {
     switch (C().k) {
         case CtxK::Fn:
-            diag.error(l, M("las funciones fn son puras: no pueden escribir el dato '") + s->name + "'",
-                       M("devuelve el valor y deja que un proceso lo escriba"));
+            if (C().fn->isConst) diag.error(l, M("una constante no puede escribir el dato '") + s->name + "'");
+            else
+                diag.error(l, M("las funciones fn son puras: no pueden escribir el dato '") + s->name + "'",
+                           M("devuelve el valor y deja que un proceso lo escriba"));
             break;
         case CtxK::Guard: diag.error(l, M("la condición de when no puede escribir datos")); break;
         case CtxK::DataInit: diag.error(l, M("el valor inicial de un dato no puede escribir otros datos")); break;
@@ -618,6 +630,16 @@ Type Sema::name(Expr* e) {
         return s->ty;
     }
     if (!e->qual.empty()) return ERR;  // findSlot ya reportó
+    if (fns.count(e->s) && fns[e->s]->isConst) {  // una constante: se usa como una fn sin parámetros
+        FnDecl* f = fns[e->s];
+        if (f->state == 1) {
+            diag.error(e->loc, M("la constante '") + f->name + M("' depende de sí misma"));
+            return ERR;
+        }
+        e->k = EK::Call;
+        e->fn = f;
+        return fnRet(f, e->loc);
+    }
     if (fns.count(e->s) || BUILTINS.count(e->s)) {
         diag.error(e->loc, "'" + e->s + M("' es una función; para llamarla escribe ") + e->s + "(...)");
         return ERR;
@@ -1025,7 +1047,9 @@ Type Sema::tryE(Expr* e, const Type* want) {
         diag.error(e->loc, M("esto no puede fallar (es ") + typeName(t) + M("): no necesita try"), M("quita 'try'"));
         return t;
     }
-    if (C().k == CtxK::Fn && !C().fn->ret.fallible && !C().fn->ret.err())
+    if (C().k == CtxK::Fn && C().fn->isConst)
+        diag.error(e->loc, M("una constante no puede ser un error"), M("usa else para dar un valor alternativo"));
+    else if (C().k == CtxK::Fn && !C().fn->ret.fallible && !C().fn->ret.err())
         diag.error(e->loc, M("try propaga el error, pero la función '") + C().fn->name + M("' no devuelve !T"),
                    M("declara el tipo de retorno como !") + typeName(C().fn->ret.isVoid() ? INT : C().fn->ret) +
                        M(", o usa else para dar un valor alternativo"));
@@ -1072,6 +1096,10 @@ Type Sema::errorE(Expr* e, const Type* want) {
     }
     switch (C().k) {
         case CtxK::Fn:
+            if (C().fn->isConst) {
+                diag.error(e->loc, M("una constante no puede ser un error"));
+                return ERR;
+            }
             if (!C().fn->ret.fallible && !C().fn->ret.err()) {
                 diag.error(e->loc, M("la función '") + C().fn->name + M("' no devuelve !T, así que no puede producir un error"),
                            C().fn->retAnn.present ? M("declara el tipo de retorno como !") + typeName(C().fn->ret)
@@ -1210,6 +1238,10 @@ Type Sema::call(Expr* e, const Type* want) {
         return ERR;
     }
     FnDecl* f = it->second;
+    if (f->isConst) {
+        diag.error(e->loc, "'" + f->name + M("' es una constante: escribe ") + f->name + M(", sin paréntesis"));
+        return ERR;
+    }
     e->fn = f;
     checkExternUse(f, e->loc);
     if (f->isInline && f->state == 1) {
@@ -1313,6 +1345,11 @@ Type Sema::fnArg(Expr* f, const std::vector<Type>& params, const std::string& wh
         auto it = fns.find(f->s);
         if (it != fns.end()) {
             FnDecl* fd = it->second;
+            if (fd->isConst) {
+                diag.error(f->loc, "'" + fd->name + M("' es una constante, no una función"),
+                           M("usa una función anónima: x => ..."));
+                return ERR;
+            }
             f->fn = fd;
             checkExternUse(fd, f->loc);
             if (fd->isInline) {
@@ -1796,9 +1833,17 @@ void Sema::checkFn(FnDecl* f) {
         if (!p.isFn) C().scopes.back()[p.name] = p.ty;
     Type t = ex(f->body.get(), f->retAnn.present ? &f->ret : nullptr);
     if (f->retAnn.present) {
-        if (!assignable(t, f->ret))
-            diag.error(f->body->loc, M("la función '") + f->name + M("' debe devolver ") + typeName(f->ret) +
-                                         M(", pero su cuerpo produce ") + typeName(t));
+        if (!assignable(t, f->ret)) {
+            if (f->isConst)
+                diag.error(f->body->loc, M("la constante '") + f->name + M("' es ") + typeName(f->ret) + M(", pero su valor es ") +
+                                             typeName(t));
+            else
+                diag.error(f->body->loc, M("la función '") + f->name + M("' debe devolver ") + typeName(f->ret) +
+                                             M(", pero su cuerpo produce ") + typeName(t));
+        }
+    } else if (t.isVoid() && f->isConst) {
+        diag.error(f->loc, M("la constante '") + f->name + M("' no tiene valor"));
+        f->ret = ERR;
     } else if (t.isVoid()) {
         diag.error(f->loc, M("la función '") + f->name + M("' no produce ningún valor"),
                    M("las funciones fn calculan un resultado; los efectos van en procesos"));
@@ -1810,6 +1855,13 @@ void Sema::checkFn(FnDecl* f) {
         f->ret = valueOf(t);
     }
     ctxs.pop_back();
+    if (f->isConst && !f->ret.err()) {
+        if (f->ret.fallible) {
+            if (f->retAnn.present) diag.error(f->retAnn.loc, M("una constante no puede ser un error"));
+        } else if (f->ret.k == TK::Slice || f->ret.k == TK::Stream || f->ret.k == TK::Ptr || f->ret.k == TK::RawPtr)
+            diag.error(f->body->loc, M("una constante no puede ser ") + typeName(f->ret),
+                       M("su valor se calcula donde se usa; para una lista usa un dato, que se calcula una vez"));
+    }
     if (f->isInline && !f->selfCalls.empty()) {
         markInlineTail(f->body.get(), f);
         for (Expr* c : f->selfCalls)
@@ -1869,6 +1921,36 @@ void Sema::inlineCycles() {
     };
     for (auto& F : P.fns)
         if (F->isInline && color[F.get()] == 0 && dfs(F.get())) return;
+}
+
+// Una constante no puede depender de sí misma, tampoco a través de funciones
+// (const a = f() y fn f() int = a + 1): se calcularía sin fin.
+void Sema::constCycles() {
+    for (auto& C0 : P.fns) {
+        FnDecl* c = C0.get();
+        if (!c->isConst) continue;
+        std::set<FnDecl*> seen;
+        Expr* where = nullptr;
+        std::function<bool(Expr*)> walk = [&](Expr* e) -> bool {
+            if (!e) return false;
+            if (e->k == EK::Call && e->fn && !e->fn->isExtern) {
+                if (e->fn == c) {
+                    where = e;
+                    return true;
+                }
+                if (seen.insert(e->fn).second && walk(e->fn->body.get())) return true;
+            }
+            for (auto& a : e->a)
+                if (walk(a.get())) return true;
+            for (auto& st : e->stmts)
+                if (walk(st->e.get())) return true;
+            return false;
+        };
+        if (walk(c->body.get())) {
+            diag.error(where->loc, M("la constante '") + c->name + M("' depende de sí misma"));
+            return;
+        }
+    }
 }
 
 void Sema::checkProcess(Process* pr) {
@@ -2237,9 +2319,13 @@ void Sema::run() {
         else if (structs.count(F->name))
             diag.error(F->loc, "'" + F->name + M("' ya es un tipo"), M("elige otro nombre para la función"));
         else if (fns.count(F->name))
-            diag.error(F->loc, M("ya existe una función llamada '") + F->name + "'");
+            diag.error(F->loc, (fns[F->name]->isConst ? M("ya existe una constante llamada '") : M("ya existe una función llamada '")) +
+                                   F->name + "'");
         if (F->isExtern && (F->name.rfind("duna_", 0) == 0 || F->name == "main"))
             diag.error(F->loc, "'" + F->name + M("' está reservado por el runtime de Duna"));
+        if (F->isConst)
+            for (Slot* s : P.slots)
+                if (s->name == F->name) diag.error(F->loc, M("ya existe un dato llamado '") + F->name + "'", M("elige otro nombre para la constante"));
         fns[F->name] = F.get();
         std::set<std::string> seen;
         for (auto& p : F->params) {
@@ -2288,6 +2374,7 @@ void Sema::run() {
 
     for (auto& F : P.fns) checkFn(F.get());
     inlineCycles();
+    constCycles();
     for (auto& pr : P.procs) checkProcess(pr.get());
 
     if (P.init) {
