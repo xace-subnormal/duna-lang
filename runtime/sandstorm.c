@@ -180,9 +180,27 @@ static void *buffer_temporal(size_t n) {
 
 // Los colores de Duna son 0xTTRRGGBB con TT = transparencia; OpenGL quiere
 // opacidad. Se invierte el byte alto en una copia.
+// En OpenGL ES (Android) no hay GL_BGRA: los píxeles se suben como RGBA, con el
+// rojo y el azul intercambiados en la misma pasada que invierte la opacidad.
+#ifdef __ANDROID__
+#define SS_GLES 1
+#define FORMATO_PX GL_RGBA
+#define TIPO_PX GL_UNSIGNED_BYTE
+#define VERSION_GLSL "#version 300 es\nprecision highp float;\nprecision highp int;\n"
+#else
+#define SS_GLES 0
+#define FORMATO_PX GL_BGRA
+#define TIPO_PX GL_UNSIGNED_INT_8_8_8_8_REV
+#define VERSION_GLSL "#version 330 core\n"
+#endif
+
 static const uint32_t *a_opacidad(const int32_t *px, int64_t n) {
     uint32_t *o = buffer_temporal((size_t)n * 4);
-    for (int64_t i = 0; i < n; i++) o[i] = (uint32_t)px[i] ^ 0xFF000000u;
+    for (int64_t i = 0; i < n; i++) {
+        uint32_t v = (uint32_t)px[i] ^ 0xFF000000u;
+        if (SS_GLES) v = (v & 0xFF00FF00u) | (v >> 16 & 0xFFu) | (v & 0xFFu) << 16;
+        o[i] = v;
+    }
     return o;
 }
 
@@ -218,10 +236,19 @@ static int floats_de(GLenum t) {
 }
 
 static GLuint compilar(GLenum tipo, SsStr src, int64_t cual, const char *que) {
-    // Si el texto no dice su versión, es GLSL 3.30.
+    // Si el texto no dice su versión, es GLSL 3.30. En OpenGL ES, un "#version 330"
+    // se cambia por "#version 300 es" con precisión alta: el lenguaje es casi el mismo.
     bool con_version = src.len >= 8 && memcmp(src.p, "#version", 8) == 0;
-    const char *partes[2] = {"#version 330 core\n", src.p};
-    GLint largos[2] = {18, (GLint)src.len};
+    const char *cuerpo = src.p;
+    GLint largo = (GLint)src.len;
+    if (con_version && SS_GLES && src.len >= 12 && memcmp(src.p, "#version 330", 12) == 0) {
+        const char *fin = memchr(src.p, '\n', (size_t)src.len);
+        largo = fin ? (GLint)(src.p + src.len - (fin + 1)) : 0;
+        cuerpo = fin ? fin + 1 : src.p + src.len;
+        con_version = false;
+    }
+    const char *partes[2] = {VERSION_GLSL, cuerpo};
+    GLint largos[2] = {(GLint)strlen(VERSION_GLSL), largo};
     GLuint s = glCreateShader(tipo);
     if (con_version) glShaderSource(s, 1, partes + 1, largos + 1);
     else glShaderSource(s, 2, partes, largos);
@@ -423,8 +450,8 @@ static bool armar_textura(Tex *t, const SsTextura *s, int64_t cual, char *error,
     glGenTextures(1, &t->tex);
     glBindTexture(GL_TEXTURE_2D, t->tex);
     glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, (GLsizei)s->ancho, (GLsizei)s->alto, 0, GL_BGRA,
-                 GL_UNSIGNED_INT_8_8_8_8_REV, a_opacidad(s->px.p, s->px.len));
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, (GLsizei)s->ancho, (GLsizei)s->alto, 0, FORMATO_PX, TIPO_PX,
+                 a_opacidad(s->px.p, s->px.len));
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
     if (s->suave) {
@@ -507,7 +534,7 @@ bool ss_iniciar(int w, int h, char *error, size_t n) {
     free(p.us);
     glGenTextures(1, &capa_tex);
     glBindTexture(GL_TEXTURE_2D, capa_tex);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_BGRA, GL_UNSIGNED_INT_8_8_8_8_REV, NULL);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, FORMATO_PX, TIPO_PX, NULL);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
@@ -718,7 +745,7 @@ bool ss_cuadro(const SsLienzo *l, const int32_t *capa, char *error, size_t n) {
         glActiveTexture(GL_TEXTURE0);
         glBindTexture(GL_TEXTURE_2D, capa_tex);
         glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
-        glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, ancho, alto, GL_BGRA, GL_UNSIGNED_INT_8_8_8_8_REV,
+        glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, ancho, alto, FORMATO_PX, TIPO_PX,
                         a_opacidad(capa, (int64_t)ancho * alto));
         glBindVertexArray(vao_vacio);
         glDrawArrays(GL_TRIANGLES, 0, 3);

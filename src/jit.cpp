@@ -51,12 +51,15 @@ void* buscar(const char* nombre) {
 
 }  // namespace
 
-int runJit(const std::string& ir, const std::string& file, const std::vector<std::string>& args) {
+int runJit(const std::string& ir, const std::string& file, const std::vector<std::string>& args, int optLevel) {
     llvm::InitializeNativeTarget();
     llvm::InitializeNativeTargetAsmPrinter();
     llvm::InitializeNativeTargetAsmParser();
 
-    auto creado = llvm::orc::LLJITBuilder().create();
+    auto maquina = llvm::orc::JITTargetMachineBuilder::detectHost();
+    if (!maquina) fallo(M("no pude crear el JIT"), maquina.takeError());
+    maquina->setCodeGenOptLevel(optLevel > 0 ? llvm::CodeGenOptLevel::Default : llvm::CodeGenOptLevel::None);
+    auto creado = llvm::orc::LLJITBuilder().setJITTargetMachineBuilder(std::move(*maquina)).create();
     if (!creado) fallo(M("no pude crear el JIT"), creado.takeError());
     std::unique_ptr<llvm::orc::LLJIT> J = std::move(*creado);
     jit = J.get();

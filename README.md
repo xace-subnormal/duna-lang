@@ -389,13 +389,16 @@ llama a ninguna biblioteca de C ni usa `unsafe`.
 | `Screen: []i32` | la escribe el programa: ancho × alto colores `0xRRGGBB` | `write Screen` |
 | `Keys: []string` | las teclas apretadas ahora, por posición física (`"w"`, `"space"`, `"shift"`, `"ctrl"`...) | `read Keys` |
 | `Mouse: MouseState` | `{ x, y, dx, dy: float, left, right, middle: bool, wheel: int }`, en píxeles de `Screen` | `read Mouse` |
+| `Touches: []Touch` | los dedos sobre una pantalla táctil: `{ id: int, x, y: float }`, en píxeles de `Screen`; `id` no cambia mientras el dedo sigue apoyado | `read Touches` |
 
 `window(titulo, ancho, alto)` (en `init` o en un proceso) abre la ventana con ese
 tamaño lógico, escalada al mayor múltiplo entero que entre en el monitor. Con la
 ventana abierta, `Key` trae las teclas de la ventana (con la distribución del
 teclado: `"ñ"`, `"?"`). `capture_mouse(true)` esconde el cursor y lo deja fijo,
 para mirar con el ratón (entonces solo valen `dx` y `dy`). Cerrar la ventana
-termina el programa.
+termina el programa. En una pantalla táctil, el primer dedo también mueve `Mouse`
+(tocar es hacer clic); para varios dedos a la vez, como una palanca y un botón,
+está `Touches` (ver `examples/bastion_gpu`).
 
 Un proceso que escribe `Screen` en cada `Frame` es todo el bucle de dibujo; el
 runtime muestra `Screen` cuando cambia y espera el próximo cuadro del monitor

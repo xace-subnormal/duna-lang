@@ -109,14 +109,17 @@ struct Arena {
 
 // Datos del sistema, en este orden (el runtime los ubica por posición). Los de la
 // ventana: Pantalla la escribe el programa y el runtime la muestra; Cuadro, Teclas
-// y Raton los publica el runtime en cada cuadro. Los de la GPU (sandstorm): Gpu
+// y Raton los publica el runtime en cada cuadro, igual que Touches (los dedos en
+// una pantalla táctil, que va al final para no mover a los demás). Los de la GPU (sandstorm): Gpu
 // (mallas, texturas y sombreadores) y Dibujo (lo que se dibuja en este cuadro) los
 // escribe el programa.
 inline const char* const SYS_SLOTS[] = {"Args", "Line",  "InputEnd", "Key", "Message", "Connections",
-                                        "Screen",   "Frame", "Keys",     "Mouse", "Gpu",     "Drawing"};
+                                        "Screen",   "Frame", "Keys",     "Mouse", "Gpu",     "Drawing",
+                                        "Touches"};
 inline const char* const SYS_TYPES[] = {"[]string", "string",    "bool",     "string",      "NetMessage", "int",
-                                        "[]i32",    "FrameInfo", "[]string", "MouseState", "GpuResources", "Canvas"};
-constexpr int N_SYS = 12;
+                                        "[]i32",    "FrameInfo", "[]string", "MouseState", "GpuResources", "Canvas",
+                                        "[]Touch"};
+constexpr int N_SYS = 13;
 constexpr int SYS_PANTALLA = 6;
 constexpr int SYS_GPU = 10;
 constexpr int SYS_DIBUJO = 11;

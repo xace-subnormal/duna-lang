@@ -41,6 +41,10 @@ enum {
     SDL_EVENT_QUIT = 0x100,
     SDL_EVENT_KEY_DOWN = 0x300,
     SDL_EVENT_MOUSE_WHEEL = 0x403,
+    SDL_EVENT_FINGER_DOWN = 0x700,
+    SDL_EVENT_FINGER_UP = 0x701,
+    SDL_EVENT_FINGER_MOTION = 0x702,
+    SDL_EVENT_FINGER_CANCELED = 0x703,
     SDL_WINDOW_OPENGL = 0x2,
     SDL_WINDOW_HIGH_PIXEL_DENSITY = 0x2000,
     SDL_GL_DOUBLEBUFFER = 5,
@@ -50,6 +54,7 @@ enum {
     SDL_GL_CONTEXT_FLAGS = 19,
     SDL_GL_CONTEXT_PROFILE_MASK = 20,
     SDL_GL_CONTEXT_PROFILE_CORE = 1,
+    SDL_GL_CONTEXT_PROFILE_ES = 4,
     SDL_GL_CONTEXT_FORWARD_COMPATIBLE_FLAG = 2,
 };
 
@@ -105,9 +110,28 @@ typedef struct {
 FUNCIONES(DECLARAR)
 
 static void *lib, *ventana, *render, *textura, *contexto_gl;
+
+#ifdef __ANDROID__
+// El ejecutor de Android oculta su consola mientras hay una ventana (ver
+// android/ejecutor/main.cpp); en dunac por adb no existe.
+__attribute__((weak)) void duna_android_ventana(int abierta);
+static void avisar_ventana(int abierta) {
+    if (duna_android_ventana) duna_android_ventana(abierta);
+}
+#else
+static void avisar_ventana(int abierta) { (void)abierta; }
+#endif
 static int ancho, alto;
 static double hz = 60.0;
 static float rueda;  // fracciones de paso acumuladas (los touchpads dan menos de 1)
+
+// Los dedos apoyados: su número de SDL y su posición en la ventana (de 0 a 1).
+typedef struct {
+    uint64_t dedo;
+    float x, y;
+} Dedo;
+static Dedo dedos[16];
+static int ndedos;
 static char error[300];
 
 const char *vt_error(void) { return error; }
@@ -149,6 +173,10 @@ bool vt_abrir(const char *titulo, int w, int h, bool gpu) {
     if (!lib && !cargar()) return false;
     // El runtime maneja Ctrl-C a su manera: SDL no debe convertirlo en un evento.
     SDL_SetHint("SDL_NO_SIGNAL_HANDLERS", "1");
+#ifdef __ANDROID__
+    // En un teléfono, el cuadro ocupa la pantalla: apaisada si es más ancho que alto.
+    SDL_SetHint("SDL_ORIENTATIONS", w > h ? "LandscapeLeft LandscapeRight" : "Portrait PortraitUpsideDown");
+#endif
     if (!SDL_Init(SDL_INIT_VIDEO)) return fallo(M("no se pudo iniciar el video"));
     // La ventana empieza con la mayor escala entera que entra en el 85 % de la pantalla.
     int escala = 1;
@@ -158,25 +186,37 @@ bool vt_abrir(const char *titulo, int w, int h, bool gpu) {
         if (m->hz > 1.0f) hz = m->hz;
     }
     if (gpu) {
+#ifdef __ANDROID__
+        // Android: OpenGL ES 3.0 (sandstorm adapta los sombreadores y los píxeles).
+        SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
+        SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 0);
+        SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_ES);
+#else
         // OpenGL 3.3 núcleo: lo tienen Linux (Mesa), Windows y macOS (que pide
         // "forward compatible").
         SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
         SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 3);
         SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE);
         SDL_GL_SetAttribute(SDL_GL_CONTEXT_FLAGS, SDL_GL_CONTEXT_FORWARD_COMPATIBLE_FLAG);
+#endif
         SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
         SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 24);
         ventana = SDL_CreateWindow(titulo, w * escala, h * escala,
                                    SDL_WINDOW_RESIZABLE | SDL_WINDOW_OPENGL | SDL_WINDOW_HIGH_PIXEL_DENSITY);
         if (!ventana) return fallo(M("no se pudo crear la ventana con OpenGL"));
         contexto_gl = SDL_GL_CreateContext(ventana);
+#ifdef __ANDROID__
+        if (!contexto_gl) return fallo(M("no se pudo usar OpenGL ES 3.0"));
+#else
         if (!contexto_gl) return fallo(M("no se pudo usar OpenGL 3.3"));
+#endif
         SDL_GL_MakeCurrent(ventana, contexto_gl);
         SDL_GL_SetSwapInterval(1);  // si no se puede, el runtime marca el ritmo con su reloj
         ancho = w;
         alto = h;
         float x, y;
         SDL_GetRelativeMouseState(&x, &y);
+        avisar_ventana(1);
         return true;
     }
     ventana = SDL_CreateWindow(titulo, w * escala, h * escala, SDL_WINDOW_RESIZABLE);
@@ -192,6 +232,7 @@ bool vt_abrir(const char *titulo, int w, int h, bool gpu) {
     alto = h;
     float x, y;
     SDL_GetRelativeMouseState(&x, &y);  // empieza sin movimiento acumulado
+    avisar_ventana(1);
     return true;
 }
 
@@ -199,8 +240,10 @@ void vt_cerrar(void) {
     if (!lib || !SDL_Quit) return;
     if (ventana) SDL_SetWindowRelativeMouseMode(ventana, false);
     if (contexto_gl) SDL_GL_DestroyContext(contexto_gl);
+    bool habia = ventana != NULL;
     SDL_Quit();  // destruye la ventana, el renderizador y la textura
     ventana = render = textura = contexto_gl = NULL;
+    if (habia) avisar_ventana(0);
 }
 
 // ---------------------------------------------------------------- teclas
@@ -287,6 +330,21 @@ bool vt_eventos(void (*al_pulsar)(const char *)) {
             char buf[8];
             const char *n = nombre_pulsacion(sc, key, buf);
             if (n) al_pulsar(n);
+        } else if (e.type >= SDL_EVENT_FINGER_DOWN && e.type <= SDL_EVENT_FINGER_CANCELED) {
+            // SDL_TouchFingerEvent: ..., touchID (16), fingerID (24), x (32), y (36)
+            uint64_t id;
+            float x, y;
+            memcpy(&id, e.bytes + 24, 8);
+            memcpy(&x, e.bytes + 32, 4);
+            memcpy(&y, e.bytes + 36, 4);
+            int i = 0;
+            while (i < ndedos && dedos[i].dedo != id) i++;
+            if (e.type == SDL_EVENT_FINGER_UP || e.type == SDL_EVENT_FINGER_CANCELED) {
+                if (i < ndedos) dedos[i] = dedos[--ndedos];
+            } else if (i < ndedos || ndedos < 16) {
+                if (i == ndedos) ndedos++;
+                dedos[i] = (Dedo){id, x, y};
+            }
         } else if (e.type == SDL_EVENT_MOUSE_WHEEL) {
             float y;  // SDL_MouseWheelEvent: ..., x (24), y (28)
             memcpy(&y, e.bytes + 28, 4);
@@ -311,21 +369,40 @@ int vt_teclas(const char **nombres, int max) {
     return n;
 }
 
+// De un punto de la ventana (en sus coordenadas) a píxeles del cuadro.
+static void a_cuadro(float wx, float wy, float *x, float *y) {
+    if (render) {
+        SDL_RenderCoordinatesFromWindow(render, wx, wy, x, y);
+        return;
+    }
+    // modo gpu: de la ventana a la zona del cuadro, a mano
+    int zx, zy, zw, zh, tw, th, vw = 1, vh = 1;
+    vt_gl_zona(&zx, &zy, &zw, &zh, &tw, &th);
+    SDL_GetWindowSize(ventana, &vw, &vh);
+    float kx = (float)tw / (float)(vw > 0 ? vw : 1), ky = (float)th / (float)(vh > 0 ? vh : 1);
+    *x = (wx * kx - (float)zx) * (float)ancho / (float)(zw > 0 ? zw : 1);
+    *y = (wy * ky - (float)zy) * (float)alto / (float)(zh > 0 ? zh : 1);
+}
+
+int vt_toques(VtToque *ts, int max) {
+    if (!ventana) return 0;
+    int vw = 1, vh = 1, n = 0;
+    SDL_GetWindowSize(ventana, &vw, &vh);
+    for (int i = 0; i < ndedos && n < max; i++) {
+        float x, y;
+        a_cuadro(dedos[i].x * (float)vw, dedos[i].y * (float)vh, &x, &y);
+        ts[n++] = (VtToque){(int64_t)dedos[i].dedo, x, y};
+    }
+    return n;
+}
+
 void vt_raton(VtRaton *r) {
     memset(r, 0, sizeof *r);
     if (!ventana) return;
     float wx, wy, x, y, dx, dy;
     uint32_t b = SDL_GetMouseState(&wx, &wy);
     SDL_GetRelativeMouseState(&dx, &dy);
-    if (render) SDL_RenderCoordinatesFromWindow(render, wx, wy, &x, &y);
-    else {  // modo gpu: de la ventana a la zona del cuadro, a mano
-        int zx, zy, zw, zh, tw, th, vw = 1, vh = 1;
-        vt_gl_zona(&zx, &zy, &zw, &zh, &tw, &th);
-        SDL_GetWindowSize(ventana, &vw, &vh);
-        float kx = (float)tw / (float)(vw > 0 ? vw : 1), ky = (float)th / (float)(vh > 0 ? vh : 1);
-        x = (wx * kx - (float)zx) * (float)ancho / (float)(zw > 0 ? zw : 1);
-        y = (wy * ky - (float)zy) * (float)alto / (float)(zh > 0 ? zh : 1);
-    }
+    a_cuadro(wx, wy, &x, &y);
     r->x = x;
     r->y = y;
     r->dx = dx;

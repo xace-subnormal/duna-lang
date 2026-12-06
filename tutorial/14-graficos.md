@@ -25,6 +25,7 @@ datos nuevos:
 | `Screen: []i32` | la **escribe el programa**: ancho × alto colores, fila por fila |
 | `Keys: []string` | las teclas apretadas en este momento |
 | `Mouse: MouseState` | `{ x, y, dx, dy: float, left, right, middle: bool, wheel: int }` |
+| `Touches: []Touch` | los dedos sobre una pantalla táctil, cada uno `{ id: int, x, y: float }` |
 
 Este programa pinta un degradé que se mueve con el tiempo y se aclara cerca del
 ratón:

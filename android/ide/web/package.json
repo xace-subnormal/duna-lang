@@ -1,0 +1,16 @@
+{
+  "name": "duna-ide-web",
+  "private": true,
+  "description": "El editor del IDE de Duna para Android (CodeMirror 6), empaquetado en un solo archivo con esbuild.",
+  "dependencies": {
+    "@codemirror/autocomplete": "^6",
+    "@codemirror/commands": "^6",
+    "@codemirror/language": "^6",
+    "@codemirror/lint": "^6",
+    "@codemirror/search": "^6",
+    "@codemirror/state": "^6",
+    "@codemirror/view": "^6",
+    "@lezer/highlight": "^1",
+    "esbuild": "^0.25"
+  }
+}

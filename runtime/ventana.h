@@ -31,6 +31,14 @@ typedef struct {
 } VtRaton;
 void vt_raton(VtRaton *r);
 
+// Los dedos sobre una pantalla táctil: un número que no cambia mientras el dedo
+// sigue apoyado y su posición en píxeles del cuadro. Devuelve cuántos escribió.
+typedef struct {
+    int64_t id;
+    double x, y;
+} VtToque;
+int vt_toques(VtToque *ts, int max);
+
 // Captura el ratón: se oculta y su movimiento no tiene límites (para mirar en 3D).
 void vt_capturar(bool si);
 
