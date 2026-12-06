@@ -92,7 +92,13 @@ typedef struct pollfd pollfd_t;
 typedef jmp_buf duna_jmp_buf;
 #define DUNA_SETJMP(b) setjmp(b)
 #define DUNA_LONGJMP(b) longjmp(b, 1)
+#ifdef __ANDROID__
+// Termux compila para Android 7 (API 24), y aligned_alloc llegó en la API 28. El
+// malloc de Android ya devuelve memoria alineada a 16 en 64 bits.
+#define alloc16(n) malloc(n)
+#else
 #define alloc16(n) aligned_alloc(16, n)
+#endif
 #endif
 
 typedef struct {
