@@ -26,6 +26,20 @@ export function abrirTutorial() {
     else mostrarIndice();
 }
 
+// Un texto cualquiera en la misma vista (las licencias).
+export function mostrarTexto(tituloTexto, texto) {
+    actual = null;
+    $("tutorial").hidden = false;
+    $("tutorial-titulo").textContent = tituloTexto;
+    const caja = $("tutorial-texto");
+    caja.innerHTML = "";
+    const pre = document.createElement("pre");
+    pre.className = "texto-plano";
+    pre.textContent = texto;
+    caja.appendChild(pre);
+    caja.scrollTop = 0;
+}
+
 export function cerrarTutorial() {
     guardarPosicion();
     $("tutorial").hidden = true;
@@ -35,6 +49,7 @@ export function tutorialAbierto() { return !$("tutorial").hidden; }
 
 function guardarPosicion() {
     if (actual) localStorage.setItem("capitulo-y", String($("tutorial-texto").scrollTop));
+    else if (!localStorage.getItem("capitulo")) localStorage.removeItem("capitulo-y");
 }
 
 function titulo(md) {

@@ -72,3 +72,5 @@ header button { padding: 8px 10px; border-radius: 6px; font-size: 18px; }
 .bloque.entrada pre { background: #0d0d12; color: #ffe0a0; }
 .etiqueta { position: absolute; right: 8px; top: 4px; font-size: 11px; color: #667; }
 .probar { margin-top: 6px; padding: 6px 14px; border-radius: 6px; background: #2e7d32; color: white; font-size: 14px; }
+.enlace { margin: 8px 12px 0; padding: 6px; color: #778; font-size: 13px; text-align: left; }
+.texto-plano { white-space: pre; overflow-x: auto; font-size: 11px; color: #bbb; font-family: monospace; }

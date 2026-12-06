@@ -5,7 +5,7 @@
 // principal(p), elegirPrincipal(p, f), crearProyecto(n), crearArchivo(p, f),
 // renombrar(p, f, nuevo), borrar(p, f), borrarProyecto(p), ejemplos(),
 // copiarEjemplo(n), correr(p, optimizar), compartir(p), idioma(), revisar(p, id),
-// tutorial(), leerTutorial(capitulo), probar(archivo, codigo).
+// tutorial(), leerTutorial(capitulo), probar(archivo, codigo), licencias().
 // Las listas llegan como JSON. revisar le pide al ejecutor los errores del proyecto,
 // que vuelven a window.recibirErrores(id, lista).
 
@@ -23,7 +23,7 @@ import { searchKeymap, openSearchPanel } from "@codemirror/search";
 import { setDiagnostics, lintGutter } from "@codemirror/lint";
 import { tags as t } from "@lezer/highlight";
 import { duna, funciones, sistema, todas } from "./duna.js";
-import { iniciarTutorial, abrirTutorial, cerrarTutorial, tutorialAbierto } from "./tutorial.js";
+import { iniciarTutorial, abrirTutorial, cerrarTutorial, tutorialAbierto, mostrarTexto } from "./tutorial.js";
 
 const D = window.Duna;
 const es = D.idioma() !== "en";
@@ -424,6 +424,7 @@ $("cerrar-panel").onclick = cerrarPanel;
 $("nuevo-proyecto").onclick = nuevoProyecto;
 $("ejemplos").onclick = elegirEjemplo;
 $("abrir-tutorial").onclick = () => { cerrarPanel(); abrirTutorial(); };
+$("licencias").onclick = () => { cerrarPanel(); mostrarTexto(tr("Licencias y código fuente", "Licenses and source code"), D.licencias()); };
 iniciarTutorial({
     D, tr, $, resaltado, duna,
     // ▶ Probar en el tutorial: el programa va al proyecto «tutorial».
@@ -450,6 +451,7 @@ $("nuevo-proyecto").textContent = tr("+ Proyecto nuevo", "+ New project");
 $("ejemplos").textContent = tr("Copiar un ejemplo…", "Copy an example…");
 $("titulo-panel").textContent = tr("Proyectos", "Projects");
 $("abrir-tutorial").textContent = tr("📖 Tutorial: de cero a experto", "📖 Tutorial (in Spanish)");
+$("licencias").textContent = tr("Licencias y código fuente", "Licenses and source code");
 $("modo").title = tr("Tocar para cambiar: rápido arranca antes, optimizado corre más rápido", "Tap to switch: fast starts sooner, optimized runs faster");
 pintarModo();
 

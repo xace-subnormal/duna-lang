@@ -1,0 +1,39 @@
+Duna usa tres licencias, según la parte:
+
+  MPL-2.0     el compilador y el IDE
+              src/, mlir/, android/ide/
+  Apache-2.0  el runtime, la biblioteca estándar y el ejecutor, que son lo que
+              acompaña a los programas escritos en Duna; y el código de los
+              ejemplos, las pruebas, el tutorial y las herramientas
+              runtime/, lib/, android/ejecutor/, examples/, tests/, bench/,
+              editores/, tutorial/ (los .duna y .txt), Makefile, android/*.sh...
+  CC-BY-4.0   los textos: README.md, duna.md, las guías y los capítulos del
+              tutorial (todos los .md). Los fragmentos de código que aparecen en
+              ellos también se pueden usar bajo Apache-2.0.
+
+Los textos completos están en LICENSES/, y REUSE.toml dice la licencia de cada
+archivo (https://reuse.software).
+
+Los programas que escribes en Duna son tuyos y llevan la licencia que elijas: el
+runtime que va dentro de ellos es Apache-2.0, sin copyleft. La MPL-2.0 pide
+compartir los cambios a los archivos del compilador y del IDE que se distribuyan;
+permite combinarlos con archivos de otras licencias en un mismo programa (sección
+3.3, «Larger Work»), como hace el ejecutor de Android, que lleva el compilador
+adentro.
+
+Copyright 2026 xace-subnormal y los colaboradores de Duna.
+
+---
+
+Duna uses three licenses, by part:
+
+  MPL-2.0     the compiler and the IDE: src/, mlir/, android/ide/
+  Apache-2.0  the runtime, the standard library and the Android runner (what
+              ships inside programs written in Duna), plus the code of the
+              examples, tests, tutorial and tools
+  CC-BY-4.0   the prose: README.md, duna.md, the guides and the tutorial chapters
+              (every .md file); code snippets in them may also be used under
+              Apache-2.0.
+
+Full texts in LICENSES/; REUSE.toml gives the license of each file. Programs you
+write in Duna are yours, under any license you choose.

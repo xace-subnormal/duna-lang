@@ -27,6 +27,8 @@ cp -r "$r/lib" "$o/assets/lib"
 for f in "$r"/examples/*.duna "$r"/examples/sandstorm/*.duna; do cp "$f" "$o/assets/ejemplos/"; done
 for ej in bastion bastion_gpu; do mkdir -p "$o/assets/ejemplos/$ej" && cp "$r"/examples/$ej/*.duna "$o/assets/ejemplos/$ej/"; done
 
+"$d/licencias.sh" ejecutor "$o/assets/licencias.txt"
+
 # Java → dex
 find "$SDL_ANDROID/java" "$d/ejecutor/java" -name '*.java' > "$o/fuentes.txt"
 "$E" javac -nowarn --release 11 -encoding UTF-8 -classpath "$JAR" -d "$o/clases" @"$o/fuentes.txt" \
