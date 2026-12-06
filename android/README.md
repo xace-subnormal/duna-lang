@@ -4,9 +4,8 @@ Objetivo: dos apps al estilo de LÖVE. Un **ejecutor** con `dunac jit` y gráfic
 abre programas `.duna`, y un **IDE** (editor con CodeMirror en un WebView) que arma
 proyectos y los manda al ejecutor.
 
-Estado: **etapa 0**, `dunac jit` compilado para aarch64-android y probado por `adb`.
-Después vienen el APK ejecutor (SDL3, sandstorm en OpenGL ES 3, toques), el IDE y el
-pulido.
+Estado: el **ejecutor** funciona (probado en un Galaxy A04s, Android 14); el IDE está
+en camino.
 
 ## Herramientas
 
@@ -19,6 +18,9 @@ Todo vive fuera del repositorio, en `~/android-toolchain` (otra ruta con
 - `fuentes/llvm-project/`: el código de LLVM 21.1.8 (`llvm`, `cmake` y
   `third-party` de la página de versiones de LLVM).
 - `llvm-android/`: LLVM compilado para aarch64-android (lo arma `android/llvm.sh`).
+- `sdl-android/`: SDL3 para Android y sus clases Java (lo arma `android/sdl.sh`).
+- `node/`: Node.js (binarios oficiales para glibc), para empaquetar el editor del IDE.
+- `firma/duna-prueba.jks`: la llave de prueba con que se firman los APK (se crea sola).
 
 En el sistema hacen falta `cmake`, `ninja`, `bwrap`, `llvm-ar`, `llvm-nm` y un
 `llvm-tblgen` de la **misma versión** que el código de LLVM.
@@ -28,6 +30,7 @@ En el sistema hacen falta `cmake`, `ninja`, `bwrap`, `llvm-ar`, `llvm-nm` y un
 ```sh
 android/llvm.sh                      # una vez: LLVM para Android (~40 min con 8 núcleos)
 make -f android/Makefile             # build/android/dunac
+android/apk-ejecutor.sh              # build/android/duna-ejecutor.apk (~17 MB)
 ```
 
 `android/bin/aarch64-clang` y `aarch64-clang++` son el clang del NDK apuntando a
@@ -44,3 +47,33 @@ adb shell 'cd /data/local/tmp && DUNA_LIB=duna-lib ./dunac jit hola.duna'
 ```
 
 `adb` está en el entorno: `android/entorno.sh adb devices`.
+
+`android/prueba.sh` corre ahí los ejemplos y `tests/programas` y compara la salida.
+
+## El ejecutor
+
+`duna-ejecutor.apk` (paquete `org.duna.ejecutor`) trae la biblioteca estándar y los
+ejemplos. El **lanzador** los muestra en una lista y también abre un `.duna` o un
+`.zip` (el programa y sus módulos) que le manda otra app. Cada programa corre en la
+actividad **Programa**, en un proceso propio (`:programa`) que termina al cerrarla:
+
+- lo que imprime va a una consola, con una línea para escribirle (`Line`);
+- al abrir una ventana, la consola se oculta y la pantalla gira según la forma del
+  cuadro; el 2D va por SDL y sandstorm usa OpenGL ES 3.0;
+- los dedos llegan como `Touches` (y el primero, también como `Mouse`);
+  `examples/bastion_gpu` es un ejemplo con controles en pantalla.
+
+El interruptor **Optimizar** elige entre que LLVM optimice el programa (tarda más en
+arrancar y corre más rápido) o no (`dunac jit -O0`). En el A04s, Bastión en la GPU
+abre su ventana a los 11 s optimizado y a los 3 s sin optimizar. Otra app puede pedir
+un modo con el extra booleano `optimizar`; para probar por adb:
+
+```sh
+adb install -r build/android/duna-ejecutor.apk
+adb push programa.duna /sdcard/Android/data/org.duna.ejecutor/files/
+adb shell am start -n org.duna.ejecutor/.Lanzador \
+    --es ruta /sdcard/Android/data/org.duna.ejecutor/files/programa.duna --ez optimizar false
+```
+
+`libmain.so` es dunac como biblioteca con el runtime adentro; exporta solo lo que
+busca Java (`ejecutor/exporta.map`), así el enlazador descarta lo que no se usa de LLVM.
