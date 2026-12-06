@@ -4,22 +4,17 @@ Gracias por probar Duna. Lo que más sirve no es que todo funcione, sino saber
 **dónde te confundiste, qué te sorprendió y qué rompiste**. No hay preguntas tontas:
 si algo te costó, es un problema del lenguaje o de la documentación, no tuyo.
 
-Instalación en Windows: [WINDOWS.md](WINDOWS.md). Para la parte de gráficos hace
-falta un paquete más, SDL3, que ya está en la lista de `pacman` de esa guía (si
-instalaste antes, corre de nuevo
-`pacman -S --needed mingw-w64-ucrt-x86_64-sdl3`).
+**Instalación:** en Linux, ver la sección «Instalación» del [README](README.md);
+en Windows, [WINDOWS.md](WINDOWS.md) (para los gráficos hace falta SDL3, que ya
+está en la lista de `pacman` de esa guía); en Android, las dos apps de
+[android/README.md](android/README.md).
 
-**Novedad de esta versión:** Duna ahora abre ventanas y dibuja en 2D y 3D sin
-salir del lenguaje, también con la tarjeta gráfica (`sandstorm`). Hay un capítulo
-nuevo en el tutorial (el 14) y un juego de disparos en 3D para probar, Bastión.
-
-**Cambio importante:** el lenguaje ahora se escribe en inglés. Los datos del
-sistema, las funciones incorporadas, las teclas y las bibliotecas tienen nombres en
-inglés (`Screen`, `Keys`, `window`, `use graphics`, `"left"`...); el tutorial y
-esta guía siguen en español. Los mensajes de error salen en español si Windows
-está en español, y si no, en inglés; con `--lang=es` o `--lang=en` se elige a
-mano. Si el idioma que te sale no es el que esperabas, o un mensaje se lee raro
-en alguno de los dos, anótalo.
+El lenguaje se escribe en inglés (`Screen`, `Keys`, `window`, `use graphics`,
+`"left"`...); el tutorial y esta guía están en español. Los mensajes de error salen
+en español si el sistema está en español, y si no, en inglés; con `--lang=es` o
+`--lang=en` se elige a mano. Si el idioma que te sale no es el que esperabas, o un
+mensaje se lee raro en alguno de los dos, anótalo. La referencia completa, para
+consultar dudas, es [BIBLIA.md](BIBLIA.md).
 
 ## Qué hacer
 
@@ -58,14 +53,16 @@ sea una línea:
 
 ## Cómo reportar un fallo
 
-Lo ideal es el programa más corto que lo reproduce. Copia esto:
+Abre un *issue* en el repositorio de GitHub (uno por problema), o mándalo como te
+lo haya pedido quien te invitó. Lo ideal es el programa más corto que lo reproduce. Copia esto:
 
 ```
 Qué hice:      (el comando, por ejemplo dunac run prueba.duna)
 Qué esperaba:
 Qué pasó:      (la salida completa, copiada)
 Programa:      (el .duna, o adjúntalo)
-Sistema:       Windows 10/11, terminal (PowerShell, Terminal de Windows, MSYS2)
+Sistema:       Linux (cuál), Windows 10/11 (y qué terminal), o el teléfono
+               y su versión de Android
 ```
 
 ## Preguntas para el final
@@ -84,6 +81,23 @@ Cuando termines, responde en pocas líneas:
    proceso (en vez de llamar a funciones de dibujo)? ¿Qué te faltó para hacer el
    juego que te gustaría?
 7. Del 1 al 10, ¿qué tan probable es que lo vuelvas a usar? ¿Por qué?
+
+## Android en particular
+
+Con las dos apps instaladas (el ejecutor «Duna» y «Duna IDE»):
+
+- En el IDE: crea un proyecto, escribe un programa y córrelo con ▶. ¿Se entienden
+  los errores que marca mientras escribes (subrayado, el punto rojo y la barra de
+  abajo)? ¿Se puede escribir código cómodo con el teclado del teléfono y la barra
+  de símbolos?
+- El tutorial dentro del IDE (☰ → Tutorial): ¿se lee bien en el teléfono? Prueba
+  el botón «▶ Probar» en varios capítulos.
+- «Copiar un ejemplo…» → `bastion_gpu`, y córrelo: los controles en pantalla
+  (palanca a la izquierda, arrastrar a la derecha para mirar, botones de disparo,
+  salto y pausa). ¿Se juega bien? ¿Cuántos cps marca?
+- El modo «rápido» y el «optimizado» (el botón de arriba): cuánto tarda en
+  arrancar cada uno y si se nota la diferencia al jugar.
+- Anota el modelo del teléfono y la versión de Android.
 
 ## Windows en particular
 
