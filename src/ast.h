@@ -5,6 +5,7 @@
 #include <set>
 
 #include "common.h"
+#include "lexer.h"
 
 struct Expr;
 struct Stmt;
@@ -137,6 +138,14 @@ struct FnDecl {
     bool isExtern = false;  // extern fn: función de C, sin cuerpo
     bool isInline = false;  // recibe funciones: se expande en cada llamada
     bool isConst = false;   // const nombre = valor: una fn sin parámetros que se usa sin paréntesis
+    // Genéricas: fn nombre[T](xs: []T) T. La declaración es una plantilla: cada
+    // combinación de tipos crea una versión (se vuelve a parsear desde sus tokens).
+    std::vector<std::string> typeParams;
+    std::vector<Token> tokens;                 // de 'fn' al final del cuerpo (solo plantillas)
+    std::map<std::string, FnDecl*> instances;  // "nombre[int]" → versión
+    std::map<std::string, Type> typeArgs;      // en una versión: T → tipo concreto
+    FnDecl* genericOf = nullptr;               // en una versión: su plantilla
+    bool isGeneric() const { return !typeParams.empty(); }
     std::vector<Expr*> selfCalls;  // fn que recibe funciones: sus llamadas a sí misma (deben ser de cola)
     bool loops = false;     // fn que recibe funciones y se llama a sí misma: su expansión es un bucle
     int state = 0;          // 0 sin revisar, 1 revisando, 2 lista

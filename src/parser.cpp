@@ -293,8 +293,15 @@ void Parser::fn(Program& P, bool isExtern) {
     auto F = std::make_unique<FnDecl>();
     F->loc = cur().loc;
     F->isExtern = isExtern;
+    size_t start = p;
     p++;
     F->name = ident(M("el nombre de la función"));
+    if (accept("[")) {  // fn nombre[T, U](...)
+        do F->typeParams.push_back(ident(M("el nombre de un tipo genérico, como T")));
+        while (accept(","));
+        expect("]", M("al final de los tipos genéricos"), M("por ejemplo: fn primero[T](xs: []T) T = xs[0]"));
+        if (isExtern) fail(F->loc, M("una función extern no puede ser genérica"));
+    }
     expect("(", M("después del nombre de la función"));
     while (!is(")")) {
         Param pa;
@@ -317,6 +324,10 @@ void Parser::fn(Program& P, bool isExtern) {
     if (!is("=")) F->retAnn = type();
     expect("=", M("antes del cuerpo de la función"), M("por ejemplo: fn doble(x: int) int = x * 2"));
     F->body = expr();
+    if (F->isGeneric()) {
+        F->tokens.assign(T.begin() + (long)start, T.begin() + (long)p);
+        F->tokens.push_back(T.back());  // el fin del archivo
+    }
     P.fns.push_back(std::move(F));
 }
 
@@ -909,4 +920,10 @@ StmtP Parser::stmt() {
 Program parse(std::vector<Token> toks) {
     Parser ps(std::move(toks));
     return ps.program();
+}
+
+std::unique_ptr<FnDecl> reparseFn(const std::vector<Token>& toks) {
+    Program Q = parse(toks);
+    if (Q.fns.size() != 1) return nullptr;
+    return std::move(Q.fns[0]);
 }

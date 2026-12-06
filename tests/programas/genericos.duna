@@ -1,0 +1,21 @@
+// Funciones genéricas: cada combinación de tipos crea una versión (monomorfización).
+type Punto { x: float, y: float }
+
+fn primero[T](xs: []T) T = xs[0]
+fn al_reves[T](xs: []T) []T = range(len(xs)) |> map(i => xs[len(xs) - 1 - i])
+fn tiene[T](xs: []T, x: T) bool = xs |> filter(y => y == x) |> count > 0
+fn todos[T](xs: []T, ok: fn(T) bool) bool = xs |> filter(x => not ok(x)) |> count == 0
+fn par[A, B](a: A, b: B) string = "{a} y {b}"
+fn largo[T](xs: []T, acc: int) int = if len(xs) == 0 { acc } else { largo(xs[1:], acc + 1) }
+fn mayor[T](a: T, b: T) T = if a > b { a } else { b }
+
+init {
+    print(primero([3, 4]), primero(["a", "b"]), primero([Punto(1.0, 2.0)]).y)
+    print(al_reves([1, 2, 3]), al_reves(["x", "y"]))
+    let bytes: []u8 = [1, 2, 250]
+    print(tiene(bytes, 250), tiene(["sol", "luna"], "mar"))
+    print(todos([2, 4, 6], x => x % 2 == 0), todos(["aa", "b"], s => len(s) == 2))
+    print(par(1, "uno"), par(true, 2.5))
+    print(largo(range(1000000) |> map(i => i), 0), mayor(3, 9), mayor("b", "a"))
+    print(al_reves(range(4) |> map(i => i * i)))
+}

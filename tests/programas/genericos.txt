@@ -1,0 +1,7 @@
+3 a 2.0
+[3, 2, 1] ["y", "x"]
+true false
+true false
+1 y uno true y 2.5
+1000000 9 b
+[9, 4, 1, 0]
