@@ -1,7 +1,7 @@
 #!/bin/sh
 # Arma build/android/duna-ejecutor.apk sin Gradle: javac + d8 (las clases de SDL y
 # las del ejecutor), aapt2 (manifiesto y assets: lib/ y ejemplos), las bibliotecas
-# nativas sin comprimir y alineadas a 16 KB, y la firma de prueba.
+# nativas sin símbolos y comprimidas, y la firma de prueba.
 set -eu
 d=$(cd "$(dirname "$0")" && pwd)
 r=$(cd "$d/.." && pwd)
@@ -16,11 +16,11 @@ make -C "$r" -f android/Makefile -j8 build/android/libmain.so
 
 rm -rf "$o" && mkdir -p "$o/clases" "$o/lib/arm64-v8a" "$o/assets/ejemplos"
 
-# Nativas: sin símbolos de depuración (libmain pasa de ~70 MB a ~30 MB).
-llvm-strip --strip-debug -o "$o/lib/arm64-v8a/libmain.so" "$r/build/android/libmain.so"
-cp "$SDL_ANDROID/libSDL3.so" "$o/lib/arm64-v8a/"
-"$E" cp "$NDK/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/aarch64-linux-android/libc++_shared.so" \
-    "$o/lib/arm64-v8a/"
+# Nativas: sin símbolos (libmain exporta solo lo que busca Java: ver exporta.map).
+llvm-strip --strip-all -o "$o/lib/arm64-v8a/libmain.so" "$r/build/android/libmain.so"
+llvm-strip --strip-all -o "$o/lib/arm64-v8a/libSDL3.so" "$SDL_ANDROID/libSDL3.so"
+"$E" cp "$NDK/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/aarch64-linux-android/libc++_shared.so" "$o/cxx.so"
+llvm-strip --strip-all -o "$o/lib/arm64-v8a/libc++_shared.so" "$o/cxx.so"
 
 # Assets: la biblioteca estándar y los ejemplos que no necesitan el escritorio.
 cp -r "$r/lib" "$o/assets/lib"
@@ -42,7 +42,8 @@ o = sys.argv[1]
 with zipfile.ZipFile(o + "/base.apk", "a") as z:
     z.write(o + "/classes.dex", "classes.dex", zipfile.ZIP_DEFLATED)
     for n in sorted(os.listdir(o + "/lib/arm64-v8a")):
-        z.write(o + "/lib/arm64-v8a/" + n, "lib/arm64-v8a/" + n, zipfile.ZIP_STORED)
+        # Comprimidas: el APK pesa la mitad; Android las descomprime al instalar.
+        z.write(o + "/lib/arm64-v8a/" + n, "lib/arm64-v8a/" + n, zipfile.ZIP_DEFLATED, 9)
 PY
 "$E" $BT/zipalign -P 16 -f 4 "$o/base.apk" "$o/alineado.apk"
 

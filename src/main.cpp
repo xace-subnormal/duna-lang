@@ -484,7 +484,7 @@ static int realMain(int argc, char** argv) {
 
     if (cmd == "jit") {
         if (tsan || !targetTriple.empty()) return usage();
-        return runJit(backend(ir, opt, ""), file, progArgs);
+        return runJit(backend(ir, opt, ""), file, progArgs, opt);
     }
 
     std::string obj = tempPath(".o");

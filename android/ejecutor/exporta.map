@@ -1,0 +1,10 @@
+/* Lo único que libmain.so exporta: lo que buscan SDLActivity y la JVM. Todo lo demás
+   (LLVM, dunac) queda oculto, y el enlazador descarta lo que no se usa. */
+{
+    global:
+        SDL_main;
+        JNI_OnLoad;
+        Java_*;
+    local:
+        *;
+};

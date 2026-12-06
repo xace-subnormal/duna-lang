@@ -15,7 +15,7 @@
         android:label="Duna"
         android:hasCode="true"
         android:allowBackup="false"
-        android:extractNativeLibs="false"
+        android:extractNativeLibs="true"
         android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
 
         <activity

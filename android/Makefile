@@ -24,8 +24,9 @@ all: build/android/dunac build/android/libmain.so
 # Usa la libc++ compartida, la misma que libSDL3.so.
 OBJ_LIB := $(filter-out $(O)/main.o,$(OBJ)) $(O)/main_lib.o $(O)/ejecutor.o
 
-build/android/libmain.so: $(OBJ_LIB) $(RT) $(O)/rtjit_simbolos.o
-	$(CXX) -shared -Wl,-z,defs $^ -o $@ $(LLVM_LIBS) -ldl -lm -llog $(PAGINAS)
+build/android/libmain.so: $(OBJ_LIB) $(RT) $(O)/rtjit_simbolos.o android/ejecutor/exporta.map
+	$(CXX) -shared -Wl,-z,defs -Wl,--version-script=android/ejecutor/exporta.map -Wl,--gc-sections \
+	    -Wl,--exclude-libs,ALL -Wl,--icf=all -Wl,-O2 $(filter %.o,$^) -o $@ $(LLVM_LIBS) -ldl -lm -llog $(PAGINAS)
 
 $(O)/main_lib.o: src/main.cpp src/*.h src/*.inc | $(O)
 	$(CXX) $(CXXFLAGS) -Dmain=dunac_main -c $< -o $@

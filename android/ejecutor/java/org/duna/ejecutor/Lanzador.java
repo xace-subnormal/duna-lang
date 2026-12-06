@@ -13,6 +13,7 @@ import android.view.ViewGroup;
 import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
+import android.widget.Switch;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -32,6 +33,8 @@ import java.util.zip.ZipInputStream;
 //   - con el extra "ruta": un .duna que la app puede leer, que corre en su carpeta
 //     (para probar por adb, en /sdcard/Android/data/org.duna.ejecutor/files);
 //   - sin nada: muestra los ejemplos que trae la app.
+// El modo de carga (optimizado o rápido) se elige con un interruptor y se recuerda;
+// quien abre un programa puede pedir uno con el extra booleano "optimizar".
 public class Lanzador extends Activity {
     @Override
     protected void onCreate(Bundle guardado) {
@@ -59,6 +62,9 @@ public class Lanzador extends Activity {
 
     private boolean espanol() { return Locale.getDefault().getLanguage().equals("es"); }
 
+    // Optimizado: LLVM optimiza el programa (tarda más en arrancar, corre más rápido).
+    private boolean optimizar() { return getSharedPreferences("ajustes", MODE_PRIVATE).getBoolean("optimizar", true); }
+
     // ---------------------------------------------------------------- ejemplos
 
     private void mostrarEjemplos() {
@@ -74,8 +80,21 @@ public class Lanzador extends Activity {
         ayuda.setText(espanol()
                 ? "Toca uno para correrlo. También puedes abrir un .duna o un .zip desde otra app."
                 : "Tap one to run it. You can also open a .duna or a .zip from another app.");
-        ayuda.setPadding(0, 8, 0, 24);
+        ayuda.setPadding(0, 8, 0, 16);
         lista.addView(ayuda);
+        Switch modo = new Switch(this);
+        modo.setChecked(optimizar());
+        modo.setTextColor(Color.WHITE);
+        modo.setPadding(0, 8, 0, 8);
+        modo.setText(espanol()
+                ? "Optimizar (arranca más lento, corre más rápido)"
+                : "Optimize (slower to start, runs faster)");
+        modo.setOnCheckedChangeListener((b, si) ->
+                getSharedPreferences("ajustes", MODE_PRIVATE).edit().putBoolean("optimizar", si).apply());
+        lista.addView(modo);
+        TextView espacio = new TextView(this);
+        espacio.setPadding(0, 0, 0, 16);
+        lista.addView(espacio);
         try {
             String[] nombres = getAssets().list("ejemplos");
             Arrays.sort(nombres);
@@ -166,6 +185,7 @@ public class Lanzador extends Activity {
         i.putExtra(Programa.RUTA, programa.getAbsolutePath());
         i.putExtra(Programa.LIB, new File(getFilesDir(), "lib").getAbsolutePath());
         i.putExtra(Programa.IDIOMA, espanol() ? "es" : "en");
+        i.putExtra(Programa.OPTIMIZAR, getIntent().getBooleanExtra("optimizar", optimizar()));
         startActivity(i);
     }
 

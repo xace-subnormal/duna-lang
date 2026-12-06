@@ -81,9 +81,10 @@ extern "C" [[noreturn]] void duna_android_fin(int codigo) {
     for (;;) pause();
 }
 
-// argv: app_process, el programa, la biblioteca estándar, el idioma, una carpeta temporal.
+// argv: app_process, el programa, la biblioteca estándar, el idioma, una carpeta
+// temporal y si se optimiza ("2") o no ("0", arranca antes).
 extern "C" JNIEXPORT int SDL_main(int argc, char** argv) {
-    if (argc < 5) {
+    if (argc < 6) {
         fprintf(stderr, "ejecutor: faltan argumentos\n");
         duna_android_fin(2);
     }
@@ -116,7 +117,8 @@ extern "C" JNIEXPORT int SDL_main(int argc, char** argv) {
         chdir(programa.substr(0, barra).c_str());
         programa = programa.substr(barra + 1);
     }
-    char a0[] = "dunac", a1[] = "jit";
-    char* args[] = {a0, a1, programa.data(), nullptr};
-    duna_android_fin(dunac_main(3, args));
+    char a0[] = "dunac", a1[] = "jit", o0[] = "-O0";
+    bool rapido = strcmp(argv[5], "0") == 0;
+    char* args[] = {a0, a1, rapido ? o0 : programa.data(), rapido ? programa.data() : nullptr, nullptr};
+    duna_android_fin(dunac_main(rapido ? 4 : 3, args));
 }

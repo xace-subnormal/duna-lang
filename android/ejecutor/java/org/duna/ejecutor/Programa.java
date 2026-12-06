@@ -27,7 +27,7 @@ import org.libsdl.app.SDLActivity;
 // escribirle. Mientras el programa tiene una ventana abierta, la consola se oculta.
 // Al cerrar la actividad se termina el proceso: el siguiente programa empieza limpio.
 public class Programa extends SDLActivity {
-    static final String RUTA = "ruta", LIB = "lib", IDIOMA = "idioma";
+    static final String RUTA = "ruta", LIB = "lib", IDIOMA = "idioma", OPTIMIZAR = "optimizar";
     static final int MAX_TEXTO = 200_000;
 
     private static Programa activa;
@@ -51,6 +51,7 @@ public class Programa extends SDLActivity {
             getIntent().getStringExtra(LIB),
             getIntent().getStringExtra(IDIOMA),
             getCacheDir().getAbsolutePath(),
+            getIntent().getBooleanExtra(OPTIMIZAR, true) ? "2" : "0",
         };
     }
 
