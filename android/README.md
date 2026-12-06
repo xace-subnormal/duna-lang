@@ -4,8 +4,8 @@ Objetivo: dos apps al estilo de LÖVE. Un **ejecutor** con `dunac jit` y gráfic
 abre programas `.duna`, y un **IDE** (editor con CodeMirror en un WebView) que arma
 proyectos y los manda al ejecutor.
 
-Estado: el **ejecutor** funciona (probado en un Galaxy A04s, Android 14); el IDE está
-en camino.
+Estado: el **ejecutor** y el **IDE** funcionan (probados en un Galaxy A04s, Android
+14). Falta que el IDE marque los errores mientras se escribe.
 
 ## Herramientas
 
@@ -31,6 +31,7 @@ En el sistema hacen falta `cmake`, `ninja`, `bwrap`, `llvm-ar`, `llvm-nm` y un
 android/llvm.sh                      # una vez: LLVM para Android (~40 min con 8 núcleos)
 make -f android/Makefile             # build/android/dunac
 android/apk-ejecutor.sh              # build/android/duna-ejecutor.apk (~17 MB)
+android/apk-ide.sh                   # build/android/duna-ide.apk (~200 KB)
 ```
 
 `android/bin/aarch64-clang` y `aarch64-clang++` son el clang del NDK apuntando a
@@ -77,3 +78,25 @@ adb shell am start -n org.duna.ejecutor/.Lanzador \
 
 `libmain.so` es dunac como biblioteca con el runtime adentro; exporta solo lo que
 busca Java (`ejecutor/exporta.map`), así el enlazador descarta lo que no se usa de LLVM.
+
+## El IDE
+
+`duna-ide.apk` (paquete `org.duna.ide`) es un editor para escribir en el teléfono:
+un WebView con CodeMirror 6, empaquetado en un solo archivo con esbuild (funciona sin
+internet). El código está en `ide/`:
+
+- `ide/web/`: la página (`index.html`, `estilo.css`), el resaltado de Duna
+  (`src/duna.js`, las mismas palabras que `editores/vim`) y la interfaz
+  (`src/editor.js`): proyectos, pestañas, una barra con los símbolos que cuestan en
+  el teclado del teléfono (`{ } |> =>`...), deshacer, buscar y tamaño de letra.
+  Las versiones de CodeMirror están fijas en `package-lock.json`; `apk-ide.sh` las
+  instala con `npm ci` en `build/android/ide-npm`.
+- `ide/java/`: la actividad `Editor` (el WebView y el puente `Duna` con los
+  archivos) y `Archivos`, que presta el `.zip` del proyecto al ejecutor.
+
+Cada proyecto es una carpeta en el almacenamiento de la app, con sus `.duna` (puede
+tener subcarpetas); la ★ marca desde qué archivo se corre. Se pueden copiar los
+ejemplos (con las carpetas vecinas que usan, como `bastion_gpu` con `bastion`) y
+compartir un proyecto como `.zip`. **▶** guarda, arma el `.zip` y se lo manda al
+ejecutor con el archivo principal y el modo (rápido u optimizado, el botón de al
+lado).

@@ -29,7 +29,8 @@ import java.util.zip.ZipInputStream;
 
 // La entrada del ejecutor. Recibe un programa y lo corre en la actividad Programa,
 // en un proceso limpio:
-//   - abierto desde otra app (un .duna, o un .zip con el programa y sus módulos);
+//   - abierto desde otra app (un .duna, o un .zip con el programa y sus módulos; el
+//     extra "principal" dice cuál correr, si no es el de arriba);
 //   - con el extra "ruta": un .duna que la app puede leer, que corre en su carpeta
 //     (para probar por adb, en /sdcard/Android/data/org.duna.ejecutor/files);
 //   - sin nada: muestra los ejemplos que trae la app.
@@ -158,6 +159,12 @@ public class Lanzador extends Activity {
                         && (principal == null || n.equals("main.duna") || n.equals(base + ".duna")))
                     principal = f;
             }
+        }
+        // El IDE dice cuál es (puede estar en una carpeta).
+        String pedido = getIntent().getStringExtra("principal");
+        if (pedido != null) {
+            File f = new File(dir, pedido);
+            if (f.isFile() && f.getCanonicalPath().startsWith(dir.getCanonicalPath() + File.separator)) return f;
         }
         if (principal == null)
             throw new IOException(espanol() ? "el zip no tiene un .duna arriba" : "the zip has no top-level .duna");

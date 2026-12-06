@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
+<title>Duna</title>
+<link rel="stylesheet" href="estilo.css">
+</head>
+<body>
+<header>
+    <button id="abrir-panel" aria-label="proyectos">☰</button>
+    <button id="titulo"></button>
+    <button id="modo"></button>
+    <button id="correr" aria-label="correr">▶</button>
+</header>
+<nav id="pestanas"></nav>
+<main id="editor"></main>
+<footer id="simbolos"></footer>
+
+<aside id="panel">
+    <div class="cabeza">
+        <span id="titulo-panel"></span>
+        <button id="cerrar-panel" aria-label="cerrar">✕</button>
+    </div>
+    <div id="proyectos"></div>
+    <button id="nuevo-proyecto" class="accion"></button>
+    <button id="ejemplos" class="accion"></button>
+</aside>
+
+<div id="fondo-menu" hidden><div id="menu"></div></div>
+<script src="editor.js"></script>
+</body>
+</html>

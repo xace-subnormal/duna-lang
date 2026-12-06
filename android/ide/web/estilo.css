@@ -1,0 +1,43 @@
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; background: #12121a; color: #e6e6dc; font-family: sans-serif; overflow: hidden; }
+body { display: flex; flex-direction: column; }
+button { font: inherit; color: inherit; background: none; border: none; cursor: pointer; }
+
+header { display: flex; align-items: center; gap: 4px; padding: 4px 6px; background: #1c1c28; }
+header button { padding: 8px 10px; border-radius: 6px; font-size: 18px; }
+#titulo { flex: 1; text-align: left; font-weight: bold; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+#modo { font-size: 13px; color: #aab; border: 1px solid #3a3a50; }
+#correr { background: #2e7d32; color: white; font-size: 20px; padding: 6px 18px; }
+#correr:active { background: #43a047; }
+
+#pestanas { display: flex; overflow-x: auto; background: #16161f; border-bottom: 1px solid #262636; scrollbar-width: none; }
+.pestana { padding: 8px 12px; white-space: nowrap; color: #99a; font-size: 14px; border-bottom: 2px solid transparent; }
+.pestana.activa { color: #fff; border-bottom-color: #ffcc00; }
+.pestana.mas { color: #ffcc00; font-size: 18px; padding: 4px 14px; }
+
+#editor { flex: 1; min-height: 0; }
+#editor .cm-editor { height: 100%; }
+#editor .cm-scroller { overflow: auto; }
+
+#simbolos { display: flex; overflow-x: auto; background: #1c1c28; border-top: 1px solid #262636; scrollbar-width: none; }
+#simbolos button { min-width: 42px; padding: 10px 8px; font-family: monospace; font-size: 17px; color: #ddd; }
+#simbolos button:active { background: #33334a; }
+
+#panel { position: fixed; top: 0; bottom: 0; left: 0; width: min(85vw, 360px); background: #1a1a24;
+         transform: translateX(-105%); transition: transform .2s; display: flex; flex-direction: column;
+         box-shadow: 4px 0 16px #0008; z-index: 5; padding-bottom: 8px; }
+#panel.abierto { transform: none; }
+#panel .cabeza { display: flex; align-items: center; justify-content: space-between; padding: 14px 16px; font-size: 20px; font-weight: bold; }
+#panel .cabeza button { font-size: 20px; padding: 4px 8px; }
+#proyectos { flex: 1; overflow-y: auto; }
+.fila { display: flex; }
+.proyecto { flex: 1; text-align: left; padding: 12px 16px; font-size: 16px; }
+.proyecto.activo { color: #ffcc00; }
+.mas-opciones { padding: 0 16px; font-size: 20px; color: #889; }
+.accion { margin: 4px 12px; padding: 12px; border-radius: 8px; background: #26263a; text-align: left; }
+
+#fondo-menu { position: fixed; inset: 0; background: #0008; display: flex; align-items: flex-end; justify-content: center; z-index: 10; }
+#fondo-menu[hidden] { display: none; }
+#menu { width: 100%; max-width: 480px; max-height: 70vh; overflow-y: auto; background: #1e1e2a; border-radius: 12px 12px 0 0; padding: 8px 0; }
+#menu button { display: block; width: 100%; text-align: left; padding: 14px 20px; font-size: 16px; }
+#menu button:active { background: #2c2c40; }
