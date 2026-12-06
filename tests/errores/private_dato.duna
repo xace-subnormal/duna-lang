@@ -1,0 +1,6 @@
+// espera: 'caja.Interno' is private to its module
+use "../programas/modulos/caja.duna"
+init {
+    load caja.Estado
+    print(caja.Interno)
+}

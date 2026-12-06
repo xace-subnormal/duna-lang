@@ -117,16 +117,50 @@ Algunas reglas:
 - Cada archivo usa solo los módulos que nombra en sus propios `use`. Si
   `figuras.duna` usa `geometria.duna`, y `geometria.duna` usa `math`, `figuras.duna`
   necesita su propio `use math` para escribir `math.pi()`.
-- Todo lo que declara un módulo se puede usar desde afuera: tipos
-  (`geometria.Punto`), funciones, constantes, variantes de enums, y también sus
-  datos, arenas y procesos (`read reloj.Vueltas`, `load reloj.Reloj`,
-  `start reloj.girar`).
+- Todo lo que declara un módulo se puede usar desde afuera, salvo lo que lleva
+  `private` (lo vemos enseguida): tipos (`geometria.Punto`), funciones,
+  constantes, variantes de enums, y también sus datos, arenas y procesos
+  (`read reloj.Vueltas`, `load reloj.Reloj`, `start reloj.girar`).
 - En un `match`, las variantes se pueden escribir sin el prefijo: el tipo del valor
   ya dice de qué módulo son.
 - Las funciones incluidas (`print`, `len`, `sqrt`...) y los datos del sistema
   (`Key`, `Screen`...) no llevan prefijo, en ningún archivo.
 - Cada archivo se carga una sola vez, aunque varios lo usen.
 - Los errores señalan el archivo donde ocurren, no el que hizo `use`.
+
+## Lo privado: private
+
+Un módulo suele tener piezas internas: funciones auxiliares, constantes, datos
+que solo usan sus propios procesos. Con `private` delante, una declaración solo se
+puede usar dentro de su archivo:
+
+```duna-fragmento
+private const LIMITE = 10
+private fn doble(x: int) int = x * 2
+
+fn publica(x: int) int = doble(x) + LIMITE
+
+arena Estado {
+    data Visible: int = 0
+    private data Interno: int = 1
+}
+```
+
+`private` va delante de `type`, `arena`, `fn`, `const`, `extern` y `process`, y
+dentro de una arena, delante de un `data`. Una arena privada tiene todos sus datos
+privados, y un enum privado, todas sus variantes. Desde otro archivo, usar
+`caja.doble` es un error:
+
+```text
+error: 'caja.doble' es privado de su módulo
+  = ayuda: lo que se declara con private solo se puede usar dentro de su archivo
+```
+
+Así puedes cambiar lo privado de un módulo sin romper los programas que lo usan:
+solo dependen de lo público. Un valor de un tipo privado sí puede salir del
+módulo (si una función pública lo devuelve), pero desde afuera no se puede
+nombrar su tipo ni crear uno. Y como los módulos no tienen `init`, un proceso
+privado lo tiene que iniciar con `start` otro proceso de su propio módulo.
 
 ## Ejercicios
 

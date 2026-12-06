@@ -1,0 +1,2 @@
+// espera: private goes before type, arena, fn, const, extern or process
+private init { print(0) }

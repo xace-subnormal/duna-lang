@@ -201,7 +201,13 @@ declara un módulo se usa **siempre con su nombre delante**: `math.gcd(84, 36)`,
 van sin prefijo. El nombre es el de la biblioteca o el del archivo sin carpeta ni
 `.duna`; `use "atrapa_logica.duna" as logica` lo cambia. Cada archivo ve solo los
 módulos de sus propios `use` (no los de los módulos que usa), así que dos módulos
-pueden declarar el mismo nombre sin chocar. Todo es público. Las funciones
+pueden declarar el mismo nombre sin chocar. Todo es público salvo lo que lleva
+**`private`** delante (`private fn`, `private const`, `private type`, `private
+arena`, `private process` y, dentro de una arena, `private data`): eso solo se usa
+dentro de su archivo, y nombrarlo desde otro es un error («'caja.doble' es
+privado de su módulo»). Un enum privado tiene sus variantes privadas, y una arena
+privada, sus datos. `private` no es palabra clave: solo cuenta delante de una
+declaración. Las funciones
 incluidas (`print`, `len`...), los datos del sistema (`Key`, `Screen`...) y sus
 tipos (`Mesh`, `FrameInfo`...) no llevan prefijo. En un `match`, las variantes de un
 enum de otro módulo se pueden escribir sin prefijo. Cada archivo se carga una sola

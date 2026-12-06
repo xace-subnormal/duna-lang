@@ -1,0 +1,11 @@
+// private: lo privado de un módulo se usa dentro de su archivo (publica llama a
+// doble, mover escribe Interno, arrancar inicia cuidar), y lo público, desde afuera.
+use "modulos/caja.duna"
+
+init {
+    print(caja.publica(1), caja.secreto(3))
+    load caja.Estado
+    caja.Visible = 4
+    start caja.mover
+    start caja.arrancar
+}

@@ -1,0 +1,21 @@
+// Un módulo con partes privadas (capítulo 12): lo usa caja_uso.duna.
+
+private const LIMITE = 10
+private fn doble(x: int) int = x * 2
+
+fn publica(x: int) int = doble(x) + LIMITE
+
+arena Estado {
+    data Visible: int = 0
+    private data Interno: int = 1
+}
+
+// Solo este módulo escribe Interno.
+process sumar
+    on     changed(Visible)
+    read   Visible
+    update Interno
+= {
+    Interno = Interno + Visible
+    print("interno:", Interno)
+}

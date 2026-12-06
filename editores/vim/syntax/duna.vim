@@ -2,7 +2,7 @@
 if exists("b:current_syntax") | finish | endif
 
 syn keyword dunaDecl      type arena data fn const extern process init use
-syn keyword dunaKeyword   on read write update load unload start stop let var unsafe with match try
+syn keyword dunaKeyword   on read write update load unload start stop let var unsafe with match try private as
 syn keyword dunaCond      if else
 syn keyword dunaOperator  and or not
 syn keyword dunaBool      true false

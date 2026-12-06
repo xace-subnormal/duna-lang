@@ -1,0 +1,9 @@
+// Usa lo público de caja.duna (capítulo 12).
+use "caja.duna"
+
+init {
+    print(caja.publica(5))
+    load caja.Estado
+    caja.Visible = 3
+    start caja.sumar
+}

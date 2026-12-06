@@ -1,0 +1,3 @@
+// espera: 'caja.cuidar' is private to its module
+use "../programas/modulos/caja.duna"
+init { start caja.cuidar }
