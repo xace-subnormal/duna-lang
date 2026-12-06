@@ -211,6 +211,7 @@ private:
     struct Work {
         std::string val, dirty;   // allocas: valor local y "se escribió"
         bool direct = false;      // se asigna una sola vez: tubería directo al buffer de trabajo
+        std::string appendFrom;   // slice: desde dónde se agregó en el lugar (-1: no se agregó así)
     };
     std::map<Slot*, Work> work;
 
@@ -485,7 +486,7 @@ private:
     Val stringBuiltin(Expr* e);
     Val loadSlot(Slot* s);
     void assignSlot(Slot* s, Expr* value);
-    void publish(Slot* s, const Val& v, bool always);
+    void publish(Slot* s, const Val& v, bool always, const std::string& appendFrom = "");
     // ---- soa []Struct: cada campo escalar (aplanado) en su propia columna. Las
     // columnas van una tras otra, de las de 8 bytes a las de 1 (así quedan alineadas),
     // y cada una tiene tantos elementos como el slice: el elemento i del campo k
@@ -670,14 +671,32 @@ void CG::assignSlot(Slot* s, Expr* value) {
     }
     Work& w = work.at(s);
     Val v;
+    // Dato = Dato + ys: se agrega en el lugar si se puede (duna_slot_append).
+    Expr* L = value->k == EK::Binary && value->s == "+" ? value->a[0].get() : nullptr;
+    if (!w.appendFrom.empty() && L && L->k == EK::Name && L->slot == s && value->a[1]->ty.k == TK::Slice) {
+        Val cur = op("load " + lty(s->ty) + ", ptr " + w.val, s->ty);
+        Val ys = expr(value->a[1].get());
+        Val cp = extract(cur, 0), cn = extract(cur, 1), yp = extract(ys, 0), yn = extract(ys, 1);
+        std::string o = reservaLocal(lty(s->ty));
+        Val from = op("call i64 @duna_slot_append(ptr " + o + ", ptr " + g("slot.", s->name) + ", ptr " + g("cap.", s->name) +
+                          ", ptr " + cp.r + ", i64 " + cn.r + ", ptr " + yp.r + ", i64 " + yn.r + ", i64 " +
+                          std::to_string(sizeOf(s->ty.elem(0))) + ")",
+                      T_INT);
+        v = op("load " + lty(s->ty) + ", ptr " + o, s->ty);
+        emit("store " + lty(s->ty) + " " + v.r + ", ptr " + w.val);
+        emit("store i1 true, ptr " + w.dirty);
+        emit("store i64 " + from.r + ", ptr " + w.appendFrom);
+        return;
+    }
     if (s->soa) v = value->ty.k == TK::Stream ? collectSoa(value, w.direct ? s : nullptr) : toSoa(expr(value));
     else v = w.direct && value->ty.k == TK::Stream ? collectInto(value, s) : expr(value);
     emit("store " + lty(s->ty) + " " + v.r + ", ptr " + w.val);
     emit("store i1 true, ptr " + w.dirty);
+    if (!w.appendFrom.empty()) emit("store i64 -1, ptr " + w.appendFrom);
 }
 
 // Publica un valor: lo guarda en el dato y avisa a los procesos que dependen de él.
-void CG::publish(Slot* s, const Val& v0, bool always) {
+void CG::publish(Slot* s, const Val& v0, bool always, const std::string& appendFrom) {
     std::string gp = g("slot.", s->name);
     std::string id = std::to_string(s->id);
     if (s->ty.k == TK::Slice) {
@@ -688,33 +707,67 @@ void CG::publish(Slot* s, const Val& v0, bool always) {
              n.r + ", i64 " + std::to_string(esz) + ")");
         Type et = s->ty.elem(0);
         if (hasStr(et)) {
-            // Los elementos ya están en el buffer del dato: copia los bytes de sus strings
-            // al buffer de texto de trabajo, apunta los elementos ahí y lo publica.
             Val cur = op("load { ptr, i64 }, ptr " + gp, s->ty);
             Val ep0 = extract(cur, 0), en = extract(cur, 1);
-            std::string acc = reservaLocal("i64");
-            emit("store i64 0, ptr " + acc);
             auto elems = [&](const Val& i) {
                 Val ep = elemPtr(et, ep0.r, i.r);
                 return std::vector<Val>{ep, op("load " + lty(et) + ", ptr " + ep.r, et)};
             };
-            loop(intV(0), en, elems, [&](std::vector<Val>& el, const std::string&) {
-                Val a = op("load i64, ptr " + acc, T_INT);
-                Val b = strBytes(el[1]);
-                emit("store i64 " + op("add i64 " + a.r + ", " + b.r, T_INT).r + ", ptr " + acc);
-            });
-            Val total = op("load i64, ptr " + acc, T_INT);
+            // Bytes de los strings de los elementos [desde, en).
+            auto bytesFrom = [&](const Val& from) {
+                std::string acc = reservaLocal("i64");
+                emit("store i64 0, ptr " + acc);
+                loop(from, en, elems, [&](std::vector<Val>& el, const std::string&) {
+                    Val a = op("load i64, ptr " + acc, T_INT);
+                    Val b = strBytes(el[1]);
+                    emit("store i64 " + op("add i64 " + a.r + ", " + b.r, T_INT).r + ", ptr " + acc);
+                });
+                return op("load i64, ptr " + acc, T_INT);
+            };
+            auto relocateFrom = [&](const Val& from, const std::string& cursor) {
+                loop(from, en, elems, [&](std::vector<Val>& el, const std::string&) {
+                    Val nv = relocate(el[1], cursor);
+                    emit("store " + lty(et) + " " + nv.r + ", ptr " + el[0].r);
+                });
+            };
+            std::string full = blk("texto_todo"), done = blk("texto_listo");
+            if (!appendFrom.empty()) {
+                // Se agregó en el lugar: si los bytes nuevos caben después de los usados
+                // en el buffer de texto publicado, se copian solo esos.
+                Val af = op("load i64, ptr " + appendFrom, T_INT);
+                std::string tail = blk("texto_cola"), fits = blk("texto_cabe");
+                condBr(op("icmp sge i64 " + af.r + ", 0", T_BOOL).r, tail, full);
+                label(tail);
+                Val add = bytesFrom(af);
+                Val used = op("load i64, ptr " + g("sused.", s->name), T_INT);
+                Val capv = op("load i64, ptr " + g("scap.", s->name), T_INT);
+                Val end = op("add i64 " + used.r + ", " + add.r, T_INT);
+                condBr(op("icmp sle i64 " + end.r + ", " + capv.r, T_BOOL).r, fits, full);
+                label(fits);
+                Val base = op("load ptr, ptr " + g("sbuf.", s->name), T_PTR);
+                std::string cursor = reservaLocal("ptr");
+                emit("store ptr " + op("getelementptr i8, ptr " + base.r + ", i64 " + used.r, T_PTR).r + ", ptr " + cursor);
+                relocateFrom(af, cursor);
+                emit("store i64 " + end.r + ", ptr " + g("sused.", s->name));
+                br(done);
+            } else {
+                br(full);
+            }
+            // Todos: copia los bytes de sus strings al buffer de texto de trabajo, apunta
+            // los elementos ahí y lo publica.
+            label(full);
+            Val total = bytesFrom(intV(0));
             Val dst = op("call ptr @duna_slot_reserve(ptr " + g("wsbuf.", s->name) + ", ptr " + g("wscap.", s->name) +
                              ", i64 " + std::to_string(s->arena->id) + ", i64 " + total.r + ", i64 1)",
                          T_PTR);
             std::string cursor = reservaLocal("ptr");
             emit("store ptr " + dst.r + ", ptr " + cursor);
-            loop(intV(0), en, elems, [&](std::vector<Val>& el, const std::string&) {
-                Val nv = relocate(el[1], cursor);
-                emit("store " + lty(et) + " " + nv.r + ", ptr " + el[0].r);
-            });
+            relocateFrom(intV(0), cursor);
             emit("call void @duna_bufs_swap(ptr " + g("sbuf.", s->name) + ", ptr " + g("scap.", s->name) + ", ptr " +
                  g("wsbuf.", s->name) + ", ptr " + g("wscap.", s->name) + ")");
+            emit("store i64 " + total.r + ", ptr " + g("sused.", s->name));
+            br(done);
+            label(done);
         }
         emit("call void @duna_changed(i64 " + id + ")");
         publishEvent(s);
@@ -2161,6 +2214,10 @@ void CG::genProcess(Process* pr) {
         Val cur = op("load " + lty(s->ty) + ", ptr " + g("slot.", s->name), s->ty);
         emit("store " + lty(s->ty) + " " + cur.r + ", ptr " + w.val);
         emit("store i1 false, ptr " + w.dirty);
+        if (s->ty.k == TK::Slice && !s->soa) {
+            w.appendFrom = reservaLocal("i64");
+            emit("store i64 -1, ptr " + w.appendFrom);
+        }
         work[s] = w;
     }
     if (pr->implicitTarget) {
@@ -2177,7 +2234,7 @@ void CG::genProcess(Process* pr) {
         condBr(d.r, yes, no);
         label(yes);
         Val v = op("load " + lty(s->ty) + ", ptr " + it->second.val, s->ty);
-        publish(s, v, false);
+        publish(s, v, false, it->second.appendFrom);
         br(no);
         label(no);
     }
@@ -2260,6 +2317,7 @@ void CG::genLoad(Arena* a, bool fromFile) {
         if (hasStr(s->ty)) {
             for (const char* b : {"sbuf.", "wsbuf."}) emit("store ptr null, ptr " + g(b, s->name));
             for (const char* c : {"scap.", "wscap."}) emit("store i64 0, ptr " + g(c, s->name));
+            if (s->ty.k == TK::Slice) emit("store i64 0, ptr " + g("sused.", s->name));
         }
     }
     // Al cargar una arena, sus valores iniciales cuentan como publicados.
@@ -2406,6 +2464,8 @@ std::string CG::run(const std::string& src) {
             for (const char* b : {"sbuf.", "wsbuf."}) globals += g(b, s->name) + " = internal global ptr null\n";
         if (hasStr(s->ty))
             for (const char* c : {"scap.", "wscap."}) globals += g(c, s->name) + " = internal global i64 0\n";
+        if (s->ty.k == TK::Slice && hasStr(s->ty.elem(0)))
+            globals += g("sused.", s->name) + " = internal global i64 0\n";  // bytes usados del buffer de texto publicado
     }
     for (auto& pr : P.procs)
         if (pr->eachSlot)
@@ -2485,6 +2545,7 @@ declare void @duna_str_split(ptr, ptr, i64, ptr, i64)
 declare void @duna_str_join(ptr, ptr, i64, ptr, i64)
 declare void @duna_str_slice(ptr, ptr, i64, i64, i64, i1 zeroext, i64)
 declare i64 @duna_str_find(ptr, i64, ptr, i64)
+declare i64 @duna_slot_append(ptr, ptr, ptr, ptr, i64, ptr, i64, i64)
 declare void @duna_slice_concat(ptr, ptr, i64, ptr, i64, i64)
 declare void @duna_panic_slice(i64, i64, i64, i64) noreturn
 declare ptr @duna_parse_int(ptr, i64, i64, ptr)

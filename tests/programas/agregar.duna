@@ -1,0 +1,51 @@
+// Dato = Dato + ys se agrega en el lugar (sin copiar todo): el resultado tiene que
+// ser el mismo que con una copia, también si el proceso falla después de agregar.
+type Persona { nombre: string, edad: int }
+
+arena Datos {
+    data Textos:  []string = []
+    data Gente:   []Persona = []
+    data Numeros: []int = [1]
+    data Paso:    int = 0
+}
+
+process agregar
+    on     tick(1ms)
+    update Textos, Gente, Numeros, Paso
+= {
+    Paso = Paso + 1
+    Textos = Textos + ["t{Paso}"]
+    Gente = Gente + [Persona("p{Paso}", Paso)]
+    Numeros = Numeros + Numeros   // a sí mismo
+    Numeros = Numeros + [Paso]    // dos veces en el mismo proceso
+    if Paso == 6 { stop agregar }
+}
+
+// Agrega y falla: lo que agregó no se publica.
+process romper
+    on     when(Paso == 3)
+    read   Paso
+    update Textos, Gente
+= {
+    Textos = Textos + ["roto"]
+    Gente = Gente + [Persona("roto", 100)]
+    error("falla después de agregar")
+}
+
+process mostrar
+    on   changed(Paso)
+    read Paso, Textos, Gente, Numeros
+= {
+    print(Paso, Textos, Gente |> map(p => p.nombre), len(Numeros), Numeros[len(Numeros) - 1])
+    if Paso == 6 {
+        print(join(Textos, ""), Gente |> map(p => p.edad) |> sum)
+        exit()
+    }
+}
+
+init {
+    load Datos
+    start agregar
+    start romper on error continue
+    start mostrar
+}
