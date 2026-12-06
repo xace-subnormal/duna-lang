@@ -2811,12 +2811,21 @@ int duna_jit_atexit(void (*f)(void)) {
     return ok ? 0 : -1;
 }
 
+#ifdef __ANDROID__
+// El ejecutor de Android (android/ejecutor) muestra el final en su consola y espera
+// a que cierren la actividad; en dunac por adb no existe y se sale como siempre.
+__attribute__((weak)) void duna_android_fin(int codigo);
+#endif
+
 // Como exit: la limpieza en orden inverso, stdio y fuera. Si dos hilos salen a la
 // vez, el segundo espera (el primero termina el proceso).
 _Noreturn void duna_jit_exit(int code) {
     pthread_mutex_lock(&salir_mu);
     while (n_al_salir > 0) al_salir[--n_al_salir]();
     fflush(NULL);
+#ifdef __ANDROID__
+    if (duna_android_fin) duna_android_fin(code);
+#endif
     _exit(code);
 }
 

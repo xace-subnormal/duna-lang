@@ -102,3 +102,4 @@
 {"']' después de [:", "']' after [:"},
 {"no hay %lld en el diccionario", "%lld is not in the dictionary"},
 {"no hay \"%.*s\" en el diccionario", "\"%.*s\" is not in the dictionary"},
+{"no se pudo usar OpenGL ES 3.0", "could not use OpenGL ES 3.0"},

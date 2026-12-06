@@ -1,0 +1,212 @@
+package org.duna.ejecutor;
+
+import android.app.Activity;
+import android.app.ActivityManager;
+import android.content.Intent;
+import android.content.res.AssetManager;
+import android.database.Cursor;
+import android.graphics.Color;
+import android.net.Uri;
+import android.os.Bundle;
+import android.provider.OpenableColumns;
+import android.view.ViewGroup;
+import android.widget.Button;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.util.Arrays;
+import java.util.Locale;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipInputStream;
+
+// La entrada del ejecutor. Recibe un programa y lo corre en la actividad Programa,
+// en un proceso limpio:
+//   - abierto desde otra app (un .duna, o un .zip con el programa y sus módulos);
+//   - con el extra "ruta": un .duna que la app puede leer, que corre en su carpeta
+//     (para probar por adb, en /sdcard/Android/data/org.duna.ejecutor/files);
+//   - sin nada: muestra los ejemplos que trae la app.
+public class Lanzador extends Activity {
+    @Override
+    protected void onCreate(Bundle guardado) {
+        super.onCreate(guardado);
+        try {
+            copiarAssets("lib", new File(getFilesDir(), "lib"));
+            Intent i = getIntent();
+            String ruta = i.getStringExtra("ruta");
+            if (ruta != null) {
+                correr(new File(ruta));
+                finish();
+                return;
+            }
+            Uri uri = Intent.ACTION_SEND.equals(i.getAction()) ? i.getParcelableExtra(Intent.EXTRA_STREAM) : i.getData();
+            if (uri != null) {
+                correr(recibir(uri));
+                finish();
+                return;
+            }
+        } catch (IOException e) {
+            Toast.makeText(this, e.getMessage(), Toast.LENGTH_LONG).show();
+        }
+        mostrarEjemplos();
+    }
+
+    private boolean espanol() { return Locale.getDefault().getLanguage().equals("es"); }
+
+    // ---------------------------------------------------------------- ejemplos
+
+    private void mostrarEjemplos() {
+        LinearLayout lista = new LinearLayout(this);
+        lista.setOrientation(LinearLayout.VERTICAL);
+        lista.setPadding(32, 48, 32, 32);
+        TextView titulo = new TextView(this);
+        titulo.setText(espanol() ? "Duna — ejemplos" : "Duna — examples");
+        titulo.setTextSize(24);
+        titulo.setTextColor(Color.WHITE);
+        lista.addView(titulo);
+        TextView ayuda = new TextView(this);
+        ayuda.setText(espanol()
+                ? "Toca uno para correrlo. También puedes abrir un .duna o un .zip desde otra app."
+                : "Tap one to run it. You can also open a .duna or a .zip from another app.");
+        ayuda.setPadding(0, 8, 0, 24);
+        lista.addView(ayuda);
+        try {
+            String[] nombres = getAssets().list("ejemplos");
+            Arrays.sort(nombres);
+            for (String n : nombres) {
+                Button b = new Button(this);
+                b.setText(n.replace(".duna", ""));
+                b.setAllCaps(false);
+                b.setOnClickListener(v -> {
+                    try {
+                        correr(desdeAssets(n));
+                    } catch (IOException e) {
+                        Toast.makeText(this, e.getMessage(), Toast.LENGTH_LONG).show();
+                    }
+                });
+                lista.addView(b, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT));
+            }
+        } catch (IOException ignorado) {
+        }
+        ScrollView s = new ScrollView(this);
+        s.setBackgroundColor(Color.rgb(18, 18, 24));
+        s.addView(lista);
+        setContentView(s);
+    }
+
+    // Un ejemplo es un .duna suelto o una carpeta con el principal (el de su nombre).
+    private File desdeAssets(String nombre) throws IOException {
+        File dir = carpetaLimpia();
+        if (nombre.endsWith(".duna")) {
+            copiar(getAssets().open("ejemplos/" + nombre), new File(dir, nombre));
+            return new File(dir, nombre);
+        }
+        copiarAssets("ejemplos/" + nombre, dir);
+        return new File(dir, nombre + ".duna");
+    }
+
+    // ---------------------------------------------------------------- de otra app
+
+    private File recibir(Uri uri) throws IOException {
+        String nombre = nombreDe(uri);
+        File dir = carpetaLimpia();
+        InputStream in = getContentResolver().openInputStream(uri);
+        if (in == null) throw new IOException(uri.toString());
+        if (!nombre.endsWith(".zip")) {
+            if (!nombre.endsWith(".duna")) nombre = nombre + ".duna";
+            copiar(in, new File(dir, nombre));
+            return new File(dir, nombre);
+        }
+        // Un .zip: el principal es main.duna, el del nombre del zip o el único .duna de arriba.
+        File principal = null;
+        String base = nombre.substring(0, nombre.length() - 4);
+        try (ZipInputStream z = new ZipInputStream(in)) {
+            for (ZipEntry e; (e = z.getNextEntry()) != null; ) {
+                File f = new File(dir, e.getName());
+                if (!f.getCanonicalPath().startsWith(dir.getCanonicalPath() + File.separator))
+                    throw new IOException("zip: " + e.getName());
+                if (e.isDirectory()) { f.mkdirs(); continue; }
+                f.getParentFile().mkdirs();
+                copiarSinCerrar(z, f);
+                String n = e.getName();
+                if (!n.contains("/") && n.endsWith(".duna")
+                        && (principal == null || n.equals("main.duna") || n.equals(base + ".duna")))
+                    principal = f;
+            }
+        }
+        if (principal == null)
+            throw new IOException(espanol() ? "el zip no tiene un .duna arriba" : "the zip has no top-level .duna");
+        return principal;
+    }
+
+    private String nombreDe(Uri uri) {
+        try (Cursor c = getContentResolver().query(uri, new String[] {OpenableColumns.DISPLAY_NAME}, null, null, null)) {
+            if (c != null && c.moveToFirst() && c.getString(0) != null) return c.getString(0);
+        } catch (Exception ignorado) {
+        }
+        String s = uri.getLastPathSegment();
+        return s == null ? "programa.duna" : s.substring(s.lastIndexOf('/') + 1);
+    }
+
+    // ---------------------------------------------------------------- correr
+
+    private void correr(File programa) {
+        // Un programa por proceso: si queda uno corriendo, se termina antes.
+        ActivityManager am = (ActivityManager) getSystemService(ACTIVITY_SERVICE);
+        if (am.getRunningAppProcesses() != null)
+            for (ActivityManager.RunningAppProcessInfo p : am.getRunningAppProcesses())
+                if (p.processName.endsWith(":programa")) android.os.Process.killProcess(p.pid);
+        Intent i = new Intent(this, Programa.class);
+        i.putExtra(Programa.RUTA, programa.getAbsolutePath());
+        i.putExtra(Programa.LIB, new File(getFilesDir(), "lib").getAbsolutePath());
+        i.putExtra(Programa.IDIOMA, espanol() ? "es" : "en");
+        startActivity(i);
+    }
+
+    // ---------------------------------------------------------------- archivos
+
+    private File carpetaLimpia() {
+        File dir = new File(getFilesDir(), "programa");
+        borrar(dir);
+        dir.mkdirs();
+        return dir;
+    }
+
+    private static void borrar(File f) {
+        File[] hijos = f.listFiles();
+        if (hijos != null) for (File h : hijos) borrar(h);
+        f.delete();
+    }
+
+    private void copiarAssets(String desde, File hacia) throws IOException {
+        AssetManager a = getAssets();
+        String[] hijos = a.list(desde);
+        if (hijos == null || hijos.length == 0) {  // un archivo
+            hacia.getParentFile().mkdirs();
+            copiar(a.open(desde), hacia);
+            return;
+        }
+        hacia.mkdirs();
+        for (String h : hijos) copiarAssets(desde + "/" + h, new File(hacia, h));
+    }
+
+    private static void copiar(InputStream in, File f) throws IOException {
+        try (InputStream i = in) {
+            copiarSinCerrar(i, f);
+        }
+    }
+
+    private static void copiarSinCerrar(InputStream in, File f) throws IOException {
+        try (OutputStream out = new FileOutputStream(f)) {
+            byte[] b = new byte[65536];
+            for (int n; (n = in.read(b)) > 0; ) out.write(b, 0, n);
+        }
+    }
+}
