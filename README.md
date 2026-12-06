@@ -42,6 +42,7 @@ el editor, ver `editores/` (Vim y VS Code) y `dunac lsp`.
 | `dunac jit prog.duna`            | compila en memoria y ejecuta dentro de `dunac`, sin enlazar (ver abajo) |
 | `dunac build prog.duna -o prog`  | genera un ejecutable                        |
 | `dunac check prog.duna`          | solo revisa errores y avisos                |
+| `dunac check --json prog.duna`   | lo mismo, como datos para un editor (archivo, línea, columnas, mensaje) |
 | `dunac ir prog.duna [--opt]`     | muestra el LLVM IR, sin o con optimizar     |
 | `dunac plan prog.duna`           | muestra el orden de los procesos y cuáles corren en paralelo |
 | `-O0`                            | desactiva las optimizaciones                |
