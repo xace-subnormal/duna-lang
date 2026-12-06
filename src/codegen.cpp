@@ -32,6 +32,14 @@
 #include <functional>
 #include <set>
 
+// El nombre de una declaración sin el prefijo de su módulo (geo.Puntos → Puntos):
+// así lo escriben los archivos de unload, que no dependen del nombre del módulo.
+static std::string bare(const std::string& n) {
+    size_t p = n.rfind('.');
+    return p == std::string::npos ? n : n.substr(p + 1);
+}
+
+
 namespace {
 
 struct Val {
@@ -2114,8 +2122,9 @@ void CG::stmt0(Stmt* s) {
             if (s->e) {  // guarda "Nombre = valor" por cada dato, y escribe el archivo de una vez
                 Val path = expr(s->e.get());
                 emit("call void @duna_capture_begin()");
+                emit("call void @duna_print_str(ptr " + str("// duna: guardado 1\n") + ")");  // versión del formato
                 for (auto& sl : s->arena->slots) {
-                    emit("call void @duna_print_str(ptr " + str(sl->name + " = ") + ")");
+                    emit("call void @duna_print_str(ptr " + str(bare(sl->name) + " = ") + ")");
                     printVal(loadSlot(sl.get()), true);
                     emit("call void @duna_print_str(ptr " + str("\n") + ")");
                 }
@@ -2264,7 +2273,7 @@ static std::string desc(const Type& t) {
         case TK::Enum: {  // <Circulo(r:f)|Vacio()>
             std::string r = "<";
             for (size_t i = 0; i < t.s->variants.size(); i++)
-                r += (i ? "|" : "") + t.s->variants[i]->name + desc(Type::structOf(t.s->variants[i].get()));
+                r += (i ? "|" : "") + bare(t.s->variants[i]->name) + desc(Type::structOf(t.s->variants[i].get()));
             return r + ">";
         }
         case TK::Struct: {
@@ -2330,7 +2339,7 @@ void CG::genLoad(Arena* a, bool fromFile) {
             continue;
         }
         std::string o = reservaLocal(lty(s->ty));
-        Val found = op("call zeroext i1 @duna_file_get(ptr " + str(s->name) + ", ptr " + str(desc(s->ty)) +
+        Val found = op("call zeroext i1 @duna_file_get(ptr " + str(bare(s->name)) + ", ptr " + str(desc(s->ty)) +
                            ", ptr " + o + ")",
                        T_BOOL);
         std::string yes = blk("archivo"), no = blk("inicial"), done = blk("listo");

@@ -1,0 +1,13 @@
+// Formato de guardado: un archivo viejo (sin versión, con los campos en otro
+// orden, uno que falta, uno que sobra y nombres con prefijo de módulo) se lee
+// por nombre de campo; y una arena de un módulo va y vuelve por un archivo.
+use "modulos/partida.duna"
+
+init {
+    load partida.Partida from "tests/programas/guardado.datos"
+    print(partida.Js, partida.F)
+    partida.Js = partida.Js + [partida.Jugador(2, "cami", 7)]
+    unload partida.Partida to "build/prueba_guardado.txt"
+    load partida.Partida from "build/prueba_guardado.txt"
+    print(partida.Js, partida.F)
+}
