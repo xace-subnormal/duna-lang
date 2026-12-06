@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- El IDE de Duna: un editor (WebView + CodeMirror) con proyectos, que los manda a
+     correr al ejecutor (org.duna.ejecutor). Ver android/README.md. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="org.duna.ide"
+    android:versionCode="1"
+    android:versionName="0.9">
+
+    <!-- Para que el IDE vea al ejecutor (Android 11+ esconde las otras apps). -->
+    <queries>
+        <package android:name="org.duna.ejecutor" />
+    </queries>
+
+    <application
+        android:label="Duna IDE"
+        android:hasCode="true"
+        android:allowBackup="true"
+        android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
+
+        <activity
+            android:name=".Editor"
+            android:exported="true"
+            android:launchMode="singleTask"
+            android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <provider
+            android:name=".Archivos"
+            android:authorities="org.duna.ide.archivos"
+            android:exported="false"
+            android:grantUriPermissions="true" />
+    </application>
+</manifest>
