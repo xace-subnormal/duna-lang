@@ -45,6 +45,16 @@ init {
 Las funciones de libc y libm ya están disponibles. Para otra biblioteca, enlázala
 con `-l`: `dunac build programa.duna -lsqlite3 -o programa`.
 
+Una llamada a C ocurre dentro de la oleada del proceso que la hace (capítulo 7), y
+la oleada no termina hasta que la función vuelve. Si la función tarda, porque
+espera la red, lee un archivo grande o duerme con `sleep`, el programa entero
+espera con ella: no corren otros procesos ni se atienden ticks, teclas o líneas
+nuevas. Las líneas, teclas y mensajes que llegan mientras tanto no se pierden:
+se atienden después, cada uno en su propia oleada. Los ticks, en cambio, no se
+acumulan: un `tick(10ms)` trabado 100 ms no corre diez veces seguidas al volver,
+sino que sigue con su ritmo. Para leer de afuera sin trabar el programa están los
+datos del sistema del capítulo 11.
+
 ## Sin comprobaciones
 
 Dentro de `unsafe { ... }` no se comprueban los índices ni las divisiones entre
@@ -107,7 +117,9 @@ En el capítulo 9 viste que un ciclo entre procesos es un error. Pero algunos
 cálculos son justamente un ciclo: mejorar una estimación, medir el error,
 volver a mejorar. Si uno de los procesos del ciclo es `unsafe process`, el ciclo
 se corta ahí: ese proceso corre primero, con el valor anterior de lo que recibe,
-y el runtime repite hasta que los datos dejan de cambiar.
+y el runtime repite hasta que los datos dejan de cambiar. Todas esas vueltas
+ocurren dentro de una misma oleada: ningún evento de afuera se atiende hasta que
+el ciclo se estabiliza.
 
 El método de Newton para la raíz cuadrada de 2:
 
