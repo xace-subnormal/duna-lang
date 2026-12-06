@@ -1,0 +1,13 @@
+// Módulo de prueba: tipos, un enum, una constante, un extern y una fn con el
+// mismo nombre que una del programa (cuadrado), que no chocan.
+type Punto { x: float, y: float }
+type Forma {
+    Circulo(r: float)
+    Vacio
+}
+const origen = Punto(0.0, 0.0)
+fn distancia(a: Punto, b: Punto) float = sqrt(cuadrado(b.x - a.x) + cuadrado(b.y - a.y))
+fn cuadrado(x: float) float = x * x
+fn area(f: Forma) float = match f { Circulo(r) => 3.0 * r * r, Vacio => 0.0 }
+extern fn hypot(x: float, y: float) float
+fn hipo(x: float, y: float) float = unsafe { hypot(x, y) }

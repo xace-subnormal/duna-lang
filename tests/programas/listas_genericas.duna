@@ -5,9 +5,9 @@ type Persona { nombre: string, edad: int }
 
 init {
     let xs = [3, 8, 1, 9, 4]
-    print(any(xs, x => x > 8), reverse(xs), take(xs, 2), skip(xs, 3), has(xs, 9), index_of(xs, 1))
+    print(lists.any(xs, x => x > 8), lists.reverse(xs), lists.take(xs, 2), lists.skip(xs, 3), lists.has(xs, 9), lists.index_of(xs, 1))
     let ps = [Persona("Ana", 30), Persona("Luis", 12)]
-    print(all(ps, p => p.edad > 10), position(ps, p => p.edad < 18), count_if(ps, p => len(p.nombre) == 3))
-    print(has(["sol", "luna"], "luna"), reverse(["a", "b", "c"]), take([1.5, 2.5], 1), index_of([true, false], false))
-    print(position(range(10) |> map(i => i * i), x => x > 20))
+    print(lists.all(ps, p => p.edad > 10), lists.position(ps, p => p.edad < 18), lists.count_if(ps, p => len(p.nombre) == 3))
+    print(lists.has(["sol", "luna"], "luna"), lists.reverse(["a", "b", "c"]), lists.take([1.5, 2.5], 1), lists.index_of([true, false], false))
+    print(lists.position(range(10) |> map(i => i * i), x => x > 20))
 }

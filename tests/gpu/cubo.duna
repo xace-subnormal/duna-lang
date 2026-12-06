@@ -6,6 +6,8 @@
 // píxel: 0.5 0.5 255 0 0
 // píxel: 0.98 0.98 10 20 30
 use sandstorm
+use three
+use graphics
 
 fn ancho() int = 64
 fn alto() int = 40
@@ -15,14 +17,14 @@ process dibujar
     read  Frame
     write Drawing, Screen
 = {
-    let cam = camera_matrix(Camera(v3(0.0, 0.0, -3.0), 0.0, 0.0, 1.2), float(ancho()) / float(alto()))
-    Drawing = Canvas(rgb(10, 20, 30), [basic_draw(0, 0, 0, cam, identity_matrix(), v3(0.0, 0.0, -1.0), white())])
-    Screen = range(ancho() * alto()) |> map(i => if i % ancho() < 8 and i / ancho() < 8 { white() } else { transparent() })
+    let cam = sandstorm.camera_matrix(three.Camera(three.v3(0.0, 0.0, -3.0), 0.0, 0.0, 1.2), float(ancho()) / float(alto()))
+    Drawing = Canvas(graphics.rgb(10, 20, 30), [sandstorm.basic_draw(0, 0, 0, cam, sandstorm.identity_matrix(), three.v3(0.0, 0.0, -1.0), graphics.white())])
+    Screen = range(ancho() * alto()) |> map(i => if i % ancho() < 8 and i / ancho() < 8 { graphics.white() } else { sandstorm.transparent() })
     if Frame.number >= 3 { exit() }
 }
 
 init {
     window("prueba de sandstorm", ancho(), alto())
-    Gpu = GpuResources([cube_mesh()], [color_texture(rgb(255, 0, 0))], [basic_shader()])
+    Gpu = GpuResources([sandstorm.cube_mesh()], [sandstorm.color_texture(graphics.rgb(255, 0, 0))], [sandstorm.basic_shader()])
     start dibujar
 }

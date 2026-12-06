@@ -1,11 +1,15 @@
 # 12. Módulos y biblioteca estándar
 
-Cuando un programa crece, conviene repartirlo en archivos. Con `use`, un archivo
-suma a tu programa las declaraciones de otro.
+Cuando un programa crece, conviene repartirlo en archivos. Cada archivo es un
+**módulo**, y con `use` un archivo puede usar lo que declara otro, siempre con el
+nombre del módulo delante: `math.gcd(84, 36)`, `geometria.Punto(1.0, 2.0)`. Así
+siempre se ve de dónde viene cada cosa, y dos módulos pueden tener una función con
+el mismo nombre sin chocar.
 
 ## La biblioteca estándar
 
-`use nombre` carga un módulo de la biblioteca estándar:
+`use nombre` carga un módulo de la biblioteca estándar, que después se usa con ese
+nombre:
 
 | Módulo | Contenido |
 |---|---|
@@ -22,10 +26,10 @@ use lists
 use text
 
 init {
-    print(gcd(84, 36), is_prime(97), pow_int(2, 10), clamp(7.5, 0.0, 5.0))
+    print(math.gcd(84, 36), math.is_prime(97), math.pow_int(2, 10), math.clamp(7.5, 0.0, 5.0))
     let xs = [3, 8, 1, 9, 4]
-    print(any(xs, x => x > 8), reverse(xs), take(xs, 2))
-    print(repeat("ab", 3), pad_left("7", 3, "0"), capitalize("árbol"))
+    print(lists.any(xs, x => x > 8), lists.reverse(xs), lists.take(xs, 2))
+    print(text.repeat("ab", 3), text.pad_left("7", 3, "0"), text.capitalize("árbol"))
 }
 ```
 
@@ -42,8 +46,9 @@ casi todo es recursión de cola y tuberías.
 ## Tus propios módulos
 
 `use "archivo.duna"` carga un archivo tuyo; la ruta es relativa al archivo que lo
-usa. Un módulo puede declarar tipos, funciones, arenas y procesos, pero no
-`init`: el `init` es del programa principal.
+usa, y el módulo se llama como el archivo, sin carpeta ni `.duna`. Un módulo puede
+declarar tipos, funciones, constantes, arenas y procesos, pero no `init`: el
+`init` es del programa principal.
 
 Este es [`ejemplos/geometria.duna`](ejemplos/geometria.duna):
 
@@ -67,9 +72,9 @@ use "geometria.duna"
 use math
 
 init {
-    let triangulo = [Punto(0.0, 0.0), Punto(3.0, 0.0), Punto(3.0, 4.0)]
-    print("perímetro:", perimetro(triangulo))
-    print("circunferencia de radio 1:", 2.0 * pi())
+    let triangulo = [geometria.Punto(0.0, 0.0), geometria.Punto(3.0, 0.0), geometria.Punto(3.0, 4.0)]
+    print("perímetro:", geometria.perimetro(triangulo))
+    print("circunferencia de radio 1:", 2.0 * math.pi())
 }
 ```
 
@@ -79,11 +84,48 @@ perímetro: 12.0
 circunferencia de radio 1: 6.283185307179586
 ```
 
+Dentro de `geometria.duna`, `perimetro` llama a `distancia` sin prefijo: un
+módulo usa sus propios nombres tal cual. El prefijo es para lo que viene de otro
+archivo. Si lo olvidas, el compilador te lo sugiere:
+
+```duna-error
+// espera: ¿quisiste decir 'math.gcd'?
+use math
+
+init {
+    print(gcd(84, 36))
+}
+```
+
+Con `as` le das otro nombre a un módulo, más corto o para que no choque con uno
+tuyo:
+
+```duna
+use math as m
+
+init {
+    print(m.pi() > 3.0, m.clamp_int(15, 0, 10))
+}
+```
+
+```salida
+true 10
+```
+
 Algunas reglas:
 
+- Cada archivo usa solo los módulos que nombra en sus propios `use`. Si
+  `figuras.duna` usa `geometria.duna`, y `geometria.duna` usa `math`, `figuras.duna`
+  necesita su propio `use math` para escribir `math.pi()`.
+- Todo lo que declara un módulo se puede usar desde afuera: tipos
+  (`geometria.Punto`), funciones, constantes, variantes de enums, y también sus
+  datos, arenas y procesos (`read reloj.Vueltas`, `load reloj.Reloj`,
+  `start reloj.girar`).
+- En un `match`, las variantes se pueden escribir sin el prefijo: el tipo del valor
+  ya dice de qué módulo son.
+- Las funciones incluidas (`print`, `len`, `sqrt`...) y los datos del sistema
+  (`Key`, `Screen`...) no llevan prefijo, en ningún archivo.
 - Cada archivo se carga una sola vez, aunque varios lo usen.
-- Todos los nombres son comunes: no hay prefijos como `geometria.distancia`. Si
-  dos módulos declaran el mismo nombre, es un error.
 - Los errores señalan el archivo donde ocurren, no el que hizo `use`.
 
 ## Ejercicios

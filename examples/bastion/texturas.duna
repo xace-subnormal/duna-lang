@@ -25,7 +25,7 @@ fn ruido_suave(x: int, y: int, paso: int, s: int) float = {
     a * (1.0 - fy) + c * fy
 }
 
-fn gris(v: float, k: float) i32 = rgbf(v * k, v * k, v * k * 1.05)
+fn gris(v: float, k: float) i32 = graphics.rgbf(v * k, v * k, v * k * 1.05)
 
 fn piedra(u: int, v: int) i32 = {
     // Bloques de 32 × 16, alternados, con juntas oscuras.
@@ -33,16 +33,16 @@ fn piedra(u: int, v: int) i32 = {
     let bu = (u + fila % 2 * 16) % 32
     let n = ruido_suave(u, v, 8, 1) * 0.5 + ruido(u, v, 2) * 0.25
     let tono = 0.55 + 0.25 * ruido((u + fila % 2 * 16) / 32, fila, 3)
-    if v % 16 == 0 or bu == 0 { gris(0.22, 1.0) } else { rgbf(tono * (0.75 + n), tono * (0.72 + n), tono * (0.68 + n)) }
+    if v % 16 == 0 or bu == 0 { gris(0.22, 1.0) } else { graphics.rgbf(tono * (0.75 + n), tono * (0.72 + n), tono * (0.68 + n)) }
 }
 
 fn ladrillo(u: int, v: int) i32 = {
     let fila = v / 8
     let bu = (u + fila % 2 * 8) % 16
     let n = ruido(u, v, 4) * 0.2
-    if v % 8 == 0 or bu == 0 { rgbf(0.3, 0.28, 0.26) } else {
+    if v % 8 == 0 or bu == 0 { graphics.rgbf(0.3, 0.28, 0.26) } else {
         let t = ruido((u + fila % 2 * 8) / 16, fila, 5)
-        rgbf(0.45 + 0.2 * t + n, 0.2 + 0.08 * t + n * 0.5, 0.15 + n * 0.4)
+        graphics.rgbf(0.45 + 0.2 * t + n, 0.2 + 0.08 * t + n * 0.5, 0.15 + n * 0.4)
     }
 }
 
@@ -52,26 +52,26 @@ fn metal(u: int, v: int) i32 = {
     let remache = (pu == 3 or pu == 28) and (pv == 3 or pv == 28)
     let borde = pu == 0 or pv == 0
     let n = ruido(u / 2, v * 4, 6) * 0.15
-    if remache { rgbf(0.75, 0.75, 0.8) } else if borde { rgbf(0.15, 0.16, 0.18) } else { rgbf(0.38 + n, 0.4 + n, 0.45 + n) }
+    if remache { graphics.rgbf(0.75, 0.75, 0.8) } else if borde { graphics.rgbf(0.15, 0.16, 0.18) } else { graphics.rgbf(0.38 + n, 0.4 + n, 0.45 + n) }
 }
 
 fn losa(u: int, v: int) i32 = {
     let junta = u % 32 == 0 or v % 32 == 0
     let n = ruido_suave(u, v, 4, 7) * 0.3 + ruido(u, v, 8) * 0.15
     let t = ruido(u / 32, v / 32, 9) * 0.15
-    if junta { gris(0.15, 1.0) } else { rgbf(0.42 + n + t, 0.38 + n + t, 0.32 + n + t) }
+    if junta { gris(0.15, 1.0) } else { graphics.rgbf(0.42 + n + t, 0.38 + n + t, 0.32 + n + t) }
 }
 
 fn madera(u: int, v: int) i32 = {
     let tabla = v / 16
     let veta = ruido_suave(u, v * 6, 8, 10 + tabla) * 0.3
     let borde = v % 16 == 0
-    if borde { rgbf(0.12, 0.08, 0.05) } else { rgbf(0.38 + veta, 0.24 + veta * 0.7, 0.13 + veta * 0.3) }
+    if borde { graphics.rgbf(0.12, 0.08, 0.05) } else { graphics.rgbf(0.38 + veta, 0.24 + veta * 0.7, 0.13 + veta * 0.3) }
 }
 
 fn tex_lava(u: int, v: int) i32 = {
     let n = ruido_suave(u, v, 16, 11) * 0.6 + ruido_suave(u, v, 4, 12) * 0.4
-    rgbf(0.9 + n * 0.3, 0.25 + n * 0.6, 0.05 + n * 0.1)
+    graphics.rgbf(0.9 + n * 0.3, 0.25 + n * 0.6, 0.05 + n * 0.1)
 }
 
 // El portal: anillos. Se anima en el sombreador moviendo las coordenadas.
@@ -81,29 +81,29 @@ fn tex_portal(u: int, v: int) i32 = {
     let r = sqrt(dx * dx + dy * dy)
     let a = atan2(dy, dx)
     let k = 0.5 + 0.5 * sin(r * 0.5 + a * 3.0)
-    rgbf(0.1 + 0.3 * k, 0.5 + 0.5 * k, 0.8 + 0.2 * k)
+    graphics.rgbf(0.1 + 0.3 * k, 0.5 + 0.5 * k, 0.8 + 0.2 * k)
 }
 
 fn musgo(u: int, v: int) i32 = {
     let base = piedra(u, v)
     let m = ruido_suave(u, v, 8, 13)
-    if m > 0.55 { mix_color(base, rgbf(0.2, 0.35, 0.12), (m - 0.55) * 2.5) } else { base }
+    if m > 0.55 { graphics.mix_color(base, graphics.rgbf(0.2, 0.35, 0.12), (m - 0.55) * 2.5) } else { base }
 }
 
 // Enemigos y objetos.
 fn casco(u: int, v: int) i32 = {
     let n = ruido(u, v, 14) * 0.1
     let franja = v % 16 < 2
-    if franja { rgbf(0.8, 0.25, 0.1) } else { rgbf(0.25 + n, 0.12 + n, 0.12 + n) }
+    if franja { graphics.rgbf(0.8, 0.25, 0.1) } else { graphics.rgbf(0.25 + n, 0.12 + n, 0.12 + n) }
 }
 
-fn tex_brillo(u: int, v: int) i32 = rgbf(1.0, 0.85, 0.5)
+fn tex_brillo(u: int, v: int) i32 = graphics.rgbf(1.0, 0.85, 0.5)
 
 fn tex_botiquin(u: int, v: int) i32 = {
     let cu = u % 32
     let cv = v % 32
     let cruz = (cu >= 12 and cu < 20 and cv >= 6 and cv < 26) or (cv >= 12 and cv < 20 and cu >= 6 and cu < 26)
-    if cruz { rgbf(0.2, 1.0, 0.35) } else { rgbf(0.85, 0.85, 0.85) }
+    if cruz { graphics.rgbf(0.2, 1.0, 0.35) } else { graphics.rgbf(0.85, 0.85, 0.85) }
 }
 
 fn textura(m: int, u: int, v: int) i32 = if m <= 4 { textura_a(m, u, v) } else if m <= 8 { textura_b(m, u, v) } else { textura_c(m, u, v) }

@@ -9,19 +9,21 @@
 // píxel: 0.846 0.755 0 255 0
 // píxel: 0.98 0.98 10 20 30
 use sandstorm
+use three
+use graphics
 
 fn ancho() int = 64
 fn alto() int = 40
 
 fn escena(cam: []f32) []Draw = {
-    let luz = v3(0.0, 0.0, -1.0)
-    let rojo = basic_draw(0, 0, 0, cam, identity_matrix(), luz, rgb(255, 0, 0))
-    let panel_m = matrix_mul(translation_matrix(v3(-0.9, 0.0, -1.0)), scale_matrix(v3(2.0, 1.4, 0.1)))
-    let panel = basic_draw(0, 0, 0, cam, panel_m, luz, with_transparency(rgb(0, 0, 255), 0.5))
-    let brillo_m = matrix_mul(translation_matrix(v3(0.0, -1.0, 0.0)), scale_matrix(v3(0.4, 0.4, 0.4)))
-    let brillo = basic_draw(0, 0, 0, cam, brillo_m, luz, rgb(0, 200, 0)) with { blend: blend_add() }
-    let verdes = [Instance(v3(1.3, 0.6, 0.0), 0.0, v3(0.5, 0.5, 0.5), rgb(0, 255, 0)), Instance(v3(1.3, -0.6, 0.0), 0.0, v3(0.5, 0.5, 0.5), rgb(0, 255, 0))]
-    [panel, brillo, rojo, instanced_draw(0, 0, 0, cam, identity_matrix(), verdes, luz, white())]
+    let luz = three.v3(0.0, 0.0, -1.0)
+    let rojo = sandstorm.basic_draw(0, 0, 0, cam, sandstorm.identity_matrix(), luz, graphics.rgb(255, 0, 0))
+    let panel_m = sandstorm.matrix_mul(sandstorm.translation_matrix(three.v3(-0.9, 0.0, -1.0)), sandstorm.scale_matrix(three.v3(2.0, 1.4, 0.1)))
+    let panel = sandstorm.basic_draw(0, 0, 0, cam, panel_m, luz, sandstorm.with_transparency(graphics.rgb(0, 0, 255), 0.5))
+    let brillo_m = sandstorm.matrix_mul(sandstorm.translation_matrix(three.v3(0.0, -1.0, 0.0)), sandstorm.scale_matrix(three.v3(0.4, 0.4, 0.4)))
+    let brillo = sandstorm.basic_draw(0, 0, 0, cam, brillo_m, luz, graphics.rgb(0, 200, 0)) with { blend: sandstorm.blend_add() }
+    let verdes = [sandstorm.Instance(three.v3(1.3, 0.6, 0.0), 0.0, three.v3(0.5, 0.5, 0.5), graphics.rgb(0, 255, 0)), sandstorm.Instance(three.v3(1.3, -0.6, 0.0), 0.0, three.v3(0.5, 0.5, 0.5), graphics.rgb(0, 255, 0))]
+    [panel, brillo, rojo, sandstorm.instanced_draw(0, 0, 0, cam, sandstorm.identity_matrix(), verdes, luz, graphics.white())]
 }
 
 process dibujar
@@ -29,13 +31,13 @@ process dibujar
     read  Frame
     write Drawing
 = {
-    let cam = camera_matrix(Camera(v3(0.0, 0.0, -3.0), 0.0, 0.0, 1.2), float(ancho()) / float(alto()))
-    Drawing = Canvas(rgb(10, 20, 30), escena(cam))
+    let cam = sandstorm.camera_matrix(three.Camera(three.v3(0.0, 0.0, -3.0), 0.0, 0.0, 1.2), float(ancho()) / float(alto()))
+    Drawing = Canvas(graphics.rgb(10, 20, 30), escena(cam))
     if Frame.number >= 3 { exit() }
 }
 
 init {
     window("prueba de mezclas", ancho(), alto())
-    Gpu = GpuResources([cube_mesh()], [color_texture(white())], [basic_shader()])
+    Gpu = GpuResources([sandstorm.cube_mesh()], [sandstorm.color_texture(graphics.white())], [sandstorm.basic_shader()])
     start dibujar
 }

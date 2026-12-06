@@ -21,9 +21,9 @@ fn m_lava() int = 6
 fn m_portal() int = 7
 fn m_musgo() int = 8
 
-fn b(x0: float, y0: float, z0: float, x1: float, y1: float, z1: float, m: int) Box = Box(v3(x0, y0, z0), v3(x1, y1, z1), m, 2.0)
+fn b(x0: float, y0: float, z0: float, x1: float, y1: float, z1: float, m: int) three.Box = three.Box(three.v3(x0, y0, z0), three.v3(x1, y1, z1), m, 2.0)
 
-fn cajas() []Box = [
+fn cajas() []three.Box = [
     // A: Entrada
     b(0.0, -1.0, 0.0, 12.0, 0.0, 12.0, m_losa()),
     b(0.0, 4.5, 0.0, 12.0, 5.5, 12.0, m_madera()),
@@ -100,52 +100,52 @@ fn cajas() []Box = [
     b(29.5, 2.0, 34.0, 30.0, 6.0, 34.5, m_metal()),
     b(29.5, 2.0, 37.5, 30.0, 6.0, 38.0, m_metal()),
     b(29.5, 5.5, 34.5, 30.0, 6.0, 37.5, m_metal()),
-    Box(v3(29.8, 2.0, 34.5), v3(30.0, 5.5, 37.5), m_portal(), 3.5),
+    three.Box(three.v3(29.8, 2.0, 34.5), three.v3(30.0, 5.5, 37.5), m_portal(), 3.5),
 ]
 
 // El portal: donde hay que llegar al final.
-fn portal() V3 = v3(29.4, 3.5, 36.0)
+fn portal() three.V3 = three.v3(29.4, 3.5, 36.0)
 
 // ¿Se puede atravesar esta caja? (El portal se cruza para ganar.)
-fn solida(c: Box) bool = c.material != m_portal()
+fn solida(c: three.Box) bool = c.material != m_portal()
 
-type Luz { pos: V3, r: float, g: float, b: float, radio: float }
+type Luz { pos: three.V3, r: float, g: float, b: float, radio: float }
 
-fn antorcha(x: float, y: float, z: float) Luz = Luz(v3(x, y, z), 1.0, 0.55, 0.25, 9.0)
+fn antorcha(x: float, y: float, z: float) Luz = Luz(three.v3(x, y, z), 1.0, 0.55, 0.25, 9.0)
 
 fn luces() []Luz = [
     antorcha(0.4, 3.0, 6.0),
     antorcha(11.6, 3.0, 6.0),
     antorcha(6.0, 3.0, 0.4),
     antorcha(6.0, 3.6, 11.0),
-    Luz(v3(6.0, 2.6, 18.0), 0.6, 0.7, 0.6, 7.0),
+    Luz(three.v3(6.0, 2.6, 18.0), 0.6, 0.7, 0.6, 7.0),
     antorcha(1.4, 4.0, 28.5),
     antorcha(10.6, 4.0, 28.5),
     antorcha(1.4, 4.0, 43.5),
     antorcha(10.6, 4.0, 43.5),
     antorcha(-5.6, 5.0, 36.0),
     antorcha(17.6, 4.5, 30.0),
-    Luz(v3(6.0, 16.0, 36.0), 0.45, 0.55, 0.9, 22.0),     // el cielo, por la abertura
-    Luz(v3(6.0, -0.8, 36.0), 1.6, 0.5, 0.1, 10.0),       // la lava
-    Luz(v3(29.0, 4.0, 36.0), 0.3, 0.9, 1.1, 10.0),       // el portal
-    Luz(v3(24.5, 6.0, 30.6), 0.7, 0.35, 1.0, 8.0),
-    Luz(v3(24.5, 6.0, 41.4), 0.7, 0.35, 1.0, 8.0),
+    Luz(three.v3(6.0, 16.0, 36.0), 0.45, 0.55, 0.9, 22.0),     // el cielo, por la abertura
+    Luz(three.v3(6.0, -0.8, 36.0), 1.6, 0.5, 0.1, 10.0),       // la lava
+    Luz(three.v3(29.0, 4.0, 36.0), 0.3, 0.9, 1.1, 10.0),       // el portal
+    Luz(three.v3(24.5, 6.0, 30.6), 0.7, 0.35, 1.0, 8.0),
+    Luz(three.v3(24.5, 6.0, 41.4), 0.7, 0.35, 1.0, 8.0),
 ]
 
 fn luz_ambiente() float = 0.07
 
 // Dónde empiezan el jugador, los centinelas y los botiquines.
-fn inicio_jugador() V3 = v3(6.0, 0.0, 3.0)
+fn inicio_jugador() three.V3 = three.v3(6.0, 0.0, 3.0)
 
-fn inicio_centinelas() []V3 = [
-    v3(6.0, 1.8, 19.0),
-    v3(2.0, 2.0, 27.0),
-    v3(13.0, 2.5, 30.0),
-    v3(14.0, 3.0, 45.0),
-    v3(-4.0, 5.0, 36.0),
-    v3(6.0, 4.0, 36.0),
-    v3(8.0, 2.0, 46.0),
-    v3(24.5, 4.5, 36.0),
+fn inicio_centinelas() []three.V3 = [
+    three.v3(6.0, 1.8, 19.0),
+    three.v3(2.0, 2.0, 27.0),
+    three.v3(13.0, 2.5, 30.0),
+    three.v3(14.0, 3.0, 45.0),
+    three.v3(-4.0, 5.0, 36.0),
+    three.v3(6.0, 4.0, 36.0),
+    three.v3(8.0, 2.0, 46.0),
+    three.v3(24.5, 4.5, 36.0),
 ]
 
-fn inicio_botiquines() []V3 = [v3(10.5, 0.5, 10.5), v3(-4.0, 3.7, 40.0), v3(16.5, 0.5, 25.5)]
+fn inicio_botiquines() []three.V3 = [three.v3(10.5, 0.5, 10.5), three.v3(-4.0, 3.7, 40.0), three.v3(16.5, 0.5, 25.5)]

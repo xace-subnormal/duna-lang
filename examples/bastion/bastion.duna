@@ -24,16 +24,17 @@
 use "luz.duna"
 use "simulacion.duna"
 use "dibujo.duna"
+use "texturas.duna"
 
 // ------------------------------------------------------------------ procesos
 
 arena Recursos {
-    data Mundo: Nivel = construir_nivel()
-    data Tex: []i32 = generar_texturas()
+    data Mundo: luz.Nivel = luz.construir_nivel()
+    data Tex: []i32 = texturas.generar_texturas()
 }
 
 arena Partida {
-    data Juego: Sim = sim_inicial()
+    data Juego: simulacion.Sim = simulacion.sim_inicial()
 }
 
 arena Control {
@@ -46,7 +47,7 @@ process simular
     read   Frame, Keys, Mouse, Mundo, Pausa
     update Juego
 = if not Pausa {
-    Juego = paso(Mundo.cajas, Juego, leer_entrada(Frame.dt, Keys, Mouse))
+    Juego = simulacion.paso(Mundo.cajas, Juego, simulacion.leer_entrada(Frame.dt, Keys, Mouse))
 }
 
 process medir
@@ -64,7 +65,7 @@ process dibujar
     read  Juego, Mundo, Tex, Pausa, Fps
     write Screen
 = {
-    Screen = cuadro_final(Juego, Mundo, Tex, Pausa, Fps)
+    Screen = dibujo.cuadro_final(Juego, Mundo, Tex, Pausa, Fps)
 }
 
 process teclas
@@ -89,22 +90,22 @@ process teclas
 // Sin ventana: 300 cuadros con una entrada fija, para medir y para las pruebas.
 fn cuadros_bench() int = 300
 
-fn entrada_bench(k: int) Entrada =
-    Entrada(1.0 / 60.0, if k % 200 < 140 { 1.0 } else { 0.0 }, 0.0, if k % 200 >= 140 { 1.0 } else { 0.0 }, 0.0, 0.0, k % 90 == 0, false, k % 25 == 0)
+fn entrada_bench(k: int) simulacion.Entrada =
+    simulacion.Entrada(1.0 / 60.0, if k % 200 < 140 { 1.0 } else { 0.0 }, 0.0, if k % 200 >= 140 { 1.0 } else { 0.0 }, 0.0, 0.0, k % 90 == 0, false, k % 25 == 0)
 
-fn simular_bench(n: Nivel) Sim = range(cuadros_bench()) |> fold(sim_inicial(), (s, k) => paso(n.cajas, s, entrada_bench(k)))
+fn simular_bench(n: luz.Nivel) simulacion.Sim = range(cuadros_bench()) |> fold(simulacion.sim_inicial(), (s, k) => simulacion.paso(n.cajas, s, entrada_bench(k)))
 
 init {
     if len(Args) > 0 and Args[0] == "bench" {
-        let n = construir_nivel()
-        let tex = generar_texturas()
+        let n = luz.construir_nivel()
+        let tex = texturas.generar_texturas()
         let s = simular_bench(n)
-        let px = cuadro_final(s, n, tex, false, 60)
+        let px = dibujo.cuadro_final(s, n, tex, false, 60)
         print("salud {int(s.j.salud)}, centinelas {len(s.cents)}, balas {len(s.balas)}, disparos {s.arma.disparos}")
         print("cuadro: {px |> map(c => int(c) % 1_000) |> sum}")
         exit()     // Tecla queda escuchando la entrada: sin esto, esperaría su fin
     } else {
-        window("Bastión", ancho(), alto())
+        window("Bastión", dibujo.ancho(), dibujo.alto())
         capture_mouse(true)
         load Recursos
         load Partida

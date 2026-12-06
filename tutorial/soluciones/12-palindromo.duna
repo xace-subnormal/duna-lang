@@ -4,7 +4,7 @@ use text
 
 fn es_palindromo(s: string) bool = {
     let limpio = lower(replace(s, " ", ""))
-    limpio == reverse_text(limpio)
+    limpio == text.reverse_text(limpio)
 }
 
 init {

@@ -4,14 +4,14 @@ use lists
 use text
 
 init {
-    let a = Punto(0.0, 0.0)
-    let b = Punto(3.0, 4.0)
-    print(distancia(a, b), circunferencia(1.0), clamp(7.5, 0.0, 5.0), lerp(10.0, 20.0, 0.25))
-    print(gcd(84, 36), lcm(4, 6), factorial(10), pow_int(2, 40), is_prime(97), is_prime(91))
-    print(range(30) |> filter(n => is_prime(n)), mean([1.0, 2.0, 4.5]), sign(-3.0), degrees(pi()))
+    let a = geometria.Punto(0.0, 0.0)
+    let b = geometria.Punto(3.0, 4.0)
+    print(geometria.distancia(a, b), geometria.circunferencia(1.0), math.clamp(7.5, 0.0, 5.0), math.lerp(10.0, 20.0, 0.25))
+    print(math.gcd(84, 36), math.lcm(4, 6), math.factorial(10), math.pow_int(2, 40), math.is_prime(97), math.is_prime(91))
+    print(range(30) |> filter(n => math.is_prime(n)), math.mean([1.0, 2.0, 4.5]), math.sign(-3.0), math.degrees(math.pi()))
     let xs = [3, 8, 1, 9, 4]
-    print(all(xs, x => x > 0), any(xs, x => x > 8), count_if(xs, x => x % 2 == 0))
-    print(position(xs, x => x > 5), index_of(xs, 9), has(xs, 7), reverse(xs), take(xs, 2), skip(xs, 3), step_range(0, 10, 3))
-    print(repeat("ab", 3), pad_left("7", 3, "0"), pad_right("ñ", 3, "."), capitalize("árbol"))
-    print(count_of("la casa de la loma", "la"), reverse_text("señor"), words("  uno  dos   tres "))
+    print(lists.all(xs, x => x > 0), lists.any(xs, x => x > 8), lists.count_if(xs, x => x % 2 == 0))
+    print(lists.position(xs, x => x > 5), lists.index_of(xs, 9), lists.has(xs, 7), lists.reverse(xs), lists.take(xs, 2), lists.skip(xs, 3), lists.step_range(0, 10, 3))
+    print(text.repeat("ab", 3), text.pad_left("7", 3, "0"), text.pad_right("ñ", 3, "."), text.capitalize("árbol"))
+    print(text.count_of("la casa de la loma", "la"), text.reverse_text("señor"), text.words("  uno  dos   tres "))
 }

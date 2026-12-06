@@ -1,5 +1,5 @@
 // Duna standard library: operations on slices of any type.  Usage: use lists
-// They are generic: T is deduced from the arguments (all([1, 2], ...) uses T = int).
+// They are generic: T is deduced from the arguments (lists.all([1, 2], ...) uses T = int).
 
 // Do all elements satisfy p? Does any?
 fn all[T](xs: []T, p: fn(T) bool) bool = xs |> filter(x => not p(x)) |> count == 0

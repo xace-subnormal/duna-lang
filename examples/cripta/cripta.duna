@@ -64,14 +64,14 @@ type Controles { adelante: float, derecha: float, giro: float, n: int }
 fn cuadros_bench() int = 300
 
 arena Motor {
-    data Texturas: []i32 = generar_texturas()
+    data Texturas: []i32 = motor.generar_texturas()
 }
 
 arena Nivel {
-    data Mapa: Mapa = cargar_mapa(plano())
-    data Puerta: Orbe = salida(plano())
-    data Jugador: Jugador = inicio(plano())
-    data Orbes: []Orbe = cargar_orbes(plano())
+    data Mapa: motor.Mapa = motor.cargar_mapa(motor.plano())
+    data Puerta: motor.Orbe = motor.salida(motor.plano())
+    data Jugador: motor.Jugador = motor.inicio(motor.plano())
+    data Orbes: []motor.Orbe = motor.cargar_orbes(motor.plano())
     data Control: Controles = Controles(0.0, 0.0, 0.0, 0)
     data Ganaste: float = 0.0       // cuándo ganaste (0: todavía no)
     data Empezo: float = 0.0
@@ -120,10 +120,10 @@ process mover
     read   Control, Mapa
     update Jugador
 = {
-    Jugador = mover(Mapa, girar(Jugador, Control.giro), Control.adelante, Control.derecha)
+    Jugador = motor.mover(Mapa, motor.girar(Jugador, Control.giro), Control.adelante, Control.derecha)
 }
 
-fn cerca(j: Jugador, o: Orbe) bool = not o.tomado and distancia(j, o.x, o.y) < 0.55
+fn cerca(j: motor.Jugador, o: motor.Orbe) bool = not o.tomado and motor.distancia(j, o.x, o.y) < 0.55
 
 process recoger
     on     changed(Jugador)
@@ -141,13 +141,13 @@ process recoger
     }
 }
 
-fn abierta(orbes: []Orbe) bool = orbes |> filter(o => not o.tomado) |> count == 0
+fn abierta(orbes: []motor.Orbe) bool = orbes |> filter(o => not o.tomado) |> count == 0
 
 process salir
     on     changed(Jugador)
     read   Jugador, Orbes, Puerta, Time, Empezo
     update Ganaste
-= if Ganaste == 0.0 and abierta(Orbes) and distancia(Jugador, Puerta.x, Puerta.y) < 0.9 {
+= if Ganaste == 0.0 and abierta(Orbes) and motor.distancia(Jugador, Puerta.x, Puerta.y) < 0.9 {
     Ganaste = Time
     print("¡Saliste de la cripta en {int(Time - Empezo)} segundos! (Esc para salir)")
 }
@@ -158,7 +158,7 @@ process dibujar
     write Pixeles
 = {
     let brillo = if Ganaste > 0.0 { (Time - Ganaste) * 0.8 + 0.01 } else { 0.0 }
-    cuadro(Escena(Mapa, Jugador, Orbes, abierta(Orbes), Time, brillo), Texturas)
+    motor.cuadro(motor.Escena(Mapa, Jugador, Orbes, abierta(Orbes), Time, brillo), Texturas)
 }
 
 // Copia el cuadro a la ventana, agrandándolo.
@@ -167,7 +167,7 @@ process mostrar
     read Pixeles
 = unsafe {
     let v = SDL_GetWindowFromID(1)
-    let s = SDL_CreateRGBSurfaceFrom(ptr(Pixeles), ancho(), alto(), 32, ancho() * 4, 16_711_680, 65_280, 255, 0)
+    let s = SDL_CreateRGBSurfaceFrom(ptr(Pixeles), motor.ancho(), motor.alto(), 32, motor.ancho() * 4, 16_711_680, 65_280, 255, 0)
     SDL_UpperBlitScaled(s, 0, SDL_GetWindowSurface(v), 0)
     SDL_FreeSurface(s)
     SDL_UpdateWindowSurface(v)
@@ -185,7 +185,7 @@ process medir
     read Control, Time, Empezo
 = if Control.n == cuadros_bench() + 1 {
     let s = Time - Empezo
-    print("{cuadros_bench()} cuadros de {ancho()}×{alto()} en {s} s: {float(cuadros_bench()) / s} cuadros por segundo")
+    print("{cuadros_bench()} cuadros de {motor.ancho()}×{motor.alto()} en {s} s: {float(cuadros_bench()) / s} cuadros por segundo")
     exit()
 }
 

@@ -8,64 +8,64 @@
 // solo map: se reparte entre todos los núcleos.
 
 use three
-use "nivel.duna"
+use "nivel.duna" as mapa
 
 fn tam_luxel() float = 0.5
 
 // Una cara visible de una caja: dónde está y qué parte del mapa de luz le toca.
 // o es su esquina 0; eu y ev, las direcciones de sus lados; lm, dónde empiezan sus
 // lw × lh luxels en el slice de luz.
-type Cara { caja: int, lado: int, material: int, normal: V3, o: V3, eu: V3, ev: V3, ancho: float, alto: float, lw: int, lh: int, lm: int }
+type Cara { caja: int, lado: int, material: int, normal: three.V3, o: three.V3, eu: three.V3, ev: three.V3, ancho: float, alto: float, lw: int, lh: int, lm: int }
 
 // ------------------------------------------------------------------ caras visibles
 
-fn dentro(c: Box, p: V3) bool =
+fn dentro(c: three.Box, p: three.V3) bool =
     p.x > c.lo.x and p.x < c.hi.x and p.y > c.lo.y and p.y < c.hi.y and p.z > c.lo.z and p.z < c.hi.z
 
-fn tapado(cs: []Box, p: V3) bool = cs |> filter(c => solida(c) and dentro(c, p)) |> count > 0
+fn tapado(cs: []three.Box, p: three.V3) bool = cs |> filter(c => mapa.solida(c) and dentro(c, p)) |> count > 0
 
-type Limites { lo: V3, hi: V3 }
+type Limites { lo: three.V3, hi: three.V3 }
 
-fn limites(cs: []Box) Limites =
+fn limites(cs: []three.Box) Limites =
     cs |> fold(Limites(cs[0].lo, cs[0].hi), (l, c) => Limites(
-        v3(min(l.lo.x, c.lo.x), min(l.lo.y, c.lo.y), min(l.lo.z, c.lo.z)),
-        v3(max(l.hi.x, c.hi.x), max(l.hi.y, c.hi.y), max(l.hi.z, c.hi.z)),
+        three.v3(min(l.lo.x, c.lo.x), min(l.lo.y, c.lo.y), min(l.lo.z, c.lo.z)),
+        three.v3(max(l.hi.x, c.hi.x), max(l.hi.y, c.hi.y), max(l.hi.z, c.hi.z)),
 ))
 
-fn afuera(l: Limites, p: V3) bool = p.x < l.lo.x or p.y < l.lo.y or p.z < l.lo.z or p.x > l.hi.x or p.y > l.hi.y or p.z > l.hi.z
+fn afuera(l: Limites, p: three.V3) bool = p.x < l.lo.x or p.y < l.lo.y or p.z < l.lo.z or p.x > l.hi.x or p.y > l.hi.y or p.z > l.hi.z
 
 // Una cara no se ve si, apenas por delante de ella, su centro y cuatro puntos
 // cerca de las esquinas están dentro de otras cajas o fuera del nivel.
-fn cara_visible(cs: []Box, l: Limites, i: int, lado: int) bool = {
+fn cara_visible(cs: []three.Box, l: Limites, i: int, lado: int) bool = {
     let c = cs[i]
-    let n = mul(face_normal(lado), 0.01)
-    let p0 = corner(c, lado, 0).p
-    let p1 = corner(c, lado, 1).p
-    let p2 = corner(c, lado, 2).p
-    let p3 = corner(c, lado, 3).p
-    let centro = mul(add(add(p0, p1), add(p2, p3)), 0.25)
-    let puntos = [centro, lerp_v3(centro, p0, 0.9), lerp_v3(centro, p1, 0.9), lerp_v3(centro, p2, 0.9),
-        lerp_v3(centro, p3, 0.9)]
-    puntos |> filter(p => not afuera(l, add(p, n)) and not tapado(cs, add(p, n))) |> count > 0
+    let n = three.mul(three.face_normal(lado), 0.01)
+    let p0 = three.corner(c, lado, 0).p
+    let p1 = three.corner(c, lado, 1).p
+    let p2 = three.corner(c, lado, 2).p
+    let p3 = three.corner(c, lado, 3).p
+    let centro = three.mul(three.add(three.add(p0, p1), three.add(p2, p3)), 0.25)
+    let puntos = [centro, three.lerp_v3(centro, p0, 0.9), three.lerp_v3(centro, p1, 0.9), three.lerp_v3(centro, p2, 0.9),
+        three.lerp_v3(centro, p3, 0.9)]
+    puntos |> filter(p => not afuera(l, three.add(p, n)) and not tapado(cs, three.add(p, n))) |> count > 0
 }
 
-fn tamano(c: Box, lado: int) int = {
-    let p0 = corner(c, lado, 0).p
-    let lw = int(length(sub(corner(c, lado, 1).p, p0)) / tam_luxel() + 0.999) + 1
-    let lh = int(length(sub(corner(c, lado, 3).p, p0)) / tam_luxel() + 0.999) + 1
+fn tamano(c: three.Box, lado: int) int = {
+    let p0 = three.corner(c, lado, 0).p
+    let lw = int(three.length(three.sub(three.corner(c, lado, 1).p, p0)) / tam_luxel() + 0.999) + 1
+    let lh = int(three.length(three.sub(three.corner(c, lado, 3).p, p0)) / tam_luxel() + 0.999) + 1
     lw * lh
 }
 
-fn hacer_cara(c: Box, i: int, lado: int, lm: int) Cara = {
-    let p0 = corner(c, lado, 0).p
-    let a = sub(corner(c, lado, 1).p, p0)
-    let b = sub(corner(c, lado, 3).p, p0)
-    let lw = int(length(a) / tam_luxel() + 0.999) + 1
-    let lh = int(length(b) / tam_luxel() + 0.999) + 1
-    Cara(i, lado, c.material, face_normal(lado), p0, normalize(a), normalize(b), length(a), length(b), lw, lh, lm)
+fn hacer_cara(c: three.Box, i: int, lado: int, lm: int) Cara = {
+    let p0 = three.corner(c, lado, 0).p
+    let a = three.sub(three.corner(c, lado, 1).p, p0)
+    let b = three.sub(three.corner(c, lado, 3).p, p0)
+    let lw = int(three.length(a) / tam_luxel() + 0.999) + 1
+    let lh = int(three.length(b) / tam_luxel() + 0.999) + 1
+    Cara(i, lado, c.material, three.face_normal(lado), p0, three.normalize(a), three.normalize(b), three.length(a), three.length(b), lw, lh, lm)
 }
 
-fn hacer_caras(cs: []Box) []Cara = {
+fn hacer_caras(cs: []three.Box) []Cara = {
     let l = limites(cs)
     let vis = range(len(cs) * 6) |> filter(k => cara_visible(cs, l, k / 6, k % 6))
     let tams = vis |> map(k => tamano(cs[k / 6], k % 6))
@@ -94,20 +94,20 @@ fn franja(tr: Tramo, p: float, d: float, lo: float, hi: float) Tramo =
 }
 
 // ¿El segmento p → p + d (t de 0 a 1) cruza la caja? Devuelve dónde entra (o 2.0).
-fn entrada(c: Box, p: V3, d: V3) float = {
+fn entrada(c: three.Box, p: three.V3, d: three.V3) float = {
     let t = franja(franja(franja(Tramo(0.0, 1.0), p.x, d.x, c.lo.x, c.hi.x), p.y, d.y, c.lo.y, c.hi.y), p.z, d.z, c.lo.z, c.hi.z)
     if t.t0 < t.t1 { t.t0 } else { 2.0 }
 }
 
-fn bloqueado(cs: []Box, p: V3, q: V3) bool = {
-    let d = sub(q, p)
-    cs |> filter(c => solida(c) and entrada(c, p, d) < 1.0) |> count > 0
+fn bloqueado(cs: []three.Box, p: three.V3, q: three.V3) bool = {
+    let d = three.sub(q, p)
+    cs |> filter(c => mapa.solida(c) and entrada(c, p, d) < 1.0) |> count > 0
 }
 
 // La fracción del segmento p → q hasta la primera caja (1.0 si no choca).
-fn primer_choque(cs: []Box, p: V3, q: V3) float = {
-    let d = sub(q, p)
-    cs |> fold(1.0, (t, c) => if solida(c) { min(t, entrada(c, p, d)) } else { t })
+fn primer_choque(cs: []three.Box, p: three.V3, q: three.V3) float = {
+    let d = three.sub(q, p)
+    cs |> fold(1.0, (t, c) => if mapa.solida(c) { min(t, entrada(c, p, d)) } else { t })
 }
 
 // ------------------------------------------------------------------ horneado
@@ -117,10 +117,10 @@ type Brillo { r: float, g: float, b: float }
 fn sumar(a: Brillo, b: Brillo) Brillo = Brillo(a.r + b.r, a.g + b.g, a.b + b.b)
 
 // Lo que aporta la luz l a un punto p con normal n.
-fn aporte(cs: []Box, l: Luz, p: V3, n: V3) Brillo = {
-    let v = sub(l.pos, p)
-    let d = length(v)
-    let ndl = dot(n, v) / max(d, 0.0001)
+fn aporte(cs: []three.Box, l: mapa.Luz, p: three.V3, n: three.V3) Brillo = {
+    let v = three.sub(l.pos, p)
+    let d = three.length(v)
+    let ndl = three.dot(n, v) / max(d, 0.0001)
     if d >= l.radio or ndl <= 0.0 or bloqueado(cs, p, l.pos) {
         Brillo(0.0, 0.0, 0.0)
     } else {
@@ -138,17 +138,17 @@ fn cara_de(caras: []Cara, i: int, lo: int, hi: int) int = if hi - lo <= 1 { lo }
 fn canal_luz(x: float) int = min(max(int(x * 100.0), 0), 255)
 fn empacar(b: Brillo) i32 = i32(canal_luz(b.r) * 65_536 + canal_luz(b.g) * 256 + canal_luz(b.b))
 
-fn luxel(cs: []Box, ls: []Luz, caras: []Cara, i: int) i32 = {
+fn luxel(cs: []three.Box, ls: []mapa.Luz, caras: []Cara, i: int) i32 = {
     let f = caras[cara_de(caras, i, 0, len(caras))]
     let k = i - f.lm
     let su = min(float(k % f.lw) * tam_luxel(), f.ancho)
     let sv = min(float(k / f.lw) * tam_luxel(), f.alto)
-    let p = add(add(f.o, add(mul(f.eu, su), mul(f.ev, sv))), mul(f.normal, 0.03))
-    let a = luz_ambiente()
+    let p = three.add(three.add(f.o, three.add(three.mul(f.eu, su), three.mul(f.ev, sv))), three.mul(f.normal, 0.03))
+    let a = mapa.luz_ambiente()
     empacar(ls |> fold(Brillo(a, a, a * 1.1), (b, l) => sumar(b, aporte(cs, l, p, f.normal))))
 }
 
-fn hornear(cs: []Box, ls: []Luz, caras: []Cara) []i32 = range(total_luxels(caras)) |> map(i => luxel(cs, ls, caras, i))
+fn hornear(cs: []three.Box, ls: []mapa.Luz, caras: []Cara) []i32 = range(total_luxels(caras)) |> map(i => luxel(cs, ls, caras, i))
 
 // La luz en el punto (s, t) de una cara (en luxels), mezclando los cuatro vecinos.
 fn luz_en(luz: []i32, f: Cara, s: float, t: float) Brillo = {
@@ -172,23 +172,23 @@ fn mezcla(a: Brillo, b: Brillo, k: float) Brillo = Brillo(a.r + (b.r - a.r) * k,
 
 // ------------------------------------------------------------------ triángulos del nivel
 
-fn con_luz(x: Vertex, f: Cara) Vertex = {
-    let d = sub(x.p, f.o)
-    x with { s: dot(d, f.eu) / tam_luxel(), t: dot(d, f.ev) / tam_luxel() }
+fn con_luz(x: three.Vertex, f: Cara) three.Vertex = {
+    let d = three.sub(x.p, f.o)
+    x with { s: three.dot(d, f.eu) / tam_luxel(), t: three.dot(d, f.ev) / tam_luxel() }
 }
 
 // Los dos triángulos de una cara, con sus coordenadas en el mapa de luz.
-fn triangulo_de_cara(cs: []Box, f: Cara, mitad: int) Triangle = {
-    let t = box_triangle(cs[f.caja], f.lado * 2 + mitad)
+fn triangulo_de_cara(cs: []three.Box, f: Cara, mitad: int) three.Triangle = {
+    let t = three.box_triangle(cs[f.caja], f.lado * 2 + mitad)
     t with { a: con_luz(t.a, f), b: con_luz(t.b, f), c: con_luz(t.c, f) }
 }
 
-type Nivel { cajas: []Box, caras: []Cara, tris: []Triangle, luz: []i32 }
+type Nivel { cajas: []three.Box, caras: []Cara, tris: []three.Triangle, luz: []i32 }
 
 // Todo el nivel listo para dibujar: los triángulos 2k y 2k + 1 son de la cara k.
 fn construir_nivel() Nivel = {
-    let cs = cajas()
+    let cs = mapa.cajas()
     let caras = hacer_caras(cs)
     let tris = range(len(caras) * 2) |> map(k => triangulo_de_cara(cs, caras[k / 2], k % 2))
-    Nivel(cs, caras, tris, hornear(cs, luces(), caras))
+    Nivel(cs, caras, tris, hornear(cs, mapa.luces(), caras))
 }

@@ -31,18 +31,18 @@ fn mover(j: Juego, teclas: []string, dt: float) Juego = {
 
 // -------------------------------------------------- dibujo
 
-const amarillo = rgb(240, 200, 80)
+const amarillo = graphics.rgb(240, 200, 80)
 
-fn pixel(j: Juego, marcador: Text, x: int, y: int) i32 = {
+fn pixel(j: Juego, marcador: graphics.Text, x: int, y: int) i32 = {
     let jugador = float(x) >= j.x and float(x) < j.x + 8.0 and float(y) >= j.y and float(y) < j.y + 8.0
     let dx = x - j.ox
     let dy = y - j.oy
-    let fondo = rgb(20, 24, 40 + y)
-    let c = if jugador { amarillo } else if dx * dx + dy * dy <= 9 { rgb(90, 220, 120) } else { fondo }
-    over_text(marcador, x, y, c)
+    let fondo = graphics.rgb(20, 24, 40 + y)
+    let c = if jugador { amarillo } else if dx * dx + dy * dy <= 9 { graphics.rgb(90, 220, 120) } else { fondo }
+    graphics.over_text(marcador, x, y, c)
 }
 
 fn cuadro(j: Juego) []i32 = {
-    let marcador = text("puntos: {j.puntos}", 4, 4, 1, white())
+    let marcador = graphics.text("puntos: {j.puntos}", 4, 4, 1, graphics.white())
     range(ancho * alto) |> map(i => pixel(j, marcador, i % ancho, i / ancho))
 }

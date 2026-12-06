@@ -1,0 +1,26 @@
+// Módulos al estilo de Go: lo de otro archivo se usa con su nombre delante.
+use "modulos/formas.duna" as f
+use "modulos/reloj.duna"
+use math as m
+
+fn cuadrado(x: int) int = x * x
+
+process mirar
+    on   changed(reloj.Vueltas)
+    read reloj.Vueltas
+= {
+    print("vuelta", reloj.Vueltas)
+    if reloj.Vueltas == 2 { exit() }
+}
+
+init {
+    let p: f.Punto = f.Punto(3.0, 4.0)
+    print(f.distancia(f.origen, p), cuadrado(5), f.cuadrado(1.5))
+    print(f.area(f.Circulo(2.0)), f.area(f.Vacio), m.pi() > 3.0, f.hipo(3.0, 4.0))
+    let forma = f.Circulo(1.0)
+    print(match forma { Circulo(r) => r, Vacio => 0.0 }, match forma { f.Circulo(r) => r * 2.0, f.Vacio => 0.0 })
+    print([1.0, 2.0] |> map(x => f.cuadrado(x)), p)
+    load reloj.Reloj
+    start reloj.girar
+    start mirar
+}

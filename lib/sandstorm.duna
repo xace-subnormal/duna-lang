@@ -50,9 +50,9 @@ fn matrix_mul(a: []f32, b: []f32) []f32 = range(16) |> map(i => cell_product(a, 
 
 fn to_f32(xs: []float) []f32 = xs |> map(x => f32(x))
 
-fn translation_matrix(v: V3) []f32 = to_f32([1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, v.x, v.y, v.z, 1.0])
+fn translation_matrix(v: three.V3) []f32 = to_f32([1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, v.x, v.y, v.z, 1.0])
 
-fn scale_matrix(v: V3) []f32 = to_f32([v.x, 0.0, 0.0, 0.0, 0.0, v.y, 0.0, 0.0, 0.0, 0.0, v.z, 0.0, 0.0, 0.0, 0.0, 1.0])
+fn scale_matrix(v: three.V3) []f32 = to_f32([v.x, 0.0, 0.0, 0.0, 0.0, v.y, 0.0, 0.0, 0.0, 0.0, v.z, 0.0, 0.0, 0.0, 0.0, 1.0])
 
 // Rotations in radians, in the same direction as the yaw and pitch of a Camera.
 fn rotation_y(a: float) []f32 =
@@ -63,10 +63,10 @@ fn rotation_x(a: float) []f32 =
 
 // What the camera sees: from the world to the screen. aspect is width / height;
 // it sees from 0.05 to 1000 meters.
-fn camera_matrix(c: Camera, aspect: float) []f32 = {
-    let rt = right(c)
-    let upv = up(c)
-    let fw = forward(c)
+fn camera_matrix(c: three.Camera, aspect: float) []f32 = {
+    let rt = three.right(c)
+    let upv = three.up(c)
+    let fw = three.forward(c)
     let f = 1.0 / tan(c.fov / 2.0)
     let fy = f * aspect
     let a = (1000.0 + 0.05) / (1000.0 - 0.05)
@@ -75,7 +75,7 @@ fn camera_matrix(c: Camera, aspect: float) []f32 = {
         f * rt.x, fy * upv.x, a * fw.x, fw.x,
         f * rt.y, fy * upv.y, a * fw.y, fw.y,
         f * rt.z, fy * upv.z, a * fw.z, fw.z,
-        -f * dot(rt, c.pos), -fy * dot(upv, c.pos), b - a * dot(fw, c.pos), -dot(fw, c.pos),
+        -f * three.dot(rt, c.pos), -fy * three.dot(upv, c.pos), b - a * three.dot(fw, c.pos), -three.dot(fw, c.pos),
     ]
     to_f32(m)
 }
@@ -84,19 +84,19 @@ fn camera_matrix(c: Camera, aspect: float) []f32 = {
 
 // The triangles of three as a mesh. Each vertex has 11 values: position (3),
 // normal (3), texture u, v (2), the second pair s, t (2) and the material (1).
-fn mesh_of_triangles(ts: []Triangle) Mesh = {
+fn mesh_of_triangles(ts: []three.Triangle) Mesh = {
     let no_indices: []i32 = []
     Mesh(range(len(ts) * 33) |> map(k => vertex_value(ts, k)), [3, 3, 2, 2, 1], no_indices)
 }
 
-fn vertex_n(t: Triangle, i: int) Vertex = if i == 0 { t.a } else if i == 1 { t.b } else { t.c }
+fn vertex_n(t: three.Triangle, i: int) three.Vertex = if i == 0 { t.a } else if i == 1 { t.b } else { t.c }
 
 // The vertices in the order that matches the normal, so the GPU knows which side
 // is the front (for one_sided in a Draw).
-fn oriented(t: Triangle) Triangle =
-    if dot(cross(sub(t.b.p, t.a.p), sub(t.c.p, t.a.p)), t.normal) < 0.0 { t with { b: t.c, c: t.b } } else { t }
+fn oriented(t: three.Triangle) three.Triangle =
+    if three.dot(three.cross(three.sub(t.b.p, t.a.p), three.sub(t.c.p, t.a.p)), t.normal) < 0.0 { t with { b: t.c, c: t.b } } else { t }
 
-fn vertex_value(ts: []Triangle, k: int) f32 = {
+fn vertex_value(ts: []three.Triangle, k: int) f32 = {
     let t = oriented(ts[k / 33])
     let v = vertex_n(t, k % 33 / 11)
     let x = match k % 11 {
@@ -115,14 +115,14 @@ fn vertex_value(ts: []Triangle, k: int) f32 = {
     f32(x)
 }
 
-fn mesh_of_boxes(cs: []Box) Mesh = mesh_of_triangles(box_triangles(cs))
+fn mesh_of_boxes(cs: []three.Box) Mesh = mesh_of_triangles(three.box_triangles(cs))
 
 // A 1 × 1 × 1 cube centered at the origin.
-fn cube_mesh() Mesh = mesh_of_boxes([Box(v3(-0.5, -0.5, -0.5), v3(0.5, 0.5, 0.5), 0, 1.0)])
+fn cube_mesh() Mesh = mesh_of_boxes([three.Box(three.v3(-0.5, -0.5, -0.5), three.v3(0.5, 0.5, 0.5), 0, 1.0)])
 
 // ------------------------------------------------------------------ textures and colors
 
-fn texture_of(img: Image, smooth: bool) Texture = Texture(img.width, img.height, img.px, smooth)
+fn texture_of(img: graphics.Image, smooth: bool) Texture = Texture(img.width, img.height, img.px, smooth)
 
 fn color_texture(c: i32) Texture = Texture(1, 1, [c], false)
 
@@ -138,11 +138,11 @@ fn with_transparency(c: i32, t: float) i32 =
 fn transparency(c: i32) float = float((int(c) + 4_294_967_296) % 4_294_967_296 / 16_777_216) / 255.0
 
 // A color as values from 0 to 1 (for a vec3 uniform, or a vec4 with the opacity).
-fn color_f32(c: i32) []f32 = to_f32([float(red(c)) / 255.0, float(green(c)) / 255.0, float(blue(c)) / 255.0])
+fn color_f32(c: i32) []f32 = to_f32([float(graphics.red(c)) / 255.0, float(graphics.green(c)) / 255.0, float(graphics.blue(c)) / 255.0])
 
 fn color4_f32(c: i32) []f32 = color_f32(c) + [f32(1.0 - transparency(c))]
 
-fn v3_f32(v: V3) []f32 = to_f32([v.x, v.y, v.z])
+fn v3_f32(v: three.V3) []f32 = to_f32([v.x, v.y, v.z])
 
 // How a draw blends with what is already drawn (the blend field of Draw).
 fn blend_opaque() int = 0
@@ -210,11 +210,11 @@ void main() {
 
 // A draw with the basic shader. light is the direction towards the light. If the
 // tint has transparency (with_transparency), the draw is transparent.
-fn basic_draw(shader: int, mesh: int, texture: int, camera: []f32, model: []f32, light: V3, tint: i32) Draw = Draw(
+fn basic_draw(shader: int, mesh: int, texture: int, camera: []f32, model: []f32, light: three.V3, tint: i32) Draw = Draw(
     shader: shader,
     mesh: mesh,
     textures: [texture],
-    values: camera + model + v3_f32(normalize(light)) + color4_f32(tint) + [f32(0.0)],
+    values: camera + model + v3_f32(three.normalize(light)) + color4_f32(tint) + [f32(0.0)],
     blend: if transparency(tint) > 0.0 { blend_alpha() } else { blend_opaque() },
     one_sided: true,
 )
@@ -224,7 +224,7 @@ fn basic_draw(shader: int, mesh: int, texture: int, camera: []f32, model: []f32,
 // Many copies of a mesh in a single draw: the GPU draws them all at once. Each one
 // has its position, its turn around the y axis (in radians), its scale and a color
 // that tints the texture.
-type Instance { pos: V3, turn: float, scale: V3, color: i32 }
+type Instance { pos: three.V3, turn: float, scale: three.V3, color: i32 }
 
 fn instance_value(c: Instance, k: int) float = match k {
     0 => c.pos.x
@@ -234,9 +234,9 @@ fn instance_value(c: Instance, k: int) float = match k {
     4 => c.scale.x
     5 => c.scale.y
     6 => c.scale.z
-    7 => float(red(c.color)) / 255.0
-    8 => float(green(c.color)) / 255.0
-    9 => float(blue(c.color)) / 255.0
+    7 => float(graphics.red(c.color)) / 255.0
+    8 => float(graphics.green(c.color)) / 255.0
+    9 => float(graphics.blue(c.color)) / 255.0
     else => 1.0 - transparency(c.color)
 }
 
@@ -248,11 +248,11 @@ fn has_transparency(cs: []Instance, tint: i32) bool =
 
 // A draw with the basic shader that draws every instance. model applies to all of
 // them (identity_matrix() if not needed).
-fn instanced_draw(shader: int, mesh: int, texture: int, camera: []f32, model: []f32, instances: []Instance, light: V3, tint: i32) Draw = Draw(
+fn instanced_draw(shader: int, mesh: int, texture: int, camera: []f32, model: []f32, instances: []Instance, light: three.V3, tint: i32) Draw = Draw(
     shader: shader,
     mesh: mesh,
     textures: [texture],
-    values: camera + model + v3_f32(normalize(light)) + color4_f32(tint) + [f32(1.0)],
+    values: camera + model + v3_f32(three.normalize(light)) + color4_f32(tint) + [f32(1.0)],
     blend: if has_transparency(instances, tint) { blend_alpha() } else { blend_opaque() },
     instances: instance_data(instances),
     per_instance: [3, 1, 3, 4],
