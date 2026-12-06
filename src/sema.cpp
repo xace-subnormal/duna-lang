@@ -2821,9 +2821,15 @@ void Sema::checkProcess(Process* pr) {
                 break;
             case TrigK::When: {
                 pushCtx(CtxK::Guard, pr);
+                size_t before = pr->trigSlots.size();
                 Type c = ex(t.cond.get());
                 if (!c.err() && c.k != TK::Bool)
                     diag.error(t.cond->loc, M("la condición de when debe ser bool, pero es ") + typeName(c));
+                else if (!c.err() && pr->trigSlots.size() == before)
+                    // when se revisa cuando cambia un dato de su condición: sin datos, nunca.
+                    diag.warning(t.loc, M("la condición de when no lee ningún dato, así que '") + pr->name +
+                                                  M("' nunca se va a activar"),
+                                 M("when se activa cuando cambia un dato de su condición; para correr seguido usa on tick(100ms)"));
                 ctxs.pop_back();
                 if (pr->triggers.size() > 1)
                     diag.error(t.loc, M("when no se puede combinar con otros triggers"),

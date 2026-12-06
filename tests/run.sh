@@ -85,6 +85,13 @@ for f in examples/*.duna tests/programas/*.duna; do
     out=$(eval "$env $DUNAC jit $opts \"\$f\" -- $args" < "$in" 2>&1)
     if [ "$out" = "$(cat "$exp")" ]; then pass; else bad "jit $f" "$out"; fi
 done
+# Avisos: el programa compila (código 0) y el aviso aparece.
+for f in tests/avisos/*.duna; do
+    want=$(sed -n 's|^// espera: ||p' "$f")
+    out=$($DUNAC check "$f" 2>&1)
+    if [ $? -eq 0 ] && printf '%s' "$out" | grep -qF "$want"; then pass; else bad "$f" "$out"; fi
+done
+
 for f in tests/ejecucion/*.duna; do
     want=$(sed -n 's|^// espera: ||p' "$f")
     out=$($DUNAC jit "$f" 2>&1)

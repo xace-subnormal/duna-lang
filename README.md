@@ -316,7 +316,7 @@ fn hasta(listo: fn(int) bool, paso: fn(int) int, x: int) int =
 |---|---|
 | `changed(Dato)` | cuando el dato cambia. Si cambia varias veces antes de que el proceso corra, corre una sola vez y ve el último valor. |
 | `each(Dato)` | una vez por cada valor publicado, en orden, aunque se repita. Al leer `Dato`, el proceso ve ese valor. |
-| `when(condición)` | cuando la condición pasa de falsa a verdadera. |
+| `when(condición)` | cuando la condición pasa de falsa a verdadera. Se revisa cuando cambia un dato que lee; sin datos (`when(true)`) nunca se activa, y el compilador lo avisa. |
 | `tick(100ms)`, `tick(1s)` | periódicamente. |
 
 `changed` y `tick` se pueden combinar separándolos con comas; `each` y `when` van
