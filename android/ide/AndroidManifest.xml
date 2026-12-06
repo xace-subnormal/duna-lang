@@ -2,9 +2,7 @@
 <!-- El IDE de Duna: un editor (WebView + CodeMirror) con proyectos, que los manda a
      correr al ejecutor (org.duna.ejecutor). Ver android/README.md. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="org.duna.ide"
-    android:versionCode="1"
-    android:versionName="0.9">
+    package="org.duna.ide">
 
     <!-- Para que el IDE vea al ejecutor (Android 11+ esconde las otras apps). -->
     <queries>
@@ -16,6 +14,7 @@
 
     <application
         android:label="Duna IDE"
+        android:icon="@mipmap/icono"
         android:hasCode="true"
         android:allowBackup="true"
         android:theme="@android:style/Theme.DeviceDefault.NoActionBar">

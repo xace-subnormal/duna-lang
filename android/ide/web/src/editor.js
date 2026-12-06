@@ -4,7 +4,8 @@
 // pone Editor.java: proyectos(), archivos(p), leer(p, f), escribir(p, f, texto),
 // principal(p), elegirPrincipal(p, f), crearProyecto(n), crearArchivo(p, f),
 // renombrar(p, f, nuevo), borrar(p, f), borrarProyecto(p), ejemplos(),
-// copiarEjemplo(n), correr(p, optimizar), compartir(p), idioma(), revisar(p, id).
+// copiarEjemplo(n), correr(p, optimizar), compartir(p), idioma(), revisar(p, id),
+// tutorial(), leerTutorial(capitulo), probar(archivo, codigo).
 // Las listas llegan como JSON. revisar le pide al ejecutor los errores del proyecto,
 // que vuelven a window.recibirErrores(id, lista).
 
@@ -22,6 +23,7 @@ import { searchKeymap, openSearchPanel } from "@codemirror/search";
 import { setDiagnostics, lintGutter } from "@codemirror/lint";
 import { tags as t } from "@lezer/highlight";
 import { duna, funciones, sistema, todas } from "./duna.js";
+import { iniciarTutorial, abrirTutorial, cerrarTutorial, tutorialAbierto } from "./tutorial.js";
 
 const D = window.Duna;
 const es = D.idioma() !== "en";
@@ -245,11 +247,16 @@ function pintarPestanas() {
     const cont = $("pestanas");
     cont.innerHTML = "";
     const principal = D.principal(proyecto);
-    for (const f of json(D.archivos(proyecto))) {
+    const fs = json(D.archivos(proyecto));
+    // Solo el nombre del archivo; la carpeta, si hay otro con el mismo nombre.
+    const base = (f) => f.slice(f.lastIndexOf("/") + 1);
+    const nombre = (f) => (fs.filter((g) => base(g) === base(f)).length > 1 ? f : base(f));
+    for (const f of fs) {
         const b = document.createElement("button");
         b.className = "pestana" + (f === archivo ? " activa" : "");
         const c = cuenta(f);
-        b.textContent = (f === principal ? "★ " : "") + f + (c.errores ? ` ✗${c.errores}` : c.avisos ? ` ⚠${c.avisos}` : "");
+        b.textContent = (f === principal ? "★ " : "") + nombre(f) + (c.errores ? ` ✗${c.errores}` : c.avisos ? ` ⚠${c.avisos}` : "");
+        if (f.includes("/")) b.title = f;
         if (c.errores) b.classList.add("con-error");
         b.onclick = () => (f === archivo ? menuArchivo(f) : abrirArchivo(f));
         cont.appendChild(b);
@@ -416,6 +423,25 @@ $("titulo").onclick = abrirPanel;
 $("cerrar-panel").onclick = cerrarPanel;
 $("nuevo-proyecto").onclick = nuevoProyecto;
 $("ejemplos").onclick = elegirEjemplo;
+$("abrir-tutorial").onclick = () => { cerrarPanel(); abrirTutorial(); };
+iniciarTutorial({
+    D, tr, $, resaltado, duna,
+    // ▶ Probar en el tutorial: el programa va al proyecto «tutorial».
+    alProbar: (nombre, codigo) => {
+        const e = D.probar(nombre + ".duna", codigo);
+        if (e) return alert(e);
+        localStorage.setItem("archivo:tutorial", nombre + ".duna");
+        abrirProyecto("tutorial");
+    },
+});
+
+// El botón atrás de Android: cierra lo que esté abierto encima (Editor.java).
+window.atras = () => {
+    if (!$("fondo-menu").hidden) return ($("fondo-menu").hidden = true), 1;
+    if (tutorialAbierto()) return cerrarTutorial(), 1;
+    if ($("panel").classList.contains("abierto")) return cerrarPanel(), 1;
+    return 0;
+};
 document.addEventListener("visibilitychange", () => { if (document.hidden) guardar(); });
 window.guardarAhora = guardar;   // Editor.java lo llama en onPause
 
@@ -423,6 +449,7 @@ window.guardarAhora = guardar;   // Editor.java lo llama en onPause
 $("nuevo-proyecto").textContent = tr("+ Proyecto nuevo", "+ New project");
 $("ejemplos").textContent = tr("Copiar un ejemplo…", "Copy an example…");
 $("titulo-panel").textContent = tr("Proyectos", "Projects");
+$("abrir-tutorial").textContent = tr("📖 Tutorial: de cero a experto", "📖 Tutorial (in Spanish)");
 $("modo").title = tr("Tocar para cambiar: rápido arranca antes, optimizado corre más rápido", "Tap to switch: fast starts sooner, optimized runs faster");
 pintarModo();
 
