@@ -134,10 +134,10 @@ public class Lanzador extends Activity {
         t.setTextSize(11);
         t.setPadding(32, 24, 32, 24);
         t.setTextIsSelectable(true);
-        android.text.util.Linkify.addLinks(t, android.text.util.Linkify.WEB_URLS);
         try (InputStream in = getAssets().open("licencias.txt")) {
             t.setText(new String(in.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8));
-            android.text.util.Linkify.addLinks(t, android.text.util.Linkify.WEB_URLS);
+            // Solo las direcciones completas (no README.md, que parece un dominio).
+            android.text.util.Linkify.addLinks(t, java.util.regex.Pattern.compile("https?://[^\\s)>\"]*[^\\s).,>\"]"), null);
         } catch (IOException e) {
             t.setText(e.getMessage());
         }
