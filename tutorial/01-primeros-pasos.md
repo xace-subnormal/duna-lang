@@ -130,6 +130,7 @@ dunac check --lang=en hola.duna     # error: there is no function 'prnt'
 | `dunac check prog.duna` | solo revisa errores y avisos, sin compilar (es lo más rápido) |
 | `dunac fmt -w prog.duna` | ordena la sangría del archivo (4 espacios por nivel) |
 | `dunac plan prog.duna` | muestra el orden en que corren los procesos (capítulo 9) |
+| `dunac ir prog.duna` | muestra el código intermedio de LLVM que genera el compilador; con `--opt`, ya optimizado (para curiosos) |
 | `--lang=es` o `--lang=en` | el idioma de los mensajes (por omisión, el de tu sistema) |
 
 Para tu editor hay resaltado de sintaxis en `editores/` (Vim y VS Code) y un

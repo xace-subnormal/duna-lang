@@ -110,6 +110,36 @@ init {
 Los números escritos en el código (los **literales**) se adaptan solos: en
 `altura * 2`, el `2` se vuelve real si `altura` es real.
 
+## Funciones matemáticas
+
+Duna trae incluidas las funciones matemáticas más comunes, sin ningún `use`:
+
+| Función | Qué da |
+|---|---|
+| `abs(x)` | el valor absoluto, para `int` o `float` |
+| `min(a, b)`, `max(a, b)` | el menor y el mayor de dos números del mismo tipo |
+| `sqrt(x)` | la raíz cuadrada |
+| `floor(x)` | el entero más cercano hacia abajo, como `float` (usa `int(...)` para convertirlo) |
+| `sin(x)`, `cos(x)`, `tan(x)` | seno, coseno y tangente, con el ángulo en radianes |
+| `atan2(y, x)` | el ángulo, en radianes, del punto `(x, y)` |
+
+```duna
+init {
+    print(abs(-7), abs(-2.5), min(3, 8), max(3.5, 1.0))
+    print(sqrt(2.0), floor(2.7), floor(-2.7))
+    print(sin(0.0), cos(0.0), atan2(1.0, 1.0) * 4.0)
+}
+```
+
+```salida
+7 2.5 3 3.5
+1.4142135623730951 2.0 -3.0
+0.0 1.0 3.141592653589793
+```
+
+Salvo `abs`, `min` y `max`, que también aceptan enteros, trabajan con `float`. Para
+más, como `pi`, `pow` o `clamp`, está la biblioteca `math` (capítulo 12).
+
 ## Tipos chicos
 
 Para ahorrar memoria hay `i32` (entero de 32 bits), `u8` (de 0 a 255) y `f32`

@@ -91,12 +91,12 @@ un mensaje que dice cuántos tiene y cuántos debería tener.
 ## Dibujar es calcular
 
 Cada píxel es una función pura de su posición y de los datos: `pixel(x, y, t,
-r)`. Por eso `Pantalla` se calcula con un `map`, y como vimos en el capítulo 9,
+r)`. Por eso `Screen` se calcula con un `map`, y como vimos en el capítulo 9,
 un `map` grande se reparte entre todos los núcleos. No hay que hacer nada para
 que el dibujo sea paralelo.
 
-Para los gráficos hay cinco funciones matemáticas incluidas, además de `sqrt` y
-`abs`: `sin`, `cos`, `tan`, `atan2(y, x)` y `floor`.
+Las funciones matemáticas que usan estos ejemplos (`sqrt`, `max`, `sin`...) son
+las del capítulo 2.
 
 Que el dibujo sea una función pura tiene otra ventaja: se puede probar sin
 ventana. Este programa usa la fuente de [`lib/graphics`](../lib/graphics.duna) y,
@@ -126,6 +126,11 @@ init {
 128 0 127
 ```
 
+`text` devuelve un `Text`, que guarda el texto ya convertido en puntos y su
+posición, escala y color. Su campo `t.n` es la cantidad de caracteres: por eso
+`text_width(t.n, 1)` da el ancho en píxeles del texto, y `fila` recorre esa
+cantidad de columnas.
+
 ## La biblioteca graphics
 
 `use graphics` trae lo básico para dibujar en 2D:
@@ -138,7 +143,7 @@ init {
   `f(x, y)` por cada píxel: así se generan texturas con código. `sample(img,
   u, v)` lee el color en las coordenadas `u` y `v` (de 0 a 1, y se repiten).
 - **Texto.** `text(s, x, y, escala, color)` prepara un texto con una fuente de
-  5 × 7 píxeles que tiene acentos, ñ, ¿ y ¡. `in_text(t, x, y)` dice si el
+  5 × 7 píxeles que tiene ñ, ¿ y ¡ (las vocales con tilde salen sin tilde). `in_text(t, x, y)` dice si el
   píxel `(x, y)` cae sobre una letra, y `over_text(t, x, y, fondo)` da su
   color: el del texto si cae encima y `fondo` si no. `text_width(n, escala)` y
   `text_height(escala)` miden un texto de `n` caracteres. Las letras
@@ -249,7 +254,10 @@ entre los núcleos. Es simple y se puede probar sin ventana, pero el costo crece
 la cantidad de píxeles, y por eso Bastión usa una resolución baja.
 
 `use sandstorm` dibuja con la **tarjeta gráfica** (la GPU), que está hecha para eso:
-la ventana se ve a su resolución real y con miles de triángulos. Tu programa sigue
+la ventana se ve a su resolución real y con miles de triángulos. `use sandstorm`
+trae también `three` y `graphics`, porque las usa: por eso el ejemplo de abajo
+puede usar `Camera` y `v3` de `three`, y `rgb`, `image` y `white` de `graphics`,
+sin escribir sus `use`. Tu programa sigue
 siendo solo Duna, y la idea es la misma que con `Screen`: no llamas a funciones de
 dibujo, escribes datos. Son dos:
 

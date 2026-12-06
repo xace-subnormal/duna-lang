@@ -16,6 +16,11 @@ que escribe el runtime y que los procesos leen como cualquier otro dato.
 
 Los procesos no pueden escribirlos: solo el runtime.
 
+Hay una excepción, que verás en el capítulo 14: los datos de los gráficos van en
+la otra dirección. `Screen` (los píxeles de la ventana), `Gpu` (lo que la tarjeta
+gráfica tiene que conocer) y `Drawing` (lo que dibuja en cada cuadro) los
+**escribe el programa**, con `write`, y el runtime los lee para mostrarlos.
+
 ## Argumentos
 
 Lo que va después de `--` en `dunac run` (o después del nombre de un ejecutable

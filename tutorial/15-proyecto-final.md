@@ -176,6 +176,17 @@ Corre `dunac plan vida.duna` para ver el orden que eligió el compilador:
 `dibujar` siempre va después de `avanzar` y `preparar`, porque lee lo que ellos
 escriben.
 
+¿Puede haber una carrera entre `preparar` y `avanzar`? Los dos escriben `Celdas`,
+pero nunca corren a la vez: `preparar` escribe `Ancho` y `Alto`, que `avanzar`
+lee, así que siempre va en un nivel anterior. Queda otra duda: si el fin de la
+entrada y un tick llegaran juntos, `avanzar` calcularía la generación 1 en la
+misma oleada en que se armó el tablero, y `dibujar` nunca mostraría la 0. Eso
+tampoco pasa, porque el runtime corre una oleada aparte por cada evento que llega
+de afuera: cada línea, el fin de la entrada y cada tick. En la oleada del fin de
+la entrada solo se activan `preparar` y, después, `dibujar`; `avanzar` espera al
+tick siguiente. Por eso la salida es la misma con cualquier cantidad de hilos y
+aunque la entrada llegue lenta.
+
 ## Un detalle: el patrón vacío
 
 Si la entrada está vacía, `Filas[0]` no existe y `preparar` falla con un índice

@@ -92,11 +92,19 @@ nivel 2
   informe          on changed(Suma), changed(Maximo), changed(Pares) read Suma, Maximo, Pares
 ```
 
-La regla es una sola: **si un proceso escribe un dato que otro lee, va en un
+La regla principal es: **si un proceso escribe un dato que otro lee, va en un
 nivel anterior**. Los niveles corren en orden, y dentro de un nivel los procesos
 no comparten datos escritos, así que corren a la vez en un grupo de hilos.
 `sumar`, `maximo` y `pares` leen lo mismo, pero cada uno escribe lo suyo: no se
 pisan.
+
+Hay una excepción: los **varios escritores** del capítulo 8. Si dos procesos
+escriben el mismo dato (por ejemplo, los dos con `update Saldo`), que uno lea lo
+que el otro escribe no decide el orden, porque los dos lo hacen. Corren en el
+orden en que están declarados, nunca a la vez, y si uno de ellos se activa con
+ese dato (`changed(Saldo)` o `each(Saldo)`), va después de los demás, para ver lo
+que escribieron. Por eso en la cuenta del capítulo 8 `multar` va en el nivel
+siguiente a `cobrar`.
 
 Algunos procesos corren solos, después de los demás de su nivel: los que usan
 `load`, `unload`, `start`, `stop`, `exit` o `unsafe`, porque cambian el programa
