@@ -239,7 +239,7 @@ Ya conoces todo el lenguaje y su biblioteca. Para seguir:
   red, una simulación de partículas y, con ventana, `ventana.duna` y Bastión
   (`bastion/`), un juego de disparos en 3D.
 - `lib/` es la biblioteca estándar, escrita en Duna.
-- El `README.md` del proyecto es la referencia completa del lenguaje.
+- `BIBLIA.md`, en la raíz del proyecto, es la referencia completa del lenguaje.
 - `tests/errores/` muestra, uno por archivo, cada error que detecta el
   compilador.
 

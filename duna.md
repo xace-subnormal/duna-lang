@@ -3,7 +3,7 @@
 > Este es el documento de diseño original, escrito antes del compilador. La
 > sintaxis cambió en algunos detalles (por ejemplo, todo dato lleva valor
 > inicial) y las preguntas abiertas del final ya tienen respuesta: ver
-> [README.md](README.md), sección «Respuestas a las preguntas abiertas».
+> [BIBLIA.md](BIBLIA.md#respuestas-a-las-preguntas-abiertas).
 
 Lenguaje de programación de sistemas, compilado y concurrente, basado en datos y
 procesos reactivos. Busca ofrecer el control y el rendimiento del bajo nivel con

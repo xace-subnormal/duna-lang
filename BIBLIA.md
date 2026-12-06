@@ -1,0 +1,978 @@
+# La biblia de Duna
+
+Todo (o casi todo) lo que hay que saber de Duna en un solo lugar: el lenguaje
+completo, la biblioteca, los gráficos y la GPU, el paralelismo, la memoria, las
+herramientas y cómo está hecho el compilador. Para aprender desde cero, mejor el
+tutorial [Duna: de cero a experto](tutorial/README.md); esto es para consultar.
+
+El lenguaje se escribe en inglés: las palabras clave, los datos del sistema
+(`Screen`, `Keys`, `Frame`...), las funciones incorporadas y la biblioteca
+estándar. Los mensajes de error salen en inglés, o en español si el sistema está en
+español (`LANG=es_...`); `DUNA_LANG=es` o `--lang=es` (y `en`) lo eligen a mano.
+Este documento está en español, con los mensajes en español.
+
+- [Comandos](#comandos)
+- [El lenguaje en una página](#el-lenguaje-en-una-página)
+- [Gráficos](#gráficos)
+- [GPU: sandstorm](#gpu-sandstorm)
+- [Recarga en caliente (experimental)](#recarga-en-caliente-experimental)
+- [Paralelismo](#paralelismo)
+- [unsafe](#unsafe)
+- [Archivos](#archivos)
+- [Memoria](#memoria)
+- [Lo que revisa el compilador](#lo-que-revisa-el-compilador)
+- [Respuestas a las preguntas abiertas](#respuestas-a-las-preguntas-abiertas)
+- [Benchmark: 3 millones de cubos](#benchmark-3-millones-de-cubos)
+- [Herramientas](#herramientas)
+- [Dialecto MLIR](#dialecto-mlir)
+- [Cómo está hecho](#cómo-está-hecho)
+- [Plataformas](#plataformas)
+
+## Comandos
+
+`make install PREFIX=...` instala `PREFIX/bin/dunac` y `PREFIX/lib/duna/` (el
+runtime `duna_rt.o` y la biblioteca estándar en `std/`); `make uninstall PREFIX=...`
+los quita. `DUNA_RT` y `DUNA_LIB` permiten usar otros.
+
+| Comando                          | Qué hace                                    |
+|----------------------------------|---------------------------------------------|
+| `dunac run prog.duna`            | compila y ejecuta                           |
+| `dunac jit prog.duna`            | compila en memoria y ejecuta dentro de `dunac`, sin enlazar (ver abajo) |
+| `dunac build prog.duna -o prog`  | genera un ejecutable                        |
+| `dunac check prog.duna`          | solo revisa errores y avisos                |
+| `dunac check --json prog.duna`   | lo mismo, como datos para un editor (archivo, línea, columnas, mensaje) |
+| `dunac ir prog.duna [--opt]`     | muestra el LLVM IR, sin o con optimizar     |
+| `dunac plan prog.duna`           | muestra el orden de los procesos y cuáles corren en paralelo |
+| `-O0`                            | desactiva las optimizaciones                |
+| `-march=native`                  | usa todas las instrucciones de este procesador (AVX2, AVX-512...) |
+| `-lfoo`                          | enlaza una biblioteca de C (para `extern fn`) |
+| `--lang=es` / `--lang=en`        | idioma de los mensajes (también `DUNA_LANG`; por omisión, el del sistema) |
+
+Al ejecutar, `DUNA_THREADS=n` fija la cantidad de hilos (`1` = todo secuencial) y
+`DUNA_TRACE=1` muestra cada oleada (ver [Oleadas](#oleadas)).
+
+## El lenguaje en una página
+
+```
+// Comentarios con //. Las instrucciones se separan con saltos de línea (o ;).
+
+arena Estado {                       // datos con el mismo tiempo de vida
+    data Contador: int = 0           // todo dato lleva valor inicial
+    data Muestras: []float = []
+}
+
+const lado = 8                       // constante: un valor fijo, sin paréntesis al usarla
+
+fn doble(x: int) int = x * 2         // función pura, de una expresión
+fn cuadrado(x: float) = x * x        // el tipo de retorno se puede deducir
+
+process contar                       // proceso: trigger + datos que usa + cuerpo
+    on     tick(100ms)
+    update Contador
+= Contador + 1                       // el valor se guarda en el único dato escrito
+
+process mostrar
+    on changed(Contador)             // los datos del trigger se pueden leer
+= {
+    let mitad = Contador / 2         // let: inmutable
+    var veces = 1                    // var: cambia (solo dentro de procesos)
+    if Contador > 3 { veces = 2 }
+    print("contador:", Contador, mitad, veces)
+    if Contador >= 5 { exit() }
+}
+
+init {                               // configuración inicial, no es un main
+    load Estado
+    start contar
+    start mostrar
+}
+```
+
+**Palabras clave (30):** `use type arena data fn const extern process on read write update
+init load unload start stop let var if else and or not true false try unsafe with match`.
+
+**Tipos:** `int` (i64), `float` (f64), `bool`, `string`, structs declarados con
+`type`, y slices de todos ellos: `[]int`, `[]string`, `[]Vec2`... También se aceptan `i64` y `f64`.
+Para ahorrar memoria hay `i32`, `u8` (de 0 a 255) y `f32`: un `[]u8` ocupa un
+byte por elemento. Un número literal toma el tipo que hace falta (`x * 2` con
+`x: float`, `b + 1` con `b: u8`), y es un error si no cabe (`let b: u8 = 300`).
+Entre variables la conversión es explícita: `float(n)`, `int(x)`, `i32(x)`,
+`u8(x)`, `f32(x)`. Los enteros dan la vuelta al desbordarse (`u8(250) + 10` es 4;
+`u8(300)` es 44, y el mínimo dividido entre -1 es el mismo mínimo); de real a entero
+se trunca hacia cero. Una expresión no puede anidarse más de 1000 niveles
+(paréntesis, bloques o una cadena `a + b + ...`): divídela con `let` o en funciones.
+
+**Expresiones:** `+ - * / %`, `== != < <= > >=`, `and or not`, `xs[i]`
+(con comprobación de rango), trozos `xs[a:b]`, `xs[a:]`, `xs[:b]` (sin copiar),
+`[1, 2, 3]`, `xs + ys` (concatena), bloques `{ ... }` cuyo valor es la última
+expresión, e `if c { a } else { b }` como expresión.
+
+**Strings:** texto UTF-8 inmutable.
+
+```
+let nombre = "Ana"
+"hola {nombre}, tienes {edad + 1} años"   // interpolación; {{ y }} escriben llaves
+"\e[2J"                                   // \n, \t, \", \\ y \e (ESC, para códigos ANSI de la terminal)
+`varias
+líneas {sin} \interpolar`                // texto crudo, como en Go: tal cual, sin escapes
+"a" + "b"                                 // concatenación
+a == b, a < b                             // comparación (orden lexicográfico)
+str(x)                                    // cualquier valor, con el formato de print
+int("42") else 0, try float(s)            // leer números: devuelven !int y !float
+```
+
+| Función | Resultado |
+|---|---|
+| `len(s)` | cantidad de caracteres (no de bytes): `len("ñandú")` es 5 |
+| `s[i]`, `s[a:b]`, `s[a:]`, `s[:b]` | un carácter o un trozo; las posiciones cuentan caracteres |
+| `find(s, t)` | posición (en caracteres) de la primera aparición de `t`, o -1 |
+| `contains(s, t)`, `starts_with(s, t)`, `ends_with(s, t)` | `bool` |
+| `split(s, sep)` | `[]string`; con `sep` vacío, separa en caracteres |
+| `join(xs, sep)` | une un `[]string` |
+| `trim(s)` | sin espacios ni saltos de línea al principio y al final |
+| `upper(s)`, `lower(s)` | también con tildes, diéresis y ñ |
+| `replace(s, viejo, nuevo)` | reemplaza todas las apariciones |
+
+Los strings pueden ir en datos, variables, parámetros, campos de structs y slices.
+`print` los muestra tal cual, y entre comillas dentro de structs y slices. Ver
+`examples/textos.duna`.
+
+**Structs:**
+
+```
+type Vec2 { x: float, y: float }      // campos separados por coma o salto de línea
+
+let a = Vec2(1.0, 2.0)                // por posición
+let b = Vec2(y: 5.0)                  // por nombre; los campos omitidos valen cero
+a.x                                   // acceso a campo (también Dato.campo)
+a + b, a - b, -a                      // campo a campo
+a * 2.0, 2.0 * a, a / 2.0             // por un número del mismo tipo que los campos
+a == b, a != b
+a with { y: 0.0 }                     // copia de a con esos campos cambiados
+xs |> map(p => p.pos) |> sum          // sum y fold también funcionan con structs; fold, también con slices y diccionarios
+```
+
+Los structs pueden anidarse (`Particula { pos: Vec2, vel: Vec2 }`) y tener campos
+slice (`Equipo { nombre: string, jugadores: []Jugador }`): al publicarse, sus
+elementos se copian a la arena del dato junto con los strings. Los `[]Struct`
+guardan los elementos uno tras otro (AoS). Un dato no se modifica campo a campo:
+se asigna un valor completo (`Local = Local with { jugadores: Local.jugadores + [j] }`).
+Dos slices son iguales (`==`) si tienen el mismo largo y los mismos elementos.
+
+**soa:** `data Ps: soa []Particula = []` guarda el dato por columnas (un arreglo por
+campo escalar, aplanando los structs anidados). Las tuberías que lo recorren leen
+solo las columnas que usan, lo que ayuda a vectorizar, y las de `map` que lo
+asignan escriben directo en las columnas, repartidas entre hilos. `Ps[i]` y
+`len(Ps)` leen solo lo necesario; usarlo como valor común (pasarlo entero a una
+fn) arma una copia AoS. Los campos deben ser números o
+bool, y `each` todavía no admite datos soa.
+
+**Enums y match:** si las llaves de un `type` no empiezan con `campo:`, es un enum:
+una lista de variantes, cada una con sus propios datos (o ninguno).
+
+```
+type Forma {
+    Circulo(r: float)
+    Rect(w: float, h: float)
+    Vacio
+}
+let f = Circulo(2.0)                  // o Circulo(r: 2.0); Vacio no lleva paréntesis
+
+fn area(f: Forma) float = match f {
+    Circulo(r) => 3.14 * r * r        // r toma el campo de la variante
+    Rect(w, _) => w * w               // _ ignora un campo
+    Vacio => 0.0
+}
+fn nombre(n: int) string = match n { 0 => "cero", 1 => "uno", else => "muchos" }
+```
+
+`match` es una expresión: cada caso es una variante, un valor (entero, string o
+bool) o `else`. El compilador exige cubrir todas las variantes de un enum (o poner
+`else`), y `else` con números y strings. Los enums se pueden comparar con `==`,
+guardar en datos y slices, enviar por `each` y guardar en archivos.
+
+**Módulos, al estilo de Go:** cada archivo es un módulo. `use "geometria.duna"`
+usa otro archivo (la ruta es relativa al archivo que lo usa) y `use math`, un
+módulo de la biblioteca estándar (`lib/`, o la carpeta de `DUNA_LIB`). Lo que
+declara un módulo se usa **siempre con su nombre delante**: `math.gcd(84, 36)`,
+`geometria.Punto(1.0, 2.0)`, `let c: three.Camera = ...`, `read reloj.Vueltas`,
+`load reloj.Reloj`, `start reloj.girar`. Dentro de un módulo, sus propios nombres
+van sin prefijo. El nombre es el de la biblioteca o el del archivo sin carpeta ni
+`.duna`; `use "atrapa_logica.duna" as logica` lo cambia. Cada archivo ve solo los
+módulos de sus propios `use` (no los de los módulos que usa), así que dos módulos
+pueden declarar el mismo nombre sin chocar. Todo es público salvo lo que lleva
+**`private`** delante (`private fn`, `private const`, `private type`, `private
+arena`, `private process` y, dentro de una arena, `private data`): eso solo se usa
+dentro de su archivo, y nombrarlo desde otro es un error («'caja.doble' es
+privado de su módulo»). Un enum privado tiene sus variantes privadas, y una arena
+privada, sus datos. `private` no es palabra clave: solo cuenta delante de una
+declaración. Las funciones
+incluidas (`print`, `len`...), los datos del sistema (`Key`, `Screen`...) y sus
+tipos (`Mesh`, `FrameInfo`...) no llevan prefijo. En un `match`, las variantes de un
+enum de otro módulo se pueden escribir sin prefijo. Cada archivo se carga una sola
+vez aunque varios lo usen, y los errores señalan el archivo donde ocurren. Un
+módulo puede declarar tipos, constantes, arenas, `fn` y procesos, pero no `init`.
+Por dentro, cada declaración se renombra con su prefijo (`graphics.rgb`), y así
+aparece en los mensajes y en `dunac plan`.
+
+| Módulo | Contenido |
+|---|---|
+| `math` | `pi`, `tau`, `clamp`, `clamp_int`, `lerp`, `sign`, `radians`, `degrees`, `pow`, `pow_int`, `gcd`, `lcm`, `factorial`, `is_prime`, `mean` |
+| `lists` | para slices de cualquier tipo (genéricas): `all`, `any`, `count_if`, `position`, `index_of`, `has`, `reverse`, `take`, `skip`, `step_range` |
+| `text` | `repeat`, `pad_left`, `pad_right`, `capitalize`, `count_of`, `reverse_text`, `words` |
+
+**Constantes:** `const nombre = valor` o `const nombre: tipo = valor`, fuera de
+las funciones. Se usan sin paréntesis en funciones, procesos, `init` y valores
+iniciales de datos. El valor es una expresión pura, como el cuerpo de una `fn`
+sin parámetros (de hecho, se compila así y el optimizador lo reduce a un
+literal): puede usar otras constantes y llamar funciones, pero no leer datos ni
+`Time`. No puede ser un slice, porque se armaría en cada uso; ni depender de sí
+misma, tampoco a través de funciones.
+
+**Funciones genéricas:** `fn nombre[T](xs: []T) T = ...`. Los tipos genéricos
+van entre corchetes después del nombre y se deducen de los argumentos; cada uno
+tiene que aparecer en algún parámetro que no sea función (como `T` o `[]T`). Cada
+combinación de tipos crea una versión de la función (monomorfización), así que no
+hay costo en tiempo de ejecución. El cuerpo se revisa en cada versión: si algo no
+vale para ese tipo (comparar structs con `<`, por ejemplo), el error se muestra en
+el cuerpo y en la llamada, «'mayor' no funciona con T = Punto». Una genérica no
+se puede pasar por nombre; usa una función anónima.
+
+**Tipos genéricos:** `type Par[A, B] { a: A, b: B }` y `type Quizas[T] { Hay(v: T),
+Nada }`. Al usar el tipo se escriben sus tipos (`Par[string, int]`,
+`[]Quizas[float]`); al crear un valor se deducen de los argumentos (`Par("Ana",
+30)`) o, si no alcanzan, del tipo esperado (`let q: Quizas[int] = Nada`, el
+resultado de una `fn`, el otro lado de `==`). Si no se pueden deducir, el error
+pide escribir el tipo. Una función genérica los recibe y deduce sus tipos de ellos
+(`fn o_si_no[T](q: Quizas[T], otro: T) T`). Cada combinación de tipos es una
+versión aparte (monomorfización), con el nombre completo en los errores
+(`Par[string, int]`) y el corto al imprimir (`Par(a: "Ana", b: 30)`).
+
+```
+fn ultimo[T](xs: []T) T = xs[len(xs) - 1]
+fn par[A, B](a: A, b: B) string = "{a} y {b}"
+ultimo(["sol", "luna"])                   // T = string
+```
+
+**Diccionarios:** `[K: V]` asocia claves `int` o `string` con valores de
+cualquier tipo. Se escriben `["pan": 3, "leche": 2]`, y vacío `[:]` (con el tipo
+anotado o esperado). Leer una clave puede fallar, así que `m[k]` es `!V` y se
+maneja como cualquier error: `m["pan"] else 0` o `try m["pan"]`; si la clave no
+está, el error dice «no hay "pan" en el diccionario». Como todo valor, un
+diccionario no se modifica: `m with ["pan": 4, "sal": 1]` es una copia con esas
+claves cambiadas o agregadas, y `remove(m, "pan")` una sin esa clave.
+`contains(m, k)` dice si está, `len(m)` cuántas hay, y `keys(m)` y `values(m)`
+las dan como slices.
+
+```
+let stock = ["pan": 3, "leche": 2]
+let n = stock["pan"] else 0               // 3
+let mas = stock with ["sal": 1]           // ["leche": 2, "pan": 3, "sal": 1]
+mas |> filter(e => e.value > 1) |> map(e => e.key)   // ["leche", "pan"]
+```
+
+Las claves están siempre **ordenadas** (números de menor a mayor, textos por
+bytes), sin importar en qué orden se agregaron, así que imprimir, recorrer y
+comparar con `==` dan lo mismo en cada corrida. Si una clave se repite en un
+literal, gana la última. Por dentro, un diccionario es un slice ordenado de
+entradas `{ key, value }`: buscar una clave es una búsqueda binaria, recorrerlo
+con `map`/`filter` recorre las entradas (`e.key`, `e.value`), y `with` y `remove`
+arman uno nuevo (costo lineal, como `Filas + [x]`). Pueden ser datos de una arena,
+campos de un struct, ir por `each` y guardarse en archivos, y las funciones
+genéricas los aceptan (`fn tamano[K, V](m: [K: V]) int`). No hay `+` entre
+diccionarios ni cortes `m[a:b]`; las claves no pueden ser `float` ni structs.
+
+**Funciones que reciben funciones:** un parámetro puede tener tipo función,
+`fn(tipos) resultado`. Se le pasa una función anónima o el nombre de una `fn`:
+
+```
+fn aplicar(f: fn(int) int, x: int) int = f(x)
+fn contar_si(xs: []int, p: fn(int) bool) int = xs |> filter(p) |> count
+fn mejor(xs: []Vec2, clave: fn(Vec2) float) Vec2 =
+    fold(xs, xs[0], (a, b) => if clave(b) > clave(a) { b } else { a })
+
+aplicar(x => x + k, 1)                // la función anónima puede usar k
+contar_si(xs, x => x > limite)
+mejor(puntos, p => p.y)
+```
+
+Estas `fn` se expanden en cada llamada, igual que las funciones anónimas de `map`:
+no hay punteros a función ni memoria para capturar variables, y el optimizador ve
+todo junto. Los parámetros función solo se pueden llamar o pasar a otra función
+(no guardar en variables ni datos). Una de estas `fn` puede llamarse a sí misma
+solo como último paso (recursión de cola) y pasando las mismas funciones que
+recibió, en la misma posición: la expansión se vuelve un bucle. Cualquier otra
+llamada a sí misma, o un ciclo entre varias, se expandiría sin fin, y es un error.
+
+```
+fn hasta(listo: fn(int) bool, paso: fn(int) int, x: int) int =
+    if listo(x) { x } else { hasta(listo, paso, paso(x)) }
+```
+
+**Triggers:**
+
+| Trigger | Se activa |
+|---|---|
+| `changed(Dato)` | cuando el dato cambia. Si cambia varias veces antes de que el proceso corra, corre una sola vez y ve el último valor. |
+| `each(Dato)` | una vez por cada valor publicado, en orden, aunque se repita. Al leer `Dato`, el proceso ve ese valor. |
+| `when(condición)` | cuando la condición pasa de falsa a verdadera. Se revisa cuando cambia un dato que lee; sin datos (`when(true)`) nunca se activa, y el compilador lo avisa. |
+| `tick(100ms)`, `tick(1s)` | periódicamente. |
+
+`changed` y `tick` se pueden combinar separándolos con comas; `each` y `when` van
+solos. `each` admite cualquier tipo: los valores se copian a la cola como registros
+autocontenidos (con sus strings y elementos). Ver `examples/eventos.duna`.
+
+**Errores como valores** (el mensaje de `error` puede usar interpolación:
+`error("faltan {n} unidades")`):
+
+```
+fn raiz(x: float) !float =                 // !T: un T o un error
+    if x < 0.0 { error("raíz de un número negativo") } else { sqrt(x) }
+
+fn hipotenusa(a: float, b: float) !float =
+    try raiz(a * a + b * b)                // try: si falla, devuelve el error
+
+raiz(x) else 0.0                           // else: valor alternativo si falla
+```
+
+El compilador obliga a manejar todo `!T` con `try` o `else`: un `!T` no se puede
+guardar en un dato ni en una variable. En un proceso, `try` y `error("...")` hacen
+fallar la activación. Ver `examples/errores.duna`.
+
+**Tuberías:** `x |> f(a)` equivale a `f(x, a)`. La biblioteca incluye:
+
+| Fuentes        | Transformaciones | Terminales                              |
+|----------------|------------------|-----------------------------------------|
+| un slice       | `map(f)`         | `sum`, `count`, `min`, `max`            |
+| `range(n)`, `range(a, b)` | `filter(f)` | `fold(inicial, (acc, x) => ...)` |
+| `zip(xs, ys)` (pares) |           | (o guardarlo: se recolecta en un slice) |
+
+Las funciones se pasan por nombre (`map(doble)`) o como funciones anónimas
+(`x => x * 2`, `(p, v) => p + v`). **Cada tubería se fusiona en un solo bucle**
+sin slices intermedios; LLVM además suele vectorizarla. Puedes verlo con
+`dunac ir --opt`.
+
+**Datos del sistema:** los escribe el runtime y los procesos solo los leen
+(declarándolos con `read`, como cualquier dato).
+
+| Dato | Contenido | Uso típico |
+|---|---|---|
+| `Time: float` | segundos desde el inicio | `read Time` |
+| `Args: []string` | argumentos del programa (`dunac run x.duna -- a b`) | `read Args` |
+| `Line: string` | cada línea de la entrada estándar | `on each(Line)` |
+| `InputEnd: bool` | se vuelve `true` al terminar la entrada | `on when(InputEnd)` |
+| `Key: string` | cada tecla, sin esperar Enter: `"a"`, `"ñ"`, `"enter"`, `"space"`, `"tab"`, `"backspace"`, `"esc"`, `"up"`, `"down"`, `"left"`, `"right"`... | `on each(Key)` |
+| `Message: NetMessage` | cada línea recibida por red: `{ client: int, text: string }` | `on each(Message)` |
+| `Connections: int` | clientes conectados | `on changed(Connections)` |
+
+`listen(puerto)` abre un puerto TCP (solo en esta máquina, 127.0.0.1);
+`send(client, text)` le escribe una línea a un cliente y `broadcast(text)`, a
+todos. Un programa no puede leer `Line` y `Key` a la vez. Mientras haya
+entrada por leer, un puerto abierto o ticks activos, el programa sigue corriendo.
+Con `Key`, la terminal pasa a modo raw y se restaura al terminar. Ver
+`examples/chat.duna` y `examples/pong.duna` (un pong en la terminal: teclado,
+física por ticks y dibujo con códigos ANSI, cada uno en su proceso).
+
+Otras funciones: `print(...)`, `exit(código?)`, `error("...")`, `len`, `abs`, `sqrt`,
+`sin`, `cos`, `tan`, `atan2(y, x)`, `floor`, `min(a, b)`, `max(a, b)`, `int`, `float`,
+`i32`, `u8`, `f32`, `listen`, `send`, `broadcast`, `window` y `capture_mouse`.
+
+## Gráficos
+
+Una ventana es otra fuente de datos del sistema, como `Key`: el programa no
+llama a ninguna biblioteca de C ni usa `unsafe`.
+
+| Dato | Contenido | Uso típico |
+|---|---|---|
+| `Frame: FrameInfo` | `{ number: int, dt: float }`, una vez por cuadro del monitor | `on changed(Frame)` |
+| `Screen: []i32` | la escribe el programa: ancho × alto colores `0xRRGGBB` | `write Screen` |
+| `Keys: []string` | las teclas apretadas ahora, por posición física (`"w"`, `"space"`, `"shift"`, `"ctrl"`...) | `read Keys` |
+| `Mouse: MouseState` | `{ x, y, dx, dy: float, left, right, middle: bool, wheel: int }`, en píxeles de `Screen` | `read Mouse` |
+| `Touches: []Touch` | los dedos sobre una pantalla táctil: `{ id: int, x, y: float }`, en píxeles de `Screen`; `id` no cambia mientras el dedo sigue apoyado | `read Touches` |
+
+`window(titulo, ancho, alto)` (en `init` o en un proceso) abre la ventana con ese
+tamaño lógico, escalada al mayor múltiplo entero que entre en el monitor. Con la
+ventana abierta, `Key` trae las teclas de la ventana (con la distribución del
+teclado: `"ñ"`, `"?"`). `capture_mouse(true)` esconde el cursor y lo deja fijo,
+para mirar con el ratón (entonces solo valen `dx` y `dy`). Cerrar la ventana
+termina el programa. En una pantalla táctil, el primer dedo también mueve `Mouse`
+(tocar es hacer clic); para varios dedos a la vez, como una palanca y un botón,
+está `Touches` (ver `examples/bastion_gpu`).
+
+Un proceso que escribe `Screen` en cada `Frame` es todo el bucle de dibujo; el
+runtime muestra `Screen` cuando cambia y espera el próximo cuadro del monitor
+(sincronización vertical). Como `Screen` se calcula con un `map`, cada cuadro se
+reparte entre todos los núcleos. El tamaño de `Screen` tiene que ser ancho × alto:
+si no, es un fallo que lo dice.
+
+Dos bibliotecas, escritas en Duna:
+
+- **`use graphics`**: colores (`graphics.rgb`, `rgbf`, `red`, `mix_color`,
+  `scale_color`...), imágenes y texturas (`Image`, `sample`) y texto con una
+  fuente propia de 5 × 7 con ñ, ¿ y ¡ (`text`, `over_text`).
+- **`use three`**: 3D por software (para 3D en la tarjeta gráfica, ver
+  [GPU: sandstorm](#gpu-sandstorm)). `three.draw3d(triangulos, camara, ancho, alto,
+  sombrear)` recorta contra el plano cercano, descarta las caras de espaldas, parte
+  la pantalla en bloques de 32 × 32 y, en cada píxel, se queda con el triángulo más
+  cercano y llama a `sombrear(Fragment)`: el sombreador es una función tuya que
+  recibe el punto, la normal, la textura (`u`, `v`) y una segunda coordenada (`s`,
+  `t`) para mapas de luz, con corrección de perspectiva. `box_triangles`
+  arma mundos con cajas.
+
+Ejemplos: `examples/ventana.duna` (fondo animado, el ratón y las teclas, en unas 80
+líneas) y **`examples/bastion/`**, un juego de disparos en primera persona al
+estilo de Quake: nivel de cajas con mapas de luz horneados con sombras al cargar,
+luces dinámicas, centinelas que te persiguen y disparan, botiquines, lava, HUD,
+pausa y reinicio (`load Partida`). La simulación son funciones puras
+(`simulacion.duna`) y el dibujo también (`dibujo.duna`); `bastion.duna` solo
+tiene los procesos. A 480 × 300 un cuadro tarda unos 6 ms con 8 hilos.
+`dunac run examples/bastion/bastion.duna` (o `-- bench` sin ventana).
+
+La ventana la abre el runtime con **SDL3**, que se carga al abrirla
+(`libSDL3.so.0`, `SDL3.dll` o `libSDL3.0.dylib`): compilar no la necesita, y un
+programa sin ventana tampoco. Si no está, `window` falla con un mensaje claro. En
+Void: `xbps-install SDL3`; en Debian y Ubuntu: `libsdl3-0`; en MSYS2:
+`mingw-w64-ucrt-x86_64-sdl3`. Las pruebas usan `SDL_VIDEODRIVER=dummy`, que no
+necesita pantalla.
+
+## GPU: sandstorm
+
+`use sandstorm` dibuja con la tarjeta gráfica (OpenGL 3.3), a la resolución real de
+la ventana. Se usa junto con `three` (cámara, cajas) y `graphics` (colores,
+imágenes), cada uno con su `use` y su prefijo. Igual que con `Screen`, el programa no llama a funciones de dibujo:
+escribe dos datos del sistema.
+
+| Dato | Contenido | Se escribe |
+|---|---|---|
+| `Gpu: GpuResources` | `{ meshes: []Mesh, textures: []Texture, shaders: []Shader }` | pocas veces (al empezar, al cambiar de nivel) |
+| `Drawing: Canvas` | `{ background: i32, draws: []Draw }`: lo que se dibuja en este cuadro | en cada cuadro |
+
+```
+Mesh     { vertices: []f32, attributes: []int, indices: []i32 }   // attributes: f32 por vértice de cada uno
+Texture  { width: int, height: int, px: []i32, smooth: bool }     // smooth: filtrado lineal y mipmaps
+Shader   { vertex: string, fragment: string, uniforms: []string } // GLSL 3.30
+Draw     { shader: int, mesh: int, textures: []int, values: []f32,
+           blend: int, instances: []f32, per_instance: []int, one_sided: bool }
+```
+
+Un `Draw` se refiere a los recursos de `Gpu` por su posición. Cada atributo de la
+malla llega al sombreador en `layout(location = 0)`, `1`...; las texturas, en
+`sampler2D texture0`, `texture1`...; y `values`, en los uniformes que nombra
+`Shader.uniforms`, en ese orden (un `mat4` consume 16, un `vec3` 3). El tipo de
+cada uniforme lo dice el sombreador. Si el texto GLSL no empieza con `#version`, se
+agrega `#version 330 core`. Los sombreadores se escriben cómodos con texto crudo
+(`` `...` ``).
+
+Lo que vale cero en un `Draw` es lo más simple (opaco, una sola copia, las dos caras),
+así que se puede escribir solo lo que hace falta: `Draw(shader: 1, mesh: 0,
+values: cam)`.
+
+- **`blend`**: `0` opaco, `1` transparencia (vidrio, agua: según la opacidad que
+  da el sombreador) y `2` suma (fuego, chispas). Se dibuja primero todo lo opaco y
+  después lo demás, en el orden de la lista y sin escribir la profundidad: si dos
+  transparentes se tapan, conviene ponerlos del más lejano al más cercano.
+- **`instances`** y **`per_instance`**: la misma malla muchas veces en un solo trazo.
+  `instances` tiene los valores de todas las copias, una tras otra, y `per_instance` cuántos tiene
+  cada atributo; llegan al sombreador desde `layout(location = 8)`, distintos en
+  cada copia. Con `per_instance` vacío hay una sola copia.
+- **`one_sided`**: no dibuja las caras de espaldas (las que en pantalla giran al
+  revés que el reloj). Las mallas de `three` ya vienen orientadas.
+
+El runtime sube a la GPU solo lo que cambió de `Gpu` (compara el contenido de cada
+recurso) y borra lo que ya no está. Un sombreador que no compila se informa con el
+mensaje de OpenGL y no dibuja; un trazo que se refiere a un recurso que no existe, o
+que da otra cantidad de valores, es un fallo que lo dice. Si el programa también
+escribe `Screen`, se dibuja encima, como una capa: el byte alto del color es la
+transparencia, y `sandstorm.transparent` deja ver el 3D (para el HUD). La ventana se abre
+en modo GPU si el programa escribe `Gpu` o `Drawing`.
+
+La biblioteca trae matrices (`camera_matrix` con la `Camera` de `three`,
+`translation_matrix`, `rotation_y`, `matrix_mul`...), mallas desde los triángulos
+y las cajas de `three` (`mesh_of_boxes`, `cube_mesh`), `texture_of(Image, smooth)`,
+y un sombreador listo con textura, una luz, transparencia y copias:
+`basic_shader()`, `basic_draw` y `instanced_draw` (con un `[]Instance`: posición,
+giro, escala y color de cada una). Los colores llevan la transparencia en el byte
+alto: `with_transparency(c, 0.5)`, y un tinte transparente hace transparente el
+trazo. Ejemplo: `examples/sandstorm/cubos.duna` (400 cubos en un solo trazo, dentro
+de un agua transparente, a 960 × 600 y al ritmo del monitor en una Intel Iris Xe).
+
+`DUNA_CAPTURE=cuadro.ppm` guarda el último cuadro al terminar; `tests/gpu/` lo usa
+para revisar colores en una ventana de verdad (se omite si no hay pantalla).
+
+## Recarga en caliente (experimental)
+
+`dunac run --live programa.duna` ejecuta el programa y vigila sus archivos (el
+programa y los módulos que usa). Al guardar uno, recompila y el programa sigue con
+el código nuevo **sin perder su estado**: en Bastión, cambias la gravedad y sigues
+en el mismo lugar, con la misma salud y los mismos centinelas.
+
+Funciona porque en Duna el estado está separado del código: todo lo que sobrevive
+de una onda a la siguiente está en las arenas, y entre ondas no hay ningún proceso
+a medias. Al recompilar, el programa termina la onda en curso, guarda sus arenas
+(con el formato de `unload ... to`) y sale; la versión nueva las retoma al
+cargarlas. Lo que conviene saber:
+
+- **Se conservan las arenas que escriben los procesos.** Las demás (texturas, un
+  nivel calculado, constantes) se recalculan, así que un cambio en sus valores
+  iniciales se ve enseguida. En una arena que se conserva, cambiar el valor inicial
+  de un dato no tiene efecto: el dato ya existe. Para volver a empezar, `load` de
+  nuevo (Bastión lo hace con R) o reinicia `dunac`.
+- **Los structs se emparejan por nombre de campo.** Un campo nuevo empieza en
+  cero (`0`, `0.0`, `false`, `""`, `[]`), uno quitado se descarta y uno que
+  cambió de tipo y no se puede leer vuelve a cero. Renombrar un campo es quitarlo
+  y agregar otro: pierde su valor.
+- **`init` se vuelve a ejecutar** (las arenas se cargan con lo guardado). Por eso
+  una ventana se cierra y se vuelve a abrir, y `Time` empieza de nuevo.
+- **Si el código nuevo tiene errores**, se muestran y sigue corriendo la versión
+  anterior.
+- Si el programa no termina su onda en 5 segundos (un bucle infinito), se
+  reinicia sin su estado.
+
+Es experimental: no forma parte de lo que el lenguaje garantiza y puede cambiar.
+Usa solo POSIX, así que debería andar en macOS y los BSD, pero solo se probó en
+Linux; en Windows todavía no funciona. `tests/vivo.sh` lo prueba.
+
+## Paralelismo
+
+El compilador ordena los procesos por **niveles**: si `a` escribe un dato que `b`
+lee, `b` va en un nivel posterior. Los procesos del mismo nivel no comparten datos
+que se escriban, así que el runtime los ejecuta a la vez en un pool de hilos
+(`dunac plan` muestra los niveles). Para que el programa siga siendo determinista:
+
+- la salida de los procesos que corren en paralelo se guarda en un buffer por
+  proceso y se imprime en el orden del plan;
+- cada hilo tiene su propia arena temporal, y las arenas de datos se protegen con
+  un mutex al crecer;
+- los procesos con efectos globales (`load`, `unload`, `start`, `stop`, `exit`,
+  `unsafe`) corren solos, después de los paralelos de su nivel;
+- un dato puede tener varios escritores: corren en orden fijo (el de declaración)
+  y nunca en paralelo entre sí. Si uno de ellos se activa con ese dato, corre
+  después de los demás, para ver lo que escribieron.
+
+### Oleadas
+
+El runtime corre los procesos en **oleadas**. Cada una la empieza un solo evento
+de afuera (el fin de `init`, una línea, el fin de la entrada, una tecla, un
+mensaje, una conexión, un cuadro o un instante de los ticks) y recorre el plan
+nivel por nivel, corriendo los procesos activados. El evento siguiente espera a
+que termine. Los ticks van en una grilla de milisegundos exactos, contada desde la
+oleada en que arrancó cada proceso: los que arrancan juntos vencen en los mismos
+instantes, y los ticks del mismo instante comparten oleada (un `tick(10ms)` y un
+`tick(20ms)` coinciden cada 20 ms). Así el agrupamiento no depende de cuándo
+despierta el programa. Un intervalo es siempre un entero de `ms` o `s`.
+
+La grilla empieza en el instante de la oleada donde corrió el `start`: el comienzo
+de `init`, la llegada del evento, o el instante **programado** del tick (aunque
+esa oleada corra tarde), así que lo que arranca un proceso con tick queda alineado
+con él. Lo que arranca con una línea o una tecla tiene su propia grilla.
+
+Si el programa se atrasa (un cálculo largo, una llamada a C que espera), al
+liberarse corren las oleadas atrasadas de la más vieja a la más nueva, pero
+**cada proceso corre una sola vez** y salta al siguiente punto de su grilla que
+no pasó, sin salirse de ella. Un proceso que arranca en un tick atrasado puede
+tener su primer vencimiento ya pasado, y corre enseguida. La ventana tampoco
+recupera cuadros atrasados. Por eso no hay **espiral de la muerte**: un proceso
+con `tick(10ms)` que tarda 30 ms corre una vez tras otra, sin acumular
+vencimientos, y entre vuelta y vuelta se atienden la entrada, las teclas y la
+red. Lo que cambia con el atraso es cuántos ticks se pierden: para medir tiempo
+conviene leer `Time` (o `Frame.dt`) en vez de contar ticks.
+
+Un proceso corre a lo sumo una vez por pasada. La única forma de despertar a uno que va antes en el plan es `load` (o
+`unsafe`), y entonces la oleada da otra pasada; `dunac plan` lo avisa
+(`↳ load Juego despierta a mostrar...`).
+
+`DUNA_TRACE=1` muestra en stderr cada oleada con su causa, los procesos que
+corrieron con su nivel y los datos que cambió cada uno, los `when` que no
+corrieron (y si fue por ser falsos o por ya ser verdaderos), los fallos y las
+segundas pasadas, intercalados con lo que imprime el programa:
+
+```
+── oleada 8: InputEnd
+   nivel 1  preparar  cambia: Celdas, Ancho, Alto
+── oleada 9: tick avanzar
+   nivel 2  avanzar  cambia: Celdas, Generacion
+   nivel 3  dibujar
+```
+
+### Publicación atómica
+
+Un proceso trabaja sobre copias locales de los datos que escribe (y al leerlos ve
+sus propias escrituras). Al terminar, publica todos sus cambios juntos. Nadie ve un
+estado a medias, y si el proceso falla no publica nada.
+
+### Fallos y supervisor
+
+Un proceso falla con `error("...")`, con `try` sobre un error o con un pánico
+(índice fuera de rango, división entre cero, `min` de un flujo vacío). Sus
+escrituras se descartan; los `print` y los `start`/`stop` que ya hizo no. El
+bloque `init` actúa como supervisor e indica qué hacer con cada proceso:
+
+```
+start despachar                       // stop (por defecto): el proceso se detiene
+start despachar on error continue     // sigue activo: la próxima activación corre normal
+start despachar on error exit         // el programa termina
+```
+
+El error se informa con el proceso y la línea. Si algún proceso se detuvo por un
+fallo, el programa termina con código 101. Fuera de los procesos (en `init`), un
+fallo termina el programa.
+
+`examples/paralelo.duna`: unos 130 ms con `DUNA_THREADS=1` y 45 ms con 4 hilos.
+
+`tests/hilos/fallos.duna` hace fallar procesos en hilos trabajadores mientras
+reciben eventos con `each`, y debe dar la misma salida con 1 y con 4 hilos.
+
+### Verificación de hilos
+
+`make hilos` busca carreras de datos con **ThreadSanitizer** y **Helgrind** dentro
+de un entorno glibc. En musl, TSan no arranca y Helgrind no reconoce los mutex.
+El entorno se prepara una vez, sin root, con `tests/glibc/preparar.sh`: descarga
+el rootfs oficial de Void (glibc), verifica su SHA-256 e instala gcc y valgrind
+en `~/.cache/duna-glibc`. Después se usa con bwrap mediante `tests/glibc/en-glibc.sh`.
+
+- `dunac build --tsan` instrumenta también el **código generado**, no solo el
+  runtime. Así TSan comprueba en ejecución la garantía del compilador de que los
+  procesos de un mismo nivel no comparten datos escritos.
+- Cada herramienta tiene un control que debe fallar: un runtime sin el mutex de
+  las arenas, y un programa cuyo IR se edita para forzar al mismo nivel dos
+  procesos que comparten un dato. Si algún control no se detecta, el script falla.
+
+**Dentro de un proceso:** una tubería de `map` sobre un slice, un `range` o un dato
+`soa` (por ejemplo `range(n) |> map(i => pesado(i))`) se compila en una función que
+calcula un tramo, y el runtime reparte los tramos entre hilos auxiliares cuando hay
+al menos 10 000 elementos (`DUNA_PAR_MIN` cambia el umbral). Cada elemento va a su
+posición, así que el resultado es el mismo con cualquier cantidad de hilos. Se
+reparte solo si las funciones no tienen efectos (`print`, `error`...) y el
+resultado no contiene strings ni slices; si un tramo falla (un índice fuera de
+rango), el fallo se lanza en el proceso cuando terminan todos. Si otro proceso ya
+está usando los hilos auxiliares, la tubería corre en el hilo propio.
+
+## unsafe
+
+`unsafe` habilita, de forma explícita y localizada, lo que el compilador prohíbe:
+
+```
+unsafe process mejorar           // puede formar parte de un ciclo de procesos
+    on changed(Error) ...
+
+extern fn exp(x: float) float    // función de C (libc, libm o -lmibiblioteca)
+
+fn exponencial(x: float) float = unsafe { exp(x) }  // llamar extern requiere unsafe
+fn rapido(xs: []float, i: int) float = unsafe { xs[i] }  // sin comprobar rangos
+```
+
+- **Ciclos:** un ciclo entre procesos es un error, salvo que alguno de ellos sea
+  `unsafe process`. El ciclo se corta en ese proceso: corre primero, con el valor
+  anterior de lo que recibe, y se reactiva cuando cambia. El runtime itera hasta
+  que los datos dejan de cambiar. Si nunca se estabilizan, el programa termina
+  con un error. Ver `examples/unsafe.duna` (método de Newton).
+- **extern fn:** declara una función de C. Los parámetros y el retorno son
+  números (`int` es `int64_t`, `i32` es `int32_t`, `u8` es `uint8_t`, `f32` es
+  `float`...), `bool` o punteros; sin tipo de retorno, devuelve nada.
+- **Bibliotecas de C:** `examples/cripta/` es un juego en 3D estilo raycaster
+  (texturas, piso y techo, orbes con halo, minimapa) que abre su ventana con SDL2
+  sin una línea de C. El motor (`motor.duna`) es Duna puro y calcula cada cuadro
+  en todos los núcleos (640×400: unos 600 cuadros por segundo con 8 hilos, 150
+  con uno); los procesos que llaman a SDL son `unsafe` y corren solos, en el hilo
+  principal. `dunac run examples/cripta/cripta.duna -lSDL2` (o `-- bench` para
+  medir sin ventana). Para gráficos ya no hace falta: ver [Gráficos](#gráficos).
+- **`unsafe { ... }`:** dentro no se comprueban índices ni divisiones entre cero,
+  y se pueden llamar funciones extern. Un proceso que usa `unsafe` corre solo.
+- **Punteros crudos** (`*T`), solo dentro de `unsafe`:
+
+  ```
+  extern fn malloc(n: int) *u8
+  extern fn free(p: *u8)
+
+  unsafe {
+      let p = ptr(xs)               // dirección del primer elemento de un slice
+      let x = p[2]                  // leer (sin comprobar nada)
+      let q = p + 3                 // aritmética en elementos; q - p es 3
+      let buf: *int = malloc(32)    // *u8 se convierte a cualquier *T (como void*)
+      buf[0] = 42                   // escribir a través del puntero
+      print(as_slice(buf, 4), is_null(buf))
+      free(buf)
+  }
+  ```
+
+  Los punteros pueden estar en variables, parámetros y funciones `extern`, pero no
+  en datos, campos ni slices. Escribir con un puntero en la memoria de un dato
+  saltea la publicación atómica: es responsabilidad de quien lo hace.
+
+## Archivos
+
+`unload Partida to "partida.txt"` guarda los datos de la arena antes de
+descargarla, uno por línea, con la misma sintaxis de Duna:
+
+```
+Nivel = 3
+Titulo = "partida \"3\"\ncon ñ"
+Jugadores = [Jugador(nombre: "ana", pos: 1.25)]
+Stock = ["leche": 2, "pan": 3]
+```
+
+`load Partida from "partida.txt"` carga la arena y toma de ahí los datos que
+encuentre; los que falten (o todos, si el archivo no existe) toman su valor
+inicial. Se ignoran las líneas vacías, los comentarios `//` y los nombres
+desconocidos. Un archivo mal formado es un fallo que indica el archivo y la línea.
+
+**El formato es estable**, para que un archivo siga sirviendo cuando el programa
+cambia:
+
+- La primera línea es `// duna: guardado 1`, la versión del formato. Un
+  programa no carga un archivo de una versión más nueva que la suya (falla con un
+  mensaje que lo dice); uno sin esa línea se lee como de la versión 1.
+- Los datos se escriben sin el prefijo de su módulo (`Puntos`, no `geo.Puntos`),
+  y al leer se acepta con o sin prefijo, igual que en los structs y las variantes
+  (`geo.Punto(...)`): el nombre del tipo dentro de un valor es informativo.
+- Un struct con `campo:` se lee por nombre: los campos que faltan quedan en cero
+  (`0`, `""`, `false`, `[]`, la primera variante), los que sobran se ignoran y el
+  orden no importa. Sin `campo:`, los valores van en el orden de la declaración.
+- Cambiar el tipo de un dato o de un campo, o quitar una variante que el archivo
+  usa, no se adivina: la carga falla con la línea del archivo.
+- Un diccionario se puede escribir con las claves en cualquier orden: al leerlo
+  se ordena, y si una clave se repite, gana la última.
+El archivo se escribe en uno temporal que luego se renombra, así que nunca queda a
+medias. Dentro de un proceso, para guardar una arena hay que leer todos sus
+datos. `from` y `to` no son palabras clave.
+
+## Memoria
+
+Cada arena reserva memoria avanzando un puntero y la libera completa al
+descargarse (`unload`) o recargarse (`load`). Los valores intermedios (tuberías,
+`let`, resultados de `fn`) van a la arena temporal de cada hilo, que se vacía
+después de cada proceso. Los resultados que se guardan en un dato van a la arena
+de ese dato.
+
+Cada dato de tipo slice tiene dos buffers en su arena: el **publicado** y uno **de
+trabajo**. Si un proceso asigna el dato una sola vez desde una tubería
+(`Xs = Ys |> map(...)`), la tubería escribe directamente en el buffer de trabajo, y
+publicar es intercambiar los dos buffers, sin copiar. En los demás casos, el valor
+se copia al buffer de trabajo al publicar. El buffer publicado nunca se modifica en
+su lugar, así que si el proceso falla queda intacto. Cuando un buffer necesita más
+espacio:
+
+- su capacidad se **duplica**, así que lo que queda abandonado en la arena suma
+  menos que el bloque actual;
+- si el bloque es lo último que se reservó en la arena, **crece en su lugar**,
+  sin copiar ni abandonar nada;
+- si el slice se achica, conserva su capacidad y la reutiliza.
+
+Así, la memoria de una arena queda acotada a un múltiplo pequeño del tamaño máximo
+de sus datos, aunque un proceso con `tick` corra durante horas. Con
+`DUNA_MEMORY=1`, el programa informa al terminar cuánta memoria usó y reservó
+cada arena. `make test` incluye pruebas con límites (`tests/memoria/`).
+
+| `tests/memoria/`   | sin duplicar | un buffer | dos buffers (actual) |
+|--------------------|-------------:|----------:|---------------------:|
+| `crece.duna`       | 512 MiB      | 8 MiB     | 32 MiB               |
+| `intercalados.duna`| 1022 MiB     | 30 MiB    | 30 MiB               |
+
+Los datos que contienen strings (un `string`, un struct con strings o un
+`[]string`) tienen además un buffer de texto doble: al publicar, los bytes de sus
+strings se copian al de trabajo y se intercambian. Así la memoria queda acotada
+aunque el texto cambie en cada tick (`tests/memoria/textos.duna`: 64 KiB después
+de 2000 vueltas).
+
+Con dos buffers que se alternan, solo uno puede crecer en su lugar, por eso
+`crece.duna` reserva más que con un solo buffer. A cambio, publicar no copia y un
+fallo nunca deja un dato a medias.
+
+**Agregar al final** (`Filas = Filas + [Line]`, o un proceso `update Filas` cuyo
+cuerpo es `Filas + [...]`) no copia el slice: si el buffer publicado tiene lugar,
+los elementos nuevos se escriben después de su final, donde nadie los ve, y
+publicar solo cambia el largo (y, con strings, copia solo los bytes de los textos
+nuevos). Si el proceso falla, el largo publicado no cambió y el dato queda igual.
+Cuando no hay lugar, se copia una vez a un buffer del doble de capacidad, así que
+cada elemento cuesta lo mismo en promedio. Juntar 80 000 líneas de la entrada pasó
+de 67 s a 0,05 s; un millón tarda 0,6 s.
+
+## Lo que revisa el compilador
+
+- Un proceso solo lee lo que declara en `read`/`update` (o en su trigger), y
+  solo escribe lo que declara en `write`/`update`. `write` es solo escritura.
+- Las `fn` son puras: no leen ni escriben datos, ni usan `print`, `exit`, `load`...
+- **Recursión de cola garantizada:** si una `fn` se llama a sí misma como último
+  paso (el valor de la función, o de una rama de un `if` que es ese valor), la
+  llamada se convierte en un salto: no usa pila, aun con `-O0`. Así se escriben
+  los bucles: `fn suma(n: int, acc: int) int = if n == 0 { acc } else { suma(n - 1, acc + n) }`.
+- **Valores iniciales y arranque:** todo dato lleva valor inicial. `init` no puede
+  usar un dato antes del `load` de su arena (una carga dentro de un `if` solo
+  cuenta dentro de ese `if`), y es un error que un proceso use una arena que
+  nunca se carga.
+- **Errores:** todo `!T` se maneja con `try` o `else`; `try` solo en funciones que
+  devuelven `!T` (o en procesos); `!T` no se guarda en datos ni variables.
+- `var` solo dentro de procesos; `let` no se reasigna.
+- **Ciclos:** si los procesos forman un ciclo de dependencias, es un error (salvo
+  con `unsafe process`), y el mensaje indica qué dato causa cada paso del ciclo.
+- Structs: campos inexistentes (con sugerencia), cantidad de campos al construir,
+  operadores con tipos incompatibles, structs que se contienen a sí mismos.
+- Orden de ejecución: si `a` escribe un dato que `b` lee, `a` corre antes.
+- Avisos: datos declarados y no usados, procesos que nunca se inician, valores
+  descartados, `update` que podría ser `write`.
+- Sugerencias para nombres mal escritos (`¿quisiste decir 'Contador'?`).
+- En ejecución: índice fuera de rango, división entre cero y `min`/`max` de un
+  flujo vacío hacen fallar el proceso, con un mensaje que indica la línea y el
+  proceso (ver "Fallos y supervisor").
+
+## Respuestas a las preguntas abiertas
+
+| Pregunta | Decisión |
+|---|---|
+| Escritores múltiples | Permitidos, en orden fijo (el de declaración); nunca en paralelo entre sí. Con `changed` se ve el último valor; con `each`, todos. |
+| Activaciones solapadas | Se fusionan por defecto (`changed`); `each` encola los valores. |
+| Lectura durante escritura | Publicación atómica al terminar cada proceso. |
+| Fallos | Errores como valores (`!T`, `try`, `else`) e `init` como supervisor (`stop` por defecto). |
+| Memoria en fn | Arena implícita: los resultados van a la arena del dato que los guarda; los intermedios, a la arena temporal. |
+| Mutabilidad | Inmutable por defecto (`let`); `var` solo dentro de procesos. |
+| Orden de arranque | Valores iniciales obligatorios. Al cargar una arena, sus datos cuentan como publicados (despiertan a `changed` y a `each`). El compilador verifica el orden de `load` en `init`. |
+| Determinismo | Orden topológico fijo por niveles (el orden de declaración desempata). Los procesos paralelos de un nivel no comparten datos escritos y su salida se imprime en orden: el resultado es el mismo con 1 o con N hilos. |
+| Auto-activación | Un proceso no se reactiva por sus propias escrituras (`update X` con `on changed(X)` no hace un bucle infinito). |
+| Fin del programa | Cuando no queda nada pendiente ni ticks activos, o con `exit()`. |
+
+## Benchmark: 3 millones de cubos
+
+`bench/cubos.duna` simula la caída de cubos que entran de a 10 000 por cuadro
+hasta llegar a 3 millones: gravedad, choque con el plano `y = 0`, restitución 0.5,
+rozamiento al tocar el suelo y reposo cuando el rebote es pequeño (sin rotación
+ni choques entre cubos). Paso fijo de 1/60 s; los cuadros corren sin esperar y los
+FPS son cuadros simulados por segundo de reloj, sin dibujar.
+
+```sh
+dunac run bench/cubos.duna             # DUNA_THREADS=1 para un solo hilo
+```
+
+En un i7-1165G7 (4 núcleos, 8 hilos), con 3 millones de cubos:
+
+| | 1 hilo | 2 hilos | 8 hilos |
+|---|---|---|---|
+| `float` (48 bytes por cubo) | 88 FPS | 133 FPS | 123 FPS |
+| `f32` (24 bytes por cubo)   | 119 FPS | 216 FPS | 243 FPS |
+
+Desde 2 hilos el límite es la memoria: cada cuadro lee y escribe todos los cubos
+(288 MB con `float`, unos 38 GB/s a 133 FPS), por eso `f32` casi duplica. Con
+`-march=native` da lo mismo (±5 %): ya con un hilo se mueven unos 27 GB/s.
+
+## Herramientas
+
+- `dunac build -g` agrega información de depuración DWARF: cada `fn`, proceso e
+  `init` es un subprograma, y cada instrucción lleva su línea y columna en el
+  archivo `.duna`, así que un depurador o `llvm-symbolizer` muestran las líneas
+  del programa.
+- `dunac fmt programa.duna` muestra el código formateado; con `-w` reescribe el
+  archivo. Ajusta la sangría (4 espacios por bloque, corchete abierto o línea que
+  continúa la anterior), quita los espacios del final y deja como mucho una línea
+  en blanco seguida. No cambia nada dentro de las líneas.
+- El parser se recupera de los errores de sintaxis: descarta la instrucción o la
+  declaración con el error y sigue, así se ven varios errores de una vez.
+- `dunac lsp` es un servidor LSP por stdin/stdout: al abrir o cambiar un archivo
+  publica sus errores y avisos (con el mismo análisis que `dunac check`, módulos
+  incluidos), y formatea el documento como `dunac fmt`. En Neovim, por ejemplo:
+  `vim.lsp.start({ name = "dunac", cmd = { "dunac", "lsp" } })` en un autocmd de
+  `FileType duna`.
+- Resaltado de sintaxis: `editores/vim` (copiarlo a `~/.vim/`) y `editores/vscode`
+  (una gramática TextMate, que también sirve para otros editores).
+
+## Dialecto MLIR
+
+`mlir/` define el dialecto `duna` (con ODS, `mlir/DunaOps.td`): el tipo
+`!duna.stream<T>` y las operaciones `duna.range`, `duna.map`, `duna.filter`,
+`duna.sum`, `duna.count` y `duna.yield`. `make mlir` compila `mlir/duna-opt`
+(todo MLIR más dos pases propios) y prueba el camino completo:
+
+- `--duna-fuse` funde `map` consecutivos en uno (una sola pasada por elemento).
+- `--duna-lower` baja `sum`/`count` de una tubería a `scf.parallel` con reducción;
+  los `filter` quedan como `scf.if` dentro del cuerpo, así que cada elemento se
+  calcula solo y el bucle se puede repartir entre hilos (`--convert-scf-to-openmp`)
+  o volver secuencial (`--convert-scf-to-cf`).
+
+`dunac mlir programa.duna` emite en el dialecto las `fn` numéricas (tuberías sobre
+`range`, aritmética, `if`, `let` y llamadas); las demás quedan como un comentario
+que dice por qué. `tests/mlir.sh` compila `tests/mlir/*.duna` por este camino, en
+secuencial y con OpenMP, y compara con `dunac run`. El compilador principal sigue
+generando LLVM IR directamente; el dialecto cubre por ahora las tuberías puras.
+
+## Cómo está hecho
+
+```
+src/lexer.cpp     tokens; saltos de línea significativos, como en Go
+src/parser.cpp    descenso recursivo → AST (src/ast.h)
+src/sema.cpp      nombres, tipos, structs, errores (!T), permisos read/write, arranque, niveles y ciclos
+src/codegen.cpp   AST → LLVM IR (texto); fusión de tuberías
+src/main.cpp      LLVM como biblioteca: verifica, optimiza (-O2), emite .o y enlaza
+src/mlir.cpp      dunac mlir: fn numéricas → dialecto duna (mlir/: ODS, pases, duna-opt)
+src/fmt.cpp       dunac fmt: sangría y espacios
+src/lsp.cpp       dunac lsp: diagnósticos y formato por JSON-RPC
+src/jit.cpp       dunac jit: compila en memoria con ORC (el JIT de LLVM) y corre el
+                  programa con el runtime que va dentro de dunac
+src/vivo.cpp      dunac run --live: vigila los archivos, recompila y relanza
+src/sistema.cpp   lo que cambia entre sistemas: procesos, rutas y argumentos
+src/idioma.cpp    el idioma de los mensajes: M("texto en español") da su traducción de
+                  src/mensajes_en.inc si el idioma es inglés (el runtime, igual, con
+                  runtime/mensajes_en.inc)
+runtime/duna_rt.c arenas, planificador por niveles con pool de hilos, ticks, colas de each,
+                  fallos (setjmp/longjmp) y supervisor, print, archivos y recarga en caliente
+runtime/ventana.c la ventana: carga SDL3 al abrirla y publica Frame, Keys y Mouse
+runtime/sandstorm.c la GPU con OpenGL 3.3: sube Gpu y dibuja Drawing (y Screen encima)
+```
+
+**`dunac jit`.** `dunac run` escribe un ejecutable y lo lanza; `dunac jit` compila
+el programa en memoria y lo corre dentro del mismo `dunac`, que lleva el runtime
+compilado adentro. Es el primer paso para un Duna en Android como app propia
+(Android no deja ejecutar archivos que la app crea, pero sí código compilado en
+memoria). Cómo encaja: el runtime se compila otra vez con `-DDUNA_JIT`, y en vez de
+enlazarse con las tablas del programa las busca en el JIT a través de punteros
+(`runtime/programa_jit.h`); el Makefile genera una tabla con la dirección de cada
+función `duna_*` del runtime, que el JIT ofrece al código del programa. Al salir no
+corren los destructores de las bibliotecas (`runtime/salida_jit.h`): un driver de
+OpenGL puede cargar otro LLVM, y con musl los dos se pisan. `make test` corre los
+ejemplos y los programas de prueba también por el JIT. Sin `--live`, `--tsan` ni
+`--target`.
+
+Cada dato es una variable global; cada proceso es una función
+`void proc.X()`; cada struct es un tipo con nombre de LLVM. El compilador genera
+tablas (procesos ordenados por nivel, qué procesos despierta cada dato, qué arenas
+necesita cada proceso y cuáles deben correr solos) que el runtime recorre. Las arenas reservan memoria avanzando un puntero y se liberan de una vez.
+
+## Plataformas
+
+En Linux, macOS y los BSD, Duna usa solo POSIX (hilos, `poll`, `termios`, sockets)
+y LLVM, que genera código para el sistema donde corre `dunac`. La ventana usa
+SDL3, que el runtime carga recién al abrirla, y en modo GPU, OpenGL 3.3 a través de
+SDL3. Lo que cambia según el sistema está resuelto
+en el código:
+
+- La carpeta de `dunac` (para encontrar `duna_rt.o` y `lib/`): `/proc/self/exe` en
+  Linux, `_NSGetExecutablePath` en macOS, `sysctl` en FreeBSD, `/proc/curproc` en
+  NetBSD y, si nada de eso existe, la ruta con que se lo llamó.
+- Escribir a un cliente que se desconectó no debe matar el programa: `MSG_NOSIGNAL`
+  en Linux y los BSD, `SO_NOSIGPIPE` en macOS y, si no hay ninguno, `SIGPIPE`
+  ignorada.
+
+Probado en Linux x86-64 con musl y con glibc, más la variante del runtime sin
+`MSG_NOSIGNAL` (la de macOS). En macOS y FreeBSD no está probado de verdad: el
+código está, pero falta correr ahí `make test` (que necesita `timeout`, de
+coreutils).
+
+**Android**, con dos apps al estilo de LÖVE: un **ejecutor** (`dunac jit` con
+ventanas, OpenGL ES y toques) y un **IDE** (editor con los errores en vivo, proyectos
+y el tutorial), probados en un teléfono: ver [android/README.md](android/README.md).
+
+También con Termux (clang y LLVM de sus paquetes): ver [TERMUX.md](TERMUX.md).
+Funciona lo de consola; las ventanas y la GPU no. El runtime evita `aligned_alloc`
+(Termux compila para Android 7, y llegó en Android 9) y el Makefile usa la
+biblioteca compartida de LLVM si no están las estáticas. Sin probar en un teléfono.
+
+**Windows** (10 y 11, 64 bits) se compila con MSYS2 UCRT64: ver [WINDOWS.md](WINDOWS.md).
+Lo propio de Windows está en `src/sistema.cpp` (procesos, rutas y argumentos en
+UTF-8) y en bloques `#ifdef _WIN32` del runtime: winpthreads para los hilos,
+Winsock y `WSAPoll` para la red, y la API de consola para la entrada, que lee un
+hilo aparte y pasa por un par de sockets locales para que el bucle espere todo
+junto. Un fallo vuelve con `__builtin_longjmp`, porque el `longjmp` de MinGW
+desenrolla la pila con SEH. Los `.exe` se enlazan estáticos y con pila de 8 MiB.
+
+`make windows` lo prueba desde Linux: `dunac --target=x86_64-w64-windows-gnu`
+genera ejecutables de Windows, que se enlazan con MinGW-w64 y se corren con wine
+(ejemplos, `tests/programas`, `tests/ejecucion` y el tutorial). Falta probar en un
+Windows real la consola interactiva (`Key` y `Line` escritas a mano) y
+`dunac.exe` mismo.
