@@ -52,7 +52,8 @@ espera con ella: no corren otros procesos ni se atienden ticks, teclas o líneas
 nuevas. Las líneas, teclas y mensajes que llegan mientras tanto no se pierden:
 se atienden después, cada uno en su propia oleada. Los ticks, en cambio, no se
 acumulan: un `tick(10ms)` trabado 100 ms no corre diez veces seguidas al volver,
-sino que sigue con su ritmo. Para leer de afuera sin trabar el programa están los
+sino una sola, y sigue con su ritmo (los detalles están en «Cuando el programa se
+atrasa», en el capítulo 9). Para leer de afuera sin trabar el programa están los
 datos del sistema del capítulo 11.
 
 ## Sin comprobaciones

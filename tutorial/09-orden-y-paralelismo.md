@@ -125,7 +125,9 @@ Juntas, para predecir qué pasa en cualquier oleada:
    que sus ticks coinciden de forma exacta: un `tick(10ms)` y un `tick(20ms)`
    vencen juntos cada 20 ms y corren en la **misma** oleada, y en paralelo si no
    se pisan. Los ticks de instantes distintos nunca se juntan. Esto no depende de
-   cuándo despierte el programa, así que cada vez agrupa igual.
+   cuándo despierte el programa, así que cada vez agrupa igual. (Más abajo, en
+   «Cuando el programa se atrasa», está dónde empieza cada grilla y qué pasa si
+   el programa no llega a tiempo.)
 3. **Niveles en orden.** La oleada recorre el plan de `dunac plan` nivel por
    nivel, y en cada nivel corren los procesos activados: primero los que pueden ir
    en paralelo, después los que corren solos, en orden de declaración.
@@ -152,6 +154,66 @@ Juntas, para predecir qué pasa en cualquier oleada:
                       ↳ corre solo: usa load
                       ↳ load Juego despierta a mostrar, que va antes en el plan: corre en una segunda pasada de la oleada
    ```
+
+### Dónde empieza la grilla
+
+Un intervalo de tick es siempre un entero de `ms` o de `s` (`tick(1.5ms)` no
+compila), así que todos los vencimientos caen en milisegundos exactos. El punto de
+partida de cada proceso depende de dónde se ejecuta su `start`:
+
+| `start` en... | La grilla empieza en... |
+|---|---|
+| `init` | el momento en que empezó `init` |
+| una oleada de un evento (línea, tecla, mensaje, cuadro...) | el momento en que llegó ese evento |
+| una oleada de tick | el instante **programado** de ese tick, aunque la oleada corra tarde |
+
+Así, todo lo que arranca en `init` queda alineado, y lo que arranca un proceso con
+tick queda alineado con él. Lo que arranca al llegar una línea tiene su propia
+grilla: no coincide con las demás salvo por casualidad. Si necesitas que dos
+procesos venzan juntos, arráncalos en la misma oleada.
+
+### Cuando el programa se atrasa
+
+A veces una oleada tarda más de lo previsto: un cálculo pesado, una llamada a C
+que espera (capítulo 13), una máquina ocupada. Cuando el programa se libera,
+pueden quedar varios vencimientos atrasados. Las reglas:
+
+- **Las oleadas atrasadas corren en orden**, de la más vieja a la más nueva, y
+  los ticks del mismo instante siguen juntos.
+- **Cada proceso corre una sola vez** por atraso, aunque se haya perdido varios
+  vencimientos: un `tick(10ms)` trabado 100 ms corre una vez, no diez. Después
+  salta al siguiente punto de su grilla que todavía no pasó, así que sigue
+  alineado con los demás.
+- **Un proceso que arranca en un tick atrasado** empieza su grilla en el instante
+  programado de ese tick, no en la hora real. Si el atraso es mayor que su
+  intervalo, su primer tick ya está vencido y corre enseguida.
+- La ventana hace lo mismo con los cuadros: un cuadro atrasado no se recupera.
+
+Con un `tick(10ms)` y un `tick(15ms)` arrancados en `init`, y un tercer proceso
+que traba el programa 100 ms a los 25 ms, la traza se ve así:
+
+```text
+── oleada 5: tick trabar     (el instante 25; traba hasta los ~125 ms)
+── oleada 6: tick a, b       (el 30, atrasado: a y b corren una vez cada uno)
+── oleada 7: tick tarde      (lo arrancó trabar: su grilla empieza en el 25)
+...
+── oleada 10: tick b, tarde  (el 135: siguen alineados)
+```
+
+Lo que **sí** depende del atraso es cuántos vencimientos se pierden: con un
+atraso más largo se saltan más, y un proceso que cuenta ticks cuenta menos. Si
+el tiempo importa, no cuentes ticks: lee `Time` (con `read Time`, los segundos
+desde que empezó el programa; capítulo 11) o, con ventana, el campo `dt` de
+`Frame` (capítulo 14), que dicen cuánto pasó de verdad.
+
+**Sin espiral de la muerte.** En muchos motores, un cuadro lento deja pendientes
+más cuadros, ponerse al día cuesta más y el atraso crece sin parar. En Duna no
+pasa, porque los vencimientos perdidos no se acumulan: si un proceso con
+`tick(10ms)` tarda 30 ms en cada vuelta, corre una vez tras otra (una cada 30 ms,
+no tres) y el programa no se hunde. Entre vuelta y vuelta se atienden las
+líneas, las teclas y los mensajes, que nunca esperan más que una oleada. El
+precio es que ese proceso corre menos veces de las que pediste: si eso importa,
+hazlo más liviano, o reparte el trabajo en tuberías que corran en paralelo.
 
 Con `DUNA_TRACE=1` (capítulo 7) se ve cada una de estas reglas en acción: la
 causa de cada oleada, los procesos que corren, los `when` que no corren y por

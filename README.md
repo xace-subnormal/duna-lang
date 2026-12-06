@@ -514,8 +514,25 @@ que termine. Los ticks van en una grilla de milisegundos exactos, contada desde 
 oleada en que arrancó cada proceso: los que arrancan juntos vencen en los mismos
 instantes, y los ticks del mismo instante comparten oleada (un `tick(10ms)` y un
 `tick(20ms)` coinciden cada 20 ms). Así el agrupamiento no depende de cuándo
-despierta el programa. Un proceso atrasado salta los vencimientos perdidos sin
-salirse de la grilla. Un proceso corre a lo sumo una vez por pasada. La única forma de despertar a uno que va antes en el plan es `load` (o
+despierta el programa. Un intervalo es siempre un entero de `ms` o `s`.
+
+La grilla empieza en el instante de la oleada donde corrió el `start`: el comienzo
+de `init`, la llegada del evento, o el instante **programado** del tick (aunque
+esa oleada corra tarde), así que lo que arranca un proceso con tick queda alineado
+con él. Lo que arranca con una línea o una tecla tiene su propia grilla.
+
+Si el programa se atrasa (un cálculo largo, una llamada a C que espera), al
+liberarse corren las oleadas atrasadas de la más vieja a la más nueva, pero
+**cada proceso corre una sola vez** y salta al siguiente punto de su grilla que
+no pasó, sin salirse de ella. Un proceso que arranca en un tick atrasado puede
+tener su primer vencimiento ya pasado, y corre enseguida. La ventana tampoco
+recupera cuadros atrasados. Por eso no hay **espiral de la muerte**: un proceso
+con `tick(10ms)` que tarda 30 ms corre una vez tras otra, sin acumular
+vencimientos, y entre vuelta y vuelta se atienden la entrada, las teclas y la
+red. Lo que cambia con el atraso es cuántos ticks se pierden: para medir tiempo
+conviene leer `Time` (o `Frame.dt`) en vez de contar ticks.
+
+Un proceso corre a lo sumo una vez por pasada. La única forma de despertar a uno que va antes en el plan es `load` (o
 `unsafe`), y entonces la oleada da otra pasada; `dunac plan` lo avisa
 (`↳ load Juego despierta a mostrar...`).
 
