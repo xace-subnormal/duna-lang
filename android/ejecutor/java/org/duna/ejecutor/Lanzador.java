@@ -32,7 +32,7 @@ import java.util.zip.ZipInputStream;
 //   - abierto desde otra app (un .duna, o un .zip con el programa y sus módulos; el
 //     extra "principal" dice cuál correr, si no es el de arriba);
 //   - con el extra "ruta": un .duna que la app puede leer, que corre en su carpeta
-//     (para probar por adb, en /sdcard/Android/data/org.duna.ejecutor/files);
+//     (para probar por adb, en /sdcard/Android/data/io.github.xace_subnormal.duna.ejecutor/files);
 //   - sin nada: muestra los ejemplos que trae la app.
 // El modo de carga (optimizado o rápido) se elige con un interruptor y se recuerda;
 // quien abre un programa puede pedir uno con el extra booleano "optimizar".

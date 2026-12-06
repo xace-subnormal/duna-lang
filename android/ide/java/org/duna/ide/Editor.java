@@ -50,9 +50,10 @@ import java.util.zip.ZipOutputStream;
 // puente "Duna" con los proyectos. Cada proyecto es una carpeta en
 // files/proyectos con sus .duna (puede tener subcarpetas); el archivo .principal
 // dice desde cuál se corre. Correr es mandarle el proyecto en un .zip al ejecutor
-// (org.duna.ejecutor), que lo abre en su propio proceso.
+// (io.github.xace_subnormal.duna.ejecutor), que lo abre en su propio proceso.
 public class Editor extends Activity {
-    static final String EJECUTOR = "org.duna.ejecutor";
+    // El id de la app del ejecutor; sus clases de Java siguen en org.duna.ejecutor.
+    static final String EJECUTOR = "io.github.xace_subnormal.duna.ejecutor";
     private WebView web;
     private File raiz;
 
@@ -75,7 +76,7 @@ public class Editor extends Activity {
     protected void onStart() {
         super.onStart();
         try {
-            Intent i = new Intent().setComponent(new ComponentName(EJECUTOR, EJECUTOR + ".Revisor"));
+            Intent i = new Intent().setComponent(new ComponentName(EJECUTOR, "org.duna.ejecutor.Revisor"));
             bindService(i, conexion, BIND_AUTO_CREATE);
         } catch (SecurityException e) {
             // Sin el permiso (otra firma): el editor anda igual, sin marcar errores.
@@ -419,7 +420,7 @@ public class Editor extends Activity {
             try {
                 File zip = empaquetar(p);
                 Intent i = new Intent(Intent.ACTION_VIEW);
-                i.setComponent(new ComponentName(EJECUTOR, EJECUTOR + ".Lanzador"));
+                i.setComponent(new ComponentName(EJECUTOR, "org.duna.ejecutor.Lanzador"));
                 i.setDataAndType(uri(zip), "application/zip");
                 i.putExtra("principal", Editor.this.principal(p));
                 i.putExtra("optimizar", optimizar);

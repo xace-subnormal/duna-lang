@@ -2,7 +2,7 @@
 <!-- El ejecutor de Duna: Lanzador recibe el programa y Programa lo corre (con SDL3)
      en su propio proceso. Ver android/README.md. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="org.duna.ejecutor">
+    package="io.github.xace_subnormal.duna.ejecutor">
 
     <uses-feature android:glEsVersion="0x00030000" android:required="true" />
     <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
@@ -10,8 +10,8 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- El IDE revisa los programas con el servicio Revisor: solo apps con la misma
          firma. Lo declaran las dos apps, así no importa cuál se instala primero. -->
-    <permission android:name="org.duna.permiso.REVISAR" android:protectionLevel="signature" />
-    <uses-permission android:name="org.duna.permiso.REVISAR" />
+    <permission android:name="io.github.xace_subnormal.duna.permiso.REVISAR" android:protectionLevel="signature" />
+    <uses-permission android:name="io.github.xace_subnormal.duna.permiso.REVISAR" />
 
     <application
         android:label="Duna"
@@ -22,7 +22,7 @@
         android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
 
         <activity
-            android:name=".Lanzador"
+            android:name="org.duna.ejecutor.Lanzador"
             android:exported="true"
             android:launchMode="singleTask">
             <intent-filter>
@@ -42,7 +42,7 @@
         </activity>
 
         <activity
-            android:name=".Programa"
+            android:name="org.duna.ejecutor.Programa"
             android:process=":programa"
             android:exported="false"
             android:theme="@android:style/Theme.Black.NoTitleBar.Fullscreen"
@@ -50,9 +50,9 @@
             android:configChanges="layoutDirection|locale|grammaticalGender|fontScale|fontWeightAdjustment|orientation|uiMode|screenLayout|screenSize|smallestScreenSize|keyboard|keyboardHidden|navigation" />
 
         <service
-            android:name=".Revisor"
+            android:name="org.duna.ejecutor.Revisor"
             android:process=":revisor"
             android:exported="true"
-            android:permission="org.duna.permiso.REVISAR" />
+            android:permission="io.github.xace_subnormal.duna.permiso.REVISAR" />
     </application>
 </manifest>
