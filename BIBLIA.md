@@ -958,12 +958,12 @@ coreutils).
 ventanas, OpenGL ES y toques) y un **IDE** (editor con los errores en vivo, proyectos
 y el tutorial), probados en un teléfono: ver [android/README.md](android/README.md).
 
-También con Termux (clang y LLVM de sus paquetes): ver [TERMUX.md](TERMUX.md).
+También con Termux (clang y LLVM de sus paquetes): ver [docs/termux.md](docs/termux.md).
 Funciona lo de consola; las ventanas y la GPU no. El runtime evita `aligned_alloc`
 (Termux compila para Android 7, y llegó en Android 9) y el Makefile usa la
 biblioteca compartida de LLVM si no están las estáticas. Sin probar en un teléfono.
 
-**Windows** (10 y 11, 64 bits) se compila con MSYS2 UCRT64: ver [WINDOWS.md](WINDOWS.md).
+**Windows** (10 y 11, 64 bits) se compila con MSYS2 UCRT64: ver [docs/windows.md](docs/windows.md).
 Lo propio de Windows está en `src/sistema.cpp` (procesos, rutas y argumentos en
 UTF-8) y en bloques `#ifdef _WIN32` del runtime: winpthreads para los hilos,
 Winsock y `WSAPoll` para la red, y la API de consola para la entrada, que lee un

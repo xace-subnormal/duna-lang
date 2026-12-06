@@ -7,7 +7,7 @@ Duna usa tres licencias, según la parte:
               ejemplos, las pruebas, el tutorial y las herramientas
               runtime/, lib/, android/ejecutor/, examples/, tests/, bench/,
               editores/, tutorial/ (los .duna y .txt), Makefile, android/*.sh...
-  CC-BY-4.0   los textos: README.md, BIBLIA.md, duna.md, las guías y los capítulos del
+  CC-BY-4.0   los textos: README.md, BIBLIA.md, las guías de docs/ y los capítulos del
               tutorial (todos los .md). Los fragmentos de código que aparecen en
               ellos también se pueden usar bajo Apache-2.0.
 
@@ -31,7 +31,7 @@ Duna uses three licenses, by part:
   Apache-2.0  the runtime, the standard library and the Android runner (what
               ships inside programs written in Duna), plus the code of the
               examples, tests, tutorial and tools
-  CC-BY-4.0   the prose: README.md, BIBLIA.md, duna.md, the guides and the tutorial chapters
+  CC-BY-4.0   the prose: README.md, BIBLIA.md, the guides in docs/ and the tutorial chapters
               (every .md file); code snippets in them may also be used under
               Apache-2.0.
 

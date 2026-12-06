@@ -6,9 +6,9 @@ herramientas que vas a usar en el resto del tutorial.
 ## Instalar
 
 Duna necesita LLVM 21 o 23 (con sus archivos de desarrollo), un compilador de
-C++17 y uno de C. En Windows, sigue [la guía de Windows](../WINDOWS.md), que
+C++17 y uno de C. En Windows, sigue [la guía de Windows](../docs/windows.md), que
 instala todo con MSYS2 (LLVM 23); en un teléfono Android, [la guía de
-Termux](../TERMUX.md). En Void Linux:
+Termux](../docs/termux.md). En Void Linux:
 
 ```sh
 sudo xbps-install llvm21 llvm21-devel clang make

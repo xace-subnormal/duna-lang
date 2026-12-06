@@ -4,23 +4,23 @@ Gracias por probar Duna. Lo que más sirve no es que todo funcione, sino saber
 **dónde te confundiste, qué te sorprendió y qué rompiste**. No hay preguntas tontas:
 si algo te costó, es un problema del lenguaje o de la documentación, no tuyo.
 
-**Instalación:** en Linux, ver la sección «Instalación» del [README](README.md);
-en Windows, [WINDOWS.md](WINDOWS.md) (para los gráficos hace falta SDL3, que ya
+**Instalación:** en Linux, ver la sección «Instalación» del [README](../README.md);
+en Windows, [WINDOWS.md](windows.md) (para los gráficos hace falta SDL3, que ya
 está en la lista de `pacman` de esa guía); en Android, las dos apps de
-[android/README.md](android/README.md).
+[android/README.md](../android/README.md).
 
 El lenguaje se escribe en inglés (`Screen`, `Keys`, `window`, `use graphics`,
 `"left"`...); el tutorial y esta guía están en español. Los mensajes de error salen
 en español si el sistema está en español, y si no, en inglés; con `--lang=es` o
 `--lang=en` se elige a mano. Si el idioma que te sale no es el que esperabas, o un
 mensaje se lee raro en alguno de los dos, anótalo. La referencia completa, para
-consultar dudas, es [BIBLIA.md](BIBLIA.md).
+consultar dudas, es [BIBLIA.md](../BIBLIA.md).
 
 ## Qué hacer
 
 Unas 4 o 5 horas, en el orden que quieras:
 
-1. **El tutorial** ([tutorial/README.md](tutorial/README.md)), al menos hasta el
+1. **El tutorial** ([tutorial/README.md](../tutorial/README.md)), al menos hasta el
    capítulo 10. Haz los ejercicios **antes** de mirar las soluciones, y anota cuánto
    tardaste en cada uno.
 2. **Un programa tuyo.** Algo pequeño que te interese: un juego en la terminal, un
