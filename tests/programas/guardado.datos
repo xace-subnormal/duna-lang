@@ -1,0 +1,3 @@
+// Escrito a mano, como un archivo de antes de la versión 1.
+Js = [Jugador(nombre: "ana", pos: 1.5, vidas: 3), geo.Jugador(nombre: "bea", vidas: 1)]
+F = otro.Circulo(r: 2.0)

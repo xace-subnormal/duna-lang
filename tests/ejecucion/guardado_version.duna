@@ -1,0 +1,6 @@
+// espera: line 6: 'tests/ejecucion/guardado_version.datos' uses version 2 of the save format, and this program reads up to 1 (it was saved by a newer Duna)
+arena A {
+    data N: int = 0
+}
+
+init { load A from "tests/ejecucion/guardado_version.datos" }

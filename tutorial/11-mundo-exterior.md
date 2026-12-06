@@ -188,6 +188,7 @@ El archivo es texto con la misma sintaxis de Duna, así que se puede leer y
 editar a mano:
 
 ```text
+// duna: guardado 1
 Nivel = 3
 Jugadores = [Jugador(nombre: "Ana", puntos: 120), Jugador(nombre: "Luis", puntos: 80)]
 ```
@@ -195,6 +196,26 @@ Jugadores = [Jugador(nombre: "Ana", puntos: 120), Jugador(nombre: "Luis", puntos
 Dos garantías: un archivo mal formado hace fallar la carga sin cambiar nada de
 la arena, y el guardado escribe primero en un archivo temporal y después lo
 renombra, así que un corte a mitad nunca deja el archivo roto.
+
+### Cuando el programa cambia
+
+Un archivo guardado tiene que seguir sirviendo aunque el programa cambie. Por eso:
+
+- **Los datos van por nombre.** Si agregas un dato a la arena, al cargar un
+  archivo viejo toma su valor inicial; si quitas uno, su línea se ignora.
+- **Los campos de un struct también.** Si `Jugador` gana un campo `vidas`, los
+  jugadores de un archivo viejo lo cargan en cero (`0`, `""`, `false`, `[]`); si
+  pierde uno, se ignora. El orden de los campos no importa.
+- **Cambiar el tipo no se adivina.** Si `puntos` pasa de `int` a `string`, o
+  quitas una variante de un enum que el archivo usa, la carga falla con la línea
+  del archivo: mejor un error claro que un valor inventado.
+- **La primera línea dice la versión del formato.** Un programa no carga un
+  archivo de una versión más nueva que la que entiende, y lo dice. Un archivo sin
+  esa línea se lee como uno de la versión 1.
+
+Los nombres se escriben sin el prefijo del módulo: un archivo de una arena de
+`geo.duna` tiene `Puntos = ...`, no `geo.Puntos = ...`, así que sigue sirviendo si
+usas el módulo con otro nombre.
 
 ## Por qué las arenas
 

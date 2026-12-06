@@ -1,0 +1,8 @@
+// Módulo de prueba para guardar y cargar una arena de un módulo.
+type Jugador { vidas: int, nombre: string, nivel: int }
+type Forma { Circulo(r: float), Vacio }
+
+arena Partida {
+    data Js: []Jugador = []
+    data F:  Forma = Vacio
+}

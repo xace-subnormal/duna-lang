@@ -1,0 +1,2 @@
+[partida.Jugador(vidas: 3, nombre: "ana", nivel: 0), partida.Jugador(vidas: 1, nombre: "bea", nivel: 0)] partida.Circulo(r: 2.0)
+[partida.Jugador(vidas: 3, nombre: "ana", nivel: 0), partida.Jugador(vidas: 1, nombre: "bea", nivel: 0), partida.Jugador(vidas: 2, nombre: "cami", nivel: 7)] partida.Circulo(r: 2.0)

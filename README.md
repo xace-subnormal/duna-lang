@@ -674,8 +674,22 @@ Jugadores = [Jugador(nombre: "ana", pos: 1.25)]
 `load Partida from "partida.txt"` carga la arena y toma de ahí los datos que
 encuentre; los que falten (o todos, si el archivo no existe) toman su valor
 inicial. Se ignoran las líneas vacías, los comentarios `//` y los nombres
-desconocidos; en los structs, `campo:` es opcional, pero el orden es el de la
-declaración. Un archivo mal formado es un fallo que indica el archivo y la línea.
+desconocidos. Un archivo mal formado es un fallo que indica el archivo y la línea.
+
+**El formato es estable**, para que un archivo siga sirviendo cuando el programa
+cambia:
+
+- La primera línea es `// duna: guardado 1`, la versión del formato. Un
+  programa no carga un archivo de una versión más nueva que la suya (falla con un
+  mensaje que lo dice); uno sin esa línea se lee como de la versión 1.
+- Los datos se escriben sin el prefijo de su módulo (`Puntos`, no `geo.Puntos`),
+  y al leer se acepta con o sin prefijo, igual que en los structs y las variantes
+  (`geo.Punto(...)`): el nombre del tipo dentro de un valor es informativo.
+- Un struct con `campo:` se lee por nombre: los campos que faltan quedan en cero
+  (`0`, `""`, `false`, `[]`, la primera variante), los que sobran se ignoran y el
+  orden no importa. Sin `campo:`, los valores van en el orden de la declaración.
+- Cambiar el tipo de un dato o de un campo, o quitar una variante que el archivo
+  usa, no se adivina: la carga falla con la línea del archivo.
 El archivo se escribe en uno temporal que luego se renombra, así que nunca queda a
 medias. Dentro de un proceso, para guardar una arena hay que leer todos sus
 datos. `from` y `to` no son palabras clave.

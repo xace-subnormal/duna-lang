@@ -1781,6 +1781,23 @@ void duna_file_write(const char *pp, int64_t pn, const char *d, int64_t n, int64
     free(path);
 }
 
+// Formato de los archivos de unload: la primera línea dice su versión,
+// "// duna: guardado 1". Uno sin esa línea es de antes y se lee igual.
+#define GUARDADO_VERSION 1
+
+// Un carácter de nombre (con '.', por el prefijo del módulo: geo.Punto).
+static bool name_ch(unsigned char c) { return c == '_' || c == '.' || isalnum(c) || c >= 0x80; }
+
+// El nombre sin el prefijo del módulo: la parte después del último punto.
+static const char *bare_name(const char *p, size_t *n) {
+    for (size_t i = *n; i > 0; i--)
+        if (p[i - 1] == '.') {
+            *n -= i;
+            return p + i;
+        }
+    return p;
+}
+
 typedef struct {
     const char *name, *val;
     size_t nlen;
@@ -1841,10 +1858,19 @@ void duna_file_open(const char *pp, int64_t pn, int64_t line, const char *arena)
         ln++;
         char *q = l;
         while (*q == ' ' || *q == '\t' || *q == '\r') q++;
+        int ver;
+        if (sscanf(q, "// duna: guardado %d", &ver) == 1 && ver > GUARDADO_VERSION) {
+            char m[400];
+            snprintf(m, sizeof m,
+                     M("línea %lld: '%s' usa la versión %d del formato de guardado, y este programa lee hasta la %d (se "
+                       "guardó con un Duna más nuevo)"),
+                     (long long)line, rd.path, ver, GUARDADO_VERSION);
+            failure(m);
+        }
         if (*q && !(q[0] == '/' && q[1] == '/')) {
             char *eq = strchr(q, '=');
             char *ne = q;
-            while (*ne == '_' || isalnum((unsigned char)*ne) || (unsigned char)*ne >= 0x80) ne++;
+            while (name_ch((unsigned char)*ne)) ne++;
             char *t = ne;
             while (*t == ' ' || *t == '\t') t++;
             if (!eq || ne == q || t != eq) {
@@ -1977,10 +2003,26 @@ static void rd_skip(void) {
     }
 }
 
-// Un struct leído por nombre de campo: los que faltan quedan en cero, los que
-// sobran se ignoran y uno que no se puede leer (cambió de tipo) queda en cero.
-static void rd_struct_flex(const char *d, void *dst) {
-    while (*rd.pos == '_' || isalnum((unsigned char)*rd.pos) || (unsigned char)*rd.pos >= 0x80) rd.pos++;
+// ¿El struct que empieza aquí trae los nombres de sus campos? (Punto(x: 1.0, ...))
+static bool struct_by_name(void) {
+    const char *q = rd.pos;
+    while (name_ch((unsigned char)*q)) q++;
+    while (*q == ' ' || *q == '\t') q++;
+    if (*q++ != '(') return false;
+    while (*q == ' ' || *q == '\t') q++;
+    const char *n = q;
+    while (*q == '_' || isalnum((unsigned char)*q) || (unsigned char)*q >= 0x80) q++;
+    if (q == n) return false;
+    while (*q == ' ' || *q == '\t') q++;
+    return *q == ':';
+}
+
+// Un struct leído por nombre de campo: los que faltan quedan en cero y los que
+// sobran se ignoran, así un archivo sigue sirviendo si el struct gana o pierde
+// campos. Con soft (recarga en caliente), uno que no se puede leer (cambió de
+// tipo) también queda en cero; si no, es un error.
+static void rd_struct_named(const char *d, void *dst, bool soft) {
+    while (name_ch((unsigned char)*rd.pos)) rd.pos++;
     rd_expect('(', M("'(' (un struct)"));
     enum { MAXC = 64 };
     const char *nom[MAXC], *val[MAXC];
@@ -2017,6 +2059,13 @@ static void rd_struct_flex(const char *d, void *dst) {
         off = (off + fa - 1) / fa * fa;
         for (int i = nc - 1; i >= 0; i--) {
             if (nlen[i] != fl || strncmp(nom[i], f, fl) != 0) continue;
+            if (!soft) {
+                rd.pos = val[i];
+                rd_value(fd, (unsigned char *)dst + off);
+                rd_ws();
+                if (*rd.pos != ',' && *rd.pos != ')') rd_fail(M("',' o ')'"));
+                break;
+            }
             duna_jmp_buf salto;
             rd.suave = &salto;
             if (DUNA_SETJMP(salto) == 0) {
@@ -2039,7 +2088,7 @@ static void rd_struct_flex(const char *d, void *dst) {
 }
 
 static void rd_string(DunaStr *o) {
-    rd_expect('"', "un texto entre comillas");
+    rd_expect('"', M("un texto entre comillas"));
     Buf b = {0};
     Buf *saved = tl_out;
     tl_out = &b;
@@ -2150,12 +2199,13 @@ static void rd_value(const char *d, void *dst) {
         case '<': {
             rd_ws();
             const char *q = rd.pos;
-            while (*q == '_' || isalnum((unsigned char)*q) || (unsigned char)*q >= 0x80) q++;
+            while (name_ch((unsigned char)*q)) q++;
             size_t nl = (size_t)(q - rd.pos);
+            const char *vn = bare_name(rd.pos, &nl);  // geo.Circulo se lee como Circulo
             const char *v = d + 1;
             for (int64_t tag = 0;; tag++) {
                 const char *paren = strchr(v, '(');
-                if ((size_t)(paren - v) == nl && nl && strncmp(v, rd.pos, nl) == 0) {
+                if ((size_t)(paren - v) == nl && nl && strncmp(v, vn, nl) == 0) {
                     *(int64_t *)dst = tag;
                     rd.pos = q;
                     rd_ws();
@@ -2172,11 +2222,11 @@ static void rd_value(const char *d, void *dst) {
             return;
         }
         case '(': {
-            if (rd.flex) {
-                rd_struct_flex(d, dst);
+            if (rd.flex || struct_by_name()) {
+                rd_struct_named(d, dst, rd.flex);
                 return;
             }
-            while (*rd.pos == '_' || isalnum((unsigned char)*rd.pos) || (unsigned char)*rd.pos >= 0x80) rd.pos++;
+            while (name_ch((unsigned char)*rd.pos)) rd.pos++;
             rd_expect('(', M("'(' (un struct)"));
             size_t off = 0;
             const char *f = d + 1;
@@ -2217,7 +2267,9 @@ static void rd_value(const char *d, void *dst) {
 bool duna_file_get(const char *name, const char *desc, void *dst) {
     size_t nl = strlen(name);
     for (int i = rd.n - 1; i >= 0; i--) {  // si se repite, vale la última
-        if (rd.e[i].nlen != nl || strncmp(rd.e[i].name, name, nl) != 0) continue;
+        size_t en = rd.e[i].nlen;
+        const char *e = bare_name(rd.e[i].name, &en);  // geo.Puntos se lee como Puntos
+        if (en != nl || strncmp(e, name, nl) != 0) continue;
         rd.pos = rd.e[i].val;
         rd.vline = rd.e[i].line;
         size_t sz, al;
