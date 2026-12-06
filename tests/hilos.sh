@@ -6,7 +6,7 @@ export DUNA_LANG=en  # los mensajes, en inglés
 cd "$(dirname "$0")/.." || exit 1
 G=tests/glibc/en-glibc.sh
 $G true || exit 1
-LLVM_BIN=$(llvm-config --bindir)
+LLVM_BIN=$(${LLVM_CONFIG:-llvm-config} --bindir)
 tmp=$(mktemp -d) || exit 1
 trap 'rm -rf "$tmp"' EXIT
 printf '#!/bin/sh\nexec %s/%s gcc "$@"\n' "$PWD" "$G" > "$tmp/cc" && chmod +x "$tmp/cc"
