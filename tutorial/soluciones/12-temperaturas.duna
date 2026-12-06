@@ -2,6 +2,6 @@
 use "modulos/temperaturas.duna"
 
 init {
-    print(range(6) |> map(i => float(i * 20)) |> map(c => "{c} °C = {a_fahrenheit(c)} °F") |> join("\n"))
-    print("ida y vuelta:", a_celsius(a_fahrenheit(37.0)))
+    print(range(6) |> map(i => float(i * 20)) |> map(c => "{c} °C = {temperaturas.a_fahrenheit(c)} °F") |> join("\n"))
+    print("ida y vuelta:", temperaturas.a_celsius(temperaturas.a_fahrenheit(37.0)))
 }

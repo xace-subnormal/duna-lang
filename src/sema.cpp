@@ -217,6 +217,7 @@ private:
     Type ifE(Expr* e, const Type* want);
     Type matchE(Expr* e, const Type* want);
     Type call(Expr* e, const Type* want);
+    Type moduleName(Expr* e);
     Type construct(Expr* e, const StructDecl* st);
     Type builtin(Expr* e);
     Type asStream(Expr* arg, const std::string& who);
@@ -229,6 +230,45 @@ private:
     void inlineCycles();
     void constCycles();
     void declareParams(FnDecl* F);
+    // Módulos: cada nombre se busca según el archivo donde está escrito. Sin prefijo,
+    // entre las declaraciones de su módulo; con prefijo (graphics.rgb), en el módulo
+    // que ese archivo usa con ese nombre.
+    int modOf(Loc l) const {
+        auto it = P.fileMod.find(l.file);
+        return it == P.fileMod.end() ? 0 : it->second;
+    }
+    std::string own(const std::string& n, Loc l) const { return P.mods.empty() ? n : P.mods[modOf(l)].prefix + n; }
+    int aliasMod(const std::string& a, Loc l) const {
+        if (P.mods.empty()) return -1;
+        auto& im = P.mods[modOf(l)].imports;
+        auto it = im.find(a);
+        return it == im.end() ? -1 : it->second;
+    }
+    bool isModule(const std::string& q, Loc l) { return !q.empty() && !local(q) && aliasMod(q, l) >= 0; }
+    // La clave de un nombre (con su prefijo de módulo, si lo tiene); "" si q no es un módulo.
+    std::string key(const std::string& n, const std::string& q, Loc l) const {
+        if (q.empty()) return own(n, l);
+        int m = aliasMod(q, l);
+        return m < 0 ? "" : P.mods[m].prefix + n;
+    }
+    // La clave de un tipo: como key, pero los tipos del sistema (Mesh, FrameInfo...)
+    // se ven sin prefijo desde todos los módulos.
+    std::string typeKey(const std::string& n, const std::string& q, Loc l) const {
+        std::string k = key(n, q, l);
+        if (q.empty() && !structs.count(k)) {
+            auto it = structs.find(n);
+            if (it != structs.end() && it->second->isSystem) return n;
+        }
+        return k;
+    }
+    void noModule(const std::string& q, Loc l) {
+        std::vector<std::string> c;
+        if (!P.mods.empty())
+            for (auto& kv : P.mods[modOf(l)].imports) c.push_back(kv.first);
+        std::string s = suggest(q, c);
+        diag.error(l, M("no existe el módulo '") + q + "'",
+                   s.empty() ? M("los módulos se nombran con use, por ejemplo: use graphics") : M("¿quisiste decir '") + s + "'?");
+    }
     FnDecl* instantiate(FnDecl* g, Expr* e, std::vector<Type>& pre, std::vector<bool>& checked);
     std::vector<std::unique_ptr<FnDecl>> instances;     // versiones de las fn genéricas
     const std::map<std::string, Type>* subst = nullptr;  // T → tipo, al revisar una versión
@@ -262,7 +302,12 @@ Type Sema::resolve(const TypeAnn& a) {
         return ERR;
     }
     Type el;
-    if (subst && subst->count(a.name)) {  // un tipo genérico, en una versión
+    std::string tk = typeKey(a.name, a.qual, a.loc);
+    if (!a.qual.empty() && tk.empty()) {
+        noModule(a.qual, a.loc);
+        return ERR;
+    }
+    if (a.qual.empty() && subst && subst->count(a.name)) {  // un tipo genérico, en una versión
         el = subst->at(a.name);
         if (el.k == TK::Slice && (a.slice || a.ptr)) {
             diag.error(a.loc, M("aquí ") + a.name + M(" es ") + typeName(el) + M(", y no hay slices de slices ni punteros a slices"));
@@ -275,15 +320,18 @@ Type Sema::resolve(const TypeAnn& a) {
     else if (a.name == "u8") el = Type::of(TK::U8);
     else if (a.name == "f32") el = Type::of(TK::F32);
     else if (a.name == "bool") el = BOOL;
-    else if (a.name == "string") el = STR;
-    else if (structs.count(a.name)) {
-        StructDecl* d = structs[a.name];
+    else if (a.name == "string" && a.qual.empty()) el = STR;
+    else if (structs.count(tk)) {
+        StructDecl* d = structs[tk];
         if (d->state != 2) resolveStruct(d);
         el = d->isEnum ? Type::enumOf(d) : Type::structOf(d);
     } else {
         std::vector<std::string> c(SCALARS.begin(), SCALARS.end());
         for (auto& kv : structs) c.push_back(kv.first);
         std::string s = suggest(a.name, c);
+        if (a.qual.empty() && !P.mods.empty())  // ¿es de un módulo que este archivo usa?
+            for (auto& im : P.mods[modOf(a.loc)].imports)
+                if (structs.count(P.mods[im.second].prefix + a.name)) s = im.first + "." + a.name;
         diag.error(a.loc, M("tipo desconocido '") + a.name + "'",
                    s.empty() ? M("los tipos son int, float, bool, string, i32, u8, f32, los declarados con 'type' y sus slices ([]int...)")
                              : M("¿quisiste decir '") + s + "'?");
@@ -370,8 +418,14 @@ std::vector<std::string> Sema::visibleNames() {
 }
 
 Slot* Sema::findSlot(const std::string& name, const std::string& qual, Loc l, bool reportUnqualified) {
+    if (!qual.empty() && aliasMod(qual, l) >= 0 && !arenas.count(own(qual, l))) {  // modulo.Dato
+        auto it = slots.find(key(name, qual, l));
+        if (it != slots.end()) return it->second;
+        if (reportUnqualified) diag.error(l, M("el módulo '") + qual + M("' no tiene un dato '") + name + "'");
+        return nullptr;
+    }
     if (!qual.empty()) {
-        auto a = arenas.find(qual);
+        auto a = arenas.find(own(qual, l));
         if (a == arenas.end()) {
             std::vector<std::string> c;
             for (auto& kv : arenas) c.push_back(kv.first);
@@ -380,8 +434,9 @@ Slot* Sema::findSlot(const std::string& name, const std::string& qual, Loc l, bo
             return nullptr;
         }
         std::vector<std::string> c;
+        std::string sk = a->second->isSystem ? name : own(name, l);
         for (auto& s : a->second->slots) {
-            if (s->name == name) return s.get();
+            if (s->name == sk) return s.get();
             c.push_back(s->name);
         }
         std::string s = suggest(name, c);
@@ -389,8 +444,10 @@ Slot* Sema::findSlot(const std::string& name, const std::string& qual, Loc l, bo
                    s.empty() ? "" : M("¿quisiste decir '") + s + "'?");
         return nullptr;
     }
-    auto it = slots.find(name);
+    auto it = slots.find(own(name, l));
     if (it != slots.end()) return it->second;
+    it = slots.find(name);  // los datos del sistema se ven desde todos los módulos
+    if (it != slots.end() && it->second->arena->isSystem) return it->second;
     if (reportUnqualified) {
         std::vector<std::string> c;
         for (auto& kv : slots) c.push_back(kv.first);
@@ -620,7 +677,8 @@ Type Sema::ex_(Expr* e, const Type* want) {
 }
 
 Type Sema::name(Expr* e) {
-    if (!e->qual.empty() && !arenas.count(e->qual)) {
+    if (isModule(e->qual, e->loc) && !arenas.count(own(e->qual, e->loc))) return moduleName(e);
+    if (!e->qual.empty() && !arenas.count(own(e->qual, e->loc))) {
         // No es Arena.Dato: es variable.campo.
         auto base = std::make_unique<Expr>(EK::Name, e->loc);
         base->s = e->qual;
@@ -643,8 +701,9 @@ Type Sema::name(Expr* e) {
         return s->ty;
     }
     if (!e->qual.empty()) return ERR;  // findSlot ya reportó
-    if (fns.count(e->s) && fns[e->s]->isConst) {  // una constante: se usa como una fn sin parámetros
-        FnDecl* f = fns[e->s];
+    std::string k = own(e->s, e->loc);
+    if (fns.count(k) && fns[k]->isConst) {  // una constante: se usa como una fn sin parámetros
+        FnDecl* f = fns[k];
         if (f->state == 1) {
             diag.error(e->loc, M("la constante '") + f->name + M("' depende de sí misma"));
             return ERR;
@@ -653,12 +712,12 @@ Type Sema::name(Expr* e) {
         e->fn = f;
         return fnRet(f, e->loc);
     }
-    if (fns.count(e->s) || BUILTINS.count(e->s)) {
+    if (fns.count(k) || BUILTINS.count(e->s)) {
         diag.error(e->loc, "'" + e->s + M("' es una función; para llamarla escribe ") + e->s + "(...)");
         return ERR;
     }
-    if (variants.count(e->s)) {
-        StructDecl* v = variants[e->s];
+    if (variants.count(k)) {
+        StructDecl* v = variants[k];
         if (!v->fields.empty()) {
             diag.error(e->loc, "'" + e->s + M("' lleva datos: escribe ") + e->s + "(...)");
             return ERR;
@@ -666,17 +725,71 @@ Type Sema::name(Expr* e) {
         e->st = v;
         return Type::enumOf(v->parent);
     }
-    if (structs.count(e->s)) {
+    if (structs.count(k)) {
         diag.error(e->loc, "'" + e->s + M("' es un tipo; para crear un valor escribe ") + e->s + "(...)");
         return ERR;
     }
-    if (arenas.count(e->s)) {
+    if (aliasMod(e->s, e->loc) >= 0) {
+        diag.error(e->loc, "'" + e->s + M("' es un módulo, no un valor"), M("para usar algo suyo escribe ") + e->s + M(".nombre"));
+        return ERR;
+    }
+    if (arenas.count(k)) {
         diag.error(e->loc, "'" + e->s + M("' es una arena, no un valor"),
                    M("para nombrar uno de sus datos escribe ") + e->s + M(".Dato"));
         return ERR;
     }
     std::string s = suggest(e->s, visibleNames());
     diag.error(e->loc, M("no existe '") + e->s + "'", s.empty() ? "" : M("¿quisiste decir '") + s + "'?");
+    return ERR;
+}
+
+// modulo.nombre, sin llamar: un dato, una constante o una variante del módulo.
+Type Sema::moduleName(Expr* e) {
+    std::string k = key(e->s, e->qual, e->loc), shown = e->qual + "." + e->s;
+    if (Slot* s = findSlot(e->s, e->qual, e->loc, false)) {
+        e->slot = s;
+        readSlot(s, e->loc);
+        return s->ty;
+    }
+    if (fns.count(k) && fns[k]->isConst) {
+        FnDecl* f = fns[k];
+        if (f->state == 1) {
+            diag.error(e->loc, M("la constante '") + shown + M("' depende de sí misma"));
+            return ERR;
+        }
+        e->k = EK::Call;
+        e->fn = f;
+        e->qual.clear();
+        return fnRet(f, e->loc);
+    }
+    if (fns.count(k)) {
+        diag.error(e->loc, "'" + shown + M("' es una función; para llamarla escribe ") + shown + "(...)");
+        return ERR;
+    }
+    if (variants.count(k)) {
+        StructDecl* v = variants[k];
+        if (!v->fields.empty()) {
+            diag.error(e->loc, "'" + shown + M("' lleva datos: escribe ") + shown + "(...)");
+            return ERR;
+        }
+        e->st = v;
+        e->qual.clear();
+        return Type::enumOf(v->parent);
+    }
+    if (structs.count(k)) {
+        diag.error(e->loc, "'" + shown + M("' es un tipo; para crear un valor escribe ") + shown + "(...)");
+        return ERR;
+    }
+    std::vector<std::string> c;
+    std::string pre = key("", e->qual, e->loc);
+    auto add = [&](const std::string& n) {
+        if (n.compare(0, pre.size(), pre) == 0) c.push_back(n.substr(pre.size()));
+    };
+    for (auto& kv : fns) add(kv.first);
+    for (auto& kv : slots) add(kv.first);
+    for (auto& kv : variants) add(kv.first);
+    std::string s = suggest(e->s, c);
+    diag.error(e->loc, M("el módulo '") + e->qual + M("' no tiene '") + e->s + "'", s.empty() ? "" : M("¿quisiste decir '") + e->qual + "." + s + "'?");
     return ERR;
 }
 
@@ -960,7 +1073,16 @@ Type Sema::matchE(Expr* e, const Type* want) {
         if (pt.k == Pattern::Else) {
             hasElse = true;
         } else if (pt.k == Pattern::Variant) {
-            const StructDecl* v = isEnum ? t.s->variant(pt.name) : nullptr;
+            // La variante se busca en el enum del valor: con o sin el prefijo del módulo.
+            std::string epre;
+            if (isEnum && t.s->name.find('.') != std::string::npos) epre = t.s->name.substr(0, t.s->name.find('.') + 1);
+            if (!pt.qual.empty() && key("", pt.qual, pt.loc) != epre) {
+                if (aliasMod(pt.qual, pt.loc) < 0) noModule(pt.qual, pt.loc);
+                else diag.error(pt.loc, "'" + pt.qual + "." + pt.name + M("' no es una variante de ") + typeName(t));
+                bad = true;
+                continue;
+            }
+            const StructDecl* v = isEnum ? t.s->variant(epre + pt.name) : nullptr;
             if (!isEnum) {
                 diag.error(pt.loc, "'" + pt.name + M("' no es un valor que se pueda comparar"),
                            M("en un match de ") + typeName(t) + M(" los casos son valores como 1 o \"a\", o else"));
@@ -1208,7 +1330,22 @@ Type Sema::construct(Expr* e, const StructDecl* st) {
 
 Type Sema::call(Expr* e, const Type* want) {
     (void)want;
-    auto sit = structs.find(e->s);
+    std::string k;
+    if (!e->qual.empty()) {  // modulo.funcion(...)
+        if (!isModule(e->qual, e->loc)) {
+            if (local(e->qual))
+                diag.error(e->loc, M("no hay métodos: '") + e->qual + M("' es una variable"),
+                           M("pásala como argumento: ") + e->s + "(" + e->qual + ", ...)");
+            else noModule(e->qual, e->loc);
+            for (auto& a : e->a)
+                if (a->k != EK::Lambda) ex(a.get());
+            return ERR;
+        }
+        k = key(e->s, e->qual, e->loc);
+    } else {
+        k = typeKey(e->s, "", e->loc);
+    }
+    auto sit = structs.find(k);
     if (sit != structs.end() && sit->second->isEnum) {
         std::string names;
         for (auto& v : sit->second->variants) names += (names.empty() ? "" : ", ") + v->name;
@@ -1216,7 +1353,7 @@ Type Sema::call(Expr* e, const Type* want) {
         return ERR;
     }
     if (sit != structs.end()) return construct(e, sit->second);
-    auto vit = variants.find(e->s);
+    auto vit = variants.find(k);
     if (vit != variants.end()) return construct(e, vit->second);
     for (auto& n : e->argNames)
         if (!n.empty()) {
@@ -1224,7 +1361,8 @@ Type Sema::call(Expr* e, const Type* want) {
                        M("escribe los argumentos de '") + e->s + M("' sin nombre"));
             return ERR;
         }
-    if (Param* fp = fnParam(e->s)) {  // llamada a un parámetro función
+    Param* fp = e->qual.empty() ? fnParam(e->s) : nullptr;
+    if (fp) {  // llamada a un parámetro función
         e->callParam = true;
         if (e->a.size() != fp->sigParams.size()) {
             diag.error(e->loc, "'" + e->s + M("' es ") + sigName(*fp) + M(": recibe ") +
@@ -1243,15 +1381,40 @@ Type Sema::call(Expr* e, const Type* want) {
         }
         return bad ? ERR : fp->sigRet;
     }
-    if (e->s == "error" && !fns.count("error")) return errorE(e, want);
-    if (BUILTINS.count(e->s)) return builtin(e);
-    auto it = fns.find(e->s);
+    if (e->qual.empty() && e->s == "error") return errorE(e, want);
+    if (e->qual.empty() && BUILTINS.count(e->s)) return builtin(e);
+    auto it = fns.find(k);
     if (it == fns.end()) {
-        std::vector<std::string> c(BUILTINS.begin(), BUILTINS.end());
-        for (auto& kv : fns) c.push_back(kv.first);
-        for (auto& kv : structs) c.push_back(kv.first);
-        std::string s = suggest(e->s, c);
-        diag.error(e->loc, M("no existe la función '") + e->s + "'", s.empty() ? "" : M("¿quisiste decir '") + s + "'?");
+        // Sugerencias con los nombres como se escriben desde este archivo.
+        std::vector<std::string> c;
+        std::string mine = own("", e->loc);
+        auto add = [&](const std::string& n) {
+            if (!e->qual.empty()) {
+                std::string pre = key("", e->qual, e->loc);
+                if (n.compare(0, pre.size(), pre) == 0) c.push_back(e->qual + "." + n.substr(pre.size()));
+                return;
+            }
+            if (n.compare(0, mine.size(), mine) == 0 && n.find('.', mine.size()) == std::string::npos) c.push_back(n.substr(mine.size()));
+            for (auto& im : P.mods.empty() ? std::map<std::string, int>{} : P.mods[modOf(e->loc)].imports) {
+                const std::string& pre = P.mods[im.second].prefix;
+                if (n.compare(0, pre.size(), pre) == 0 && n.size() > pre.size()) c.push_back(im.first + "." + n.substr(pre.size()));
+            }
+        };
+        if (e->qual.empty()) c.assign(BUILTINS.begin(), BUILTINS.end());
+        for (auto& kv : fns) add(kv.first);
+        for (auto& kv : structs) add(kv.first);
+        std::string shown = e->qual.empty() ? e->s : e->qual + "." + e->s;
+        std::string s = suggest(e->qual.empty() ? e->s : shown, c);
+        if (s.empty() && e->qual.empty()) s = suggest(e->s, c);
+        if (e->qual.empty()) {  // ¿está en un módulo que este archivo usa?
+            for (auto& x : c)
+                if (x.size() > e->s.size() && x.compare(x.size() - e->s.size() - 1, std::string::npos, "." + e->s) == 0) s = x;
+        }
+        if (!e->qual.empty())
+            diag.error(e->loc, M("el módulo '") + e->qual + M("' no tiene la función '") + e->s + "'",
+                       s.empty() ? "" : M("¿quisiste decir '") + s + "'?");
+        else
+            diag.error(e->loc, M("no existe la función '") + e->s + "'", s.empty() ? "" : M("¿quisiste decir '") + s + "'?");
         return ERR;
     }
     FnDecl* f = it->second;
@@ -1372,8 +1535,8 @@ Type Sema::fnArg(Expr* f, const std::vector<Type>& params, const std::string& wh
         f->ty = t;
         return t;
     }
-    if (f->k == EK::Name && f->qual.empty() && !local(f->s)) {
-        auto it = fns.find(f->s);
+    if (f->k == EK::Name && ((f->qual.empty() && !local(f->s)) || isModule(f->qual, f->loc))) {
+        auto it = fns.find(key(f->s, f->qual, f->loc));
         if (it != fns.end()) {
             FnDecl* fd = it->second;
             if (fd->isGeneric()) {
@@ -1414,7 +1577,7 @@ Type Sema::fnArg(Expr* f, const std::vector<Type>& params, const std::string& wh
             }
             return r;
         }
-        if (BUILTINS.count(f->s) || structs.count(f->s)) {
+        if ((f->qual.empty() && BUILTINS.count(f->s)) || structs.count(key(f->s, f->qual, f->loc))) {
             diag.error(f->loc, "'" + f->s + M("' todavía no se puede pasar por nombre"),
                        M("usa una función anónima: x => ") + f->s + "(x)");
             return ERR;
@@ -1731,7 +1894,7 @@ void Sema::stmt(Stmt* s) {
             break;
         }
         case SK::Assign: {
-            if (!s->qual.empty() && !arenas.count(s->qual)) {
+            if (!s->qual.empty() && !arenas.count(own(s->qual, s->loc)) && aliasMod(s->qual, s->loc) < 0) {
                 diag.error(s->loc, M("no se puede asignar a un campo ('") + s->qual + "." + s->name + "')",
                            M("asigna un valor completo, por ejemplo: ") + s->qual + M(" = Tipo(") + s->name + ": ..., ...)");
                 ex(s->e.get());
@@ -1790,7 +1953,12 @@ void Sema::stmt(Stmt* s) {
         case SK::Load:
         case SK::Unload: {
             effects(s->loc, s->k == SK::Load ? "load" : "unload");
-            auto it = arenas.find(s->name);
+            std::string ak = key(s->name, s->qual, s->loc);
+            if (!s->qual.empty() && ak.empty()) {
+                noModule(s->qual, s->loc);
+                break;
+            }
+            auto it = arenas.find(ak);
             if (it == arenas.end()) {
                 std::vector<std::string> c;
                 for (auto& kv : arenas) c.push_back(kv.first);
@@ -1834,7 +2002,12 @@ void Sema::stmt(Stmt* s) {
         case SK::Start:
         case SK::Stop: {
             effects(s->loc, s->k == SK::Start ? "start" : "stop");
-            auto it = procs.find(s->name);
+            std::string pk = key(s->name, s->qual, s->loc);
+            if (!s->qual.empty() && pk.empty()) {
+                noModule(s->qual, s->loc);
+                break;
+            }
+            auto it = procs.find(pk);
             if (it == procs.end()) {
                 std::vector<std::string> c;
                 for (auto& kv : procs) c.push_back(kv.first);
@@ -2348,6 +2521,7 @@ static void addSystem(Program& P) {
     auto tipo = [&](const char* nombre, const Campos& campos) {
         auto m = std::make_unique<StructDecl>();
         m->name = nombre;
+        m->isSystem = true;
         for (auto [n, t] : campos) {
             Field f;
             f.name = n;
@@ -2469,14 +2643,16 @@ void Sema::run() {
         }
     }
     for (auto& F : P.fns) {
-        if (BUILTINS.count(F->name))
+        std::string plain = F->name.substr(own("", F->loc).size());
+        if (BUILTINS.count(plain))
             diag.error(F->loc, "'" + F->name + M("' ya es una función de la biblioteca estándar"), M("elige otro nombre"));
         else if (structs.count(F->name))
             diag.error(F->loc, "'" + F->name + M("' ya es un tipo"), M("elige otro nombre para la función"));
         else if (fns.count(F->name))
             diag.error(F->loc, (fns[F->name]->isConst ? M("ya existe una constante llamada '") : M("ya existe una función llamada '")) +
                                    F->name + "'");
-        if (F->isExtern && (F->name.rfind("duna_", 0) == 0 || F->name == "main"))
+        std::string sym = F->cname.empty() ? F->name : F->cname;
+        if (F->isExtern && (sym.rfind("duna_", 0) == 0 || sym == "main"))
             diag.error(F->loc, "'" + F->name + M("' está reservado por el runtime de Duna"));
         if (F->isConst)
             for (Slot* s : P.slots)

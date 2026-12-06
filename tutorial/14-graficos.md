@@ -60,7 +60,7 @@ fn pixel(x: int, y: int, t: float, r: MouseState) i32 = {
     let dx = float(x) - r.x
     let dy = float(y) - r.y
     let luz = max(1.0 - sqrt(dx * dx + dy * dy) / 40.0, 0.0)
-    rgbf(0.2 + 0.6 * luz, 0.1 + 0.3 * ola + 0.5 * luz, 0.4 + 0.4 * ola)
+    graphics.rgbf(0.2 + 0.6 * luz, 0.1 + 0.3 * ola + 0.5 * luz, 0.4 + 0.4 * ola)
 }
 
 process salir
@@ -105,13 +105,13 @@ en vez de mandar los píxeles a la pantalla, los imprime con `#` y `.`:
 ```duna
 use graphics
 
-fn fila(t: Text, y: int) string = range(text_width(t.n, 1)) |> map(x => if in_text(t, x, y) { "#" } else { "." }) |> join("")
+fn fila(t: graphics.Text, y: int) string = range(graphics.text_width(t.n, 1)) |> map(x => if graphics.in_text(t, x, y) { "#" } else { "." }) |> join("")
 
 init {
-    let t = text("¡Hola!", 0, 0, 1, white())
-    print(range(text_height(1)) |> map(y => fila(t, y)) |> join("\n"))
-    let violeta = mix_color(rgb(255, 0, 0), rgb(0, 0, 255), 0.5)
-    print(red(violeta), green(violeta), blue(violeta))
+    let t = graphics.text("¡Hola!", 0, 0, 1, graphics.white())
+    print(range(graphics.text_height(1)) |> map(y => fila(t, y)) |> join("\n"))
+    let violeta = graphics.mix_color(graphics.rgb(255, 0, 0), graphics.rgb(0, 0, 255), 0.5)
+    print(graphics.red(violeta), graphics.green(violeta), graphics.blue(violeta))
 }
 ```
 
@@ -126,27 +126,27 @@ init {
 128 0 127
 ```
 
-`text` devuelve un `Text`, que guarda el texto ya convertido en puntos y su
+`graphics.text` devuelve un `graphics.Text`, que guarda el texto ya convertido en puntos y su
 posición, escala y color. Su campo `t.n` es la cantidad de caracteres: por eso
-`text_width(t.n, 1)` da el ancho en píxeles del texto, y `fila` recorre esa
+`graphics.text_width(t.n, 1)` da el ancho en píxeles del texto, y `fila` recorre esa
 cantidad de columnas.
 
 ## La biblioteca graphics
 
 `use graphics` trae lo básico para dibujar en 2D:
 
-- **Colores.** Un color es un `i32` con la forma `0xRRGGBB`. `rgb(r, g, b)` va
-  de 0 a 255 y `rgbf` de 0.0 a 1.0; `red`, `green` y `blue` lo desarman.
-  `mix_color(a, b, t)`, `scale_color(c, k)` y `add_color(a, b)` sirven
+- **Colores.** Un color es un `i32` con la forma `0xRRGGBB`. `graphics.rgb(r, g, b)` va
+  de 0 a 255 y `graphics.rgbf` de 0.0 a 1.0; `graphics.red`, `graphics.green` y `graphics.blue` lo desarman.
+  `graphics.mix_color(a, b, t)`, `graphics.scale_color(c, k)` y `graphics.add_color(a, b)` sirven
   para sombras, luces y transparencias.
-- **Imágenes.** `image(ancho, alto, f)` crea una `Image` llamando a
+- **Imágenes.** `graphics.image(ancho, alto, f)` crea una `graphics.Image` llamando a
   `f(x, y)` por cada píxel: así se generan texturas con código. `sample(img,
   u, v)` lee el color en las coordenadas `u` y `v` (de 0 a 1, y se repiten).
-- **Texto.** `text(s, x, y, escala, color)` prepara un texto con una fuente de
-  5 × 7 píxeles que tiene ñ, ¿ y ¡ (las vocales con tilde salen sin tilde). `in_text(t, x, y)` dice si el
-  píxel `(x, y)` cae sobre una letra, y `over_text(t, x, y, fondo)` da su
-  color: el del texto si cae encima y `fondo` si no. `text_width(n, escala)` y
-  `text_height(escala)` miden un texto de `n` caracteres. Las letras
+- **Texto.** `graphics.text(s, x, y, escala, color)` prepara un texto con una fuente de
+  5 × 7 píxeles que tiene ñ, ¿ y ¡ (las vocales con tilde salen sin tilde). `graphics.in_text(t, x, y)` dice si el
+  píxel `(x, y)` cae sobre una letra, y `graphics.over_text(t, x, y, fondo)` da su
+  color: el del texto si cae encima y `fondo` si no. `graphics.text_width(n, escala)` y
+  `graphics.text_height(escala)` miden un texto de `n` caracteres. Las letras
   minúsculas se dibujan como mayúsculas.
 
 Prepara los textos **una vez por cuadro**, fuera del `map`, y pásalos a la
@@ -174,7 +174,7 @@ alrededor como en un juego en primera persona: ahí solo importan `dx` y `dy`.
 
 `use three` dibuja en 3D por software: le das triángulos, una cámara y una
 función que decide el color de cada píxel, y devuelve los píxeles. Los
-triángulos se arman fácil con cajas: `box_triangles`. Esta escena es una
+triángulos se arman fácil con cajas: `three.box_triangles`. Esta escena es una
 caja sobre un piso, dibujada en 48 × 20 caracteres:
 
 ```duna
@@ -185,24 +185,24 @@ const ancho = 48
 const alto = 20
 
 // Cuánta luz recibe cada punto: depende del ángulo entre su cara y la luz.
-fn sombrear(f: Fragment) i32 = if f.tri < 0 { black() } else {
-    let luz = normalize(v3(-0.8, 0.5, -0.6))
-    let k = 0.15 + 0.85 * max(dot(f.normal, luz), 0.0)
-    rgbf(k, k, k)
+fn sombrear(f: three.Fragment) i32 = if f.tri < 0 { graphics.black() } else {
+    let luz = three.normalize(three.v3(-0.8, 0.5, -0.6))
+    let k = 0.15 + 0.85 * max(three.dot(f.normal, luz), 0.0)
+    graphics.rgbf(k, k, k)
 }
 
 fn caracter(c: i32) string = {
     let tonos = " .:-=+*#%@"
-    tonos[min(red(c) * len(tonos) / 256, len(tonos) - 1)]
+    tonos[min(graphics.red(c) * len(tonos) / 256, len(tonos) - 1)]
 }
 
 fn fila(px: []i32, y: int) string = range(ancho) |> map(x => caracter(px[y * ancho + x])) |> join("")
 
 init {
-    let caja = Box(v3(-1.0, 0.0, -1.0), v3(1.0, 2.0, 1.0), 1, 1.0)
-    let piso = Box(v3(-4.0, -0.2, -4.0), v3(4.0, 0.0, 4.0), 1, 1.0)
-    let cam = Camera(v3(3.0, 3.0, -4.5), -0.6, -0.4, 1.2)
-    let px = draw3d(box_triangles([caja, piso]), cam, ancho, alto, sombrear)
+    let caja = three.Box(three.v3(-1.0, 0.0, -1.0), three.v3(1.0, 2.0, 1.0), 1, 1.0)
+    let piso = three.Box(three.v3(-4.0, -0.2, -4.0), three.v3(4.0, 0.0, 4.0), 1, 1.0)
+    let cam = three.Camera(three.v3(3.0, 3.0, -4.5), -0.6, -0.4, 1.2)
+    let px = three.draw3d(three.box_triangles([caja, piso]), cam, ancho, alto, sombrear)
     print(range(alto) |> map(y => fila(px, y)) |> join("\n"))
 }
 ```
@@ -232,16 +232,16 @@ init {
 
 Las piezas:
 
-- Una `Box` va de la esquina `lo` a la `hi`; el tercer campo es su material (un
+- Una `three.Box` va de la esquina `lo` a la `hi`; el tercer campo es su material (un
   número que tu sombreador interpreta como quiera) y el cuarto, cada cuántos
   metros se repite la textura.
-- La `Camera` tiene posición, `yaw` (girar a los lados), `pitch` (mirar arriba o
+- La `three.Camera` tiene posición, `yaw` (girar a los lados), `pitch` (mirar arriba o
   abajo) y el ángulo de visión horizontal, en radianes.
-- El sombreador recibe un `Fragment`: qué triángulo se ve en ese píxel (`tri`, o
+- El sombreador recibe un `three.Fragment`: qué triángulo se ve en ese píxel (`tri`, o
   -1 si no hay ninguno), su `material`, el punto del mundo (`pos`), la `normal`
   de la cara, la distancia (`depth`) y las coordenadas de textura (`u`, `v`).
 
-`draw3d` recorta los triángulos que cruzan la cámara, descarta las caras de
+`three.draw3d` recorta los triángulos que cruzan la cámara, descarta las caras de
 espaldas, parte la pantalla en bloques y, en cada píxel, se queda con el
 triángulo más cercano. Todo son `map`, así que corre en todos los núcleos. Con
 eso se puede hacer bastante: [`examples/bastion/`](../examples/bastion/) es un
@@ -254,10 +254,10 @@ entre los núcleos. Es simple y se puede probar sin ventana, pero el costo crece
 la cantidad de píxeles, y por eso Bastión usa una resolución baja.
 
 `use sandstorm` dibuja con la **tarjeta gráfica** (la GPU), que está hecha para eso:
-la ventana se ve a su resolución real y con miles de triángulos. `use sandstorm`
-trae también `three` y `graphics`, porque las usa: por eso el ejemplo de abajo
-puede usar `Camera` y `v3` de `three`, y `rgb`, `image` y `white` de `graphics`,
-sin escribir sus `use`. Tu programa sigue
+la ventana se ve a su resolución real y con miles de triángulos. `sandstorm` se usa
+junto con `three` y `graphics`: la cámara (`three.Camera`) y las mallas salen de
+`three`, y los colores y texturas (`graphics.rgb`, `graphics.image`), de `graphics`.
+Por eso el ejemplo de abajo tiene los tres `use`. Tu programa sigue
 siendo solo Duna, y la idea es la misma que con `Screen`: no llamas a funciones de
 dibujo, escribes datos. Son dos:
 
@@ -273,11 +273,13 @@ Un cubo que gira:
 
 ```duna
 use sandstorm
+use three
+use graphics
 
 const ancho = 320
 const alto = 200
 
-fn ajedrez(x: int, y: int) i32 = if (x / 8 + y / 8) % 2 == 0 { rgb(230, 180, 60) } else { rgb(120, 60, 30) }
+fn ajedrez(x: int, y: int) i32 = if (x / 8 + y / 8) % 2 == 0 { graphics.rgb(230, 180, 60) } else { graphics.rgb(120, 60, 30) }
 
 arena Escena {
     data Angulo: float = 0.0
@@ -296,9 +298,9 @@ process dibujar
     read  Angulo
     write Drawing
 = {
-    let cam = camera_matrix(Camera(v3(0.0, 1.5, -3.0), 0.0, -0.4, 1.2), float(ancho) / float(alto))
-    let modelo = rotation_y(Angulo)
-    Drawing = Canvas(rgb(30, 40, 70), [basic_draw(0, 0, 0, cam, modelo, v3(0.3, 1.0, -0.5), white())])
+    let cam = sandstorm.camera_matrix(three.Camera(three.v3(0.0, 1.5, -3.0), 0.0, -0.4, 1.2), float(ancho) / float(alto))
+    let modelo = sandstorm.rotation_y(Angulo)
+    Drawing = Canvas(graphics.rgb(30, 40, 70), [sandstorm.basic_draw(0, 0, 0, cam, modelo, three.v3(0.3, 1.0, -0.5), graphics.white())])
 }
 
 process salir
@@ -310,7 +312,7 @@ process salir
 
 init {
     window("Un cubo en la GPU", ancho, alto)
-    Gpu = GpuResources([cube_mesh()], [texture_of(image(32, 32, ajedrez), false)], [basic_shader()])
+    Gpu = GpuResources([sandstorm.cube_mesh()], [sandstorm.texture_of(graphics.image(32, 32, ajedrez), false)], [sandstorm.basic_shader()])
     load Escena
     start girar
     start dibujar
@@ -321,29 +323,29 @@ init {
 Las piezas:
 
 - `GpuResources(meshes, textures, shaders)` son tres listas. Aquí, un cubo, una
-  textura de ajedrez hecha con `image` (como en `graphics`) y el sombreador que trae
+  textura de ajedrez hecha con `graphics.image` (como en `graphics`) y el sombreador que trae
   la biblioteca, con textura y una luz.
-- `basic_draw(0, 0, 0, ...)` usa el sombreador 0, la malla 0 y la textura 0: los
+- `sandstorm.basic_draw(0, 0, 0, ...)` usa el sombreador 0, la malla 0 y la textura 0: los
   trazos se refieren a lo que hay en `Gpu` por su **posición** en cada lista. Después
   van la cámara, el **modelo** (dónde está y cómo está girado el objeto), de dónde
   viene la luz y un color que tiñe la textura.
 - Las posiciones y los giros son **matrices**, listas de 16 números. No hace falta
-  entenderlas para usarlas: `camera_matrix` sale de una `Camera` de `three`, y
-  `translation_matrix`, `rotation_y` y `scale_matrix` mueven, giran y agrandan.
-  `matrix_mul(a, b)` junta dos: primero `b`, después `a`.
+  entenderlas para usarlas: `sandstorm.camera_matrix` sale de una `three.Camera` de `three`, y
+  `sandstorm.translation_matrix`, `sandstorm.rotation_y` y `sandstorm.scale_matrix` mueven, giran y agrandan.
+  `sandstorm.matrix_mul(a, b)` junta dos: primero `b`, después `a`.
 - `ancho` y `alto` siguen siendo el tamaño de `Screen`, pero la tarjeta dibuja
   con todos los píxeles de la ventana. Si además escribes `Screen`, se dibuja
-  encima, y los píxeles `transparent()` dejan ver el 3D: así se hace el marcador.
+  encima, y los píxeles `sandstorm.transparent()` dejan ver el 3D: así se hace el marcador.
 
-Para mallas más grandes, `mesh_of_boxes` arma una sola malla con muchas cajas de
+Para mallas más grandes, `sandstorm.mesh_of_boxes` arma una sola malla con muchas cajas de
 `three`, como los niveles de Bastión. [`examples/sandstorm/cubos.duna`](../examples/sandstorm/cubos.duna)
 mueve la cámara con WASD entre 49 cubos y muestra los cuadros por segundo con
 `Screen`.
 
 ### Transparencias y copias
 
-Un color puede ser **transparente**: `with_transparency(c, 0.5)` es el color `c` a
-medias, y `transparent()`, invisible. Si el tinte de `basic_draw` es transparente,
+Un color puede ser **transparente**: `sandstorm.with_transparency(c, 0.5)` es el color `c` a
+medias, y `sandstorm.transparent()`, invisible. Si el tinte de `sandstorm.basic_draw` es transparente,
 el objeto también: sirve para vidrio, agua o un fantasma. La tarjeta dibuja primero
 todo lo opaco y después lo transparente, en el orden de la lista; si dos objetos
 transparentes se tapan, pon primero el más lejano. Para fuego o chispas, que suman
@@ -351,25 +353,25 @@ su luz a lo que hay detrás, cambia la mezcla: `basic_draw(...) with { blend:
 blend_add() }`.
 
 Para dibujar **muchas veces la misma malla**, como un bosque, una multitud o
-partículas, no hace falta un trazo por objeto: `instanced_draw` dibuja todas las
+partículas, no hace falta un trazo por objeto: `sandstorm.instanced_draw` dibuja todas las
 copias de una vez, y la tarjeta las reparte entre sus miles de núcleos. Cada
-`Instance` tiene su posición, su giro, su escala y su color:
+`sandstorm.Instance` tiene su posición, su giro, su escala y su color:
 
 ```duna-fragmento
 // Cada cubo sube y baja con una ola, y gira.
-fn cubo(i: int, t: float) Instance = {
+fn cubo(i: int, t: float) sandstorm.Instance = {
     let x = float(i % 20 - 10) * 2.0
     let z = float(i / 20) * 2.0
     let y = -0.3 + 0.5 * sin(t * 1.5 + x * 0.4 + z * 0.3)
-    Instance(v3(x, y, z), t * 0.5 + float(i), v3(1.0, 1.0, 1.0), rgb(255, 230 - i / 2, 200 + i % 50))
+    sandstorm.Instance(three.v3(x, y, z), t * 0.5 + float(i), three.v3(1.0, 1.0, 1.0), graphics.rgb(255, 230 - i / 2, 200 + i % 50))
 }
 ```
 
 ```duna-fragmento
-    let cubos = instanced_draw(0, 0, 0, cam, identity_matrix(), range(400) |> map(i => cubo(i, J.t)), luz, white())
-    let agua_m = matrix_mul(translation_matrix(v3(0.0, -0.4, 15.0)), scale_matrix(v3(44.0, 0.05, 50.0)))
-    let agua = basic_draw(0, 0, 1, cam, agua_m, luz, with_transparency(rgb(60, 130, 210), 0.55))
-    Drawing = Canvas(rgb(40, 50, 80), [piso, cubos, agua])
+    let cubos = sandstorm.instanced_draw(0, 0, 0, cam, sandstorm.identity_matrix(), range(400) |> map(i => cubo(i, J.t)), luz, graphics.white())
+    let agua_m = sandstorm.matrix_mul(sandstorm.translation_matrix(three.v3(0.0, -0.4, 15.0)), sandstorm.scale_matrix(three.v3(44.0, 0.05, 50.0)))
+    let agua = sandstorm.basic_draw(0, 0, 1, cam, agua_m, luz, sandstorm.with_transparency(graphics.rgb(60, 130, 210), 0.55))
+    Drawing = Canvas(graphics.rgb(40, 50, 80), [piso, cubos, agua])
 ```
 
 Son 400 cubos que flotan en un agua transparente: tres trazos en total. El programa
@@ -455,7 +457,7 @@ process jugar
     read   Frame, Keys
     update J
 = {
-    J = mover(J, Keys, Frame.dt)
+    J = logica.mover(J, Keys, Frame.dt)
 }
 
 process dibujar
@@ -463,7 +465,7 @@ process dibujar
     read  J
     write Screen
 = {
-    Screen = cuadro(J)
+    Screen = logica.cuadro(J)
 }
 ```
 
@@ -475,7 +477,7 @@ teclas inventadas y revisa el resultado.
 fn teclas(k: int) []string = if k < 22 { ["a", "w"] } else if k < 38 { ["a"] } else { [] }
 
 init {
-    let j = range(60) |> fold(juego_inicial(), (j, k) => mover(j, teclas(k), 1.0 / 60.0))
+    let j = range(60) |> fold(logica.juego_inicial(), (j, k) => logica.mover(j, teclas(k), 1.0 / 60.0))
 ```
 
 ```text
@@ -524,7 +526,7 @@ Es una función experimental: puede cambiar, y por ahora no funciona en Windows.
    ([solución](soluciones/14-anillo.duna))
 2. Agrega a la escena 3D una segunda caja, más chica, encima de la primera, y
    mueve la cámara para verla desde el otro lado. ([solución](soluciones/14-torre.duna))
-3. Con sandstorm: agrega al cubo que gira un piso hecho con `mesh_of_boxes` y una
+3. Con sandstorm: agrega al cubo que gira un piso hecho con `sandstorm.mesh_of_boxes` y una
    segunda textura, y un marcador con `Screen` que diga cuántas vueltas dio.
    (Sin solución.)
 4. Con ventana: agrega a Atrapa un tiempo límite de 30 segundos que se vea en el

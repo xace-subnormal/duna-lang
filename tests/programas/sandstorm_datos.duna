@@ -1,35 +1,37 @@
 // sandstorm sin ventana: las matrices, las mallas y los trazos son datos comunes.
 use sandstorm
+use three
+use graphics
 
 fn redondear(x: f32) float = floor(float(x) * 1000.0 + 0.5) / 1000.0
 
 fn ver(m: []f32) []float = m |> map(x => redondear(x))
 
 init {
-    let a = matrix_mul(translation_matrix(v3(1.0, 2.0, 3.0)), scale_matrix(v3(2.0, 2.0, 2.0)))
+    let a = sandstorm.matrix_mul(sandstorm.translation_matrix(three.v3(1.0, 2.0, 3.0)), sandstorm.scale_matrix(three.v3(2.0, 2.0, 2.0)))
     print(ver(a))
-    print(ver(matrix_mul(identity_matrix(), a)) == ver(a), ver(matrix_mul(a, identity_matrix())) == ver(a))
+    print(ver(sandstorm.matrix_mul(sandstorm.identity_matrix(), a)) == ver(a), ver(sandstorm.matrix_mul(a, sandstorm.identity_matrix())) == ver(a))
     // Un giro de 90° lleva +z a +x, como el yaw de una cámara.
-    let g = rotation_y(1.5707963267948966)
+    let g = sandstorm.rotation_y(1.5707963267948966)
     print(redondear(g[8]), redondear(g[9]), redondear(g[10]))
     // Un punto 5 m delante de la cámara cae en el centro de la pantalla.
-    let cam = camera_matrix(Camera(v3(0.0, 0.0, 0.0), 0.0, 0.0, 1.5), 1.6)
+    let cam = sandstorm.camera_matrix(three.Camera(three.v3(0.0, 0.0, 0.0), 0.0, 0.0, 1.5), 1.6)
     let w = cam[11] * f32(5.0) + cam[15]
     print(redondear(cam[8] * f32(5.0) / w), redondear(cam[9] * f32(5.0) / w), redondear(w))
-    let cubo = cube_mesh()
+    let cubo = sandstorm.cube_mesh()
     print(len(cubo.vertices), "valores,", len(cubo.vertices) / 11, "vértices", cubo.attributes, len(cubo.indices))
-    Gpu = GpuResources([cubo], [color_texture(rgb(255, 0, 0))], [basic_shader()])
-    Drawing = Canvas(rgb(1, 2, 3), [basic_draw(0, 0, 0, cam, identity_matrix(), v3(0.0, 1.0, 0.0), white())])
+    Gpu = GpuResources([cubo], [sandstorm.color_texture(graphics.rgb(255, 0, 0))], [sandstorm.basic_shader()])
+    Drawing = Canvas(graphics.rgb(1, 2, 3), [sandstorm.basic_draw(0, 0, 0, cam, sandstorm.identity_matrix(), three.v3(0.0, 1.0, 0.0), graphics.white())])
     print(len(Drawing.draws[0].values), "valores en el trazo; sin ventana, Gpu y Dibujo no dibujan nada")
     // Transparencia: el byte alto del color. rojo, verde y azul no cambian.
-    let vidrio = with_transparency(rgb(10, 20, 30), 0.5)
-    print(transparency(vidrio), red(vidrio), green(vidrio), blue(vidrio), transparency(rgb(10, 20, 30)))
-    print(transparency(transparent()), with_transparency(vidrio, 0.0) == rgb(10, 20, 30))
-    let t = basic_draw(0, 0, 0, cam, identity_matrix(), v3(0.0, 1.0, 0.0), vidrio)
+    let vidrio = sandstorm.with_transparency(graphics.rgb(10, 20, 30), 0.5)
+    print(sandstorm.transparency(vidrio), graphics.red(vidrio), graphics.green(vidrio), graphics.blue(vidrio), sandstorm.transparency(graphics.rgb(10, 20, 30)))
+    print(sandstorm.transparency(sandstorm.transparent()), sandstorm.with_transparency(vidrio, 0.0) == graphics.rgb(10, 20, 30))
+    let t = sandstorm.basic_draw(0, 0, 0, cam, sandstorm.identity_matrix(), three.v3(0.0, 1.0, 0.0), vidrio)
     print("mezcla", t.blend, "una cara", t.one_sided, "copias", len(t.instances))
     // Copias: 11 valores por copia (posición, giro, escala y color con opacidad).
-    let cs = range(3) |> map(i => Instance(v3(float(i), 0.0, 0.0), 0.5, v3(1.0, 2.0, 1.0), rgb(255, 0, 0)))
-    let tc = instanced_draw(0, 0, 0, cam, identity_matrix(), cs, v3(0.0, 1.0, 0.0), white())
+    let cs = range(3) |> map(i => sandstorm.Instance(three.v3(float(i), 0.0, 0.0), 0.5, three.v3(1.0, 2.0, 1.0), graphics.rgb(255, 0, 0)))
+    let tc = sandstorm.instanced_draw(0, 0, 0, cam, sandstorm.identity_matrix(), cs, three.v3(0.0, 1.0, 0.0), graphics.white())
     print(len(tc.instances), tc.per_instance, tc.blend, ver(tc.instances[11:22]))
     print(Draw(shader: 1, mesh: 0))
 }

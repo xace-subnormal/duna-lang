@@ -275,9 +275,14 @@ static Program frontend(const std::string& file, const std::string& src) {
     Program P;
     try {
         P = parse(lex(src));
-        // Módulos: cada archivo se lee una vez, y sus declaraciones se suman al programa.
-        std::set<std::string> loaded;
-        if (std::string r = sys::fullPath(file); !r.empty()) loaded.insert(r);
+        // Módulos: cada archivo se lee una vez, y sus declaraciones se suman al
+        // programa con el prefijo del módulo (graphics.rgb). Cada archivo usa los
+        // módulos que nombra en sus use, con ese nombre (o el de 'as').
+        std::map<std::string, int> loaded;  // ruta completa → módulo
+        P.mods.push_back(ModInfo{"", "", file, {}});
+        P.fileMod[0] = 0;
+        if (std::string r = sys::fullPath(file); !r.empty()) loaded[r] = 0;
+        std::set<std::string> prefixes;
         for (size_t k = 0; k < P.uses.size(); k++) {
             Use u = P.uses[k];
             std::string from = diag.files[u.loc.file];
@@ -291,17 +296,62 @@ static Program frontend(const std::string& file, const std::string& src) {
                                           : M("no pude abrir '") + path + "'");
                 continue;
             }
-            if (!loaded.insert(r).second) continue;
+            // El nombre del módulo: el de la biblioteca o el del archivo sin carpeta ni .duna.
+            std::string name = u.path;
+            if (!u.isStd) {
+                size_t s2 = sys::lastSlash(name);
+                if (s2 != std::string::npos) name = name.substr(s2 + 1);
+                if (name.size() > 5 && name.compare(name.size() - 5, 5, ".duna") == 0) name.resize(name.size() - 5);
+            }
+            int user = P.fileMod.count(u.loc.file) ? P.fileMod[u.loc.file] : 0;
+            std::string alias = u.alias.empty() ? name : u.alias;
+            auto lit = loaded.find(r);
+            int mod;
+            if (lit != loaded.end()) {
+                mod = lit->second;
+            } else {
+                mod = (int)P.mods.size();
+                std::string prefix = name;
+                for (int n = 2; prefixes.count(prefix); n++) prefix = name + std::to_string(n);
+                prefixes.insert(prefix);
+                P.mods.push_back(ModInfo{name, prefix + ".", path, {}});
+                loaded[r] = mod;
+            }
+            auto& imps = P.mods[user].imports;
+            if (imps.count(alias) && imps[alias] != mod) {
+                diag.error(u.loc, M("este archivo ya usa otro módulo llamado '") + alias + "'",
+                           M("dale otro nombre: use ") + (u.isStd ? u.path : "\"" + u.path + "\"") + M(" as otro_nombre"));
+                continue;
+            }
+            imps[alias] = mod;
+            if (lit != loaded.end()) continue;
             std::stringstream ms;
             ms << mi.rdbuf();
             int idx = diag.addFile(path, ms.str());
+            P.fileMod[idx] = mod;
             Program Q = parse(lex(ms.str(), idx));
             if (Q.init) diag.error(Q.initLoc, M("un módulo no puede tener init"), M("init va en el programa principal"));
+            const std::string& pre = P.mods[mod].prefix;
             for (auto& x : Q.uses) P.uses.push_back(x);
-            for (auto& x : Q.structs) P.structs.push_back(std::move(x));
-            for (auto& x : Q.arenas) P.arenas.push_back(std::move(x));
-            for (auto& x : Q.fns) P.fns.push_back(std::move(x));
-            for (auto& x : Q.procs) P.procs.push_back(std::move(x));
+            for (auto& x : Q.structs) {
+                x->name = pre + x->name;
+                for (auto& v : x->variants) v->name = pre + v->name;
+                P.structs.push_back(std::move(x));
+            }
+            for (auto& x : Q.arenas) {
+                x->name = pre + x->name;
+                for (auto& s : x->slots) s->name = pre + s->name;
+                P.arenas.push_back(std::move(x));
+            }
+            for (auto& x : Q.fns) {
+                if (x->isExtern) x->cname = x->name;
+                x->name = pre + x->name;
+                P.fns.push_back(std::move(x));
+            }
+            for (auto& x : Q.procs) {
+                x->name = pre + x->name;
+                P.procs.push_back(std::move(x));
+            }
         }
     } catch (CompileError&) {
     }

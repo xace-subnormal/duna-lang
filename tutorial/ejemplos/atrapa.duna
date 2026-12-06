@@ -1,10 +1,10 @@
 // Atrapa en una ventana: dunac run atrapa.duna (necesita SDL3).
 // Los procesos solo conectan los datos del sistema con la lógica.
 
-use "atrapa_logica.duna"
+use "atrapa_logica.duna" as logica
 
 arena Partida {
-    data J: Juego = juego_inicial()
+    data J: logica.Juego = logica.juego_inicial()
 }
 
 process jugar
@@ -12,7 +12,7 @@ process jugar
     read   Frame, Keys
     update J
 = {
-    J = mover(J, Keys, Frame.dt)
+    J = logica.mover(J, Keys, Frame.dt)
 }
 
 process dibujar
@@ -20,7 +20,7 @@ process dibujar
     read  J
     write Screen
 = {
-    Screen = cuadro(J)
+    Screen = logica.cuadro(J)
 }
 
 process salir
@@ -31,7 +31,7 @@ process salir
 }
 
 init {
-    window("Atrapa", ancho, alto)
+    window("Atrapa", logica.ancho, logica.alto)
     load Partida
     start jugar
     start dibujar

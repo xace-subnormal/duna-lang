@@ -1,0 +1,4 @@
+// espera: this file already uses another module named 'math'
+use math
+use text as math
+init { print(0) }

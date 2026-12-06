@@ -3,7 +3,7 @@ use "geometria.duna"
 use math
 
 init {
-    let triangulo = [Punto(0.0, 0.0), Punto(3.0, 0.0), Punto(3.0, 4.0)]
-    print("perímetro:", perimetro(triangulo))
-    print("circunferencia de radio 1:", 2.0 * pi())
+    let triangulo = [geometria.Punto(0.0, 0.0), geometria.Punto(3.0, 0.0), geometria.Punto(3.0, 4.0)]
+    print("perímetro:", geometria.perimetro(triangulo))
+    print("circunferencia de radio 1:", 2.0 * math.pi())
 }

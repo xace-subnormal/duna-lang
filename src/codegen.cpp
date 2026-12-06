@@ -152,6 +152,7 @@ private:
         std::string start;
     };
     std::vector<InlineLoop> inlineLoops;
+    std::set<std::string> externsDeclared;
     Val inlineTailCall(Expr* e) {
         FnDecl* fd = e->fn;
         std::vector<Val> args(e->a.size());
@@ -1354,7 +1355,7 @@ Val CG::callFn(FnDecl* f, const std::vector<Val>& args) {
         if (i) al += ", ";
         al += lty(f->params[i].ty) + " " + args[i].r;
     }
-    std::string callee = f->isExtern ? "@\"" + f->name + "\"" : g("fn.", f->name);
+    std::string callee = f->isExtern ? "@\"" + (f->cname.empty() ? f->name : f->cname) + "\"" : g("fn.", f->name);
     std::string ins = "call " + lty(f->ret) + " " + callee + "(" + al + ")";
     if (f->ret.isVoid()) {
         emit(ins);
@@ -2088,6 +2089,8 @@ void CG::genFn(FnDecl* f) {
     if (f->isInline) return;  // se expande en cada llamada
     if (f->isGeneric()) return;  // plantilla: se generan sus versiones
     if (f->isExtern) {
+        // Dos módulos pueden declarar la misma función de C: se declara una vez.
+        if (!externsDeclared.insert(f->cname.empty() ? f->name : f->cname).second) return;
         std::string ps;
         for (size_t i = 0; i < f->params.size(); i++) {
             if (i) ps += ", ";
@@ -2095,7 +2098,7 @@ void CG::genFn(FnDecl* f) {
         }
         // El atributo del resultado va antes del tipo: declare zeroext i1 @f(...)
         std::string ret = (f->ret.k == TK::Bool || f->ret.k == TK::U8 ? "zeroext " : "") + lty(f->ret);
-        funcs += "declare " + ret + " @\"" + f->name + "\"(" + ps + ")\n\n";
+        funcs += "declare " + ret + " @\"" + (f->cname.empty() ? f->name : f->cname) + "\"(" + ps + ")\n\n";
         return;
     }
     beginFn();

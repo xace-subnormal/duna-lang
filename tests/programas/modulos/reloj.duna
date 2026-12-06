@@ -1,0 +1,9 @@
+// Módulo de prueba con una arena y un proceso, que usa el programa con prefijo.
+arena Reloj {
+    data Vueltas: int = 0
+}
+
+process girar
+    on     tick(10ms)
+    update Vueltas
+= Vueltas + 1

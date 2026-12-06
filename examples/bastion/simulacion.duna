@@ -5,26 +5,26 @@
 // bastion.duna solo las encadena. Por eso se pueden probar sin ventana.
 
 use three
-use "nivel.duna"
+use "nivel.duna" as mapa
 use "luz.duna"
 
 // ------------------------------------------------------------------ estado
 
-type Jugador { pos: V3, vel: V3, yaw: float, pitch: float, en_suelo: bool, salud: float, herido: float, paso: float }
+type Jugador { pos: three.V3, vel: three.V3, yaw: float, pitch: float, en_suelo: bool, salud: float, herido: float, paso: float }
 
 // herido: segundos desde el último golpe (para el destello rojo).
-fn jugador_inicial() Jugador = Jugador(inicio_jugador(), v3(0.0, 0.0, 0.0), 0.0, 0.0, true, 100.0, 9.0, 0.0)
+fn jugador_inicial() Jugador = Jugador(mapa.inicio_jugador(), three.v3(0.0, 0.0, 0.0), 0.0, 0.0, true, 100.0, 9.0, 0.0)
 
-type Centinela { pos: V3, salud: int, despierto: bool, recarga: float, destello: float, fase: float }
+type Centinela { pos: three.V3, salud: int, despierto: bool, recarga: float, destello: float, fase: float }
 
 fn centinelas_iniciales() []Centinela =
-    inicio_centinelas() |> map(p => Centinela(p, 3, false, 1.0, 0.0, p.x * 1.7 + p.z))
+    mapa.inicio_centinelas() |> map(p => Centinela(p, 3, false, 1.0, 0.0, p.x * 1.7 + p.z))
 
-type Bala { pos: V3, vel: V3, vida: float }
-type Chispa { pos: V3, vida: float, tam: float }
-type Botiquin { pos: V3, tomado: bool }
+type Bala { pos: three.V3, vel: three.V3, vida: float }
+type Chispa { pos: three.V3, vida: float, tam: float }
+type Botiquin { pos: three.V3, tomado: bool }
 
-fn botiquines_iniciales() []Botiquin = inicio_botiquines() |> map(p => Botiquin(p, false))
+fn botiquines_iniciales() []Botiquin = mapa.inicio_botiquines() |> map(p => Botiquin(p, false))
 
 // recarga: segundos hasta el próximo disparo; destello: el fogonazo; retroceso: el golpe del arma.
 type Arma { recarga: float, destello: float, retroceso: float, disparos: int }
@@ -62,37 +62,37 @@ fn ojos() float = 1.6
 fn escalon() float = 0.55
 fn sensibilidad() float = 0.0025
 
-fn ojo(j: Jugador) V3 = add(j.pos, v3(0.0, ojos(), 0.0))
-fn camara(j: Jugador) Camera = Camera(ojo(j), j.yaw, j.pitch, 1.75)
+fn ojo(j: Jugador) three.V3 = three.add(j.pos, three.v3(0.0, ojos(), 0.0))
+fn camara(j: Jugador) three.Camera = three.Camera(ojo(j), j.yaw, j.pitch, 1.75)
 
 // ¿La caja c se mete en el cuerpo del jugador parado en p?
-fn toca_cuerpo(c: Box, p: V3) bool =
-    solida(c) and c.lo.x < p.x + radio_j() and c.hi.x > p.x - radio_j() and c.lo.z < p.z + radio_j()
+fn toca_cuerpo(c: three.Box, p: three.V3) bool =
+    mapa.solida(c) and c.lo.x < p.x + radio_j() and c.hi.x > p.x - radio_j() and c.lo.z < p.z + radio_j()
     and c.hi.z > p.z - radio_j() and c.lo.y < p.y + alto_j() and c.hi.y > p.y + 0.001
 
-fn choca(cs: []Box, p: V3) bool = cs |> filter(c => toca_cuerpo(c, p)) |> count > 0
+fn choca(cs: []three.Box, p: three.V3) bool = cs |> filter(c => toca_cuerpo(c, p)) |> count > 0
 
 // La parte de arriba más alta (y la de abajo más baja) de lo que toca el cuerpo.
-fn tope(cs: []Box, p: V3) float = cs |> filter(c => toca_cuerpo(c, p)) |> fold(-1000.0, (y, c) => max(y, c.hi.y))
-fn fondo_de(cs: []Box, p: V3) float = cs |> filter(c => toca_cuerpo(c, p)) |> fold(1000.0, (y, c) => min(y, c.lo.y))
+fn tope(cs: []three.Box, p: three.V3) float = cs |> filter(c => toca_cuerpo(c, p)) |> fold(-1000.0, (y, c) => max(y, c.hi.y))
+fn fondo_de(cs: []three.Box, p: three.V3) float = cs |> filter(c => toca_cuerpo(c, p)) |> fold(1000.0, (y, c) => min(y, c.lo.y))
 
 // Mueve en horizontal hasta q. Si choca con algo bajo (un escalón), sube encima.
-fn paso_horizontal(cs: []Box, p: V3, q: V3, en_suelo: bool) V3 =
+fn paso_horizontal(cs: []three.Box, p: three.V3, q: three.V3, en_suelo: bool) three.V3 =
     if not choca(cs, q) { q } else {
     let arriba = tope(cs, q)
-    let subido = v3(q.x, arriba, q.z)
+    let subido = three.v3(q.x, arriba, q.z)
     if en_suelo and arriba - p.y <= escalon() and not choca(cs, subido) { subido } else { p }
 }
 
-fn mover_jugador(cs: []Box, j: Jugador, e: Entrada) Jugador = {
+fn mover_jugador(cs: []three.Box, j: Jugador, e: Entrada) Jugador = {
     let yaw = j.yaw + e.mx * sensibilidad() + e.giro * 2.4 * e.dt
     let pitch = min(max(j.pitch - e.my * sensibilidad(), -1.45), 1.45)
     let fx = sin(yaw)
     let fz = cos(yaw)
-    let deseo = v3(fx * e.adelante + fz * e.derecha, 0.0, fz * e.adelante - fx * e.derecha)
-    let n = length(deseo)
+    let deseo = three.v3(fx * e.adelante + fz * e.derecha, 0.0, fz * e.adelante - fx * e.derecha)
+    let n = three.length(deseo)
     let rapidez = if e.correr { 8.5 } else { 5.5 }
-    let w = if n > 0.0 { mul(deseo, rapidez / n) } else { deseo }
+    let w = if n > 0.0 { three.mul(deseo, rapidez / n) } else { deseo }
     // En el suelo se responde al instante; en el aire se corrige de a poco.
     let k = if j.en_suelo { 1.0 } else { min(e.dt * 2.5, 1.0) }
     let vx = j.vel.x + (w.x - j.vel.x) * k
@@ -100,14 +100,14 @@ fn mover_jugador(cs: []Box, j: Jugador, e: Entrada) Jugador = {
     let vy0 = if j.en_suelo and e.saltar { salto() } else { j.vel.y }
     let vy = max(vy0 - gravedad() * e.dt, -30.0)
     // Un eje por vez, para deslizarse junto a las paredes.
-    let px = paso_horizontal(cs, j.pos, v3(j.pos.x + vx * e.dt, j.pos.y, j.pos.z), j.en_suelo)
-    let pz = paso_horizontal(cs, px, v3(px.x, px.y, px.z + vz * e.dt), j.en_suelo)
-    let py = v3(pz.x, pz.y + vy * e.dt, pz.z)
+    let px = paso_horizontal(cs, j.pos, three.v3(j.pos.x + vx * e.dt, j.pos.y, j.pos.z), j.en_suelo)
+    let pz = paso_horizontal(cs, px, three.v3(px.x, px.y, px.z + vz * e.dt), j.en_suelo)
+    let py = three.v3(pz.x, pz.y + vy * e.dt, pz.z)
     let cae = vy < 0.0
-    let final = if not choca(cs, py) { py } else if cae { v3(py.x, tope(cs, py), py.z) } else { v3(py.x, fondo_de(cs, py) - alto_j(), py.z) }
-    let suelo = choca(cs, v3(final.x, final.y - 0.05, final.z))
-    let anduvo = length(v3(final.x - j.pos.x, 0.0, final.z - j.pos.z))
-    Jugador(final, v3(if px.x == j.pos.x { 0.0 } else { vx }, if choca(cs, py) { 0.0 } else { vy }, if pz.z == px.z { 0.0 } else { vz }),
+    let final = if not choca(cs, py) { py } else if cae { three.v3(py.x, tope(cs, py), py.z) } else { three.v3(py.x, fondo_de(cs, py) - alto_j(), py.z) }
+    let suelo = choca(cs, three.v3(final.x, final.y - 0.05, final.z))
+    let anduvo = three.length(three.v3(final.x - j.pos.x, 0.0, final.z - j.pos.z))
+    Jugador(final, three.v3(if px.x == j.pos.x { 0.0 } else { vx }, if choca(cs, py) { 0.0 } else { vy }, if pz.z == px.z { 0.0 } else { vz }),
         yaw, pitch, suelo, j.salud, j.herido + e.dt, j.paso + anduvo * 2.2)
 }
 
@@ -117,10 +117,10 @@ fn quemar(j: Jugador, dt: float) Jugador = if j.pos.y < -1.0 { j with { salud: j
 // ------------------------------------------------------------------ rayos
 
 // Dónde corta el rayo o + d·t (d unitario) a una esfera; -1 si no la corta.
-fn rayo_esfera(o: V3, d: V3, c: V3, r: float) float = {
-    let oc = sub(o, c)
-    let b = dot(oc, d)
-    let q = dot(oc, oc) - r * r
+fn rayo_esfera(o: three.V3, d: three.V3, c: three.V3, r: float) float = {
+    let oc = three.sub(o, c)
+    let b = three.dot(oc, d)
+    let q = three.dot(oc, oc) - r * r
     let h = b * b - q
     if h < 0.0 { -1.0 } else {
         let t = -b - sqrt(h)
@@ -129,7 +129,7 @@ fn rayo_esfera(o: V3, d: V3, c: V3, r: float) float = {
 }
 
 // ¿Hay línea de vista entre a y b?
-fn se_ven(cs: []Box, a: V3, b: V3) bool = primer_choque(cs, a, b) >= 0.999
+fn se_ven(cs: []three.Box, a: three.V3, b: three.V3) bool = luz.primer_choque(cs, a, b) >= 0.999
 
 // ------------------------------------------------------------------ arma
 
@@ -137,18 +137,18 @@ fn arma_inicial() Arma = Arma(0.0, 0.0, 0.0, 0)
 fn cadencia() float = 0.3
 fn alcance() float = 60.0
 
-type Impacto { centinela: int, punto: V3 }
+type Impacto { centinela: int, punto: three.V3 }
 
 // Qué alcanza un disparo desde la cámara: el centinela más cercano antes de una
 // pared, o la pared (centinela = -1).
-fn impacto(cs: []Box, cents: []Centinela, cam: Camera) Impacto = {
+fn impacto(cs: []three.Box, cents: []Centinela, cam: three.Camera) Impacto = {
     let o = cam.pos
-    let d = forward(cam)
-    let tp = primer_choque(cs, o, add(o, mul(d, alcance()))) * alcance()
-    let mejor = range(len(cents)) |> fold(Impacto(-1, add(o, mul(d, tp))), (m, k) => {
+    let d = three.forward(cam)
+    let tp = luz.primer_choque(cs, o, three.add(o, three.mul(d, alcance()))) * alcance()
+    let mejor = range(len(cents)) |> fold(Impacto(-1, three.add(o, three.mul(d, tp))), (m, k) => {
             let t = rayo_esfera(o, d, cents[k].pos, 0.7)
-            let tm = length(sub(m.punto, o))
-            if t > 0.0 and t < tm { Impacto(k, add(o, mul(d, t))) } else { m }
+            let tm = three.length(three.sub(m.punto, o))
+            if t > 0.0 and t < tm { Impacto(k, three.add(o, three.mul(d, t))) } else { m }
     })
     mejor
 }
@@ -160,54 +160,54 @@ fn vel_centinela() float = 3.2
 // Ruido determinista para que no todos disparen al mismo tiempo.
 fn azar(x: float) float = sin(x * 12.9898) * 43_758.5453 - floor(sin(x * 12.9898) * 43_758.5453)
 
-fn libre_esfera(cs: []Box, p: V3) bool =
-    cs |> filter(c => solida(c) and p.x > c.lo.x - 0.5 and p.x < c.hi.x + 0.5 and p.y > c.lo.y - 0.5
+fn libre_esfera(cs: []three.Box, p: three.V3) bool =
+    cs |> filter(c => mapa.solida(c) and p.x > c.lo.x - 0.5 and p.x < c.hi.x + 0.5 and p.y > c.lo.y - 0.5
         and p.y < c.hi.y + 0.5 and p.z > c.lo.z - 0.5 and p.z < c.hi.z + 0.5) |> count == 0
 
-fn pensar(cs: []Box, c: Centinela, k: int, ob: V3, dt: float) Centinela = {
-    let hacia = sub(ob, c.pos)
-    let d = length(hacia)
+fn pensar(cs: []three.Box, c: Centinela, k: int, ob: three.V3, dt: float) Centinela = {
+    let hacia = three.sub(ob, c.pos)
+    let d = three.length(hacia)
     let ve = d < 18.0 and se_ven(cs, c.pos, ob)
     let despierto = c.despierto or ve
     if not despierto {
         c with { fase: c.fase + dt }
     } else {
         // Se acerca hasta unos 6 m y se mueve de costado; flota algo más alto que tus ojos.
-        let dir = mul(hacia, 1.0 / max(d, 0.01))
-        let lado = v3(-dir.z, 0.0, dir.x)
-        let quiere = add(mul(dir, (d - 6.0) * 0.9), mul(lado, sin(c.fase * 0.9) * 2.5))
+        let dir = three.mul(hacia, 1.0 / max(d, 0.01))
+        let lado = three.v3(-dir.z, 0.0, dir.x)
+        let quiere = three.add(three.mul(dir, (d - 6.0) * 0.9), three.mul(lado, sin(c.fase * 0.9) * 2.5))
         let altura = (ob.y + 0.8 + sin(c.fase * 0.7) * 0.5 - c.pos.y) * 1.5
-        let v0 = v3(quiere.x, altura, quiere.z)
-        let lv = length(v0)
-        let v = if lv > vel_centinela() { mul(v0, vel_centinela() / lv) } else { v0 }
-        let p1 = add(c.pos, mul(v, dt))
+        let v0 = three.v3(quiere.x, altura, quiere.z)
+        let lv = three.length(v0)
+        let v = if lv > vel_centinela() { three.mul(v0, vel_centinela() / lv) } else { v0 }
+        let p1 = three.add(c.pos, three.mul(v, dt))
         let p = if libre_esfera(cs, p1) { p1 } else { c.pos }
         Centinela(p, c.salud, true, c.recarga - dt, max(c.destello - dt, 0.0), c.fase + dt)
     }
 }
 
 // ¿Este centinela dispara ahora?
-fn dispara(cs: []Box, c: Centinela, ob: V3) bool =
-    c.despierto and c.recarga <= 0.0 and length(sub(ob, c.pos)) < 25.0 and se_ven(cs, c.pos, ob)
+fn dispara(cs: []three.Box, c: Centinela, ob: three.V3) bool =
+    c.despierto and c.recarga <= 0.0 and three.length(three.sub(ob, c.pos)) < 25.0 and se_ven(cs, c.pos, ob)
 
-fn bala_de(c: Centinela, ob: V3) Bala = {
-    let d = normalize(sub(ob, c.pos))
-    Bala(add(c.pos, mul(d, 0.8)), mul(d, 9.0), 6.0)
+fn bala_de(c: Centinela, ob: three.V3) Bala = {
+    let d = three.normalize(three.sub(ob, c.pos))
+    Bala(three.add(c.pos, three.mul(d, 0.8)), three.mul(d, 9.0), 6.0)
 }
 
 fn recargar(c: Centinela, k: int, t: float) Centinela = c with { recarga: 1.6 + azar(t + float(k)) * 1.4 }
 
 // ------------------------------------------------------------------ balas
 
-fn dentro_solida(cs: []Box, p: V3) bool =
-    cs |> filter(c => solida(c) and p.x > c.lo.x and p.x < c.hi.x and p.y > c.lo.y and p.y < c.hi.y and p.z > c.lo.z
+fn dentro_solida(cs: []three.Box, p: three.V3) bool =
+    cs |> filter(c => mapa.solida(c) and p.x > c.lo.x and p.x < c.hi.x and p.y > c.lo.y and p.y < c.hi.y and p.z > c.lo.z
         and p.z < c.hi.z) |> count > 0
 
-fn centro_j(j: Jugador) V3 = add(j.pos, v3(0.0, 1.0, 0.0))
+fn centro_j(j: Jugador) three.V3 = three.add(j.pos, three.v3(0.0, 1.0, 0.0))
 
-fn pega_jugador(b: Bala, j: Jugador) bool = length(sub(b.pos, centro_j(j))) < 0.8
+fn pega_jugador(b: Bala, j: Jugador) bool = three.length(three.sub(b.pos, centro_j(j))) < 0.8
 
-fn mover_bala(b: Bala, dt: float) Bala = Bala(add(b.pos, mul(b.vel, dt)), b.vel, b.vida - dt)
+fn mover_bala(b: Bala, dt: float) Bala = Bala(three.add(b.pos, three.mul(b.vel, dt)), b.vel, b.vida - dt)
 
 // ------------------------------------------------------------------ un cuadro
 
@@ -223,16 +223,16 @@ type Sim {
 }
 
 fn sim_inicial() Sim = Sim(jugador_inicial(), centinelas_iniciales(), [], [], botiquines_iniciales(), arma_inicial(),
-    Estado(0.0, "Encuentra el portal. Los centinelas no te dejarán pasar.", 0.0, 0, 0.0), len(inicio_centinelas()))
+    Estado(0.0, "Encuentra el portal. Los centinelas no te dejarán pasar.", 0.0, 0, 0.0), len(mapa.inicio_centinelas()))
 
 fn avisar(e: Estado, m: string) Estado = e with { mensaje: m, t_mensaje: e.tiempo }
 
-fn chispas_en(p: V3, n: int, tam: float) []Chispa =
-    range(n) |> map(i => Chispa(add(p, v3(azar(float(i) + p.x) - 0.5, azar(float(i) * 3.1 + p.y) - 0.5,
+fn chispas_en(p: three.V3, n: int, tam: float) []Chispa =
+    range(n) |> map(i => Chispa(three.add(p, three.v3(azar(float(i) + p.x) - 0.5, azar(float(i) * 3.1 + p.y) - 0.5,
                 azar(float(i) * 7.3 + p.z) - 0.5)), 0.35 + azar(float(i) + p.z) * 0.3, tam))
 
 // El disparo del jugador, si apretó y el arma está lista.
-fn disparar(cs: []Box, s: Sim, e: Entrada) Sim = {
+fn disparar(cs: []three.Box, s: Sim, e: Entrada) Sim = {
     let a = s.arma with { recarga: s.arma.recarga - e.dt, destello: max(s.arma.destello - e.dt, 0.0), retroceso: max(s.arma.retroceso - e.dt * 5.0, 0.0) }
     if not e.disparar or a.recarga > 0.0 { s with { arma: a } } else {
         let imp = impacto(cs, s.cents, camara(s.j))
@@ -255,7 +255,7 @@ fn disparar(cs: []Box, s: Sim, e: Entrada) Sim = {
     }
 }
 
-fn centinelas(cs: []Box, s: Sim, dt: float) Sim = {
+fn centinelas(cs: []three.Box, s: Sim, dt: float) Sim = {
     let ob = centro_j(s.j)
     let movidos = range(len(s.cents)) |> map(k => pensar(cs, s.cents[k], k, ob, dt))
     let tiran = range(len(movidos)) |> filter(k => dispara(cs, movidos[k], ob))
@@ -264,7 +264,7 @@ fn centinelas(cs: []Box, s: Sim, dt: float) Sim = {
     s with { cents: listos, balas: s.balas + nuevas }
 }
 
-fn balas(cs: []Box, s: Sim, dt: float) Sim = {
+fn balas(cs: []three.Box, s: Sim, dt: float) Sim = {
     let movidas = s.balas |> map(b => mover_bala(b, dt))
     let pegan = movidas |> filter(b => pega_jugador(b, s.j)) |> count
     let chocan = movidas |> filter(b => dentro_solida(cs, b.pos))
@@ -274,7 +274,7 @@ fn balas(cs: []Box, s: Sim, dt: float) Sim = {
     s with { j: j, balas: quedan, chispas: s.chispas + restos }
 }
 
-fn cerca_de(b: Botiquin, j: Jugador) bool = not b.tomado and length(sub(b.pos, centro_j(j))) < 1.2
+fn cerca_de(b: Botiquin, j: Jugador) bool = not b.tomado and three.length(three.sub(b.pos, centro_j(j))) < 1.2
 
 fn curar(s: Sim) Sim = {
     let toma = s.j.salud < 100.0 and s.botiq |> filter(b => cerca_de(b, s.j)) |> count > 0
@@ -290,18 +290,18 @@ fn curar(s: Sim) Sim = {
 fn terminar(s: Sim) Sim =
     if s.j.salud <= 0.0 {
     s with { j: s.j with { salud: 0.0 }, est: avisar(s.est, "Caíste. R para volver a empezar.") with { fin: 1, t_fin: s.est.tiempo } }
-} else if length(sub(centro_j(s.j), portal())) < 1.3 {
+} else if three.length(three.sub(centro_j(s.j), mapa.portal())) < 1.3 {
     let n = s.total - len(s.cents)
     s with { est: avisar(s.est, "¡Escapaste! {n} de {s.total} centinelas, {int(s.est.tiempo)} s. R: otra vez") with { fin: 2, t_fin: s.est.tiempo } }
 } else { s }
 
 fn envejecer(s: Sim, dt: float) Sim = s with {
-    chispas: s.chispas |> map(c => c with { vida: c.vida - dt, pos: v3(c.pos.x, c.pos.y + dt * 0.6, c.pos.z) }) |> filter(c => c.vida > 0.0),
+    chispas: s.chispas |> map(c => c with { vida: c.vida - dt, pos: three.v3(c.pos.x, c.pos.y + dt * 0.6, c.pos.z) }) |> filter(c => c.vida > 0.0),
     est: s.est with { tiempo: s.est.tiempo + dt },
 }
 
 // Todo un cuadro de juego.
-fn paso(cs: []Box, s: Sim, e: Entrada) Sim =
+fn paso(cs: []three.Box, s: Sim, e: Entrada) Sim =
     if s.est.fin != 0 { envejecer(s, e.dt) } else {
     let s1 = s with { j: quemar(mover_jugador(cs, s.j, e), e.dt) }
     terminar(curar(balas(cs, centinelas(cs, disparar(cs, s1, e), e.dt), e.dt)) |> envejecer(e.dt))

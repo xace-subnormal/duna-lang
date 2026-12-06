@@ -2,11 +2,13 @@
 // propio, escrito en GLSL (capítulo 14). dunac run cubos_gpu.duna; Esc sale.
 
 use sandstorm
+use three
+use graphics
 
 const ancho = 320
 const alto = 200
 
-fn ajedrez(x: int, y: int) i32 = if (x / 8 + y / 8) % 2 == 0 { rgb(230, 180, 60) } else { rgb(120, 60, 30) }
+fn ajedrez(x: int, y: int) i32 = if (x / 8 + y / 8) % 2 == 0 { graphics.rgb(230, 180, 60) } else { graphics.rgb(120, 60, 30) }
 
 fn colores() Shader = Shader(`
 layout(location = 0) in vec3 pos;
@@ -45,11 +47,11 @@ process dibujar
     read  Angulo
     write Drawing
 = {
-    let cam = camera_matrix(Camera(v3(0.0, 1.5, -3.0), 0.0, -0.4, 1.2), float(ancho) / float(alto))
-    let izq = matrix_mul(translation_matrix(v3(-0.8, 0.0, 0.0)), rotation_y(Angulo))
-    let der = matrix_mul(translation_matrix(v3(0.8, 0.0, 0.0)), rotation_y(-Angulo))
-    let basico = basic_draw(0, 0, 0, cam, izq, v3(0.3, 1.0, -0.5), white())
-    Drawing = Canvas(rgb(30, 40, 70), [basico, Draw(shader: 1, mesh: 0, values: cam + der)])
+    let cam = sandstorm.camera_matrix(three.Camera(three.v3(0.0, 1.5, -3.0), 0.0, -0.4, 1.2), float(ancho) / float(alto))
+    let izq = sandstorm.matrix_mul(sandstorm.translation_matrix(three.v3(-0.8, 0.0, 0.0)), sandstorm.rotation_y(Angulo))
+    let der = sandstorm.matrix_mul(sandstorm.translation_matrix(three.v3(0.8, 0.0, 0.0)), sandstorm.rotation_y(-Angulo))
+    let basico = sandstorm.basic_draw(0, 0, 0, cam, izq, three.v3(0.3, 1.0, -0.5), graphics.white())
+    Drawing = Canvas(graphics.rgb(30, 40, 70), [basico, Draw(shader: 1, mesh: 0, values: cam + der)])
 }
 
 process salir
@@ -61,7 +63,7 @@ process salir
 
 init {
     window("Un cubo en la GPU", ancho, alto)
-    Gpu = GpuResources([cube_mesh()], [texture_of(image(32, 32, ajedrez), false)], [basic_shader(), colores()])
+    Gpu = GpuResources([sandstorm.cube_mesh()], [sandstorm.texture_of(graphics.image(32, 32, ajedrez), false)], [sandstorm.basic_shader(), colores()])
     load Escena
     start girar
     start dibujar

@@ -71,6 +71,7 @@ struct Type {
 struct FnTypeAnn;
 struct TypeAnn {
     std::string name;
+    std::string qual;       // modulo.Tipo
     bool slice = false;
     bool fallible = false;  // !T
     bool ptr = false;       // *T
@@ -96,6 +97,7 @@ struct StructDecl {
     Loc loc;
     std::vector<Field> fields;
     int state = 0;  // resolución de tipos: 0 pendiente, 1 en curso, 2 lista
+    bool isSystem = false;  // de los datos del sistema: se ve desde todos los módulos
     int size = 0, align = 1;
     // Enum: type Forma { Circulo(r: float), Vacio }. Cada variante es un StructDecl
     // con sus campos; en memoria, el enum es { i64 etiqueta, [palabras x i64] datos }.

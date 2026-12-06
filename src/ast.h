@@ -23,6 +23,7 @@ struct Pattern {
     enum K { Variant, Lit, Else } k = Else;
     Loc loc;
     std::string name;                // variante
+    std::string qual;                // modulo.Variante
     std::vector<std::string> binds;  // nombres para sus campos (_ ignora uno)
     bool parens = false;
     ExprP lit;                       // literal
@@ -136,6 +137,7 @@ struct FnDecl {
     Type ret;
     ExprP body;
     bool isExtern = false;  // extern fn: función de C, sin cuerpo
+    std::string cname;      // extern: el símbolo de C (el nombre sin el prefijo del módulo)
     bool isInline = false;  // recibe funciones: se expande en cada llamada
     bool isConst = false;   // const nombre = valor: una fn sin parámetros que se usa sin paréntesis
     // Genéricas: fn nombre[T](xs: []T) T. La declaración es una plantilla: cada
@@ -202,8 +204,16 @@ struct Process {
 // use "archivo.duna" (relativo al archivo que lo usa) o use nombre (biblioteca estándar)
 struct Use {
     std::string path;
+    std::string alias;  // use x as y; vacío: el nombre del módulo
     bool isStd = false;
     Loc loc;
+};
+
+// Un archivo cargado con use (o el principal, que es el 0). Sus declaraciones se
+// renombran con prefix ("graphics.rgb"); el principal no tiene prefijo.
+struct ModInfo {
+    std::string name, prefix, path;
+    std::map<std::string, int> imports;  // nombre con que este archivo usa otro módulo → índice
 };
 
 struct Program {
@@ -216,4 +226,6 @@ struct Program {
     Loc initLoc;
     std::vector<Slot*> slots;       // por id
     std::vector<Process*> order;    // orden topológico de ejecución
+    std::vector<ModInfo> mods;      // 0: el programa principal
+    std::map<int, int> fileMod;     // archivo (diag.files) → módulo
 };

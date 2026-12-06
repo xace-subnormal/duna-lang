@@ -1,0 +1,3 @@
+// espera: did you mean 'math.gcd'?
+use math
+init { print(gcd(84, 36)) }

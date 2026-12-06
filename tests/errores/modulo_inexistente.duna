@@ -1,0 +1,3 @@
+// espera: there is no module 'mat'
+use math
+init { print(mat.gcd(84, 36)) }

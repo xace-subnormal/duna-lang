@@ -191,12 +191,23 @@ bool) o `else`. El compilador exige cubrir todas las variantes de un enum (o pon
 `else`), y `else` con números y strings. Los enums se pueden comparar con `==`,
 guardar en datos y slices, enviar por `each` y guardar en archivos.
 
-**Módulos:** `use "geometria.duna"` suma al programa las declaraciones de otro
-archivo (la ruta es relativa al archivo que lo usa); `use math` carga un módulo de
-la biblioteca estándar (`lib/`, o la carpeta de `DUNA_LIB`). Cada archivo se carga
-una sola vez aunque varios lo usen, todos los nombres son comunes, y los errores
-señalan el archivo donde ocurren. Un módulo puede declarar tipos, arenas, `fn` y
-procesos, pero no `init`.
+**Módulos, al estilo de Go:** cada archivo es un módulo. `use "geometria.duna"`
+usa otro archivo (la ruta es relativa al archivo que lo usa) y `use math`, un
+módulo de la biblioteca estándar (`lib/`, o la carpeta de `DUNA_LIB`). Lo que
+declara un módulo se usa **siempre con su nombre delante**: `math.gcd(84, 36)`,
+`geometria.Punto(1.0, 2.0)`, `let c: three.Camera = ...`, `read reloj.Vueltas`,
+`load reloj.Reloj`, `start reloj.girar`. Dentro de un módulo, sus propios nombres
+van sin prefijo. El nombre es el de la biblioteca o el del archivo sin carpeta ni
+`.duna`; `use "atrapa_logica.duna" as logica` lo cambia. Cada archivo ve solo los
+módulos de sus propios `use` (no los de los módulos que usa), así que dos módulos
+pueden declarar el mismo nombre sin chocar. Todo es público. Las funciones
+incluidas (`print`, `len`...), los datos del sistema (`Key`, `Screen`...) y sus
+tipos (`Mesh`, `FrameInfo`...) no llevan prefijo. En un `match`, las variantes de un
+enum de otro módulo se pueden escribir sin prefijo. Cada archivo se carga una sola
+vez aunque varios lo usen, y los errores señalan el archivo donde ocurren. Un
+módulo puede declarar tipos, constantes, arenas, `fn` y procesos, pero no `init`.
+Por dentro, cada declaración se renombra con su prefijo (`graphics.rgb`), y así
+aparece en los mensajes y en `dunac plan`.
 
 | Módulo | Contenido |
 |---|---|
@@ -350,11 +361,11 @@ si no, es un fallo que lo dice.
 
 Dos bibliotecas, escritas en Duna:
 
-- **`use graphics`**: colores (`rgb`, `rgbf`, `red`, `mix_color`,
+- **`use graphics`**: colores (`graphics.rgb`, `rgbf`, `red`, `mix_color`,
   `scale_color`...), imágenes y texturas (`Image`, `sample`) y texto con una
-  fuente propia de 5 × 7 con acentos, ñ, ¿ y ¡ (`text`, `over_text`).
+  fuente propia de 5 × 7 con ñ, ¿ y ¡ (`text`, `over_text`).
 - **`use three`**: 3D por software (para 3D en la tarjeta gráfica, ver
-  [GPU: sandstorm](#gpu-sandstorm)). `draw3d(triangulos, camara, ancho, alto,
+  [GPU: sandstorm](#gpu-sandstorm)). `three.draw3d(triangulos, camara, ancho, alto,
   sombrear)` recorta contra el plano cercano, descarta las caras de espaldas, parte
   la pantalla en bloques de 32 × 32 y, en cada píxel, se queda con el triángulo más
   cercano y llama a `sombrear(Fragment)`: el sombreador es una función tuya que
@@ -381,7 +392,8 @@ necesita pantalla.
 ## GPU: sandstorm
 
 `use sandstorm` dibuja con la tarjeta gráfica (OpenGL 3.3), a la resolución real de
-la ventana. Igual que con `Screen`, el programa no llama a funciones de dibujo:
+la ventana. Se usa junto con `three` (cámara, cajas) y `graphics` (colores,
+imágenes), cada uno con su `use` y su prefijo. Igual que con `Screen`, el programa no llama a funciones de dibujo:
 escribe dos datos del sistema.
 
 | Dato | Contenido | Se escribe |

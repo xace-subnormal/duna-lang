@@ -174,7 +174,7 @@ Algunas reglas:
 - Una función genérica no se puede pasar por nombre a `map`; usa una función
   anónima: `map(x => ultimo(x))`.
 
-La biblioteca `lists` (capítulo 12) está hecha así: `reverse`, `take` o `has`
+La biblioteca `lists` (capítulo 12) está hecha así: `lists.reverse`, `lists.take` o `lists.has`
 sirven para slices de cualquier tipo.
 
 ## Ejercicios

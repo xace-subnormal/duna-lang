@@ -14,7 +14,7 @@ process cuadro
 = {
     Vistos = Vistos + 1
     print("cuadro {Frame.number}: dt > 0 {Frame.dt > 0.0}, teclas {len(Keys)}, botón {Mouse.left}")
-    Screen = range(64 * 48) |> map(i => rgb(i % 64 * 4, i / 64 * 5, Vistos * 60))
+    Screen = range(64 * 48) |> map(i => graphics.rgb(i % 64 * 4, i / 64 * 5, Vistos * 60))
     if Vistos == 3 { exit() }
 }
 

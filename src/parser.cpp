@@ -132,6 +132,10 @@ Program Parser::program() {
                 u.isStd = true;
                 u.path = ident(M("un archivo entre comillas o un módulo de la biblioteca (use mate)"));
             }
+            if (cur().t == Tk::Ident && cur().s == "as") {  // use graphics as g ('as' no es palabra clave)
+                p++;
+                u.alias = ident(M("el nombre con que se usará el módulo"));
+            }
             P.uses.push_back(u);
         } else if (is("arena")) arena(P);
         else if (is("type")) structDecl(P);
@@ -191,6 +195,10 @@ TypeAnn Parser::type() {
     if (accept("*")) {
         t.ptr = true;
         t.name = ident(M("el tipo al que apunta (*int, *u8...)"));
+        if (accept(".")) {
+            t.qual = t.name;
+            t.name = ident(M("un tipo después de '") + t.qual + ".'");
+        }
         return t;
     }
     if (accept("!")) t.fallible = true;
@@ -203,6 +211,10 @@ TypeAnn Parser::type() {
         t.slice = true;
     }
     t.name = ident(M("un tipo (int, float, bool o []int...)"));
+    if (accept(".")) {  // modulo.Tipo
+        t.qual = t.name;
+        t.name = ident(M("un tipo después de '") + t.qual + ".'");
+    }
     return t;
 }
 
@@ -602,12 +614,13 @@ ExprP Parser::postfix() {
     while (true) {
         if (is("(") || is("[") || is(".") || is("with")) h.paso();
         if (is("(")) {
-            if (e->k != EK::Name || !e->qual.empty())
+            if (e->k != EK::Name)
                 fail(cur().loc, M("solo se pueden llamar funciones por su nombre"));
             Loc l = e->loc;
             p++;
             ExprP c = mk(EK::Call, l);
             c->s = e->s;
+            c->qual = e->qual;  // modulo.funcion(...)
             args(c->a, ")", &c->argNames);
             e = std::move(c);
         } else if (is("[")) {
@@ -802,6 +815,10 @@ ExprP Parser::matchExpr() {
         } else if (cur().t == Tk::Ident) {
             pt.k = Pattern::Variant;
             pt.name = T[p++].s;
+            if (accept(".")) {  // modulo.Variante
+                pt.qual = pt.name;
+                pt.name = ident(M("una variante después de '") + pt.qual + ".'");
+            }
             if (accept("(")) {
                 pt.parens = true;
                 while (!is(")")) {
@@ -869,6 +886,10 @@ StmtP Parser::stmt() {
             s->loc = cur().loc;
             s->name = ident(sm.k == SK::Start || sm.k == SK::Stop ? M("el nombre de un proceso")
                                                                    : M("el nombre de una arena"));
+            if (accept(".")) {  // modulo.proceso, modulo.Arena
+                s->qual = s->name;
+                s->name = ident(M("un nombre después de '") + s->qual + ".'");
+            }
             // load A from "archivo" / unload A to "archivo" (from y to no son palabras clave)
             const char* prep = sm.k == SK::Load ? "from" : sm.k == SK::Unload ? "to" : nullptr;
             if (prep && cur().t == Tk::Ident && cur().s == prep) {

@@ -42,14 +42,14 @@ process teclas
 }
 
 fn luz(tono: int) i32 =
-    if tono == 0 { rgb(255, 200, 120) } else if tono == 1 { rgb(120, 220, 255) } else { rgb(200, 255, 140) }
+    if tono == 0 { graphics.rgb(255, 200, 120) } else if tono == 1 { graphics.rgb(120, 220, 255) } else { graphics.rgb(200, 255, 140) }
 
 // El fondo: tres ondas que se mueven con el tiempo.
 fn fondo(x: int, y: int, t: float) i32 = {
     let fx = float(x) / 40.0
     let fy = float(y) / 40.0
     let v = sin(fx + t) + sin(fy * 1.3 - t * 0.7) + sin((fx + fy) * 0.7 + t * 1.3)
-    rgbf(0.15 + 0.1 * sin(v), 0.1 + 0.08 * sin(v + 2.0), 0.25 + 0.15 * sin(v + 4.0))
+    graphics.rgbf(0.15 + 0.1 * sin(v), 0.1 + 0.08 * sin(v + 2.0), 0.25 + 0.15 * sin(v + 4.0))
 }
 
 process dibujar
@@ -58,20 +58,20 @@ process dibujar
     write Screen
 = {
     let lista = if len(Keys) == 0 { "(ninguna)" } else { Keys |> join(" ") }
-    let t1 = text("teclas: " + lista, 6, 6, 1, white())
-    let t2 = text("ratón: {int(Mouse.x)}, {int(Mouse.y)}   cuadro {Frame.number}", 6, 16, 1, rgb(200, 200, 200))
-    let t3 = text("esc sale - clic cambia el color - rueda: radio", 6, alto() - 12, 1, rgb(160, 160, 180))
+    let t1 = graphics.text("teclas: " + lista, 6, 6, 1, graphics.white())
+    let t2 = graphics.text("ratón: {int(Mouse.x)}, {int(Mouse.y)}   cuadro {Frame.number}", 6, 16, 1, graphics.rgb(200, 200, 200))
+    let t3 = graphics.text("esc sale - clic cambia el color - rueda: radio", 6, alto() - 12, 1, graphics.rgb(160, 160, 180))
     let textos = [t1, t2, t3]
     let c = luz(Tono)
     Screen = range(ancho() * alto()) |> map(i => pixel(i % ancho(), i / ancho(), Mouse, Radio, c, T, textos))
 }
 
-fn pixel(x: int, y: int, r: MouseState, radio: float, c: i32, t: float, textos: []Text) i32 = {
+fn pixel(x: int, y: int, r: MouseState, radio: float, c: i32, t: float, textos: []graphics.Text) i32 = {
     let dx = float(x) - r.x
     let dy = float(y) - r.y
     let k = max(1.0 - (dx * dx + dy * dy) / (radio * radio), 0.0)
-    let base = add_color(fondo(x, y, t), scale_color(c, k * k))
-    textos |> fold(base, (color, tx) => over_text(tx, x, y, color))
+    let base = graphics.add_color(fondo(x, y, t), graphics.scale_color(c, k * k))
+    textos |> fold(base, (color, tx) => graphics.over_text(tx, x, y, color))
 }
 
 init {

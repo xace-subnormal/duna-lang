@@ -8,6 +8,8 @@
 // la CPU (Pantalla, encima).
 
 use sandstorm
+use three
+use graphics
 
 fn ancho() int = 320
 fn alto() int = 200
@@ -16,13 +18,13 @@ fn ladrillo(x: int, y: int) i32 = {
     let fila = y / 8
     let desfase = if fila % 2 == 0 { 0 } else { 8 }
     let junta = y % 8 == 0 or (x + desfase) % 16 == 0
-    if junta { rgb(90, 80, 70) } else { rgb(160 + (x * 7 + y * 13) % 40, 70, 50) }
+    if junta { graphics.rgb(90, 80, 70) } else { graphics.rgb(160 + (x * 7 + y * 13) % 40, 70, 50) }
 }
 
-type Juego { cam: Camera, t: float, cps: float }
+type Juego { cam: three.Camera, t: float, cps: float }
 
 arena Escena {
-    data J: Juego = Juego(Camera(v3(0.0, 2.0, -8.0), 0.0, -0.15, 1.3), 0.0, 60.0)
+    data J: Juego = Juego(three.Camera(three.v3(0.0, 2.0, -8.0), 0.0, -0.15, 1.3), 0.0, 60.0)
 }
 
 fn eje(ts: []string, mas: string, menos: string) float =
@@ -31,16 +33,16 @@ fn eje(ts: []string, mas: string, menos: string) float =
 fn mover(j: Juego, ts: []string, dt: float) Juego = {
     let yaw = j.cam.yaw + eje(ts, "right", "left") * 2.0 * dt
     let c = j.cam with { yaw: yaw }
-    let paso = add(mul(forward_flat(c), eje(ts, "w", "s")), mul(right(c), eje(ts, "d", "a")))
-    Juego(c with { pos: add(c.pos, mul(paso, 6.0 * dt)) }, j.t + dt, j.cps * 0.95 + 0.05 / max(dt, 0.001))
+    let paso = three.add(three.mul(three.forward_flat(c), eje(ts, "w", "s")), three.mul(three.right(c), eje(ts, "d", "a")))
+    Juego(c with { pos: three.add(c.pos, three.mul(paso, 6.0 * dt)) }, j.t + dt, j.cps * 0.95 + 0.05 / max(dt, 0.001))
 }
 
 // Cada cubo sube y baja con una ola, y gira.
-fn cubo(i: int, t: float) Instance = {
+fn cubo(i: int, t: float) sandstorm.Instance = {
     let x = float(i % 20 - 10) * 2.0
     let z = float(i / 20) * 2.0
     let y = -0.3 + 0.5 * sin(t * 1.5 + x * 0.4 + z * 0.3)
-    Instance(v3(x, y, z), t * 0.5 + float(i), v3(1.0, 1.0, 1.0), rgb(255, 230 - i / 2, 200 + i % 50))
+    sandstorm.Instance(three.v3(x, y, z), t * 0.5 + float(i), three.v3(1.0, 1.0, 1.0), graphics.rgb(255, 230 - i / 2, 200 + i % 50))
 }
 
 process jugar
@@ -56,15 +58,15 @@ process dibujar
     read  J
     write Drawing, Screen
 = {
-    let cam = camera_matrix(J.cam, float(ancho()) / float(alto()))
-    let luz = v3(0.5, 1.0, -0.3)
-    let piso = basic_draw(0, 1, 1, cam, identity_matrix(), luz, rgb(110, 150, 90))
-    let cubos = instanced_draw(0, 0, 0, cam, identity_matrix(), range(400) |> map(i => cubo(i, J.t)), luz, white())
-    let agua_m = matrix_mul(translation_matrix(v3(0.0, -0.4, 15.0)), scale_matrix(v3(44.0, 0.05, 50.0)))
-    let agua = basic_draw(0, 0, 1, cam, agua_m, luz, with_transparency(rgb(60, 130, 210), 0.55))
-    Drawing = Canvas(rgb(40, 50, 80), [piso, cubos, agua])
-    let cps = text("{int(J.cps)} cps", 4, 4, 1, white())
-    Screen = range(ancho() * alto()) |> map(i => over_text(cps, i % ancho(), i / ancho(), transparent()))
+    let cam = sandstorm.camera_matrix(J.cam, float(ancho()) / float(alto()))
+    let luz = three.v3(0.5, 1.0, -0.3)
+    let piso = sandstorm.basic_draw(0, 1, 1, cam, sandstorm.identity_matrix(), luz, graphics.rgb(110, 150, 90))
+    let cubos = sandstorm.instanced_draw(0, 0, 0, cam, sandstorm.identity_matrix(), range(400) |> map(i => cubo(i, J.t)), luz, graphics.white())
+    let agua_m = sandstorm.matrix_mul(sandstorm.translation_matrix(three.v3(0.0, -0.4, 15.0)), sandstorm.scale_matrix(three.v3(44.0, 0.05, 50.0)))
+    let agua = sandstorm.basic_draw(0, 0, 1, cam, agua_m, luz, sandstorm.with_transparency(graphics.rgb(60, 130, 210), 0.55))
+    Drawing = Canvas(graphics.rgb(40, 50, 80), [piso, cubos, agua])
+    let cps = graphics.text("{int(J.cps)} cps", 4, 4, 1, graphics.white())
+    Screen = range(ancho() * alto()) |> map(i => graphics.over_text(cps, i % ancho(), i / ancho(), sandstorm.transparent()))
 }
 
 process salir
@@ -76,11 +78,11 @@ process salir
 
 init {
     window("sandstorm: cubos", ancho(), alto())
-    let piso = Box(v3(-20.0, -1.0, -20.0), v3(20.0, -0.9, 30.0), 0, 2.0)
+    let piso = three.Box(three.v3(-20.0, -1.0, -20.0), three.v3(20.0, -0.9, 30.0), 0, 2.0)
     Gpu = GpuResources(
-        [cube_mesh(), mesh_of_boxes([piso])],
-        [texture_of(image(32, 32, ladrillo), false), color_texture(white())],
-        [basic_shader()],
+        [sandstorm.cube_mesh(), sandstorm.mesh_of_boxes([piso])],
+        [sandstorm.texture_of(graphics.image(32, 32, ladrillo), false), sandstorm.color_texture(graphics.white())],
+        [sandstorm.basic_shader()],
     )
     load Escena
     start jugar
