@@ -3,7 +3,11 @@ CXX ?= c++
 CC ?= cc
 
 LLVM_INC := $(shell $(LLVM_CONFIG) --includedir)
-LLVM_LD  := $(shell $(LLVM_CONFIG) --ldflags) $(shell $(LLVM_CONFIG) --libs core irreader asmparser passes target native) $(shell $(LLVM_CONFIG) --system-libs)
+# Las bibliotecas estáticas de LLVM, o la compartida si no están (Termux, por ejemplo,
+# trae solo libLLVM.so).
+LLVM_COMPS := core irreader asmparser passes target native
+LLVM_LIBS := $(shell $(LLVM_CONFIG) --libs $(LLVM_COMPS) 2>/dev/null || $(LLVM_CONFIG) --link-shared --libs $(LLVM_COMPS))
+LLVM_LD  := $(shell $(LLVM_CONFIG) --ldflags) $(LLVM_LIBS) $(shell $(LLVM_CONFIG) --system-libs 2>/dev/null)
 
 CXXFLAGS ?= -O2 -g
 CXXFLAGS += -std=c++17 -Wall -Wextra -Wno-unused-parameter -isystem $(LLVM_INC)

@@ -775,6 +775,11 @@ Probado en Linux x86-64 con musl y con glibc, más la variante del runtime sin
 código está, pero falta correr ahí `make test` (que necesita `timeout`, de
 coreutils).
 
+**Android**, con Termux (clang y LLVM de sus paquetes): ver [TERMUX.md](TERMUX.md).
+Funciona lo de consola; las ventanas y la GPU no. El runtime evita `aligned_alloc`
+(Termux compila para Android 7, y llegó en Android 9) y el Makefile usa la
+biblioteca compartida de LLVM si no están las estáticas. Sin probar en un teléfono.
+
 **Windows** (10 y 11, 64 bits) se compila con MSYS2 UCRT64: ver [WINDOWS.md](WINDOWS.md).
 Lo propio de Windows está en `src/sistema.cpp` (procesos, rutas y argumentos en
 UTF-8) y en bloques `#ifdef _WIN32` del runtime: winpthreads para los hilos,
