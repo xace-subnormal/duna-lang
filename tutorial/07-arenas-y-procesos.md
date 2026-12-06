@@ -162,6 +162,32 @@ nuevo. Los demás procesos, en cambio, no ven nada hasta que el proceso
 nunca ve un `Saldo` nuevo con un `Movimientos` viejo. A esto se le llama
 **publicación atómica**, y la vas a encontrar en todo el resto del tutorial.
 
+## Oleadas: cómo avanza un programa
+
+Los procesos no corren todo el tiempo: corren en **oleadas**. El runtime espera
+a que pase algo de afuera (un tick, y más adelante una línea, una tecla o un
+mensaje de red) y entonces empieza una oleada:
+
+1. corren los procesos que ese evento activó;
+2. si publicaron cambios, corren los procesos que reaccionan a esos cambios
+   (`changed`), y así en cadena;
+3. cuando ya no queda ningún proceso activado, la oleada termina y el runtime
+   espera el siguiente evento.
+
+Cada evento de afuera tiene **su propia oleada**: dos ticks, o un tick y una
+línea, nunca se juntan en una sola, aunque lleguen casi al mismo tiempo. Y el
+siguiente evento no se atiende hasta que la oleada anterior terminó.
+
+En el ejemplo del banco, cada tick empieza una oleada: corre `mover`, publica
+`Saldo` y `Movimientos`, eso activa a `informar`, que imprime, y la oleada
+termina. Por eso se imprime una línea por movimiento, sin saltearse ninguno. Al
+terminar `init` hay una primera oleada, la de los datos recién cargados: es la
+que muestra el movimiento 0.
+
+Dentro de una oleada, un proceso que lee un dato siempre corre después del que
+lo escribe, para ver el valor nuevo. En el capítulo 9 verás cómo el compilador
+arma ese orden y qué procesos de una oleada corren a la vez.
+
 ## init también puede poner valores
 
 Después de cargar una arena, `init` puede darle a sus datos valores distintos de
