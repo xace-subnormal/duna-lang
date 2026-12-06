@@ -41,6 +41,10 @@ enum {
     SDL_EVENT_QUIT = 0x100,
     SDL_EVENT_KEY_DOWN = 0x300,
     SDL_EVENT_MOUSE_WHEEL = 0x403,
+    SDL_EVENT_FINGER_DOWN = 0x700,
+    SDL_EVENT_FINGER_UP = 0x701,
+    SDL_EVENT_FINGER_MOTION = 0x702,
+    SDL_EVENT_FINGER_CANCELED = 0x703,
     SDL_WINDOW_OPENGL = 0x2,
     SDL_WINDOW_HIGH_PIXEL_DENSITY = 0x2000,
     SDL_GL_DOUBLEBUFFER = 5,
@@ -120,6 +124,14 @@ static void avisar_ventana(int abierta) { (void)abierta; }
 static int ancho, alto;
 static double hz = 60.0;
 static float rueda;  // fracciones de paso acumuladas (los touchpads dan menos de 1)
+
+// Los dedos apoyados: su número de SDL y su posición en la ventana (de 0 a 1).
+typedef struct {
+    uint64_t dedo;
+    float x, y;
+} Dedo;
+static Dedo dedos[16];
+static int ndedos;
 static char error[300];
 
 const char *vt_error(void) { return error; }
@@ -318,6 +330,21 @@ bool vt_eventos(void (*al_pulsar)(const char *)) {
             char buf[8];
             const char *n = nombre_pulsacion(sc, key, buf);
             if (n) al_pulsar(n);
+        } else if (e.type >= SDL_EVENT_FINGER_DOWN && e.type <= SDL_EVENT_FINGER_CANCELED) {
+            // SDL_TouchFingerEvent: ..., touchID (16), fingerID (24), x (32), y (36)
+            uint64_t id;
+            float x, y;
+            memcpy(&id, e.bytes + 24, 8);
+            memcpy(&x, e.bytes + 32, 4);
+            memcpy(&y, e.bytes + 36, 4);
+            int i = 0;
+            while (i < ndedos && dedos[i].dedo != id) i++;
+            if (e.type == SDL_EVENT_FINGER_UP || e.type == SDL_EVENT_FINGER_CANCELED) {
+                if (i < ndedos) dedos[i] = dedos[--ndedos];
+            } else if (i < ndedos || ndedos < 16) {
+                if (i == ndedos) ndedos++;
+                dedos[i] = (Dedo){id, x, y};
+            }
         } else if (e.type == SDL_EVENT_MOUSE_WHEEL) {
             float y;  // SDL_MouseWheelEvent: ..., x (24), y (28)
             memcpy(&y, e.bytes + 28, 4);
@@ -342,21 +369,40 @@ int vt_teclas(const char **nombres, int max) {
     return n;
 }
 
+// De un punto de la ventana (en sus coordenadas) a píxeles del cuadro.
+static void a_cuadro(float wx, float wy, float *x, float *y) {
+    if (render) {
+        SDL_RenderCoordinatesFromWindow(render, wx, wy, x, y);
+        return;
+    }
+    // modo gpu: de la ventana a la zona del cuadro, a mano
+    int zx, zy, zw, zh, tw, th, vw = 1, vh = 1;
+    vt_gl_zona(&zx, &zy, &zw, &zh, &tw, &th);
+    SDL_GetWindowSize(ventana, &vw, &vh);
+    float kx = (float)tw / (float)(vw > 0 ? vw : 1), ky = (float)th / (float)(vh > 0 ? vh : 1);
+    *x = (wx * kx - (float)zx) * (float)ancho / (float)(zw > 0 ? zw : 1);
+    *y = (wy * ky - (float)zy) * (float)alto / (float)(zh > 0 ? zh : 1);
+}
+
+int vt_toques(VtToque *ts, int max) {
+    if (!ventana) return 0;
+    int vw = 1, vh = 1, n = 0;
+    SDL_GetWindowSize(ventana, &vw, &vh);
+    for (int i = 0; i < ndedos && n < max; i++) {
+        float x, y;
+        a_cuadro(dedos[i].x * (float)vw, dedos[i].y * (float)vh, &x, &y);
+        ts[n++] = (VtToque){(int64_t)dedos[i].dedo, x, y};
+    }
+    return n;
+}
+
 void vt_raton(VtRaton *r) {
     memset(r, 0, sizeof *r);
     if (!ventana) return;
     float wx, wy, x, y, dx, dy;
     uint32_t b = SDL_GetMouseState(&wx, &wy);
     SDL_GetRelativeMouseState(&dx, &dy);
-    if (render) SDL_RenderCoordinatesFromWindow(render, wx, wy, &x, &y);
-    else {  // modo gpu: de la ventana a la zona del cuadro, a mano
-        int zx, zy, zw, zh, tw, th, vw = 1, vh = 1;
-        vt_gl_zona(&zx, &zy, &zw, &zh, &tw, &th);
-        SDL_GetWindowSize(ventana, &vw, &vh);
-        float kx = (float)tw / (float)(vw > 0 ? vw : 1), ky = (float)th / (float)(vh > 0 ? vh : 1);
-        x = (wx * kx - (float)zx) * (float)ancho / (float)(zw > 0 ? zw : 1);
-        y = (wy * ky - (float)zy) * (float)alto / (float)(zh > 0 ? zh : 1);
-    }
+    a_cuadro(wx, wy, &x, &y);
     r->x = x;
     r->y = y;
     r->dx = dx;

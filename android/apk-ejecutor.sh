@@ -25,7 +25,7 @@ cp "$SDL_ANDROID/libSDL3.so" "$o/lib/arm64-v8a/"
 # Assets: la biblioteca estándar y los ejemplos que no necesitan el escritorio.
 cp -r "$r/lib" "$o/assets/lib"
 for f in "$r"/examples/*.duna "$r"/examples/sandstorm/*.duna; do cp "$f" "$o/assets/ejemplos/"; done
-mkdir -p "$o/assets/ejemplos/bastion" && cp "$r"/examples/bastion/*.duna "$o/assets/ejemplos/bastion/"
+for ej in bastion bastion_gpu; do mkdir -p "$o/assets/ejemplos/$ej" && cp "$r"/examples/$ej/*.duna "$o/assets/ejemplos/$ej/"; done
 
 # Java → dex
 find "$SDL_ANDROID/java" "$d/ejecutor/java" -name '*.java' > "$o/fuentes.txt"

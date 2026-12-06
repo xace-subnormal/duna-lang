@@ -1,0 +1,122 @@
+// Bastión en la GPU, con controles para un teléfono.
+//
+//   dunac run examples/bastion_gpu/bastion_gpu.duna       (necesita SDL3 y OpenGL)
+//
+// Es el mismo juego que examples/bastion (usa su nivel, su simulación y su HUD),
+// pero el 3D lo dibuja la GPU con sandstorm en vez de lib/three en la CPU: el mapa
+// de luz horneado pasa a ser una textura y el sombreado, un sombreador (gpu.duna).
+// Y se juega con los dedos (tacto.duna): una palanca a la izquierda, mirar
+// arrastrando a la derecha, botones para disparar y saltar. Con teclado y ratón se
+// juega igual que el original.
+//
+// En el ejecutor de Android (android/README.md) aparece en la lista de ejemplos.
+
+use three
+use "../bastion/nivel.duna" as mapa
+use "../bastion/simulacion.duna"
+use "gpu.duna"
+use "tacto.duna"
+
+arena Recursos {
+    data Base: gpu.Base = gpu.base()
+    data Cajas: []three.Box = mapa.cajas()
+}
+
+arena Partida {
+    data Juego: simulacion.Sim = simulacion.sim_inicial()
+}
+
+arena Control {
+    data Pausa: bool = false
+    data Fps: int = 0
+    data Dedos: tacto.Tacto = tacto.inicial()
+    data Apoyados: []int = []      // los dedos del cuadro anterior: para ver cuáles son nuevos
+}
+
+process simular
+    on     changed(Frame)
+    read   Frame, Keys, Mouse, Touches, Cajas, Pausa
+    update Juego, Dedos
+= {
+    Dedos = tacto.seguir(Dedos, Touches)
+    if tacto.reiniciar(Juego, Dedos) {
+        Juego = simulacion.sim_inicial()
+    } else if not Pausa {
+        Juego = simulacion.paso(Cajas, Juego, tacto.entrada(Frame.dt, Keys, Mouse, Dedos))
+    }
+}
+
+process medir
+    on     changed(Frame)
+    read   Frame
+    update Fps
+= {
+    let ahora = if Frame.dt > 0.0 { 1.0 / Frame.dt } else { 60.0 }
+    Fps = int(float(Fps) * 0.9 + ahora * 0.1)
+}
+
+process dibujar
+    on    changed(Juego), changed(Pausa), changed(Dedos)
+    read  Juego, Base, Pausa, Fps, Dedos
+    write Gpu, Drawing, Screen
+= {
+    Gpu = gpu.recursos(Base, Juego)
+    Drawing = gpu.lienzo(Juego)
+    Screen = tacto.capa(Juego, Pausa, Fps, Dedos)
+}
+
+process teclas
+    on     each(Key)
+    read   Key
+    update Pausa
+= {
+    if Key == "esc" {
+        Pausa = not Pausa
+        capture_mouse(not Pausa)
+    } else if Key == "r" {
+        load Partida
+        Pausa = false
+        capture_mouse(true)
+    } else if Key == "x" and Pausa {
+        exit()
+    }
+}
+
+// Un dedo que se apoya: el botón de pausa o una opción del menú.
+process tocar
+    on     changed(Touches)
+    read   Touches
+    update Pausa, Apoyados
+= {
+    let nuevos = tacto.nuevos(Touches, Apoyados)
+    Apoyados = Touches |> map(t => t.id)
+    if len(nuevos) > 0 {
+        let t = nuevos[0]
+        if Pausa {
+            let o = tacto.opcion(t)
+            if o == 1 {
+                Pausa = false
+            } else if o == 2 {
+                load Partida
+                Pausa = false
+            } else if o == 3 {
+                exit()
+            }
+        } else if tacto.en(t, tacto.pausa) {
+            Pausa = true
+        }
+    }
+}
+
+init {
+    window("Bastión (GPU)", 480, 300)
+    capture_mouse(true)
+    load Recursos
+    load Partida
+    load Control
+    start simular
+    start medir
+    start dibujar
+    start teclas
+    start tocar
+}

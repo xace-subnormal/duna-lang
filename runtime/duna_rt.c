@@ -506,7 +506,7 @@ static bool any_failed, in_init;
 
 // Datos del sistema, en el orden de SYS_SLOTS (src/ast.h).
 enum { SYS_ARGUMENTOS, SYS_LINEA, SYS_FIN, SYS_TECLA, SYS_MENSAJE, SYS_CONEXIONES,
-       SYS_PANTALLA, SYS_CUADRO, SYS_TECLAS, SYS_RATON, SYS_GPU, SYS_DIBUJO, N_SYS };
+       SYS_PANTALLA, SYS_CUADRO, SYS_TECLAS, SYS_RATON, SYS_GPU, SYS_DIBUJO, SYS_TOQUES, N_SYS };
 #ifndef DUNA_JIT
 extern const int64_t duna_sys_slot[];
 #endif
@@ -950,7 +950,7 @@ static void run_waves(void) {
 
 // Una oleada que empieza un dato del sistema (con un detalle, para la traza).
 static const char *const sys_names[] = {"Args", "Line",  "InputEnd", "Key",     "Message", "Connections",
-                                        "Screen", "Frame", "Keys",   "Mouse", "Gpu",     "Drawing"};
+                                        "Screen", "Frame", "Keys",   "Mouse", "Gpu",     "Drawing", "Touches"};
 
 static void wave_from(int k, const char *detail, int n) {
     wave_ms = now_ms();
@@ -1437,6 +1437,8 @@ static bool modo_gpu;  // el programa escribe Gpu o Dibujo: la ventana dibuja co
 static SysStr teclas_buf[2][64];  // las dos últimas listas publicadas (como kept)
 static int teclas_ix, nteclas_antes;
 static VtRaton raton_antes;
+static VtToque toques_buf[2][16];  // como teclas_buf: las dos últimas listas publicadas
+static int toques_ix, ntoques_antes;
 
 void duna_ventana(const char *p, int64_t n, int64_t w, int64_t h, int64_t line) {
     char titulo[256];
@@ -1500,6 +1502,19 @@ static void publicar_raton(void) {
     duna_publish(duna_sys_slot[SYS_RATON], &r, (int64_t)sizeof r);
 }
 
+static void publicar_toques(void) {
+    VtToque ts[16];
+    int n = vt_toques(ts, 16);
+    if (n == ntoques_antes && memcmp(ts, toques_buf[toques_ix], (size_t)n * sizeof ts[0]) == 0) return;
+    toques_ix ^= 1;
+    memcpy(toques_buf[toques_ix], ts, (size_t)n * sizeof ts[0]);
+    DunaSlice *slot = duna_sys_ptr[SYS_TOQUES];
+    slot->p = toques_buf[toques_ix];
+    slot->len = n;
+    ntoques_antes = n;
+    duna_changed(duna_sys_slot[SYS_TOQUES]);
+}
+
 static void mostrar_gpu(void) {
     if (!pantalla_nueva && !gpu_nueva && !dibujo_nuevo) return;
     char e[300];
@@ -1552,6 +1567,7 @@ static void paso_ventana(void) {
     ultimo_cuadro = t;
     publicar_teclas();
     publicar_raton();
+    publicar_toques();
     memcpy(duna_sys_ptr[SYS_CUADRO], &c, sizeof c);
     duna_changed(duna_sys_slot[SYS_CUADRO]);
     duna_publish(duna_sys_slot[SYS_CUADRO], &c, (int64_t)sizeof c);

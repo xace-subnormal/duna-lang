@@ -102,14 +102,13 @@ public class Lanzador extends Activity {
     }
 
     // Un ejemplo es un .duna suelto o una carpeta con el principal (el de su nombre).
+    // Se copian todos, porque uno puede usar los módulos de otro (bastion_gpu usa
+    // ../bastion).
     private File desdeAssets(String nombre) throws IOException {
         File dir = carpetaLimpia();
-        if (nombre.endsWith(".duna")) {
-            copiar(getAssets().open("ejemplos/" + nombre), new File(dir, nombre));
-            return new File(dir, nombre);
-        }
-        copiarAssets("ejemplos/" + nombre, dir);
-        return new File(dir, nombre + ".duna");
+        copiarAssets("ejemplos", dir);
+        if (nombre.endsWith(".duna")) return new File(dir, nombre);
+        return new File(new File(dir, nombre), nombre + ".duna");
     }
 
     // ---------------------------------------------------------------- de otra app

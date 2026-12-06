@@ -1,0 +1,168 @@
+// Los controles en pantalla de Bastión para un teléfono, con Touches (los dedos).
+//
+//   - mitad izquierda: una palanca que aparece donde se apoya el dedo; empujarla
+//     lejos es correr;
+//   - mitad derecha: arrastrar el dedo es mirar;
+//   - el botón rojo dispara y el azul salta; arriba a la derecha, la pausa.
+//
+// Cada dedo tiene un id que no cambia mientras sigue apoyado: así la palanca y la
+// mirada saben cuál es el suyo aunque haya otros dedos en los botones. Los
+// controles aparecen cuando se toca la pantalla por primera vez; con teclado y
+// ratón (en una computadora) no se ven.
+
+use graphics
+use sandstorm
+use "../bastion/simulacion.duna"
+use "../bastion/dibujo.duna"
+
+const radio_palanca: float = 40.0
+const sensibilidad_dedo: float = 3.0   // el dedo mira más que el ratón: la pantalla es chica
+
+// Dónde están los botones, en píxeles del cuadro de 480 × 300.
+type Boton { x: float, y: float, r: float }
+const fuego: Boton = Boton(418.0, 234.0, 30.0)
+const saltar: Boton = Boton(348.0, 262.0, 22.0)
+const pausa: Boton = Boton(456.0, 22.0, 14.0)
+const palanca_quieta: Boton = Boton(80.0, 226.0, 40.0)
+
+// El estado de los dedos que se siguen de un cuadro al siguiente: la palanca (su
+// dedo, dónde se apoyó y dónde está) y la mirada (su dedo, dónde estaba y cuánto se
+// movió en este cuadro). -1: ningún dedo. ids son los dedos apoyados y nuevo dice si
+// alguno se apoyó en este cuadro.
+type Tacto { visto: bool, pal: int, px: float, py: float, cx: float, cy: float, mir: int, mx: float, my: float, dx: float, dy: float, fuego: bool, saltar: bool, ids: []int, nuevo: bool }
+
+fn inicial() Tacto = Tacto(false, -1, 0.0, 0.0, 0.0, 0.0, -1, 0.0, 0.0, 0.0, 0.0, false, false, [], false)
+
+// Los dedos de ts que no estaban apoyados (sus ids no están en antes).
+fn nuevos(ts: []Touch, antes: []int) []Touch = ts |> filter(t => antes |> filter(id => id == t.id) |> count == 0)
+
+fn en(t: Touch, b: Boton) bool = (t.x - b.x) * (t.x - b.x) + (t.y - b.y) * (t.y - b.y) < b.r * b.r * 1.7
+
+fn en_boton(t: Touch) bool = en(t, fuego) or en(t, saltar) or en(t, pausa)
+
+fn alguno(ts: []Touch, b: Boton) bool = ts |> filter(t => en(t, b)) |> count > 0
+
+fn con_id(ts: []Touch, id: int) []Touch = ts |> filter(t => t.id == id)
+
+fn seguir_palanca(a: Tacto, ts: []Touch) Tacto = {
+    let suyo = con_id(ts, a.pal)
+    let libres = ts |> filter(t => t.x < float(dibujo.ancho) / 2.0 and not en_boton(t) and t.id != a.mir)
+    if len(suyo) > 0 { a with { cx: suyo[0].x, cy: suyo[0].y } } else if len(libres) > 0 {
+        let t = libres[0]
+        a with { pal: t.id, px: t.x, py: t.y, cx: t.x, cy: t.y }
+    } else { a with { pal: -1 } }
+}
+
+fn seguir_mirada(a: Tacto, ts: []Touch) Tacto = {
+    let suyo = con_id(ts, a.mir)
+    let libres = ts |> filter(t => t.x >= float(dibujo.ancho) / 2.0 and not en_boton(t) and t.id != a.pal)
+    if len(suyo) > 0 { a with { dx: suyo[0].x - a.mx, dy: suyo[0].y - a.my, mx: suyo[0].x, my: suyo[0].y } } else if len(libres) > 0 {
+        let t = libres[0]
+        a with { mir: t.id, mx: t.x, my: t.y, dx: 0.0, dy: 0.0 }
+    } else { a with { mir: -1, dx: 0.0, dy: 0.0 } }
+}
+
+fn seguir(a: Tacto, ts: []Touch) Tacto =
+    seguir_mirada(seguir_palanca(a, ts), ts) with {
+    visto: a.visto or len(ts) > 0,
+    fuego: alguno(ts, fuego),
+    saltar: alguno(ts, saltar),
+    ids: ts |> map(t => t.id),
+    nuevo: len(nuevos(ts, a.ids)) > 0,
+}
+
+// Al terminar la partida (caer o escapar), un toque empieza otra.
+fn reiniciar(s: simulacion.Sim, a: Tacto) bool = a.nuevo and s.est.fin != 0 and s.est.tiempo - s.est.t_fin > 1.5
+
+fn recortar(x: float) float = min(max(x, -1.0), 1.0)
+
+fn empuje(a: Tacto) float = if a.pal < 0 { 0.0 } else { sqrt((a.cx - a.px) * (a.cx - a.px) + (a.cy - a.py) * (a.cy - a.py)) }
+
+// La entrada del juego: el teclado siempre; el ratón, solo si nunca se tocó la
+// pantalla (en un teléfono, tocar también mueve el ratón, y dispararía).
+fn entrada(dt: float, ts: []string, r: MouseState, a: Tacto) simulacion.Entrada = {
+    let k = simulacion.leer_entrada(dt, ts, r)
+    if not a.visto { k } else {
+        let ax = if a.pal < 0 { 0.0 } else { (a.cx - a.px) / radio_palanca }
+        let ay = if a.pal < 0 { 0.0 } else { (a.py - a.cy) / radio_palanca }
+        k with {
+            adelante: recortar(k.adelante + ay),
+            derecha: recortar(k.derecha + ax),
+            mx: a.dx * sensibilidad_dedo,
+            my: a.dy * sensibilidad_dedo,
+            saltar: k.saltar or a.saltar,
+            correr: k.correr or empuje(a) > radio_palanca * 1.3,
+            disparar: a.fuego or simulacion.apretada(ts, "ctrl"),
+        }
+    }
+}
+
+// ------------------------------------------------------------------ el menú de la pausa
+
+// Las opciones, una debajo de otra: 1 seguir, 2 empezar otra vez, 3 salir.
+const y_opciones: int = 150
+const alto_opcion: int = 30
+
+fn opcion(t: Touch) int = {
+    let k = int(floor((t.y - float(y_opciones) + 8.0) / float(alto_opcion)))
+    if abs(t.x - float(dibujo.ancho) / 2.0) < 130.0 and k >= 0 and k < 3 { k + 1 } else { 0 }
+}
+
+fn textos(s: simulacion.Sim, pausado: bool, fps: int, a: Tacto) []graphics.Text = if not a.visto { dibujo.textos_hud(s, pausado, fps) } else {
+    let gris = graphics.rgb(220, 220, 220)
+    let menu = [
+        dibujo.centrado("PAUSA", 100, 4, graphics.white),
+        dibujo.centrado("Seguir", y_opciones, 2, gris),
+        dibujo.centrado("Empezar otra vez", y_opciones + alto_opcion, 2, gris),
+        dibujo.centrado("Salir", y_opciones + alto_opcion * 2, 2, gris),
+    ]
+    let e = s.est
+    let nada: []graphics.Text = []
+    let otra = if e.fin != 0 and e.tiempo - e.t_fin > 1.5 { [dibujo.centrado("Toca para empezar otra vez", 170, 1, gris)] } else { nada }
+    dibujo.textos_hud(s, false, fps) + (if pausado { menu } else { otra })
+}
+
+// ------------------------------------------------------------------ la capa encima del 3D
+
+fn d2(x: int, y: int, cx: float, cy: float) float = (float(x) - cx) * (float(x) - cx) + (float(y) - cy) * (float(y) - cy)
+
+fn disco(x: int, y: int, b: Boton, color: i32, t: float) i32 = {
+    let d = d2(x, y, b.x, b.y)
+    if d < b.r * b.r and d > (b.r - 2.0) * (b.r - 2.0) { sandstorm.with_transparency(graphics.white, 0.3) }
+        else if d < b.r * b.r { sandstorm.with_transparency(color, t) } else { -1 }
+}
+
+fn controles(x: int, y: int, a: Tacto) i32 = {
+    let centro = if a.pal < 0 { palanca_quieta } else { Boton(a.px, a.py, radio_palanca) }
+    // La perilla, a lo sumo a radio_palanca del centro.
+    let e = empuje(a)
+    let k = if e > radio_palanca { radio_palanca / e } else { 1.0 }
+    let perilla = if a.pal < 0 { Boton(centro.x, centro.y, 15.0) } else { Boton(a.px + (a.cx - a.px) * k, a.py + (a.cy - a.py) * k, 15.0) }
+    let dx = float(x) - pausa.x
+    let dy = float(y) - pausa.y
+    let barras = abs(dy) <= 7.0 and ((dx >= -6.0 and dx <= -2.0) or (dx >= 2.0 and dx <= 6.0))
+    let p = disco(x, y, perilla, graphics.white, 0.45)
+    let f = disco(x, y, fuego, graphics.rgb(230, 70, 40), if a.fuego { 0.25 } else { 0.55 })
+    let s = disco(x, y, saltar, graphics.rgb(70, 150, 230), if a.saltar { 0.25 } else { 0.55 })
+    let anillo = disco(x, y, centro, graphics.rgb(40, 40, 40), 0.75)
+    if barras { sandstorm.with_transparency(graphics.white, 0.25) } else if p != -1 { p } else if f != -1 { f } else if s != -1 { s } else { anillo }
+}
+
+fn pixel(x: int, y: int, h: dibujo.Hud, a: Tacto) i32 = {
+    let ar = dibujo.arma(x, y, h)
+    let b = dibujo.barra(x, y, h)
+    let ctl = if a.visto and not h.pausa { controles(x, y, a) } else { -1 }
+    let c1 = if ctl != -1 { ctl } else if ar >= 0 { ar } else if b >= 0 { b } else if dibujo.mira(x, y) { graphics.rgb(240, 240, 200) } else { sandstorm.transparent }
+    let rojo = (0.35 - h.herido) * 1.4
+    let c2 = if h.herido >= 0.35 { c1 } else if c1 == sandstorm.transparent { sandstorm.with_transparency(graphics.rgb(200, 0, 0), 1.0 - rojo) }
+        else { graphics.mix_color(c1, graphics.rgb(200, 0, 0), rojo) }
+    let c3 = if h.oscuro <= 0.0 { c2 } else if sandstorm.transparency(c2) > 0.0 { sandstorm.with_transparency(graphics.black, 1.0 - h.oscuro) }
+        else { graphics.scale_color(c2, 1.0 - h.oscuro) }
+    h.textos |> fold(c3, (color, tx) => graphics.over_text(tx, x, y, color))
+}
+
+fn capa(s: simulacion.Sim, pausado: bool, fps: int, a: Tacto) []i32 = {
+    let oscuro = if pausado { 0.55 } else if s.est.fin != 0 { min((s.est.tiempo - s.est.t_fin) * 0.4, 0.6) } else { 0.0 }
+    let h = dibujo.Hud(textos(s, pausado, fps, a), s.j.salud, s.j.herido, s.arma.retroceso, s.arma.destello, s.j.paso, oscuro, pausado)
+    range(dibujo.ancho * dibujo.alto) |> map(i => pixel(i % dibujo.ancho, i / dibujo.ancho, h, a))
+}

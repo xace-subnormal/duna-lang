@@ -3006,6 +3006,7 @@ static void addSystem(Program& P) {
     };
     tipo("NetMessage", {{"client", "int"}, {"text", "string"}});
     tipo("FrameInfo", {{"number", "int"}, {"dt", "float"}});
+    tipo("Touch", {{"id", "int"}, {"x", "float"}, {"y", "float"}});
     tipo("MouseState", {{"x", "float"},
                          {"y", "float"},
                          {"dx", "float"},
