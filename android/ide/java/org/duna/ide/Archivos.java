@@ -14,7 +14,7 @@ import java.io.FileNotFoundException;
 // Presta a otras apps (el ejecutor, o con quien se comparte) los .zip que arma el
 // editor en cache/envio, solo para leer y solo con el permiso que da el Intent.
 public class Archivos extends ContentProvider {
-    static final String AUTORIDAD = "org.duna.ide.archivos";
+    static final String AUTORIDAD = "io.github.xace_subnormal.duna.ide.archivos";
 
     @Override public boolean onCreate() { return true; }
 

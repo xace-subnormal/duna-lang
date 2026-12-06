@@ -1,16 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- El IDE de Duna: un editor (WebView + CodeMirror) con proyectos, que los manda a
-     correr al ejecutor (org.duna.ejecutor). Ver android/README.md. -->
+     correr al ejecutor (io.github.xace_subnormal.duna.ejecutor). Ver android/README.md. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="org.duna.ide">
+    package="io.github.xace_subnormal.duna.ide">
 
     <!-- Para que el IDE vea al ejecutor (Android 11+ esconde las otras apps). -->
     <queries>
-        <package android:name="org.duna.ejecutor" />
+        <package android:name="io.github.xace_subnormal.duna.ejecutor" />
     </queries>
     <!-- Para usar el servicio Revisor del ejecutor (errores mientras se escribe). -->
-    <permission android:name="org.duna.permiso.REVISAR" android:protectionLevel="signature" />
-    <uses-permission android:name="org.duna.permiso.REVISAR" />
+    <permission android:name="io.github.xace_subnormal.duna.permiso.REVISAR" android:protectionLevel="signature" />
+    <uses-permission android:name="io.github.xace_subnormal.duna.permiso.REVISAR" />
 
     <application
         android:label="Duna IDE"
@@ -20,7 +20,7 @@
         android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
 
         <activity
-            android:name=".Editor"
+            android:name="org.duna.ide.Editor"
             android:exported="true"
             android:launchMode="singleTask"
             android:windowSoftInputMode="adjustResize"
@@ -32,8 +32,8 @@
         </activity>
 
         <provider
-            android:name=".Archivos"
-            android:authorities="org.duna.ide.archivos"
+            android:name="org.duna.ide.Archivos"
+            android:authorities="io.github.xace_subnormal.duna.ide.archivos"
             android:exported="false"
             android:grantUriPermissions="true" />
     </application>

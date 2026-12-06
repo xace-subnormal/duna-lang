@@ -22,7 +22,7 @@ import java.nio.charset.StandardCharsets;
 // Revisa programas para el IDE, sin correrlos: los errores y avisos de dunac (como
 // `dunac check --json`), en su propio proceso (":revisor"), con el mismo dunac que
 // corre los programas. Solo lo pueden usar apps firmadas con la misma llave (el
-// permiso org.duna.permiso.REVISAR).
+// permiso io.github.xace_subnormal.duna.permiso.REVISAR).
 //
 // El pedido es un Message con un Bundle: "archivos" y "textos" (las rutas dentro del
 // proyecto y su contenido), "principal" (desde cuál se revisa), "idioma" y un "id"

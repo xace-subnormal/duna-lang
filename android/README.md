@@ -5,6 +5,12 @@ un **IDE** (editor con CodeMirror en un WebView) que arma proyectos y los manda 
 ejecutor. La idea de separar así el ejecutor y el editor viene de LÖVE, pero es
 solo una inspiración: Duna no es compatible con la API de LÖVE ni con sus juegos.
 
+Las apps se llaman `io.github.xace_subnormal.duna.ejecutor` y
+`io.github.xace_subnormal.duna.ide` (su id en Android y en Google Play: no se puede
+cambiar después de publicarlas). Las clases de Java siguen en `org.duna.ejecutor` y
+`org.duna.ide`, que no se ven desde afuera; por eso los manifiestos nombran las
+actividades y servicios completos y las funciones JNI son `Java_org_duna_...`.
+
 Estado: el **ejecutor** y el **IDE** funcionan (probados en un Galaxy A04s, Android
 14), con los errores marcados mientras se escribe.
 
@@ -54,7 +60,7 @@ adb shell 'cd /data/local/tmp && DUNA_LIB=duna-lib ./dunac jit hola.duna'
 
 ## El ejecutor
 
-`duna-ejecutor.apk` (paquete `org.duna.ejecutor`) trae la biblioteca estándar y los
+`duna-ejecutor.apk` (id `io.github.xace_subnormal.duna.ejecutor`) trae la biblioteca estándar y los
 ejemplos. El **lanzador** los muestra en una lista y también abre un `.duna` o un
 `.zip` (el programa y sus módulos) que le manda otra app. Cada programa corre en la
 actividad **Programa**, en un proceso propio (`:programa`) que termina al cerrarla:
@@ -72,9 +78,9 @@ un modo con el extra booleano `optimizar`; para probar por adb:
 
 ```sh
 adb install -r build/android/duna-ejecutor.apk
-adb push programa.duna /sdcard/Android/data/org.duna.ejecutor/files/
-adb shell am start -n org.duna.ejecutor/.Lanzador \
-    --es ruta /sdcard/Android/data/org.duna.ejecutor/files/programa.duna --ez optimizar false
+adb push programa.duna /sdcard/Android/data/io.github.xace_subnormal.duna.ejecutor/files/
+adb shell am start -n io.github.xace_subnormal.duna.ejecutor/org.duna.ejecutor.Lanzador \
+    --es ruta /sdcard/Android/data/io.github.xace_subnormal.duna.ejecutor/files/programa.duna --ez optimizar false
 ```
 
 `libmain.so` es dunac como biblioteca con el runtime adentro; exporta solo lo que
@@ -82,7 +88,7 @@ busca Java (`ejecutor/exporta.map`), así el enlazador descarta lo que no se usa
 
 ## El IDE
 
-`duna-ide.apk` (paquete `org.duna.ide`) es un editor para escribir en el teléfono:
+`duna-ide.apk` (id `io.github.xace_subnormal.duna.ide`) es un editor para escribir en el teléfono:
 un WebView con CodeMirror 6, empaquetado en un solo archivo con esbuild (funciona sin
 internet). El código está en `ide/`:
 
@@ -112,7 +118,7 @@ dunac, sin compilarlo (`dunac check --json`), y devuelve los errores y avisos de
 todos los archivos. El editor los subraya, los marca en el margen, muestra el de la
 línea del cursor sobre los símbolos y los cuenta arriba (tocar la cuenta los lista
 y lleva a cada uno). Solo se revisa lo que el archivo ★ usa. El servicio pide el
-permiso `org.duna.permiso.REVISAR`, de nivel *signature*: solo lo usan apps firmadas
+permiso `io.github.xace_subnormal.duna.permiso.REVISAR`, de nivel *signature*: solo lo usan apps firmadas
 con la misma llave (las dos lo declaran, así no importa cuál se instala primero).
 
 ## Versión, íconos y firma
