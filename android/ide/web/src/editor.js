@@ -3,7 +3,8 @@
 // Los archivos los guarda la app (Java) y se piden por window.Duna, el puente que
 // pone Editor.java: proyectos(), archivos(p), leer(p, f), escribir(p, f, texto),
 // principal(p), elegirPrincipal(p, f), crearProyecto(n), crearArchivo(p, f),
-// renombrar(p, f, nuevo), borrar(p, f), borrarProyecto(p), ejemplos(),
+// renombrar(p, f, nuevo), borrar(p, f), borrarProyecto(p), carpetas(p),
+// crearCarpeta(p, c), borrarCarpeta(p, c), ejemplos(),
 // copiarEjemplo(n), correr(p, optimizar), compartir(p), idioma(), revisar(p, id),
 // tutorial(), leerTutorial(capitulo), probar(archivo, codigo), licencias().
 // Las listas llegan como JSON. revisar le pide al ejecutor los errores del proyecto,
@@ -123,7 +124,14 @@ function cambiarLetra(d) {
     vista.dispatch({ effects: letra.reconfigure(EditorView.theme({ ".cm-content, .cm-gutters": { fontSize: n + "px" } })) });
 }
 
+// Lo que se puede abrir como texto. Lo demás (imágenes, sonidos...) se ve en el
+// explorador pero no se abre: guardarlo como texto lo arruinaría.
+const TEXTO = /\.(duna|txt|md|json|csv|tsv|glsl|vert|frag|ini|toml|cfg|xml|html|css|js)$/i;
+function esTexto(f) { const b = f.slice(f.lastIndexOf("/") + 1); return TEXTO.test(b) || !b.includes("."); }
+const textos = () => json(D.archivos(proyecto)).filter(esTexto);
+
 function abrirArchivo(f, linea) {
+    if (f && !esTexto(f)) return alert(tr(`${f} no es un archivo de texto: no se puede editar aquí.`, `${f} is not a text file: it cannot be edited here.`));
     guardar();
     archivo = f;
     vista.setState(EditorState.create({ doc: D.leer(proyecto, f), extensions: extensiones() }));
@@ -174,6 +182,7 @@ window.recibirErrores = (id, lista) => {
     marcarErrores();
     pintarEstado();
     pintarPestanas();
+    if ($("explorador").classList.contains("abierto")) pintarExplorador();
 };
 
 function marcarErrores() {
@@ -208,7 +217,7 @@ function listarErrores() {
     if (!errores.length) return alert(revisando ? tr("Revisando…", "Checking…") : tr("Sin errores.", "No errors."));
     menu(errores.map((e) => [`${e.severity === 1 ? "✗" : "⚠"} ${e.file}:${e.line + 1}  ${e.message.split("\n")[0]}`, () => {
         if (e.file === archivo) irA(e.line, e.start);
-        else if (json(D.archivos(proyecto)).includes(e.file)) abrirArchivo(e.file, e.line);
+        else if (textos().includes(e.file)) abrirArchivo(e.file, e.line);
         else alert(`${e.file}:${e.line + 1}\n${e.message}`);
     }]));
 }
@@ -232,7 +241,7 @@ function abrirProyecto(p) {
     archivo = null;   // el archivo abierto es del proyecto anterior: no guardarlo en este
     proyecto = p;
     localStorage.setItem("proyecto", p);
-    const fs = json(D.archivos(p));
+    const fs = textos();
     const ultimo = localStorage.getItem("archivo:" + p);
     $("titulo").textContent = p;
     errores = [];
@@ -247,7 +256,13 @@ function pintarPestanas() {
     const cont = $("pestanas");
     cont.innerHTML = "";
     const principal = D.principal(proyecto);
-    const fs = json(D.archivos(proyecto));
+    const fs = textos();
+    const carpeta = document.createElement("button");
+    carpeta.className = "pestana carpeta";
+    carpeta.textContent = "📁";
+    carpeta.title = tr("Archivos del proyecto", "Project files");
+    carpeta.onclick = abrirExplorador;
+    cont.appendChild(carpeta);
     // Solo el nombre del archivo; la carpeta, si hay otro con el mismo nombre.
     const base = (f) => f.slice(f.lastIndexOf("/") + 1);
     const nombre = (f) => (fs.filter((g) => base(g) === base(f)).length > 1 ? f : base(f));
@@ -269,40 +284,174 @@ function pintarPestanas() {
     cont.appendChild(mas);
 }
 
-function nuevoArchivo() {
-    let n = prompt(tr("Nombre del archivo nuevo (puede llevar carpeta: luz/sombras.duna):", "New file name (may include a folder: light/shadows.duna):"), "modulo.duna");
+// carpeta: dónde crearlo ("" es la raíz del proyecto).
+function nuevoArchivo(carpeta = "") {
+    const pre = carpeta ? carpeta + "/" : "";
+    let n = prompt(carpeta ? tr(`Archivo nuevo en ${carpeta}/:`, `New file in ${carpeta}/:`)
+        : tr("Nombre del archivo nuevo (puede llevar carpeta: luz/sombras.duna):", "New file name (may include a folder: light/shadows.duna):"), "modulo.duna");
     if (!n) return;
-    n = n.trim();
-    if (!n.includes(".")) n += ".duna";
+    n = pre + n.trim();
+    if (!n.slice(n.lastIndexOf("/") + 1).includes(".")) n += ".duna";
     const e = D.crearArchivo(proyecto, n);
     if (e) return alert(e);
+    if (carpeta) abrirCarpeta(carpeta);
+    cerrarExplorador();
     abrirArchivo(n);
 }
 
+function nuevaCarpeta(dentro = "") {
+    const n = prompt(dentro ? tr(`Carpeta nueva en ${dentro}/:`, `New folder in ${dentro}/:`) : tr("Nombre de la carpeta nueva:", "New folder name:"), tr("niveles", "levels"));
+    if (!n) return;
+    const c = (dentro ? dentro + "/" : "") + n.trim().replace(/\/+$/, "");
+    const e = D.crearCarpeta(proyecto, c);
+    if (e) return alert(e);
+    if (dentro) abrirCarpeta(dentro);
+    abrirCarpeta(c);
+    pintarExplorador();
+}
+
+// Un archivo o una carpeta: otro nombre, o con otra ruta para moverlo.
+function renombrar(f) {
+    const n = prompt(tr("Nuevo nombre (con la ruta, para moverlo de carpeta):", "New name (with the path, to move it):"), f);
+    if (!n || n.trim() === f) return;
+    const nuevo = n.trim().replace(/\/+$/, "");
+    guardar();
+    const e = D.renombrar(proyecto, f, nuevo);
+    if (e) return alert(e);
+    if (archivo === f) archivo = nuevo;
+    else if (archivo && archivo.startsWith(f + "/")) archivo = nuevo + archivo.slice(f.length);
+    if (archivo) localStorage.setItem("archivo:" + proyecto, archivo);
+    const cs = carpetasAbiertas();
+    for (const c of [...cs]) if (c === f || c.startsWith(f + "/")) { cs.delete(c); cs.add(nuevo + c.slice(f.length)); }
+    guardarCarpetas(cs);
+    pintarPestanas();
+    pintarExplorador();
+    revisarAhora();
+}
+
+function borrarArchivo(f) {
+    if (!confirm(tr(`¿Borrar ${f}?`, `Delete ${f}?`))) return;
+    if (f === archivo) {
+        if (guardarLuego) clearTimeout(guardarLuego);
+        guardarLuego = null;
+    }
+    const e = D.borrar(proyecto, f);
+    if (e) return alert(e);
+    if (f === archivo) { archivo = null; abrirProyecto(proyecto); }
+    else { pintarPestanas(); revisarAhora(); }
+    pintarExplorador();
+}
+
+function borrarCarpeta(c) {
+    if (!confirm(tr(`¿Borrar la carpeta ${c}/ y todo lo que tiene?`, `Delete folder ${c}/ and everything in it?`))) return;
+    const dentro = archivo && archivo.startsWith(c + "/");
+    if (dentro) {
+        if (guardarLuego) clearTimeout(guardarLuego);
+        guardarLuego = null;
+    }
+    const e = D.borrarCarpeta(proyecto, c);
+    if (e) return alert(e);
+    if (dentro) { archivo = null; abrirProyecto(proyecto); }
+    else { pintarPestanas(); revisarAhora(); }
+    pintarExplorador();
+}
+
+function elegirPrincipal(f) { D.elegirPrincipal(proyecto, f); pintarPestanas(); pintarExplorador(); revisarAhora(); }
+
 function menuArchivo(f) {
     menu([
-        [tr("Correr desde este archivo (★)", "Run from this file (★)"), () => { D.elegirPrincipal(proyecto, f); pintarPestanas(); revisarAhora(); }],
-        [tr("Renombrar", "Rename"), () => {
-            const n = prompt(tr("Nuevo nombre:", "New name:"), f);
-            if (!n || n === f) return;
-            guardar();
-            const e = D.renombrar(proyecto, f, n.trim());
-            if (e) return alert(e);
-            archivo = n.trim();
-            pintarPestanas();
-        }],
-        [tr("Borrar", "Delete"), () => {
-            if (!confirm(tr(`¿Borrar ${f}?`, `Delete ${f}?`))) return;
-            if (guardarLuego) clearTimeout(guardarLuego);
-            guardarLuego = null;
-            const e = D.borrar(proyecto, f);
-            if (e) return alert(e);
-            archivo = null;
-            abrirProyecto(proyecto);
-        }],
+        [tr("Correr desde este archivo (★)", "Run from this file (★)"), () => elegirPrincipal(f)],
+        [tr("Renombrar o mover", "Rename or move"), () => renombrar(f)],
+        [tr("Borrar", "Delete"), () => borrarArchivo(f)],
+        [tr("Ver los archivos del proyecto", "Show the project files"), abrirExplorador],
         [tr("Buscar y reemplazar", "Find and replace"), () => openSearchPanel(vista)],
         [tr("Letra más grande", "Bigger text"), () => cambiarLetra(2)],
         [tr("Letra más chica", "Smaller text"), () => cambiarLetra(-2)],
+    ]);
+}
+
+// ------------------------------------------------------------------ explorador
+
+// Las carpetas abiertas en el árbol, por proyecto.
+function carpetasAbiertas() { return new Set(json(localStorage.getItem("carpetas:" + proyecto) || "[]")); }
+function guardarCarpetas(cs) { localStorage.setItem("carpetas:" + proyecto, JSON.stringify([...cs])); }
+function abrirCarpeta(c) { const cs = carpetasAbiertas(); cs.add(c); guardarCarpetas(cs); }
+
+function abrirExplorador() {
+    guardar();
+    pintarExplorador();
+    $("explorador").classList.add("abierto");
+}
+
+function cerrarExplorador() { $("explorador").classList.remove("abierto"); }
+
+function pintarExplorador() {
+    if (!proyecto) return;
+    $("titulo-explorador").textContent = proyecto;
+    const fs = json(D.archivos(proyecto)), cs = json(D.carpetas(proyecto));
+    const principal = D.principal(proyecto);
+    const abiertas = carpetasAbiertas();
+    const caja = $("arbol");
+    caja.innerHTML = "";
+    const base = (x) => x.slice(x.lastIndexOf("/") + 1);
+    const directos = (lista, c) => {
+        const pre = c ? c + "/" : "";
+        return lista.filter((x) => x.startsWith(pre) && !x.slice(pre.length).includes("/"));
+    };
+    const fila = (nivel, icono, texto, clase, alTocar, alMenu) => {
+        const f = document.createElement("div");
+        f.className = "fila";
+        const b = document.createElement("button");
+        b.className = "nodo " + clase;
+        b.style.paddingLeft = 12 + nivel * 18 + "px";
+        const i = document.createElement("span");
+        i.className = "icono";
+        i.textContent = icono;
+        b.append(i, document.createTextNode(texto));
+        b.onclick = alTocar;
+        const m = document.createElement("button");
+        m.className = "mas-opciones";
+        m.textContent = "⋯";
+        m.onclick = alMenu;
+        f.append(b, m);
+        caja.appendChild(f);
+    };
+    const pintar = (c, nivel) => {
+        for (const s of directos(cs, c)) {
+            const abierta = abiertas.has(s);
+            const n = errores.filter((e) => e.severity === 1 && e.file.startsWith(s + "/")).length;
+            fila(nivel, abierta ? "▾" : "▸", base(s) + "/" + (n ? `  ✗${n}` : ""), "carpeta" + (n ? " con-error" : ""), () => {
+                const a = carpetasAbiertas();
+                if (a.has(s)) a.delete(s); else a.add(s);
+                guardarCarpetas(a);
+                pintarExplorador();
+            }, () => menuCarpeta(s));
+            if (abierta) pintar(s, nivel + 1);
+        }
+        for (const f of directos(fs, c)) {
+            const k = cuenta(f);
+            const clase = (f === archivo ? "activo " : "") + (esTexto(f) ? "" : "otro ") + (k.errores ? "con-error" : "");
+            fila(nivel, f === principal ? "★" : esTexto(f) ? "·" : "◦", base(f) + (k.errores ? `  ✗${k.errores}` : k.avisos ? `  ⚠${k.avisos}` : ""), clase,
+                () => { if (!esTexto(f)) return abrirArchivo(f); cerrarExplorador(); if (f !== archivo) abrirArchivo(f); }, () => menuNodo(f));
+        }
+    };
+    pintar("", 0);
+}
+
+function menuNodo(f) {
+    const ops = [];
+    if (esTexto(f)) ops.push([tr("Abrir", "Open"), () => { cerrarExplorador(); abrirArchivo(f); }]);
+    if (f.endsWith(".duna")) ops.push([tr("Correr desde este archivo (★)", "Run from this file (★)"), () => elegirPrincipal(f)]);
+    ops.push([tr("Renombrar o mover", "Rename or move"), () => renombrar(f)], [tr("Borrar", "Delete"), () => borrarArchivo(f)]);
+    menu(ops);
+}
+
+function menuCarpeta(c) {
+    menu([
+        [tr("Archivo nuevo aquí", "New file here"), () => nuevoArchivo(c)],
+        [tr("Carpeta nueva aquí", "New folder here"), () => nuevaCarpeta(c)],
+        [tr("Renombrar o mover", "Rename or move"), () => renombrar(c)],
+        [tr("Borrar con todo lo que tiene", "Delete with everything in it"), () => borrarCarpeta(c)],
     ]);
 }
 
@@ -421,6 +570,9 @@ $("abrir-panel").onclick = abrirPanel;
 $("estado").onclick = listarErrores;
 $("titulo").onclick = abrirPanel;
 $("cerrar-panel").onclick = cerrarPanel;
+$("cerrar-explorador").onclick = cerrarExplorador;
+$("explorador-archivo").onclick = () => nuevoArchivo();
+$("explorador-carpeta").onclick = () => nuevaCarpeta();
 $("nuevo-proyecto").onclick = nuevoProyecto;
 $("ejemplos").onclick = elegirEjemplo;
 $("abrir-tutorial").onclick = () => { cerrarPanel(); abrirTutorial(); };
@@ -441,6 +593,7 @@ window.atras = () => {
     if (!$("fondo-menu").hidden) return ($("fondo-menu").hidden = true), 1;
     if (tutorialAbierto()) return cerrarTutorial(), 1;
     if ($("panel").classList.contains("abierto")) return cerrarPanel(), 1;
+    if ($("explorador").classList.contains("abierto")) return cerrarExplorador(), 1;
     return 0;
 };
 document.addEventListener("visibilitychange", () => { if (document.hidden) guardar(); });
@@ -450,6 +603,8 @@ window.guardarAhora = guardar;   // Editor.java lo llama en onPause
 $("nuevo-proyecto").textContent = tr("+ Proyecto nuevo", "+ New project");
 $("ejemplos").textContent = tr("Copiar un ejemplo…", "Copy an example…");
 $("titulo-panel").textContent = tr("Proyectos", "Projects");
+$("explorador-archivo").textContent = tr("+ Archivo", "+ File");
+$("explorador-carpeta").textContent = tr("+ Carpeta", "+ Folder");
 $("abrir-tutorial").textContent = tr("📖 Tutorial: de cero a experto", "📖 Tutorial (in Spanish)");
 $("licencias").textContent = tr("Licencias y código fuente", "Licenses and source code");
 $("modo").title = tr("Tocar para cambiar: rápido arranca antes, optimizado corre más rápido", "Tap to switch: fast starts sooner, optimized runs faster");
