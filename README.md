@@ -670,6 +670,15 @@ Con dos buffers que se alternan, solo uno puede crecer en su lugar, por eso
 `crece.duna` reserva más que con un solo buffer. A cambio, publicar no copia y un
 fallo nunca deja un dato a medias.
 
+**Agregar al final** (`Filas = Filas + [Line]`, o un proceso `update Filas` cuyo
+cuerpo es `Filas + [...]`) no copia el slice: si el buffer publicado tiene lugar,
+los elementos nuevos se escriben después de su final, donde nadie los ve, y
+publicar solo cambia el largo (y, con strings, copia solo los bytes de los textos
+nuevos). Si el proceso falla, el largo publicado no cambió y el dato queda igual.
+Cuando no hay lugar, se copia una vez a un buffer del doble de capacidad, así que
+cada elemento cuesta lo mismo en promedio. Juntar 80 000 líneas de la entrada pasó
+de 67 s a 0,05 s; un millón tarda 0,6 s.
+
 ## Lo que revisa el compilador
 
 - Un proceso solo lee lo que declara en `read`/`update` (o en su trigger), y

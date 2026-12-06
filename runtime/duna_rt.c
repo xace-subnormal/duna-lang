@@ -2573,6 +2573,23 @@ void duna_slice_concat(DunaSlice *o, const void *a, int64_t an, const void *b, i
     o->len = an + bn;
 }
 
+// Dato = Dato + ys, dentro del proceso que escribe el dato. Si el valor de la
+// izquierda es justo el publicado y su buffer tiene lugar, los elementos nuevos se
+// escriben después de su final: nadie los ve hasta que el proceso publica (y si
+// falla, el largo publicado no cambia), y publicar solo cambia el largo. Devuelve
+// desde dónde agregó, o -1 si tuvo que concatenar en una copia (sin lugar).
+int64_t duna_slot_append(DunaSlice *o, DunaSlice *slot, const int64_t *cap, const void *cp, int64_t cn, const void *yp,
+                         int64_t yn, int64_t esz) {
+    if (slot->p && cp == slot->p && cn == slot->len && cn + yn <= *cap) {
+        if (yn) memmove((unsigned char *)slot->p + cn * esz, yp, (size_t)(yn * esz));
+        o->p = slot->p;
+        o->len = cn + yn;
+        return cn;
+    }
+    duna_slice_concat(o, cp, cn, yp, yn, esz);
+    return -1;
+}
+
 void duna_panic_slice(int64_t line, int64_t lo, int64_t hi, int64_t len) {
     char m[200];
     snprintf(m, sizeof m, M("línea %lld: trozo %lld:%lld fuera de rango (el slice tiene %lld elementos)"), (long long)line,
