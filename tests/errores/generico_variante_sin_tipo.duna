@@ -1,0 +1,3 @@
+// espera: can't tell the type of 'Nada': Opcion is generic
+type Opcion[T] { Algo(v: T), Nada }
+init { let x = Nada }

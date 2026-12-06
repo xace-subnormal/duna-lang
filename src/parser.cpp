@@ -239,6 +239,12 @@ TypeAnn Parser::type() {
         t.qual = t.name;
         t.name = ident(M("un tipo después de '") + t.qual + ".'");
     }
+    if (is("[") && !tokIs(T[p + 1], "]")) {  // Par[int, string]
+        p++;
+        do t.args.push_back(type());
+        while (accept(","));
+        expect("]", M("al final de los tipos de '") + t.name + "'", M("por ejemplo: Par[int, string]"));
+    }
     return t;
 }
 
@@ -279,6 +285,11 @@ void Parser::structDecl(Program& P) {
     S->loc = cur().loc;
     p++;
     S->name = ident(M("el nombre del tipo"));
+    if (accept("[")) {  // type Par[A, B] { ... }
+        do S->typeParams.push_back(ident(M("el nombre de un tipo genérico, como T")));
+        while (accept(","));
+        expect("]", M("al final de los tipos genéricos"), M("por ejemplo: type Par[A, B] { a: A, b: B }"));
+    }
     expect("{", M("después del nombre del tipo"), M("por ejemplo: type Vec2 { x: float, y: float }"));
     skipSep();
     // Si no empieza con "campo:", es un enum: type Forma { Circulo(r: float), Vacio }

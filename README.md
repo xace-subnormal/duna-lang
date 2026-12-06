@@ -237,8 +237,17 @@ combinación de tipos crea una versión de la función (monomorfización), así 
 hay costo en tiempo de ejecución. El cuerpo se revisa en cada versión: si algo no
 vale para ese tipo (comparar structs con `<`, por ejemplo), el error se muestra en
 el cuerpo y en la llamada, «'mayor' no funciona con T = Punto». Una genérica no
-se puede pasar por nombre; usa una función anónima. Por ahora no hay tipos
-genéricos (`type Par[A, B]`), solo funciones.
+se puede pasar por nombre; usa una función anónima.
+
+**Tipos genéricos:** `type Par[A, B] { a: A, b: B }` y `type Quizas[T] { Hay(v: T),
+Nada }`. Al usar el tipo se escriben sus tipos (`Par[string, int]`,
+`[]Quizas[float]`); al crear un valor se deducen de los argumentos (`Par("Ana",
+30)`) o, si no alcanzan, del tipo esperado (`let q: Quizas[int] = Nada`, el
+resultado de una `fn`, el otro lado de `==`). Si no se pueden deducir, el error
+pide escribir el tipo. Una función genérica los recibe y deduce sus tipos de ellos
+(`fn o_si_no[T](q: Quizas[T], otro: T) T`). Cada combinación de tipos es una
+versión aparte (monomorfización), con el nombre completo en los errores
+(`Par[string, int]`) y el corto al imprimir (`Par(a: "Ana", b: 30)`).
 
 ```
 fn ultimo[T](xs: []T) T = xs[len(xs) - 1]

@@ -1,0 +1,3 @@
+// espera: when creating Par: A would have to be int and also string
+type Par[A] { a: A, b: A }
+init { let x = Par(1, "x") }

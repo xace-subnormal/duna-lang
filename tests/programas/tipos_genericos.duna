@@ -1,0 +1,35 @@
+// Tipos genéricos: structs y enums con tipos genéricos, deducidos de los argumentos
+// o del tipo esperado, en funciones genéricas, datos de arena, match y archivos.
+type Par[A, B] { a: A, b: B }
+type Opcion[T] { Algo(v: T), Nada }
+type Caja[T] { peso: float, cosas: []T }
+
+fn primero[A, B](p: Par[A, B]) A = p.a
+fn o_si_no[T](o: Opcion[T], d: T) T = match o { Algo(v) => v, Nada => d }
+fn buscar(xs: []string, x: string) Opcion[int] = {
+    let i = find(join(xs, ""), x)
+    if i >= 0 { Algo(i) } else { Nada }
+}
+
+arena Estado {
+    data Pares: []Par[string, int] = []
+    data Elegido: Opcion[string] = Nada
+}
+
+init {
+    let p = Par(1, "uno")
+    let q: Par[float, bool] = Par(2, true)
+    print(p, q, primero(p), primero(q))
+    let n: Opcion[int] = Nada
+    print(Algo(3), n, o_si_no(n, 7), o_si_no(Algo("hola"), "chau"))
+    print(buscar(["ab", "cd"], "c"), buscar(["ab"], "z"))
+    let c = Caja(1, ["x", "y"])
+    print(c, len(c.cosas))
+    load Estado
+    Pares = [Par("a", 1), Par("b", 2)]
+    Elegido = Algo("b")
+    print(Pares |> map(x => x.b) |> sum, Elegido == Algo("b"), Elegido != Nada)
+    unload Estado to "build/prueba_genericos.txt"
+    load Estado from "build/prueba_genericos.txt"
+    print(Pares, Elegido)
+}

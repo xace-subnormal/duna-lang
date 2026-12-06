@@ -1,6 +1,7 @@
 // Tipos básicos compartidos por todo el compilador: posiciones, tipos y diagnósticos.
 #pragma once
 #include <cstdint>
+#include <map>
 #include <memory>
 #include <string>
 #include <vector>
@@ -79,6 +80,7 @@ struct TypeAnn {
     bool present = false;
     Loc loc;
     std::shared_ptr<FnTypeAnn> fn;  // fn(int, int) float: solo en parámetros de fn
+    std::vector<TypeAnn> args;      // Par[int, string]: los tipos de un tipo genérico
 };
 struct FnTypeAnn {
     std::vector<TypeAnn> params;
@@ -107,6 +109,15 @@ struct StructDecl {
     const StructDecl* parent = nullptr;  // en una variante: su enum
     int tag = 0;                         // en una variante: su número
     int payloadWords = 0;                // en un enum
+    // Tipos genéricos: type Par[A, B] { a: A, b: B } es una plantilla; cada
+    // combinación de tipos crea una versión (Par[int, string]) con sus campos
+    // resueltos (monomorfización).
+    std::vector<std::string> typeParams;  // en la plantilla: A, B
+    const StructDecl* genericOf = nullptr;  // en una versión: su plantilla
+    std::vector<Type> typeArgs;             // en una versión: los tipos de A, B...
+    std::map<std::string, Type> subst;      // en una versión (y sus variantes): A → int
+    std::string shown;                      // en una versión: el nombre al imprimir (Par)
+    bool isGeneric() const { return !typeParams.empty(); }
     const StructDecl* variant(const std::string& n) const {
         for (auto& v : variants)
             if (v->name == n) return v.get();

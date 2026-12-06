@@ -173,6 +173,15 @@ private:
 
     Type resolve(const TypeAnn& a);
     void resolveStruct(StructDecl* d);
+    // Tipos genéricos: las versiones (Par[int, string]) se crean al usarlas.
+    std::map<std::string, StructDecl*> structInst;
+    std::vector<std::unique_ptr<StructDecl>> structInsts;
+    StructDecl* instStruct(StructDecl* g, const std::vector<Type>& args);
+    std::string unify(const TypeAnn& a, Type t, std::map<std::string, Type>& b,
+                      const std::function<bool(const std::string&)>& isTP);
+    const StructDecl* genericCtor(Expr* e, const StructDecl* st, const Type* want, std::vector<Type>& pre);
+    const StructDecl* genericVariant(const StructDecl* v, const Type* want, Loc l, const std::string& shown);
+    const Type* nameWant = nullptr;  // el tipo esperado de un nombre (para Nada en un enum genérico)
     const Type* local(const std::string& n);
     Slot* findSlot(const std::string& name, const std::string& qual, Loc l, bool reportUnqualified);
     std::vector<std::string> visibleNames();
@@ -217,8 +226,8 @@ private:
     Type ifE(Expr* e, const Type* want);
     Type matchE(Expr* e, const Type* want);
     Type call(Expr* e, const Type* want);
-    Type moduleName(Expr* e);
-    Type construct(Expr* e, const StructDecl* st);
+    Type moduleName(Expr* e, const Type* want);
+    Type construct(Expr* e, const StructDecl* st, const std::vector<Type>* pre = nullptr);
     Type builtin(Expr* e);
     Type asStream(Expr* arg, const std::string& who);
     Type fnArg(Expr* f, const std::vector<Type>& params, const std::string& who, const Type* want = nullptr);
@@ -340,8 +349,43 @@ Type Sema::resolve(const TypeAnn& a) {
     else if (a.name == "string" && a.qual.empty()) el = STR;
     else if (structs.count(tk)) {
         StructDecl* d = structs[tk];
-        if (privateUse(d, (a.qual.empty() ? "" : a.qual + ".") + a.name, a.loc)) return ERR;
-        if (d->state != 2) resolveStruct(d);
+        std::string shown = (a.qual.empty() ? "" : a.qual + ".") + a.name;
+        if (privateUse(d, shown, a.loc)) return ERR;
+        if (d->isGeneric()) {
+            std::string ps;
+            for (auto& tp : d->typeParams) ps += (ps.empty() ? "" : ", ") + tp;
+            if (a.args.size() != d->typeParams.size()) {
+                std::string ints;
+                for (size_t k = 0; k < d->typeParams.size(); k++) ints += (k ? ", " : "") + std::string("int");
+                if (a.args.empty())
+                    diag.error(a.loc, "'" + shown + M("' es genérico: escribe sus tipos"),
+                               M("por ejemplo: ") + shown + "[" + ints + "]");
+                else
+                    diag.error(a.loc, "'" + shown + "[" + ps + M("]' lleva ") +
+                                          plural(d->typeParams.size(), M("tipo"), M("tipos")) + M(", pero le diste ") +
+                                          std::to_string(a.args.size()));
+                return ERR;
+            }
+            std::vector<Type> args;
+            for (auto& x : a.args) {
+                Type t = resolve(x);
+                if (t.err()) return ERR;
+                if (t.fallible || t.k == TK::RawPtr) {
+                    diag.error(x.loc, M("el tipo de un genérico no puede ser ") + typeName(t));
+                    return ERR;
+                }
+                args.push_back(t);
+            }
+            d = instStruct(d, args);
+        } else if (!a.args.empty()) {
+            diag.error(a.loc, "'" + shown + M("' no es genérico: escribe ") + shown + M(" sin tipos entre corchetes"));
+            return ERR;
+        } else if (d->state != 2) {
+            auto saved = subst;  // sus campos no usan los tipos genéricos de quien lo nombra
+            subst = nullptr;
+            resolveStruct(d);
+            subst = saved;
+        }
         el = d->isEnum ? Type::enumOf(d) : Type::structOf(d);
     } else {
         std::vector<std::string> c(SCALARS.begin(), SCALARS.end());
@@ -411,6 +455,155 @@ void Sema::resolveStruct(StructDecl* d) {
     d->align = al;
     d->size = std::max(al, (off + al - 1) / al * al);
     d->state = 2;
+}
+
+// ---------------------------------------------------------------- tipos genéricos
+
+// ¿La anotación usa alguno de los tipos genéricos (T, []T, Par[T, int]...)?
+static bool mentions(const TypeAnn& a, const std::function<bool(const std::string&)>& isTP) {
+    if (a.fn) return false;
+    if (a.args.empty()) return a.qual.empty() && isTP(a.name);
+    for (auto& x : a.args)
+        if (mentions(x, isTP)) return true;
+    return false;
+}
+
+// La versión de una plantilla para unos tipos: Par[int, string]. Se crea una sola
+// vez, con copias de los campos (y variantes) resueltas con A → int, B → string.
+StructDecl* Sema::instStruct(StructDecl* g, const std::vector<Type>& args) {
+    std::string key = g->name + "[";
+    for (size_t i = 0; i < args.size(); i++) key += (i ? ", " : "") + typeName(args[i]);
+    key += "]";
+    auto it = structInst.find(key);
+    if (it != structInst.end()) return it->second;
+    auto d = std::make_unique<StructDecl>();
+    StructDecl* r = d.get();
+    r->name = key;
+    r->shown = g->name;
+    r->loc = g->loc;
+    r->isPrivate = g->isPrivate;
+    r->isEnum = g->isEnum;
+    r->genericOf = g;
+    r->typeArgs = args;
+    for (size_t i = 0; i < args.size(); i++) r->subst[g->typeParams[i]] = args[i];
+    auto copyFields = [](const StructDecl* from, StructDecl* to) {
+        for (auto& f : from->fields) {
+            Field c = f;
+            c.ty = Type();
+            to->fields.push_back(c);
+        }
+    };
+    copyFields(g, r);
+    for (auto& v : g->variants) {
+        auto V = std::make_unique<StructDecl>();
+        V->name = v->name;
+        V->loc = v->loc;
+        V->parent = r;
+        V->tag = v->tag;
+        copyFields(v.get(), V.get());
+        r->variants.push_back(std::move(V));
+    }
+    structInst[key] = r;
+    structInsts.push_back(std::move(d));
+    auto saved = subst;
+    subst = &r->subst;
+    resolveStruct(r);
+    subst = saved;
+    return r;
+}
+
+// Deduce los tipos genéricos de la anotación a a partir del tipo t de un valor:
+// T con int, []T con []int, Par[T, U] con Par[int, string]. Anota en b; devuelve
+// un error si un mismo tipo genérico sale distinto, o "" si está bien.
+std::string Sema::unify(const TypeAnn& a, Type t, std::map<std::string, Type>& b,
+                        const std::function<bool(const std::string&)>& isTP) {
+    t = valueOf(t).base();
+    if (a.slice) {
+        if (t.k != TK::Slice) return M("se esperaba un slice, pero es ") + typeName(t);
+        t = t.elem(0);
+    }
+    if (a.args.empty()) {
+        if (!a.qual.empty() || !isTP(a.name)) return "";
+        if (t.isVoid()) return M("no puedo deducir ") + a.name;
+        auto it = b.find(a.name);
+        if (it == b.end()) b[a.name] = t;
+        else if (it->second != t)
+            return a.name + M(" tendría que ser ") + typeName(it->second) + M(" y también ") + typeName(t);
+        return "";
+    }
+    if ((t.k != TK::Struct && t.k != TK::Enum) || !t.s->genericOf) return "";  // lo informa la revisión de tipos
+    auto g = structs.find(typeKey(a.name, a.qual, a.loc));
+    if (g == structs.end() || g->second != t.s->genericOf) return "";
+    for (size_t i = 0; i < a.args.size() && i < t.s->typeArgs.size(); i++) {
+        std::string err = unify(a.args[i], t.s->typeArgs[i], b, isTP);
+        if (!err.empty()) return err;
+    }
+    return "";
+}
+
+// Crear un valor de un tipo genérico, Par(1, "x") o Algo(3): la versión sale del
+// tipo esperado (let p: Par[int, string] = ...) o de los argumentos. st es la
+// plantilla o una de sus variantes; devuelve lo mismo en la versión.
+const StructDecl* Sema::genericCtor(Expr* e, const StructDecl* st, const Type* want, std::vector<Type>& pre) {
+    const StructDecl* g = st->parent ? st->parent : st;
+    auto inVersion = [&](const StructDecl* v) { return st->parent ? v->variant(st->name) : v; };
+    if (want) {
+        Type w = want->base();
+        if ((w.k == TK::Struct || w.k == TK::Enum) && w.s->genericOf == g) return inVersion(w.s);
+    }
+    auto isTP = [&](const std::string& n) {
+        return std::find(g->typeParams.begin(), g->typeParams.end(), n) != g->typeParams.end();
+    };
+    std::map<std::string, Type> b;
+    for (size_t i = 0; i < e->a.size(); i++) {
+        int idx = (int)i;
+        if (i < e->argNames.size() && !e->argNames[i].empty()) idx = st->index(e->argNames[i]);
+        if (idx < 0 || idx >= (int)st->fields.size()) continue;  // construct lo informa
+        const TypeAnn& fa = st->fields[idx].ann;
+        if (!mentions(fa, isTP)) continue;  // con tipo fijo: se revisa después, con ese tipo
+        Type t = ex(e->a[i].get());
+        pre[i] = t;
+        if (t.err()) return nullptr;
+        std::string err = unify(fa, t, b, isTP);
+        if (!err.empty()) {
+            diag.error(e->a[i]->loc, M("al crear ") + e->s + ": " + err);
+            return nullptr;
+        }
+    }
+    std::vector<Type> args;
+    std::string gname = g->name.substr(g->name.rfind('.') == std::string::npos ? 0 : g->name.rfind('.') + 1);
+    std::string missing, example = (e->qual.empty() ? "" : e->qual + ".") + gname + "[";
+    for (size_t k = 0; k < g->typeParams.size(); k++) {
+        const std::string& tp = g->typeParams[k];
+        if (b.count(tp)) args.push_back(b[tp]);
+        else missing += (missing.empty() ? "" : ", ") + tp;
+        example += (k ? ", " : "") + (b.count(tp) ? typeName(b[tp]) : std::string("int"));
+    }
+    example += "]";
+    if (!missing.empty()) {
+        diag.error(e->loc, M("no puedo deducir ") + missing + M(" al crear ") + (e->qual.empty() ? "" : e->qual + ".") + e->s +
+                               M(": los argumentos no lo dicen"),
+                   M("escribe el tipo donde lo guardas, por ejemplo: let x: ") + example + " = ...");
+        return nullptr;
+    }
+    return inVersion(instStruct(const_cast<StructDecl*>(g), args));
+}
+
+// Una variante sin datos de un enum genérico (Nada): su versión sale del tipo esperado.
+const StructDecl* Sema::genericVariant(const StructDecl* v, const Type* want, Loc l, const std::string& shown) {
+    if (want) {
+        Type w = want->base();
+        if (w.k == TK::Enum && w.s->genericOf == v->parent) return w.s->variant(v->name);
+    }
+    const std::string& pn = v->parent->name;
+    size_t dot = shown.rfind('.');
+    std::string example = (dot == std::string::npos ? "" : shown.substr(0, dot + 1)) +
+                          pn.substr(pn.rfind('.') == std::string::npos ? 0 : pn.rfind('.') + 1) + "[";
+    for (size_t k = 0; k < v->parent->typeParams.size(); k++) example += (k ? ", " : "") + std::string("int");
+    example += "]";
+    diag.error(l, M("no sé de qué tipo es '") + shown + "': " + example.substr(0, example.find('[')) + M(" es genérico"),
+               M("escribe el tipo donde lo guardas, por ejemplo: let x: ") + example + " = " + shown);
+    return nullptr;
 }
 
 // ---------------------------------------------------------------- utilidades
@@ -598,7 +791,7 @@ Type Sema::ex_(Expr* e, const Type* want) {
         case EK::Float: return want && want->k == TK::F32 ? Type::of(TK::F32) : FLOAT;
         case EK::Bool: return BOOL;
         case EK::Str: return Type::of(TK::Str);
-        case EK::Name: return name(e);
+        case EK::Name: nameWant = want; return name(e);
         case EK::Field: return field(e);
         case EK::Unary: {
             if (e->s == "try") return tryE(e, want);
@@ -698,7 +891,9 @@ Type Sema::ex_(Expr* e, const Type* want) {
 }
 
 Type Sema::name(Expr* e) {
-    if (isModule(e->qual, e->loc) && !arenas.count(own(e->qual, e->loc))) return moduleName(e);
+    const Type* want = nameWant;
+    nameWant = nullptr;
+    if (isModule(e->qual, e->loc) && !arenas.count(own(e->qual, e->loc))) return moduleName(e, want);
     if (!e->qual.empty() && !arenas.count(own(e->qual, e->loc))) {
         // No es Arena.Dato: es variable.campo.
         auto base = std::make_unique<Expr>(EK::Name, e->loc);
@@ -738,11 +933,12 @@ Type Sema::name(Expr* e) {
         return ERR;
     }
     if (variants.count(k)) {
-        StructDecl* v = variants[k];
+        const StructDecl* v = variants[k];
         if (!v->fields.empty()) {
             diag.error(e->loc, "'" + e->s + M("' lleva datos: escribe ") + e->s + "(...)");
             return ERR;
         }
+        if (v->parent->isGeneric() && !(v = genericVariant(v, want, e->loc, e->s))) return ERR;
         e->st = v;
         return Type::enumOf(v->parent);
     }
@@ -765,7 +961,7 @@ Type Sema::name(Expr* e) {
 }
 
 // modulo.nombre, sin llamar: un dato, una constante o una variante del módulo.
-Type Sema::moduleName(Expr* e) {
+Type Sema::moduleName(Expr* e, const Type* want) {
     std::string k = key(e->s, e->qual, e->loc), shown = e->qual + "." + e->s;
     if (Slot* s = findSlot(e->s, e->qual, e->loc, false)) {
         e->slot = s;
@@ -789,12 +985,13 @@ Type Sema::moduleName(Expr* e) {
         return ERR;
     }
     if (variants.count(k)) {
-        StructDecl* v = variants[k];
+        const StructDecl* v = variants[k];
         if (privateUse(v, shown, e->loc)) return ERR;
         if (!v->fields.empty()) {
             diag.error(e->loc, "'" + shown + M("' lleva datos: escribe ") + shown + "(...)");
             return ERR;
         }
+        if (v->parent->isGeneric() && !(v = genericVariant(v, want, e->loc, shown))) return ERR;
         e->st = v;
         e->qual.clear();
         return Type::enumOf(v->parent);
@@ -849,7 +1046,9 @@ Type Sema::binary(Expr* e, const Type* want) {
 
     Type lt = ex(L, (arith && want && (want->numeric() || want->k == TK::Slice)) ? want : nullptr);
     if (op == "+" && lt.k == TK::Stream && lt.width == 1) lt = valueOf(lt);
-    Type rt = ex(R, (lt.numeric() || lt.k == TK::Slice) ? &lt : nullptr);
+    // El tipo de la izquierda guía a la derecha: literales (x * 2), slices y la
+    // versión de un genérico (Elegido != Nada).
+    Type rt = ex(R, (lt.numeric() || lt.k == TK::Slice || lt.k == TK::Enum || lt.k == TK::Struct) ? &lt : nullptr);
     if (lt.numeric() && rt.numeric() && lt != rt && retypeLiteral(L, rt)) lt = rt;
     if (lt.err() || rt.err()) return ERR;
     if (lt.k == TK::RawPtr || rt.k == TK::RawPtr) {  // p + n, p - n, p - q, p == q
@@ -1294,7 +1493,7 @@ void Sema::checkExternUse(FnDecl* f, Loc l) {
                    M("envuelve la llamada: unsafe { ") + f->name + "(...) }");
 }
 
-Type Sema::construct(Expr* e, const StructDecl* st) {
+Type Sema::construct(Expr* e, const StructDecl* st, const std::vector<Type>* pre) {
     e->st = st;
     bool named = false, positional = false;
     for (size_t i = 0; i < e->a.size(); i++) {
@@ -1340,7 +1539,7 @@ Type Sema::construct(Expr* e, const StructDecl* st) {
         }
         e->fieldOf.push_back(idx);
         const Type& ft = st->fields[idx].ty;
-        Type t = ex(e->a[i].get(), &ft);
+        Type t = pre && i < pre->size() && !(*pre)[i].isVoid() ? (*pre)[i] : ex(e->a[i].get(), &ft);
         if (!assignable(t, ft)) {
             diag.error(e->a[i]->loc, M("el campo '") + st->fields[idx].name + M("' de ") + st->name + M(" es ") + typeName(ft) +
                                          M(", pero recibió ") + typeName(t));
@@ -1352,7 +1551,6 @@ Type Sema::construct(Expr* e, const StructDecl* st) {
 }
 
 Type Sema::call(Expr* e, const Type* want) {
-    (void)want;
     std::string k;
     if (!e->qual.empty()) {  // modulo.funcion(...)
         if (!isModule(e->qual, e->loc)) {
@@ -1376,14 +1574,13 @@ Type Sema::call(Expr* e, const Type* want) {
         return ERR;
     }
     std::string callShown = e->qual.empty() ? e->s : e->qual + "." + e->s;
-    if (sit != structs.end()) {
-        if (privateUse(sit->second, callShown, e->loc)) return ERR;
-        return construct(e, sit->second);
-    }
-    auto vit = variants.find(k);
-    if (vit != variants.end()) {
-        if (privateUse(vit->second, callShown, e->loc)) return ERR;
-        return construct(e, vit->second);
+    if (sit != structs.end() || variants.count(k)) {
+        const StructDecl* st = sit != structs.end() ? sit->second : variants[k];
+        if (privateUse(st, callShown, e->loc)) return ERR;
+        std::vector<Type> pre(e->a.size());
+        const StructDecl* g = st->parent ? st->parent : st;
+        if (g->isGeneric() && !(st = genericCtor(e, st, want, pre))) return ERR;
+        return construct(e, st, &pre);
     }
     for (auto& n : e->argNames)
         if (!n.empty()) {
@@ -2170,7 +2367,24 @@ FnDecl* Sema::instantiate(FnDecl* g, Expr* e, std::vector<Type>& pre, std::vecto
     bool bad = false;
     for (size_t i = 0; i < e->a.size(); i++) {
         const TypeAnn& a = g->params[i].ann;
-        if (a.fn || !isTP(a.name)) continue;
+        if (!a.fn && !a.args.empty() && mentions(a, isTP)) {  // Par[T, int], []Opcion[T]...
+            Type t = ex(e->a[i].get());
+            pre[i] = t;
+            checked[i] = true;
+            if (t.err()) {
+                bad = true;
+                continue;
+            }
+            std::string err = unify(a, t, b, isTP);
+            if (!err.empty()) {
+                diag.error(e->a[i]->loc, "'" + g->name + "': " + err);
+                bad = true;
+            }
+            for (auto& kv : b)
+                if (!from.count(kv.first)) from[kv.first] = i + 1;
+            continue;
+        }
+        if (a.fn || !a.qual.empty() || !isTP(a.name)) continue;
         Type t;
         if (b.count(a.name)) {
             Type want = a.slice ? Type::sliceOf(b[a.name]) : b[a.name];
@@ -2632,7 +2846,14 @@ void Sema::run() {
     }
     for (auto& [n, V] : variants)
         if (structs.count(n)) diag.error(V->loc, M("ya existe un tipo llamado '") + n + "'");
-    for (auto& S : P.structs) resolveStruct(S.get());
+    for (auto& S : P.structs) {
+        std::set<std::string> tps;
+        for (auto& tp : S->typeParams)
+            if (!tps.insert(tp).second) diag.error(S->loc, M("el tipo genérico '") + tp + M("' está repetido"));
+            else if (structs.count(tp) || SCALARS.count(tp))
+                diag.error(S->loc, "'" + tp + M("' ya es un tipo"), M("los tipos genéricos suelen llamarse T, U..."));
+        if (!S->isGeneric()) resolveStruct(S.get());  // una plantilla se resuelve en cada versión
+    }
     // El runtime anota las arenas cargadas en una máscara de 64 bits: el bit 0
     // es la arena temporal y otro la arena Sistema, así que quedan 62.
     constexpr int kMaxArenas = 62;
@@ -2708,7 +2929,7 @@ void Sema::run() {
                     diag.error(F->loc, "'" + tp + M("' ya es un tipo"), M("los tipos genéricos suelen llamarse T, U..."));
                 bool used = false;
                 for (auto& p : F->params)
-                    if (!p.ann.fn && p.ann.name == tp) used = true;
+                    if (mentions(p.ann, [&](const std::string& n) { return n == tp; })) used = true;
                 if (!used)
                     diag.error(F->loc, M("el tipo genérico '") + tp + M("' de '") + F->name + M("' no aparece en ningún parámetro"),
                                M("se deduce de los argumentos: usa ") + tp + M(" o []") + tp + M(" en un parámetro que no sea función"));
@@ -2755,6 +2976,8 @@ void Sema::run() {
     // Las versiones de las fn genéricas se generan como cualquier otra fn.
     for (auto& f : instances) P.fns.push_back(std::move(f));
     instances.clear();
+    for (auto& s : structInsts) P.structs.push_back(std::move(s));
+    structInsts.clear();
     inlineCycles();
     constCycles();
 
