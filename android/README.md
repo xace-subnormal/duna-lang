@@ -135,12 +135,15 @@ publicar. Para un release, una vez:
 android/firma-release.sh ~/duna-release.jks     # pide la contraseña
 ```
 
-y después:
+y para cada release:
 
 ```sh
-DUNA_FIRMA=~/duna-release.jks DUNA_FIRMA_CLAVE='...' android/apk-ejecutor.sh
-DUNA_FIRMA=~/duna-release.jks DUNA_FIRMA_CLAVE='...' android/apk-ide.sh
+android/release.sh ~/duna-release.jks     # pide la contraseña sin mostrarla
 ```
+
+que arma los dos APK, comprueba que lleven la misma firma y los deja en
+`build/android/release/` con sus sumas SHA-256. (También se puede firmar a mano:
+`DUNA_FIRMA=... DUNA_FIRMA_CLAVE=... android/apk-ide.sh`.)
 
 Las dos apps van con la misma llave (el IDE usa el revisor del ejecutor con un
 permiso de firma). Un teléfono con las versiones de prueba instaladas tiene que
