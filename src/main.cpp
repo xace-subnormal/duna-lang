@@ -84,6 +84,7 @@ static int usage() {
                 "opciones:\n"
                 "  -o <archivo>   nombre del ejecutable\n"
                 "  -O0            sin optimizaciones\n"
+                "  --json         (check) los errores y avisos en JSON, para un editor\n"
                 "  -g             información de depuración (DWARF) con las líneas del programa\n"
                 "  -march=native  usa todas las instrucciones de este procesador (el ejecutable\n"
                 "                 puede no andar en otro)\n"
@@ -117,6 +118,7 @@ static int usage() {
                 "options:\n"
                 "  -o <file>      name of the executable\n"
                 "  -O0            no optimizations\n"
+                "  --json         (check) errors and warnings as JSON, for an editor\n"
                 "  -g             debug information (DWARF) with the program's lines\n"
                 "  -march=native  uses every instruction of this processor (the executable\n"
                 "                 may not work on another one)\n"
@@ -384,21 +386,32 @@ static Program frontend(const std::string& file, const std::string& src) {
     return P;
 }
 
+// Analiza un programa sin generar código, dejando los mensajes en diag.sink.
+static void soloRevisar(const std::string& path, const std::string& src) {
+    auto* sink = diag.sink;
+    diag = Diagnostics{};
+    diag.sink = sink;
+    diag.load(path, src);
+    diag.color = false;
+    frontend(path, src);
+}
+
+std::string dunacRevisar(const std::string& path) {
+    std::ifstream in(path, std::ios::binary);
+    if (!in) return "[]";
+    std::stringstream ss;
+    ss << in.rdbuf();
+    return diagnosticsJson(soloRevisar, path, ss.str());
+}
+
 static int realMain(int argc, char** argv) {
     if (argc == 2 && std::string(argv[1]) == "lsp")
-        return lspMain([](const std::string& path, const std::string& src) {
-            auto* sink = diag.sink;
-            diag = Diagnostics{};
-            diag.sink = sink;
-            diag.load(path, src);
-            diag.color = false;
-            frontend(path, src);
-        });
+        return lspMain(soloRevisar);
     if (argc < 3) return usage();
     std::string cmd = argv[1], file, out;
     std::vector<std::string> libs, progArgs;
     int opt = 2;
-    bool showOpt = false, tsan = false, write = false, debug = false, vivoMode = false;
+    bool showOpt = false, tsan = false, write = false, debug = false, vivoMode = false, json = false;
     for (int i = 2; i < argc; i++) {
         std::string a = argv[i];
         if (a == "--") {  // lo que sigue son los argumentos del programa (run)
@@ -413,6 +426,7 @@ static int realMain(int argc, char** argv) {
         else if (a == "-march=native") native = true;
         else if (a == "--tsan") tsan = true;
         else if (a == "--live") vivoMode = true;
+        else if (a == "--json" && cmd == "check") json = true;
         else if (a.compare(0, 7, "--lang=") == 0) setLanguage(a.substr(7));
         else if (a.compare(0, 9, "--target=") == 0) targetTriple = a.substr(9);
         else if (a.size() > 2 && a.compare(0, 2, "-l") == 0) libs.push_back(a);
@@ -448,6 +462,10 @@ static int realMain(int argc, char** argv) {
         return 0;
     }
 
+    if (json) {  // check --json: los mensajes como datos, para un editor
+        printf("%s\n", dunacRevisar(file).c_str());
+        return 0;
+    }
     Program P = frontend(file, src);
     if (diag.errors > 0) {
         fprintf(stderr, "%d %s", diag.errors, diag.errors == 1 ? "error" : M("errores"));

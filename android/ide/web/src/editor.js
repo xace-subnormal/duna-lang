@@ -4,8 +4,9 @@
 // pone Editor.java: proyectos(), archivos(p), leer(p, f), escribir(p, f, texto),
 // principal(p), elegirPrincipal(p, f), crearProyecto(n), crearArchivo(p, f),
 // renombrar(p, f, nuevo), borrar(p, f), borrarProyecto(p), ejemplos(),
-// copiarEjemplo(n), correr(p, optimizar), compartir(p), idioma().
-// Las listas llegan como JSON.
+// copiarEjemplo(n), correr(p, optimizar), compartir(p), idioma(), revisar(p, id).
+// Las listas llegan como JSON. revisar le pide al ejecutor los errores del proyecto,
+// que vuelven a window.recibirErrores(id, lista).
 
 import { EditorState, Compartment } from "@codemirror/state";
 import {
@@ -18,6 +19,7 @@ import {
 } from "@codemirror/language";
 import { closeBrackets, closeBracketsKeymap, autocompletion, completeFromList } from "@codemirror/autocomplete";
 import { searchKeymap, openSearchPanel } from "@codemirror/search";
+import { setDiagnostics, lintGutter } from "@codemirror/lint";
 import { tags as t } from "@lezer/highlight";
 import { duna, funciones, sistema, todas } from "./duna.js";
 
@@ -54,6 +56,8 @@ const tema = EditorView.theme({
     ".cm-matchingBracket": { backgroundColor: "#3a3a55", outline: "none" },
     ".cm-tooltip": { backgroundColor: "#1e1e2a", border: "1px solid #333" },
     ".cm-panels": { backgroundColor: "#1e1e2a", color: "#ddd" },
+    ".cm-lintRange-error": { backgroundImage: "none", textDecoration: "underline wavy #ff5370", textUnderlineOffset: "3px" },
+    ".cm-lintRange-warning": { backgroundImage: "none", textDecoration: "underline wavy #ffcb6b", textUnderlineOffset: "3px" },
 }, { dark: true });
 
 const completar = completeFromList([
@@ -98,11 +102,13 @@ function extensiones() {
         tema,
         letra.of(EditorView.theme({ ".cm-content, .cm-gutters": { fontSize: tamLetra() + "px" } })),
         EditorView.lineWrapping,
+        lintGutter(),
         keymap.of([...closeBracketsKeymap, ...defaultKeymap, ...historyKeymap, ...searchKeymap, indentWithTab]),
         EditorView.updateListener.of((u) => {
+            if (u.selectionSet || u.docChanged) pintarAviso();
             if (!u.docChanged) return;
             if (guardarLuego) clearTimeout(guardarLuego);
-            guardarLuego = setTimeout(guardar, 800);
+            guardarLuego = setTimeout(() => { guardar(); revisarAhora(); }, 800);
         }),
     ];
 }
@@ -115,23 +121,122 @@ function cambiarLetra(d) {
     vista.dispatch({ effects: letra.reconfigure(EditorView.theme({ ".cm-content, .cm-gutters": { fontSize: n + "px" } })) });
 }
 
-function abrirArchivo(f) {
+function abrirArchivo(f, linea) {
     guardar();
     archivo = f;
     vista.setState(EditorState.create({ doc: D.leer(proyecto, f), extensions: extensiones() }));
     localStorage.setItem("archivo:" + proyecto, f);
     pintarPestanas();
+    marcarErrores();
+    if (linea !== undefined) irA(linea);
+}
+
+function irA(linea, col = 0) {
+    const doc = vista.state.doc;
+    const l = doc.line(Math.min(Math.max(1, linea + 1), doc.lines));
+    vista.dispatch({ selection: { anchor: Math.min(l.from + col, l.to) }, scrollIntoView: true });
+    vista.focus();
+}
+
+// ------------------------------------------------------------------ errores
+
+// Los errores y avisos del proyecto, según la última revisión del ejecutor. Cada uno:
+// { file, line, start, end, severity (1 error, 2 aviso), message }.
+let errores = [];
+let pedido = 0;      // id de la última revisión pedida
+let revisando = false;
+let conRevisor = false;
+
+// "a/../b/c.duna" → "b/c.duna", para comparar con los archivos del proyecto.
+function normal(ruta) {
+    const partes = [];
+    for (const p of ruta.split("/")) {
+        if (p === "..") partes.pop();
+        else if (p !== "." && p !== "") partes.push(p);
+    }
+    return partes.join("/");
+}
+
+function revisarAhora() {
+    if (!proyecto) return;
+    revisando = D.revisar(proyecto, ++pedido);
+    conRevisor = conRevisor || revisando;
+    pintarEstado();
+}
+
+window.revisarAhora = revisarAhora;
+window.recibirErrores = (id, lista) => {
+    if (id !== pedido) return;   // llegó tarde: hay una revisión más nueva en camino
+    revisando = false;
+    errores = lista.map((e) => ({ ...e, file: normal(e.file) }));
+    marcarErrores();
+    pintarEstado();
+    pintarPestanas();
+};
+
+function marcarErrores() {
+    const doc = vista.state.doc;
+    const ds = [];
+    for (const e of errores) {
+        if (e.file !== archivo || e.line >= doc.lines) continue;
+        const l = doc.line(e.line + 1);
+        const from = Math.min(l.from + e.start, l.to);
+        ds.push({ from, to: Math.max(from, Math.min(l.from + e.end, l.to)), severity: e.severity === 1 ? "error" : "warning", message: e.message });
+    }
+    vista.dispatch(setDiagnostics(vista.state, ds));
+    pintarAviso();
+}
+
+function cuenta(f) {
+    const es = errores.filter((e) => e.file === f);
+    return { errores: es.filter((e) => e.severity === 1).length, avisos: es.filter((e) => e.severity !== 1).length };
+}
+
+// Arriba: ✓, o cuántos errores hay en el proyecto; tocarlo los lista.
+function pintarEstado() {
+    const b = $("estado");
+    const n = errores.filter((e) => e.severity === 1).length;
+    const a = errores.length - n;
+    b.className = n ? "mal" : a ? "aviso" : "bien";
+    b.textContent = revisando && !errores.length ? "…" : n ? `✗ ${n}` : a ? `⚠ ${a}` : "✓";
+    b.hidden = !conRevisor;   // sin ejecutor no hay con qué revisar
+}
+
+function listarErrores() {
+    if (!errores.length) return alert(revisando ? tr("Revisando…", "Checking…") : tr("Sin errores.", "No errors."));
+    menu(errores.map((e) => [`${e.severity === 1 ? "✗" : "⚠"} ${e.file}:${e.line + 1}  ${e.message.split("\n")[0]}`, () => {
+        if (e.file === archivo) irA(e.line, e.start);
+        else if (json(D.archivos(proyecto)).includes(e.file)) abrirArchivo(e.file, e.line);
+        else alert(`${e.file}:${e.line + 1}\n${e.message}`);
+    }]));
+}
+
+// Abajo, sobre los símbolos: el mensaje del error de la línea del cursor (en un
+// teléfono no hay ratón para ver el globo del error).
+function pintarAviso() {
+    const caja = $("aviso");
+    if (!archivo) return (caja.hidden = true);
+    const linea = vista.state.doc.lineAt(vista.state.selection.main.head).number - 1;
+    const e = errores.find((x) => x.file === archivo && x.line === linea);
+    caja.hidden = !e;
+    if (e) {
+        caja.className = e.severity === 1 ? "mal" : "aviso";
+        caja.textContent = e.message;
+    }
 }
 
 function abrirProyecto(p) {
     guardar();
+    archivo = null;   // el archivo abierto es del proyecto anterior: no guardarlo en este
     proyecto = p;
     localStorage.setItem("proyecto", p);
     const fs = json(D.archivos(p));
     const ultimo = localStorage.getItem("archivo:" + p);
     $("titulo").textContent = p;
+    errores = [];
     cerrarPanel();
     abrirArchivo(fs.includes(ultimo) ? ultimo : D.principal(p) || fs[0]);
+    revisarAhora();
 }
 
 // ------------------------------------------------------------------ pestañas
@@ -143,7 +248,9 @@ function pintarPestanas() {
     for (const f of json(D.archivos(proyecto))) {
         const b = document.createElement("button");
         b.className = "pestana" + (f === archivo ? " activa" : "");
-        b.textContent = (f === principal ? "★ " : "") + f;
+        const c = cuenta(f);
+        b.textContent = (f === principal ? "★ " : "") + f + (c.errores ? ` ✗${c.errores}` : c.avisos ? ` ⚠${c.avisos}` : "");
+        if (c.errores) b.classList.add("con-error");
         b.onclick = () => (f === archivo ? menuArchivo(f) : abrirArchivo(f));
         cont.appendChild(b);
         if (f === archivo) setTimeout(() => b.scrollIntoView({ inline: "nearest" }), 0);
@@ -167,7 +274,7 @@ function nuevoArchivo() {
 
 function menuArchivo(f) {
     menu([
-        [tr("Correr desde este archivo (★)", "Run from this file (★)"), () => { D.elegirPrincipal(proyecto, f); pintarPestanas(); }],
+        [tr("Correr desde este archivo (★)", "Run from this file (★)"), () => { D.elegirPrincipal(proyecto, f); pintarPestanas(); revisarAhora(); }],
         [tr("Renombrar", "Rename"), () => {
             const n = prompt(tr("Nuevo nombre:", "New name:"), f);
             if (!n || n === f) return;
@@ -304,6 +411,7 @@ $("modo").onclick = () => {
     pintarModo();
 };
 $("abrir-panel").onclick = abrirPanel;
+$("estado").onclick = listarErrores;
 $("titulo").onclick = abrirPanel;
 $("cerrar-panel").onclick = cerrarPanel;
 $("nuevo-proyecto").onclick = nuevoProyecto;

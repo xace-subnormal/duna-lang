@@ -86,6 +86,10 @@ for f in examples/*.duna tests/programas/*.duna; do
     if [ "$out" = "$(cat "$exp")" ]; then pass; else bad "jit $f" "$out"; fi
 done
 # Avisos: el programa compila (código 0) y el aviso aparece.
+# check --json: lo que usa el IDE de Android para marcar errores en cada archivo.
+out=$($DUNAC check --json tests/json/revisar.duna 2>&1)
+if [ "$out" = "$(cat tests/json/revisar.txt)" ]; then pass; else bad "check --json" "$out"; fi
+
 for f in tests/avisos/*.duna; do
     want=$(sed -n 's|^// espera: ||p' "$f")
     out=$($DUNAC check "$f" 2>&1)

@@ -41,7 +41,7 @@ public class Lanzador extends Activity {
     protected void onCreate(Bundle guardado) {
         super.onCreate(guardado);
         try {
-            copiarAssets("lib", new File(getFilesDir(), "lib"));
+            Revisor.prepararLib(this, new File(getFilesDir(), "lib"));
             Intent i = getIntent();
             String ruta = i.getStringExtra("ruta");
             if (ruta != null) {

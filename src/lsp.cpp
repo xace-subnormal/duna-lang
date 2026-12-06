@@ -193,6 +193,32 @@ std::pair<int, int> span(const std::string& text, int col) {
 
 }  // namespace
 
+std::string diagnosticsJson(const std::function<void(const std::string&, const std::string&)>& check,
+                            const std::string& path, const std::string& src) {
+    std::vector<Diagnostics::Record> records;
+    auto* antes = diag.sink;
+    diag.sink = &records;
+    check(path, src);
+    diag.sink = antes;
+    std::string body = "[";
+    for (auto& r : records) {
+        int line = r.loc.line > 0 ? r.loc.line - 1 : 0, c0 = 0, c1 = 1;
+        bool conocido = r.loc.file >= 0 && r.loc.file < (int)diag.files.size();
+        std::string file = conocido ? diag.files[r.loc.file] : path;
+        const std::vector<std::string>& ls = conocido && r.loc.file < (int)diag.fileLines.size() ? diag.fileLines[r.loc.file] : diag.lines;
+        if (r.loc.line > 0) {
+            auto sp = span(line < (int)ls.size() ? ls[line] : "", r.loc.col);
+            c0 = sp.first, c1 = sp.second;
+        }
+        std::string msg = r.msg;
+        if (!r.hint.empty()) msg += "\n" + r.hint;
+        if (body.size() > 1) body += ",";
+        body += "{\"file\":" + esc(file) + ",\"line\":" + std::to_string(line) + ",\"start\":" + std::to_string(c0) +
+                ",\"end\":" + std::to_string(c1) + ",\"severity\":" + (r.isErr ? "1" : "2") + ",\"message\":" + esc(msg) + "}";
+    }
+    return body + "]";
+}
+
 int lspMain(const std::function<void(const std::string&, const std::string&)>& check) {
     std::map<std::string, std::string> docs;  // uri → texto
     std::vector<Diagnostics::Record> records;

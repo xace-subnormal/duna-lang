@@ -10,6 +10,10 @@
     <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
     <!-- listen, send y broadcast (los programas con red, como el chat de ejemplo) -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- El IDE revisa los programas con el servicio Revisor: solo apps con la misma
+         firma. Lo declaran las dos apps, así no importa cuál se instala primero. -->
+    <permission android:name="org.duna.permiso.REVISAR" android:protectionLevel="signature" />
+    <uses-permission android:name="org.duna.permiso.REVISAR" />
 
     <application
         android:label="Duna"
@@ -45,5 +49,11 @@
             android:theme="@android:style/Theme.Black.NoTitleBar.Fullscreen"
             android:windowSoftInputMode="adjustResize"
             android:configChanges="layoutDirection|locale|grammaticalGender|fontScale|fontWeightAdjustment|orientation|uiMode|screenLayout|screenSize|smallestScreenSize|keyboard|keyboardHidden|navigation" />
+
+        <service
+            android:name=".Revisor"
+            android:process=":revisor"
+            android:exported="true"
+            android:permission="org.duna.permiso.REVISAR" />
     </application>
 </manifest>

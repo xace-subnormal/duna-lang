@@ -5,7 +5,7 @@ abre programas `.duna`, y un **IDE** (editor con CodeMirror en un WebView) que a
 proyectos y los manda al ejecutor.
 
 Estado: el **ejecutor** y el **IDE** funcionan (probados en un Galaxy A04s, Android
-14). Falta que el IDE marque los errores mientras se escribe.
+14), con los errores marcados mientras se escribe.
 
 ## Herramientas
 
@@ -100,3 +100,12 @@ ejemplos (con las carpetas vecinas que usan, como `bastion_gpu` con `bastion`) y
 compartir un proyecto como `.zip`. **▶** guarda, arma el `.zip` y se lo manda al
 ejecutor con el archivo principal y el modo (rápido u optimizado, el botón de al
 lado).
+
+**Errores mientras se escribe.** Al dejar de escribir, el IDE le manda el proyecto al
+servicio `Revisor` del ejecutor (proceso `:revisor`), que lo revisa con el mismo
+dunac, sin compilarlo (`dunac check --json`), y devuelve los errores y avisos de
+todos los archivos. El editor los subraya, los marca en el margen, muestra el de la
+línea del cursor sobre los símbolos y los cuenta arriba (tocar la cuenta los lista
+y lleva a cada uno). Solo se revisa lo que el archivo ★ usa. El servicio pide el
+permiso `org.duna.permiso.REVISAR`, de nivel *signature*: solo lo usan apps firmadas
+con la misma llave (las dos lo declaran, así no importa cuál se instala primero).
