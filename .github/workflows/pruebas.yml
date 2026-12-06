@@ -1,0 +1,22 @@
+# make test en cada push y pull request: Ubuntu con LLVM 21 (de apt.llvm.org).
+# Sin SDL3 ni pantalla, las pruebas de ventanas y GPU se omiten solas.
+name: pruebas
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: LLVM 21
+        run: |
+          wget -q https://apt.llvm.org/llvm.sh
+          sudo bash llvm.sh 21
+          sudo apt-get install -y llvm-21-dev libzstd-dev zlib1g-dev
+      - name: make test
+        run: make -j4 test LLVM_CONFIG=llvm-config-21
+      - name: make hilos
+        run: make hilos LLVM_CONFIG=llvm-config-21

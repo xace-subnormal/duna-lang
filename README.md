@@ -956,7 +956,11 @@ Probado en Linux x86-64 con musl y con glibc, más la variante del runtime sin
 código está, pero falta correr ahí `make test` (que necesita `timeout`, de
 coreutils).
 
-**Android**, con Termux (clang y LLVM de sus paquetes): ver [TERMUX.md](TERMUX.md).
+**Android**, con dos apps al estilo de LÖVE: un **ejecutor** (`dunac jit` con
+ventanas, OpenGL ES y toques) y un **IDE** (editor con los errores en vivo, proyectos
+y el tutorial), probados en un teléfono: ver [android/README.md](android/README.md).
+
+También con Termux (clang y LLVM de sus paquetes): ver [TERMUX.md](TERMUX.md).
 Funciona lo de consola; las ventanas y la GPU no. El runtime evita `aligned_alloc`
 (Termux compila para Android 7, y llegó en Android 9) y el Makefile usa la
 biblioteca compartida de LLVM si no están las estáticas. Sin probar en un teléfono.
