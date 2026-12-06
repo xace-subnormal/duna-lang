@@ -5,7 +5,7 @@ CC ?= cc
 LLVM_INC := $(shell $(LLVM_CONFIG) --includedir)
 # Las bibliotecas estáticas de LLVM, o la compartida si no están (Termux, por ejemplo,
 # trae solo libLLVM.so).
-LLVM_COMPS := core irreader asmparser passes target native
+LLVM_COMPS := core irreader asmparser passes target native orcjit
 LLVM_LIBS := $(shell $(LLVM_CONFIG) --libs $(LLVM_COMPS) 2>/dev/null || $(LLVM_CONFIG) --link-shared --libs $(LLVM_COMPS))
 LLVM_LD  := $(shell $(LLVM_CONFIG) --ldflags) $(LLVM_LIBS) $(shell $(LLVM_CONFIG) --system-libs 2>/dev/null)
 
@@ -27,8 +27,27 @@ OBJ := $(SRC:src/%.cpp=build/obj/%.o)
 
 all: build/dunac$(EXE) build/duna_rt.o
 
-build/dunac$(EXE): $(OBJ)
-	$(CXX) $(OBJ) -o $@ $(LLVM_LD) -pthread
+# dunac jit lleva el runtime adentro (compilado con DUNA_JIT, y su main como
+# duna_rt_main) y una tabla con la dirección de cada símbolo duna_* del runtime, para
+# que el código compilado en memoria los encuentre.
+NM ?= nm
+RTJIT_OBJ := build/obj/rtjit_duna_rt.o build/obj/rtjit_ventana.o build/obj/rtjit_sandstorm.o
+
+build/dunac$(EXE): $(OBJ) $(RTJIT_OBJ) build/obj/rtjit_simbolos.o
+	$(CXX) $(OBJ) $(RTJIT_OBJ) build/obj/rtjit_simbolos.o -o $@ $(LLVM_LD) -pthread -lm $(if $(EXE),,-ldl)
+
+build/obj/rtjit_%.o: runtime/%.c runtime/*.h | build/obj
+	$(CC) $(CFLAGS) -std=c11 -Wall -Wextra -DDUNA_JIT -Dmain=duna_rt_main -c $< -o $@
+
+build/obj/rtjit_simbolos.c: $(RTJIT_OBJ)
+	$(NM) -g --defined-only $(RTJIT_OBJ) | awk '$$3 ~ /^duna_/ && $$3 != "duna_rt_main" { print $$3 }' | sort -u | \
+	  awk 'BEGIN { print "// Generado por el Makefile: los símbolos del runtime para dunac jit." } \
+	       { n[NR] = $$1; print "extern char " $$1 "[];" } \
+	       END { print "const struct { const char *nombre; void *dir; } duna_rt_simbolos[] = {"; \
+	             for (i = 1; i <= NR; i++) print "    {\"" n[i] "\", (void *)" n[i] "},"; print "    {0, 0}};" }' > $@
+
+build/obj/rtjit_simbolos.o: build/obj/rtjit_simbolos.c
+	$(CC) $(CFLAGS) -c $< -o $@
 
 build/obj/%.o: src/%.cpp src/*.h src/*.inc | build/obj
 	$(CXX) $(CXXFLAGS) -c $< -o $@

@@ -62,6 +62,8 @@
 #include <termios.h>
 #endif
 
+#include "salida_jit.h"
+
 // Escribir a un cliente que se fue no debe matar el programa con SIGPIPE: en Linux
 // y los BSD, MSG_NOSIGNAL en cada envío; en macOS, SO_NOSIGPIPE en cada socket; si
 // no hay ninguna de las dos, se ignora SIGPIPE al empezar a escuchar.
@@ -114,6 +116,9 @@ typedef struct {
 static char *scratch_bytes(int64_t n);
 
 // ---- tablas generadas por el compilador
+#ifdef DUNA_JIT
+#include "programa_jit.h"
+#else
 extern const int64_t duna_nprocs;
 extern void (*const duna_procs[])(void);
 extern bool (*const duna_guards[])(void);
@@ -134,6 +139,7 @@ extern const int64_t duna_each_size[];
 extern void *const duna_each_buf[];
 extern void **const duna_each_base[];
 extern void duna_program_init(void);
+#endif
 
 #define FLAG_EXCLUSIVE 1
 enum { ON_ERROR_STOP, ON_ERROR_CONTINUE, ON_ERROR_EXIT };
@@ -486,7 +492,9 @@ static bool any_failed, in_init;
 // Datos del sistema, en el orden de SYS_SLOTS (src/ast.h).
 enum { SYS_ARGUMENTOS, SYS_LINEA, SYS_FIN, SYS_TECLA, SYS_MENSAJE, SYS_CONEXIONES,
        SYS_PANTALLA, SYS_CUADRO, SYS_TECLAS, SYS_RATON, SYS_GPU, SYS_DIBUJO, N_SYS };
+#ifndef DUNA_JIT
 extern const int64_t duna_sys_slot[];
+#endif
 static bool pantalla_nueva;  // un proceso escribió Pantalla: hay que mostrarla
 static bool gpu_nueva, dibujo_nuevo;  // lo mismo con Gpu y Dibujo (sandstorm)
 
@@ -875,9 +883,11 @@ static void run_waves(void) {
 //   Tecla (entrada en modo raw, tecla por tecla), Mensaje y Conexiones (red TCP).
 // El bucle principal espera con poll() a la vez los ticks, la entrada y los sockets.
 
+#ifndef DUNA_JIT
 extern const int64_t duna_sys_arena, duna_sys_used, duna_sys_escrito;
 extern const int64_t duna_sys_slot[];
 extern void *const duna_sys_ptr[];
+#endif
 #define USED(k) (duna_sys_used & (1ll << (k)))
 // Con una ventana abierta, Tecla trae las teclas de la ventana y no de la terminal.
 #define TECLA_DE_TERMINAL (USED(SYS_TECLA) && !vt_abierta())
@@ -1475,7 +1485,9 @@ static void paso_ventana(void) {
 // esas arenas por primera vez, la lee de ahí: los campos se emparejan por nombre.
 // Experimental, y solo en sistemas POSIX.
 
+#ifndef DUNA_JIT
 extern void duna_vivo_guardar(void);
+#endif
 static const char *vivo_dir;
 static bool vivo_flex;  // el próximo duna_file_open lee de forma flexible
 #ifndef _WIN32
@@ -2567,3 +2579,63 @@ void duna_panic_slice(int64_t line, int64_t lo, int64_t hi, int64_t len) {
              (long long)lo, (long long)hi, (long long)len);
     failure(m);
 }
+
+#ifdef DUNA_JIT
+// ---------------------------------------------------------------- dunac jit
+
+DunaPrograma duna_programa;
+
+static void (*al_salir[16])(void);
+static int n_al_salir;
+static pthread_mutex_t salir_mu = PTHREAD_MUTEX_INITIALIZER;
+
+int duna_jit_atexit(void (*f)(void)) {
+    pthread_mutex_lock(&salir_mu);
+    int ok = n_al_salir < 16;
+    if (ok) al_salir[n_al_salir++] = f;
+    pthread_mutex_unlock(&salir_mu);
+    return ok ? 0 : -1;
+}
+
+// Como exit: la limpieza en orden inverso, stdio y fuera. Si dos hilos salen a la
+// vez, el segundo espera (el primero termina el proceso).
+_Noreturn void duna_jit_exit(int code) {
+    pthread_mutex_lock(&salir_mu);
+    while (n_al_salir > 0) al_salir[--n_al_salir]();
+    fflush(NULL);
+    _exit(code);
+}
+
+const char *duna_jit_enlazar(void *(*buscar)(const char *nombre)) {
+#define ENLAZAR(campo, nombre)                                   \
+    if (!(*(void **)&duna_programa.campo = buscar(nombre))) return nombre;
+    ENLAZAR(nprocs, "duna_nprocs")
+    ENLAZAR(procs, "duna_procs")
+    ENLAZAR(guards, "duna_guards")
+    ENLAZAR(tick_ms, "duna_tick_ms")
+    ENLAZAR(proc_arenas, "duna_proc_arenas")
+    ENLAZAR(proc_names, "duna_proc_names")
+    ENLAZAR(proc_level, "duna_proc_level")
+    ENLAZAR(proc_flags, "duna_proc_flags")
+    ENLAZAR(nslots, "duna_nslots")
+    ENLAZAR(slot_trig_off, "duna_slot_trig_off")
+    ENLAZAR(slot_trig, "duna_slot_trig")
+    ENLAZAR(narenas, "duna_narenas")
+    ENLAZAR(arena_names, "duna_arena_names")
+    ENLAZAR(neach, "duna_neach")
+    ENLAZAR(each_slot, "duna_each_slot")
+    ENLAZAR(each_proc, "duna_each_proc")
+    ENLAZAR(each_size, "duna_each_size")
+    ENLAZAR(each_buf, "duna_each_buf")
+    ENLAZAR(each_base, "duna_each_base")
+    ENLAZAR(program_init, "duna_program_init")
+    ENLAZAR(sys_slot, "duna_sys_slot")
+    ENLAZAR(sys_arena, "duna_sys_arena")
+    ENLAZAR(sys_used, "duna_sys_used")
+    ENLAZAR(sys_escrito, "duna_sys_escrito")
+    ENLAZAR(sys_ptr, "duna_sys_ptr")
+    ENLAZAR(vivo_guardar, "duna_vivo_guardar")
+#undef ENLAZAR
+    return NULL;
+}
+#endif
