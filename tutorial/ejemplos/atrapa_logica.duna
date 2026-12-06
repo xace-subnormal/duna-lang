@@ -43,6 +43,6 @@ fn pixel(j: Juego, marcador: graphics.Text, x: int, y: int) i32 = {
 }
 
 fn cuadro(j: Juego) []i32 = {
-    let marcador = graphics.text("puntos: {j.puntos}", 4, 4, 1, graphics.white())
+    let marcador = graphics.text("puntos: {j.puntos}", 4, 4, 1, graphics.white)
     range(ancho * alto) |> map(i => pixel(j, marcador, i % ancho, i / ancho))
 }

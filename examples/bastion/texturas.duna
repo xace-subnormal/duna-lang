@@ -4,8 +4,8 @@
 
 use graphics
 
-fn lado() int = 64
-fn num_texturas() int = 11
+const lado: int = 64
+const num_texturas: int = 11
 
 // Ruido determinista entre 0 y 1.
 fn ruido(x: int, y: int, s: int) float = {
@@ -19,7 +19,7 @@ fn ruido_suave(x: int, y: int, paso: int, s: int) float = {
     let gy = y / paso
     let fx = float(x % paso) / float(paso)
     let fy = float(y % paso) / float(paso)
-    let n = lado() / paso
+    let n = lado / paso
     let a = ruido(gx % n, gy % n, s) * (1.0 - fx) + ruido((gx + 1) % n, gy % n, s) * fx
     let c = ruido(gx % n, (gy + 1) % n, s) * (1.0 - fx) + ruido((gx + 1) % n, (gy + 1) % n, s) * fx
     a * (1.0 - fy) + c * fy
@@ -113,13 +113,13 @@ fn textura_b(m: int, u: int, v: int) i32 = if m == 5 { madera(u, v) } else if m 
 fn textura_c(m: int, u: int, v: int) i32 = if m == 9 { casco(u, v) } else if m == 10 { tex_brillo(u, v) } else { tex_botiquin(u, v) }
 
 fn generar_texturas() []i32 = {
-    let n = lado() * lado()
-    range(num_texturas() * n) |> map(i => textura(i / n + 1, i % lado(), i % n / lado()))
+    let n = lado * lado
+    range(num_texturas * n) |> map(i => textura(i / n + 1, i % lado, i % n / lado))
 }
 
 // El texel de la textura m en las coordenadas (u, v), que se repiten cada 1.0.
 fn muestra(tex: []i32, m: int, u: float, v: float) i32 = {
-    let x = int(floor(u * float(lado()))) % lado()
-    let y = int(floor(v * float(lado()))) % lado()
-    tex[(m - 1) * lado() * lado() + (y + lado()) % lado() * lado() + (x + lado()) % lado()]
+    let x = int(floor(u * float(lado))) % lado
+    let y = int(floor(v * float(lado))) % lado
+    tex[(m - 1) * lado * lado + (y + lado) % lado * lado + (x + lado) % lado]
 }

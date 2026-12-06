@@ -21,9 +21,9 @@ fn escena(cam: []f32) []Draw = {
     let panel_m = sandstorm.matrix_mul(sandstorm.translation_matrix(three.v3(-0.9, 0.0, -1.0)), sandstorm.scale_matrix(three.v3(2.0, 1.4, 0.1)))
     let panel = sandstorm.basic_draw(0, 0, 0, cam, panel_m, luz, sandstorm.with_transparency(graphics.rgb(0, 0, 255), 0.5))
     let brillo_m = sandstorm.matrix_mul(sandstorm.translation_matrix(three.v3(0.0, -1.0, 0.0)), sandstorm.scale_matrix(three.v3(0.4, 0.4, 0.4)))
-    let brillo = sandstorm.basic_draw(0, 0, 0, cam, brillo_m, luz, graphics.rgb(0, 200, 0)) with { blend: sandstorm.blend_add() }
+    let brillo = sandstorm.basic_draw(0, 0, 0, cam, brillo_m, luz, graphics.rgb(0, 200, 0)) with { blend: sandstorm.blend_add }
     let verdes = [sandstorm.Instance(three.v3(1.3, 0.6, 0.0), 0.0, three.v3(0.5, 0.5, 0.5), graphics.rgb(0, 255, 0)), sandstorm.Instance(three.v3(1.3, -0.6, 0.0), 0.0, three.v3(0.5, 0.5, 0.5), graphics.rgb(0, 255, 0))]
-    [panel, brillo, rojo, sandstorm.instanced_draw(0, 0, 0, cam, sandstorm.identity_matrix(), verdes, luz, graphics.white())]
+    [panel, brillo, rojo, sandstorm.instanced_draw(0, 0, 0, cam, sandstorm.identity_matrix(), verdes, luz, graphics.white)]
 }
 
 process dibujar
@@ -38,6 +38,6 @@ process dibujar
 
 init {
     window("prueba de mezclas", ancho(), alto())
-    Gpu = GpuResources([sandstorm.cube_mesh()], [sandstorm.color_texture(graphics.white())], [sandstorm.basic_shader()])
+    Gpu = GpuResources([sandstorm.cube_mesh()], [sandstorm.color_texture(graphics.white)], [sandstorm.basic_shader()])
     start dibujar
 }

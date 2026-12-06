@@ -10,10 +10,10 @@
 // rehace cuando algo cambia. Como los procesos declaran qué leen y qué escriben,
 // el planificador sabe cuáles pueden correr a la vez.
 
-fn ancho() int = 60
-fn alto() int = 20
-fn pala() int = 4    // largo de las paletas
-fn meta() int = 7    // puntos para ganar
+const ancho: int = 60
+const alto: int = 20
+const pala: int = 4    // largo de las paletas
+const meta: int = 7    // puntos para ganar
 
 arena Juego {
     data BolaX: float = 30.0
@@ -29,7 +29,7 @@ arena Juego {
     data Ticks: int = 0
 }
 
-fn limitar(y: int) int = max(1, min(y, alto() - 1 - pala()))
+fn limitar(y: int) int = max(1, min(y, alto - 1 - pala))
 
 process teclado
     on     each(Key)
@@ -38,7 +38,7 @@ process teclado
     write  DosJugadores
 = {
     if Key == "q" or Key == "esc" {
-        print("\e[?25h\e[{alto() + 3};1H")   // muestra el cursor y baja
+        print("\e[?25h\e[{alto + 3};1H")   // muestra el cursor y baja
         exit()
     }
     if Key == "w" { PalaIzq = limitar(PalaIzq - 2) }
@@ -54,10 +54,10 @@ process teclado
 }
 
 // ¿La paleta que empieza en la fila `p` toca la fila `y`?
-fn toca(p: int, y: float) bool = y >= float(p) - 0.5 and y < float(p + pala()) + 0.5
+fn toca(p: int, y: float) bool = y >= float(p) - 0.5 and y < float(p + pala) + 0.5
 
 // Nuevo ángulo según dónde pegó la pelota en la paleta (el centro la devuelve recta).
-fn rebote(p: int, y: float) float = (y - float(p) - float(pala()) / 2.0) * 0.25
+fn rebote(p: int, y: float) float = (y - float(p) - float(pala) / 2.0) * 0.25
 
 process fisica
     on     tick(40ms)
@@ -67,13 +67,13 @@ process fisica
     Ticks = Ticks + 1
     // La computadora sigue la pelota cuando viene hacia ella, una fila cada 3 ticks.
     if not DosJugadores and VelX > 0.0 and Ticks % 3 == 0 {
-        let centro = PalaDer + pala() / 2
+        let centro = PalaDer + pala / 2
         if int(BolaY) < centro { PalaDer = limitar(PalaDer - 1) }
         if int(BolaY) > centro { PalaDer = limitar(PalaDer + 1) }
     }
     if Pausa > 0 {
         Pausa = Pausa - 1
-    } else if PuntosIzq < meta() and PuntosDer < meta() {
+    } else if PuntosIzq < meta and PuntosDer < meta {
         var x = BolaX + VelX
         var y = BolaY + VelY
         var vx = VelX
@@ -83,8 +83,8 @@ process fisica
             y = 2.0 - y
             vy = -vy
         }
-        if y > float(alto() - 2) {
-            y = 2.0 * float(alto() - 2) - y
+        if y > float(alto - 2) {
+            y = 2.0 * float(alto - 2) - y
             vy = -vy
         }
         // Paletas (columnas 2 y ancho - 3), cada vez un poco más rápido.
@@ -93,18 +93,18 @@ process fisica
             vx = min(-vx * 1.05, 2.0)
             vy = rebote(PalaIzq, y)
         }
-        if x > float(ancho() - 4) and VelX > 0.0 and toca(PalaDer, y) {
-            x = float(ancho() - 4)
+        if x > float(ancho - 4) and VelX > 0.0 and toca(PalaDer, y) {
+            x = float(ancho - 4)
             vx = max(-vx * 1.05, -2.0)
             vy = rebote(PalaDer, y)
         }
         // Punto: la pelota vuelve al centro hacia el que lo perdió.
-        if x < 0.0 or x > float(ancho() - 1) {
+        if x < 0.0 or x > float(ancho - 1) {
             if x < 0.0 { PuntosDer = PuntosDer + 1 } else { PuntosIzq = PuntosIzq + 1 }
             vx = if x < 0.0 { -0.9 } else { 0.9 }
             vy = if vy > 0.0 { 0.35 } else { -0.35 }
-            x = float(ancho() / 2)
-            y = float(alto() / 2)
+            x = float(ancho / 2)
+            y = float(alto / 2)
             Pausa = 15
         }
         BolaX = x
@@ -116,11 +116,11 @@ process fisica
 
 // Lo que va en cada casilla de la cancha.
 fn casilla(x: int, y: int, bx: int, by: int, pi: int, pd: int) string =
-    if y == 0 or y == alto() - 1 { "─" }
+    if y == 0 or y == alto - 1 { "─" }
     else if x == bx and y == by { "●" }
-    else if x == 2 and y >= pi and y < pi + pala() { "█" }
-    else if x == ancho() - 3 and y >= pd and y < pd + pala() { "█" }
-    else if x == ancho() / 2 and y % 2 == 0 { "┊" }
+    else if x == 2 and y >= pi and y < pi + pala { "█" }
+    else if x == ancho - 3 and y >= pd and y < pd + pala { "█" }
+    else if x == ancho / 2 and y % 2 == 0 { "┊" }
     else { " " }
 
 process dibujo
@@ -129,12 +129,12 @@ process dibujo
 = {
     let bx = int(BolaX)
     let by = int(BolaY)
-    let cancha = range(alto())
-        |> map(y => range(ancho()) |> map(x => casilla(x, y, bx, by, PalaIzq, PalaDer)) |> join(""))
+    let cancha = range(alto)
+        |> map(y => range(ancho) |> map(x => casilla(x, y, bx, by, PalaIzq, PalaDer)) |> join(""))
         |> join("\n")
     let rival = if DosJugadores { "jugador 2" } else { "computadora" }
-    let fin = if PuntosIzq >= meta() { "¡ganó el jugador 1!  (q para salir)" }
-        else if PuntosDer >= meta() { "¡ganó {if DosJugadores { "el jugador 2" } else { "la computadora" }}!  (q para salir)" }
+    let fin = if PuntosIzq >= meta { "¡ganó el jugador 1!  (q para salir)" }
+        else if PuntosDer >= meta { "¡ganó {if DosJugadores { "el jugador 2" } else { "la computadora" }}!  (q para salir)" }
         else { "w/s · flechas · q sale" }
     // \e[H vuelve al principio sin borrar: así la imagen no parpadea.
     print("\e[H\e[?25l           jugador 1  {PuntosIzq}   ·   {PuntosDer}  {rival}\n{cancha}\n  {fin}\e[K")

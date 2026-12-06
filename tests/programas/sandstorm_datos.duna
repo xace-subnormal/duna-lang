@@ -21,17 +21,17 @@ init {
     let cubo = sandstorm.cube_mesh()
     print(len(cubo.vertices), "valores,", len(cubo.vertices) / 11, "vértices", cubo.attributes, len(cubo.indices))
     Gpu = GpuResources([cubo], [sandstorm.color_texture(graphics.rgb(255, 0, 0))], [sandstorm.basic_shader()])
-    Drawing = Canvas(graphics.rgb(1, 2, 3), [sandstorm.basic_draw(0, 0, 0, cam, sandstorm.identity_matrix(), three.v3(0.0, 1.0, 0.0), graphics.white())])
+    Drawing = Canvas(graphics.rgb(1, 2, 3), [sandstorm.basic_draw(0, 0, 0, cam, sandstorm.identity_matrix(), three.v3(0.0, 1.0, 0.0), graphics.white)])
     print(len(Drawing.draws[0].values), "valores en el trazo; sin ventana, Gpu y Dibujo no dibujan nada")
     // Transparencia: el byte alto del color. rojo, verde y azul no cambian.
     let vidrio = sandstorm.with_transparency(graphics.rgb(10, 20, 30), 0.5)
     print(sandstorm.transparency(vidrio), graphics.red(vidrio), graphics.green(vidrio), graphics.blue(vidrio), sandstorm.transparency(graphics.rgb(10, 20, 30)))
-    print(sandstorm.transparency(sandstorm.transparent()), sandstorm.with_transparency(vidrio, 0.0) == graphics.rgb(10, 20, 30))
+    print(sandstorm.transparency(sandstorm.transparent), sandstorm.with_transparency(vidrio, 0.0) == graphics.rgb(10, 20, 30))
     let t = sandstorm.basic_draw(0, 0, 0, cam, sandstorm.identity_matrix(), three.v3(0.0, 1.0, 0.0), vidrio)
     print("mezcla", t.blend, "una cara", t.one_sided, "copias", len(t.instances))
     // Copias: 11 valores por copia (posición, giro, escala y color con opacidad).
     let cs = range(3) |> map(i => sandstorm.Instance(three.v3(float(i), 0.0, 0.0), 0.5, three.v3(1.0, 2.0, 1.0), graphics.rgb(255, 0, 0)))
-    let tc = sandstorm.instanced_draw(0, 0, 0, cam, sandstorm.identity_matrix(), cs, three.v3(0.0, 1.0, 0.0), graphics.white())
+    let tc = sandstorm.instanced_draw(0, 0, 0, cam, sandstorm.identity_matrix(), cs, three.v3(0.0, 1.0, 0.0), graphics.white)
     print(len(tc.instances), tc.per_instance, tc.blend, ver(tc.instances[11:22]))
     print(Draw(shader: 1, mesh: 0))
 }

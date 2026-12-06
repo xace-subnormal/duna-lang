@@ -481,7 +481,7 @@ recurso) y borra lo que ya no está. Un sombreador que no compila se informa con
 mensaje de OpenGL y no dibuja; un trazo que se refiere a un recurso que no existe, o
 que da otra cantidad de valores, es un fallo que lo dice. Si el programa también
 escribe `Screen`, se dibuja encima, como una capa: el byte alto del color es la
-transparencia, y `transparent()` deja ver el 3D (para el HUD). La ventana se abre
+transparencia, y `sandstorm.transparent` deja ver el 3D (para el HUD). La ventana se abre
 en modo GPU si el programa escribe `Gpu` o `Drawing`.
 
 La biblioteca trae matrices (`camera_matrix` con la `Camera` de `three`,

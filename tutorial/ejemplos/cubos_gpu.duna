@@ -50,7 +50,7 @@ process dibujar
     let cam = sandstorm.camera_matrix(three.Camera(three.v3(0.0, 1.5, -3.0), 0.0, -0.4, 1.2), float(ancho) / float(alto))
     let izq = sandstorm.matrix_mul(sandstorm.translation_matrix(three.v3(-0.8, 0.0, 0.0)), sandstorm.rotation_y(Angulo))
     let der = sandstorm.matrix_mul(sandstorm.translation_matrix(three.v3(0.8, 0.0, 0.0)), sandstorm.rotation_y(-Angulo))
-    let basico = sandstorm.basic_draw(0, 0, 0, cam, izq, three.v3(0.3, 1.0, -0.5), graphics.white())
+    let basico = sandstorm.basic_draw(0, 0, 0, cam, izq, three.v3(0.3, 1.0, -0.5), graphics.white)
     Drawing = Canvas(graphics.rgb(30, 40, 70), [basico, Draw(shader: 1, mesh: 0, values: cam + der)])
 }
 

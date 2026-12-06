@@ -11,8 +11,8 @@ use sandstorm
 use three
 use graphics
 
-fn ancho() int = 320
-fn alto() int = 200
+const ancho: int = 320
+const alto: int = 200
 
 fn ladrillo(x: int, y: int) i32 = {
     let fila = y / 8
@@ -58,15 +58,15 @@ process dibujar
     read  J
     write Drawing, Screen
 = {
-    let cam = sandstorm.camera_matrix(J.cam, float(ancho()) / float(alto()))
+    let cam = sandstorm.camera_matrix(J.cam, float(ancho) / float(alto))
     let luz = three.v3(0.5, 1.0, -0.3)
     let piso = sandstorm.basic_draw(0, 1, 1, cam, sandstorm.identity_matrix(), luz, graphics.rgb(110, 150, 90))
-    let cubos = sandstorm.instanced_draw(0, 0, 0, cam, sandstorm.identity_matrix(), range(400) |> map(i => cubo(i, J.t)), luz, graphics.white())
+    let cubos = sandstorm.instanced_draw(0, 0, 0, cam, sandstorm.identity_matrix(), range(400) |> map(i => cubo(i, J.t)), luz, graphics.white)
     let agua_m = sandstorm.matrix_mul(sandstorm.translation_matrix(three.v3(0.0, -0.4, 15.0)), sandstorm.scale_matrix(three.v3(44.0, 0.05, 50.0)))
     let agua = sandstorm.basic_draw(0, 0, 1, cam, agua_m, luz, sandstorm.with_transparency(graphics.rgb(60, 130, 210), 0.55))
     Drawing = Canvas(graphics.rgb(40, 50, 80), [piso, cubos, agua])
-    let cps = graphics.text("{int(J.cps)} cps", 4, 4, 1, graphics.white())
-    Screen = range(ancho() * alto()) |> map(i => graphics.over_text(cps, i % ancho(), i / ancho(), sandstorm.transparent()))
+    let cps = graphics.text("{int(J.cps)} cps", 4, 4, 1, graphics.white)
+    Screen = range(ancho * alto) |> map(i => graphics.over_text(cps, i % ancho, i / ancho, sandstorm.transparent))
 }
 
 process salir
@@ -77,11 +77,11 @@ process salir
 }
 
 init {
-    window("sandstorm: cubos", ancho(), alto())
+    window("sandstorm: cubos", ancho, alto)
     let piso = three.Box(three.v3(-20.0, -1.0, -20.0), three.v3(20.0, -0.9, 30.0), 0, 2.0)
     Gpu = GpuResources(
         [sandstorm.cube_mesh(), sandstorm.mesh_of_boxes([piso])],
-        [sandstorm.texture_of(graphics.image(32, 32, ladrillo), false), sandstorm.color_texture(graphics.white())],
+        [sandstorm.texture_of(graphics.image(32, 32, ladrillo), false), sandstorm.color_texture(graphics.white)],
         [sandstorm.basic_shader()],
     )
     load Escena

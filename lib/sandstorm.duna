@@ -11,7 +11,7 @@
 //                      uses (by their position in Gpu) and the values of its
 //                      uniforms.
 //
-// If the program also writes Screen, it goes on top, as a layer: transparent()
+// If the program also writes Screen, it goes on top, as a layer: transparent
 // pixels let the 3D show through. That is how a HUD is made with lib/graphics.
 //
 // The types belong to the system (the runtime reads them):
@@ -128,7 +128,7 @@ fn color_texture(c: i32) Texture = Texture(1, 1, [c], false)
 
 // The high byte of a color is its transparency: 0 is opaque (like those of rgb) and
 // 255, invisible. Screen on top of the 3D, textures and tints use it.
-fn transparent() i32 = i32(-16_777_216)
+const transparent: i32 = i32(-16_777_216)
 
 // The color c with transparency t, from 0.0 (opaque) to 1.0 (invisible).
 fn with_transparency(c: i32, t: float) i32 =
@@ -145,9 +145,9 @@ fn color4_f32(c: i32) []f32 = color_f32(c) + [f32(1.0 - transparency(c))]
 fn v3_f32(v: three.V3) []f32 = to_f32([v.x, v.y, v.z])
 
 // How a draw blends with what is already drawn (the blend field of Draw).
-fn blend_opaque() int = 0
-fn blend_alpha() int = 1   // transparency: glass, water, smoke
-fn blend_add() int = 2     // adds its light: fire, sparks, glows
+const blend_opaque: int = 0
+const blend_alpha: int = 1   // transparency: glass, water, smoke
+const blend_add: int = 2     // adds its light: fire, sparks, glows
 
 // ------------------------------------------------------------------ the basic shader
 
@@ -157,9 +157,9 @@ fn blend_add() int = 2     // adds its light: fire, sparks, glows
 // (1.0 if the draw has instances): 40 values. Instances (see instanced_draw) bring
 // position, turn, scale and color, at locations 8 to 11.
 fn basic_shader() Shader =
-    Shader(basic_vertex(), basic_fragment(), ["camera", "model", "light", "tint", "instanced"])
+    Shader(basic_vertex, basic_fragment, ["camera", "model", "light", "tint", "instanced"])
 
-fn basic_vertex() string = `
+const basic_vertex: string = `
 layout(location = 0) in vec3 pos;
 layout(location = 1) in vec3 normal;
 layout(location = 2) in vec2 uv;
@@ -192,7 +192,7 @@ void main() {
 }
 `
 
-fn basic_fragment() string = `
+const basic_fragment: string = `
 in vec3 world_normal;
 in vec2 coord;
 in vec4 color_mul;
@@ -215,7 +215,7 @@ fn basic_draw(shader: int, mesh: int, texture: int, camera: []f32, model: []f32,
     mesh: mesh,
     textures: [texture],
     values: camera + model + v3_f32(three.normalize(light)) + color4_f32(tint) + [f32(0.0)],
-    blend: if transparency(tint) > 0.0 { blend_alpha() } else { blend_opaque() },
+    blend: if transparency(tint) > 0.0 { blend_alpha } else { blend_opaque },
     one_sided: true,
 )
 
@@ -253,7 +253,7 @@ fn instanced_draw(shader: int, mesh: int, texture: int, camera: []f32, model: []
     mesh: mesh,
     textures: [texture],
     values: camera + model + v3_f32(three.normalize(light)) + color4_f32(tint) + [f32(1.0)],
-    blend: if has_transparency(instances, tint) { blend_alpha() } else { blend_opaque() },
+    blend: if has_transparency(instances, tint) { blend_alpha } else { blend_opaque },
     instances: instance_data(instances),
     per_instance: [3, 1, 3, 4],
     one_sided: true,

@@ -79,7 +79,7 @@ type Fragment {
 
 // ------------------------------------------------------------------ 1. camera and clipping
 
-fn near_plane() float = 0.05
+const near_plane: float = 0.05
 
 // A vertex in camera coordinates, with what has to be interpolated.
 type CamVertex { c: V3, w: V3, u: float, v: float, s: float, t: float }
@@ -99,7 +99,7 @@ fn lerp_float(x: float, y: float, k: float) float = x + (y - x) * k
 
 // The point of the segment a–b that lies on the near plane.
 fn near_cut(a: CamVertex, b: CamVertex) CamVertex = {
-    let k = (near_plane() - a.c.z) / (b.c.z - a.c.z)
+    let k = (near_plane - a.c.z) / (b.c.z - a.c.z)
     CamVertex(lerp_v3(a.c, b.c, k), lerp_v3(a.w, b.w, k), lerp_float(a.u, b.u, k), lerp_float(a.v, b.v, k), lerp_float(a.s, b.s, k),
         lerp_float(a.t, b.t, k))
 }
@@ -110,9 +110,9 @@ type CamTriangle { a: CamVertex, b: CamVertex, c: CamVertex, tri: int, valid: bo
 // Clips the triangle against the near plane. It can become 0, 1 or 2 triangles:
 // part says which of the two is wanted (0 or 1).
 fn clip_near(a: CamVertex, b: CamVertex, c: CamVertex, tri: int, part: int) CamTriangle = {
-    let ia = a.c.z >= near_plane()
-    let ib = b.c.z >= near_plane()
-    let ic = c.c.z >= near_plane()
+    let ia = a.c.z >= near_plane
+    let ib = b.c.z >= near_plane
+    let ic = c.c.z >= near_plane
     let inside = (if ia { 1 } else { 0 }) + (if ib { 1 } else { 0 }) + (if ic { 1 } else { 0 })
     if inside == 3 {
         CamTriangle(a, b, c, tri, part == 0)
@@ -208,15 +208,15 @@ fn attribute_plane(t: CamTriangle, a: PointP, b: PointP, c: PointP, d: float, f:
 
 // ------------------------------------------------------------------ 3. blocks
 
-fn block_side() int = 32
+const block_side: int = 32
 
 // Can the triangle touch the block? First its rectangle; then, if some edge leaves
 // the four corners of the block outside, it can't.
 fn touches_block(b: EdgeP, bx: int, by: int) bool = {
-    let x0 = bx * block_side()
-    let y0 = by * block_side()
-    let x1 = x0 + block_side()
-    let y1 = y0 + block_side()
+    let x0 = bx * block_side
+    let y0 = by * block_side
+    let x1 = x0 + block_side
+    let y1 = y0 + block_side
     b.x0 < x1 and b.x1 >= x0 and b.y0 < y1 and b.y1 >= y0
         and not corners_outside(b.e0, x0, y0, x1, y1) and not corners_outside(b.e1, x0, y0, x1, y1) and not corners_outside(b.e2, x0, y0, x1, y1)
 }
@@ -280,8 +280,8 @@ fn draw3d(tris: []Triangle, cam: Camera, width: int, height: int, shade: fn(Frag
     let ats = on_screen |> map(i => prepare_attribs(vi, tcs[i]))
     let n = len(bs)
     // 3. Which triangles touch each block: (block, triangle) pairs sorted by block.
-    let bx = (width + block_side() - 1) / block_side()
-    let by = (height + block_side() - 1) / block_side()
+    let bx = (width + block_side - 1) / block_side
+    let by = (height + block_side - 1) / block_side
     let list = range(bx * by * n) |> filter(k => touches_block(bs[k % n], k / n % bx, k / n / bx))
     let starts = range(bx * by + 1) |> map(b => first_position(list, b * n, 0, len(list)))
     // 4. Each pixel, with the triangles of its block.
@@ -292,7 +292,7 @@ fn draw3d(tris: []Triangle, cam: Camera, width: int, height: int, shade: fn(Frag
 fn pixel_3d(vi: ViewP, tris: []Triangle, ats: []AttribsP, bs: []EdgeP, list: []int, starts: []int, n: int, bx: int, width: int, i: int) Fragment = {
     let x = i % width
     let y = i / width
-    let b = y / block_side() * bx + x / block_side()
+    let b = y / block_side * bx + x / block_side
     fragment_of(vi, tris, ats, nearest_in(bs, list, starts[b], starts[b + 1], n, float(x) + 0.5, float(y) + 0.5), x, y)
 }
 

@@ -88,12 +88,12 @@ process teclas
 // ------------------------------------------------------------------ bench
 
 // Sin ventana: 300 cuadros con una entrada fija, para medir y para las pruebas.
-fn cuadros_bench() int = 300
+const cuadros_bench: int = 300
 
 fn entrada_bench(k: int) simulacion.Entrada =
     simulacion.Entrada(1.0 / 60.0, if k % 200 < 140 { 1.0 } else { 0.0 }, 0.0, if k % 200 >= 140 { 1.0 } else { 0.0 }, 0.0, 0.0, k % 90 == 0, false, k % 25 == 0)
 
-fn simular_bench(n: luz.Nivel) simulacion.Sim = range(cuadros_bench()) |> fold(simulacion.sim_inicial(), (s, k) => simulacion.paso(n.cajas, s, entrada_bench(k)))
+fn simular_bench(n: luz.Nivel) simulacion.Sim = range(cuadros_bench) |> fold(simulacion.sim_inicial(), (s, k) => simulacion.paso(n.cajas, s, entrada_bench(k)))
 
 init {
     if len(Args) > 0 and Args[0] == "bench" {
@@ -105,7 +105,7 @@ init {
         print("cuadro: {px |> map(c => int(c) % 1_000) |> sum}")
         exit()     // Tecla queda escuchando la entrada: sin esto, esperaría su fin
     } else {
-        window("Bastión", dibujo.ancho(), dibujo.alto())
+        window("Bastión", dibujo.ancho, dibujo.alto)
         capture_mouse(true)
         load Recursos
         load Partida

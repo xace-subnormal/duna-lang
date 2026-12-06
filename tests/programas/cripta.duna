@@ -36,10 +36,10 @@ init {
     print("salida alcanzable:", junto_a(m, vistas, int(s.x), int(s.y)))
 
     // Rayos desde el inicio, mirando al este: la pared está a 3.5 casillas.
-    let g = motor.rayo(m, j, motor.ancho() / 2)
+    let g = motor.rayo(m, j, motor.ancho / 2)
     print("rayo central:", g.tile, g.lado, g.dist)
     let sur = motor.girar(j, 1.5707963267948966)
-    print("al sur:", int(sur.dx * 1000.0 + 0.5), int(sur.dy * 1000.0 + 0.5), int(motor.rayo(m, sur, motor.ancho() / 2).dist * 1000.0 + 0.5))
+    print("al sur:", int(sur.dx * 1000.0 + 0.5), int(sur.dy * 1000.0 + 0.5), int(motor.rayo(m, sur, motor.ancho / 2).dist * 1000.0 + 0.5))
 
     // Un giro completo en pasos chicos vuelve a la dirección de partida.
     let vuelta = range(100) |> fold(j, (a, _) => motor.girar(a, 0.06283185307179587))
