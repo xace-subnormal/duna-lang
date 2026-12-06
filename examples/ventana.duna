@@ -14,8 +14,8 @@
 
 use graphics
 
-fn ancho() int = 320
-fn alto() int = 200
+const ancho: int = 320
+const alto: int = 200
 
 arena Escena {
     data T: float = 0.0          // segundos desde el principio
@@ -58,12 +58,12 @@ process dibujar
     write Screen
 = {
     let lista = if len(Keys) == 0 { "(ninguna)" } else { Keys |> join(" ") }
-    let t1 = graphics.text("teclas: " + lista, 6, 6, 1, graphics.white())
+    let t1 = graphics.text("teclas: " + lista, 6, 6, 1, graphics.white)
     let t2 = graphics.text("ratón: {int(Mouse.x)}, {int(Mouse.y)}   cuadro {Frame.number}", 6, 16, 1, graphics.rgb(200, 200, 200))
-    let t3 = graphics.text("esc sale - clic cambia el color - rueda: radio", 6, alto() - 12, 1, graphics.rgb(160, 160, 180))
+    let t3 = graphics.text("esc sale - clic cambia el color - rueda: radio", 6, alto - 12, 1, graphics.rgb(160, 160, 180))
     let textos = [t1, t2, t3]
     let c = luz(Tono)
-    Screen = range(ancho() * alto()) |> map(i => pixel(i % ancho(), i / ancho(), Mouse, Radio, c, T, textos))
+    Screen = range(ancho * alto) |> map(i => pixel(i % ancho, i / ancho, Mouse, Radio, c, T, textos))
 }
 
 fn pixel(x: int, y: int, r: MouseState, radio: float, c: i32, t: float, textos: []graphics.Text) i32 = {
@@ -75,7 +75,7 @@ fn pixel(x: int, y: int, r: MouseState, radio: float, c: i32, t: float, textos: 
 }
 
 init {
-    window("Duna: ventana", ancho(), alto())
+    window("Duna: ventana", ancho, alto)
     load Escena
     start avanzar
     start teclas

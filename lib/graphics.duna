@@ -39,8 +39,8 @@ fn light_color(c: i32, r: float, g: float, b: float) i32 = rgb(int(float(red(c))
 // Adds the light of b to that of a (up to 255).
 fn add_color(a: i32, b: i32) i32 = rgb(red(a) + red(b), green(a) + green(b), blue(a) + blue(b))
 
-fn black() i32 = i32(0)
-fn white() i32 = rgb(255, 255, 255)
+const black: i32 = i32(0)
+const white: i32 = rgb(255, 255, 255)
 
 // ------------------------------------------------------------------ images
 
@@ -67,7 +67,7 @@ fn sample(img: Image, u: float, v: float) i32 =
 
 type Text { bits: []int, n: int, x: int, y: int, scale: int, color: i32 }
 
-fn alphabet() string = " ABCDEFGHIJKLMNÑOPQRSTUVWXYZ0123456789.,:;!?¡¿-+/%()'\"_<>=*#"
+const alphabet: string = " ABCDEFGHIJKLMNÑOPQRSTUVWXYZ0123456789.,:;!?¡¿-+/%()'\"_<>=*#"
 
 // Each glyph is 7 rows of 5 dots, from top to bottom.
 fn glyphs() []string = [
@@ -110,7 +110,7 @@ fn glyph_row(g: string, f: int) int = range(5) |> fold(0, (b, c) => b * 2 + if g
 // Prepares a text to draw it with over_text: top left corner at (x, y), and each
 // dot of the font as a square of scale × scale pixels.
 fn text(s: string, x: int, y: int, scale: int, color: i32) Text = {
-    let a = alphabet()
+    let a = alphabet
     let gs = glyphs()
     let t = upper(s)
     let which = range(len(t)) |> map(i => glyph_index(a, base_letter(t[i])))

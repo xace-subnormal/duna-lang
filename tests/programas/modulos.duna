@@ -8,7 +8,7 @@ init {
     let b = geometria.Punto(3.0, 4.0)
     print(geometria.distancia(a, b), geometria.circunferencia(1.0), math.clamp(7.5, 0.0, 5.0), math.lerp(10.0, 20.0, 0.25))
     print(math.gcd(84, 36), math.lcm(4, 6), math.factorial(10), math.pow_int(2, 40), math.is_prime(97), math.is_prime(91))
-    print(range(30) |> filter(n => math.is_prime(n)), math.mean([1.0, 2.0, 4.5]), math.sign(-3.0), math.degrees(math.pi()))
+    print(range(30) |> filter(n => math.is_prime(n)), math.mean([1.0, 2.0, 4.5]), math.sign(-3.0), math.degrees(math.pi))
     let xs = [3, 8, 1, 9, 4]
     print(lists.all(xs, x => x > 0), lists.any(xs, x => x > 8), lists.count_if(xs, x => x % 2 == 0))
     print(lists.position(xs, x => x > 5), lists.index_of(xs, 9), lists.has(xs, 7), lists.reverse(xs), lists.take(xs, 2), lists.skip(xs, 3), lists.step_range(0, 10, 3))

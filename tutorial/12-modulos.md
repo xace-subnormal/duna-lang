@@ -74,7 +74,7 @@ use math
 init {
     let triangulo = [geometria.Punto(0.0, 0.0), geometria.Punto(3.0, 0.0), geometria.Punto(3.0, 4.0)]
     print("perímetro:", geometria.perimetro(triangulo))
-    print("circunferencia de radio 1:", 2.0 * math.pi())
+    print("circunferencia de radio 1:", 2.0 * math.pi)
 }
 ```
 
@@ -104,7 +104,7 @@ tuyo:
 use math as m
 
 init {
-    print(m.pi() > 3.0, m.clamp_int(15, 0, 10))
+    print(m.pi > 3.0, m.clamp_int(15, 0, 10))
 }
 ```
 
@@ -116,7 +116,7 @@ Algunas reglas:
 
 - Cada archivo usa solo los módulos que nombra en sus propios `use`. Si
   `figuras.duna` usa `geometria.duna`, y `geometria.duna` usa `math`, `figuras.duna`
-  necesita su propio `use math` para escribir `math.pi()`.
+  necesita su propio `use math` para escribir `math.pi`.
 - Todo lo que declara un módulo se puede usar desde afuera, salvo lo que lleva
   `private` (lo vemos enseguida): tipos (`geometria.Punto`), funciones,
   constantes, variantes de enums, y también sus datos, arenas y procesos

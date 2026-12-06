@@ -37,22 +37,22 @@ extern fn SDL_SetRelativeMouseMode(activo: int) i32
 extern fn malloc(n: int) *u8
 extern fn free(p: *u8)
 
-fn evento_salir() int = 256    // SDL_QUIT
+const evento_salir: int = 256    // SDL_QUIT
 // La ventana mide 960 × 600; el cuadro (640 × 400) se agranda al copiarlo.
-fn ventana_ancho() int = 960
-fn ventana_alto() int = 600
+const ventana_ancho: int = 960
+const ventana_alto: int = 600
 
 // Teclas (códigos de SDL_Scancode)
-fn t_w() int = 26
-fn t_s() int = 22
-fn t_a() int = 4
-fn t_d() int = 7
-fn t_arriba() int = 82
-fn t_abajo() int = 81
-fn t_izq() int = 80
-fn t_der() int = 79
-fn t_shift() int = 225
-fn t_esc() int = 41
+const t_w: int = 26
+const t_s: int = 22
+const t_a: int = 4
+const t_d: int = 7
+const t_arriba: int = 82
+const t_abajo: int = 81
+const t_izq: int = 80
+const t_der: int = 79
+const t_shift: int = 225
+const t_esc: int = 41
 
 // "Cripta" en bytes, terminado en 0 como espera C.
 fn titulo() []u8 = [67, 114, 105, 112, 116, 97, 0] |> map(c => u8(c))
@@ -61,7 +61,7 @@ fn titulo() []u8 = [67, 114, 105, 112, 116, 97, 0] |> map(c => u8(c))
 
 type Controles { adelante: float, derecha: float, giro: float, n: int }
 
-fn cuadros_bench() int = 300
+const cuadros_bench: int = 300
 
 arena Motor {
     data Texturas: []i32 = motor.generar_texturas()
@@ -89,7 +89,7 @@ process entrada
 = unsafe {
     SDL_PumpEvents()
     let k = SDL_GetKeyboardState(0)
-    if SDL_HasEvent(evento_salir()) or k[t_esc()] != u8(0) {
+    if SDL_HasEvent(evento_salir) or k[t_esc] != u8(0) {
         SDL_Quit()
         exit()
     }
@@ -98,11 +98,11 @@ process entrada
     SDL_GetRelativeMouseState(m, m + 1)
     let raton = float(m[0])
     free(m)
-    let vel = 0.055 * (1.0 + 0.8 * tecla(k, t_shift()))
+    let vel = 0.055 * (1.0 + 0.8 * tecla(k, t_shift))
     Control = Controles(
-        adelante: (tecla(k, t_w()) + tecla(k, t_arriba()) - tecla(k, t_s()) - tecla(k, t_abajo())) * vel,
-        derecha: (tecla(k, t_d()) - tecla(k, t_a())) * vel * 0.8,
-        giro: (tecla(k, t_der()) - tecla(k, t_izq())) * 0.045 + raton * 0.003,
+        adelante: (tecla(k, t_w) + tecla(k, t_arriba) - tecla(k, t_s) - tecla(k, t_abajo)) * vel,
+        derecha: (tecla(k, t_d) - tecla(k, t_a)) * vel * 0.8,
+        giro: (tecla(k, t_der) - tecla(k, t_izq)) * 0.045 + raton * 0.003,
         n: Control.n + 1,
     )
 }
@@ -167,7 +167,7 @@ process mostrar
     read Pixeles
 = unsafe {
     let v = SDL_GetWindowFromID(1)
-    let s = SDL_CreateRGBSurfaceFrom(ptr(Pixeles), motor.ancho(), motor.alto(), 32, motor.ancho() * 4, 16_711_680, 65_280, 255, 0)
+    let s = SDL_CreateRGBSurfaceFrom(ptr(Pixeles), motor.ancho, motor.alto, 32, motor.ancho * 4, 16_711_680, 65_280, 255, 0)
     SDL_UpperBlitScaled(s, 0, SDL_GetWindowSurface(v), 0)
     SDL_FreeSurface(s)
     SDL_UpdateWindowSurface(v)
@@ -183,9 +183,9 @@ process empezar
 process medir
     on   changed(Pixeles)
     read Control, Time, Empezo
-= if Control.n == cuadros_bench() + 1 {
+= if Control.n == cuadros_bench + 1 {
     let s = Time - Empezo
-    print("{cuadros_bench()} cuadros de {motor.ancho()}×{motor.alto()} en {s} s: {float(cuadros_bench()) / s} cuadros por segundo")
+    print("{cuadros_bench} cuadros de {motor.ancho}×{motor.alto} en {s} s: {float(cuadros_bench) / s} cuadros por segundo")
     exit()
 }
 
@@ -206,7 +206,7 @@ init {
                 print("no se pudo iniciar SDL (¿hay pantalla?)")
                 exit()
             }
-            let v = SDL_CreateWindow(ptr(titulo()), 805_240_832, 805_240_832, ventana_ancho(), ventana_alto(), 0)
+            let v = SDL_CreateWindow(ptr(titulo()), 805_240_832, 805_240_832, ventana_ancho, ventana_alto, 0)
             if is_null(v) {
                 print("no se pudo crear la ventana")
                 exit()

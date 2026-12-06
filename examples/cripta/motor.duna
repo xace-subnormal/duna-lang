@@ -11,10 +11,10 @@
 //      el minimapa. Los píxeles no dependen entre sí, así que la tubería de map
 //      se reparte entre todos los núcleos.
 
-fn ancho() int = 640
-fn alto() int = 400
-fn lado_tex() int = 64      // las texturas son de 64 × 64
-fn campo() float = 0.66     // mitad del ancho del plano de la cámara (≈ 66° de visión)
+const ancho: int = 640
+const alto: int = 400
+const lado_tex: int = 64      // las texturas son de 64 × 64
+const campo: float = 0.66     // mitad del ancho del plano de la cámara (≈ 66° de visión)
 
 type Jugador { x: float, y: float, dx: float, dy: float }   // posición y dirección (unitaria)
 type Mapa { ancho: int, alto: int, celdas: []int }           // 0 vacío, 1..5 paredes
@@ -90,13 +90,13 @@ fn celda(m: Mapa, x: int, y: int) int =
 
 // ------------------------------------------------------------------ movimiento
 
-fn radio_jugador() float = 0.2
+const radio_jugador: float = 0.2
 
 fn libre(m: Mapa, x: float, y: float) bool =
-    celda(m, int(x - radio_jugador()), int(y - radio_jugador())) == 0
-    and celda(m, int(x + radio_jugador()), int(y - radio_jugador())) == 0
-    and celda(m, int(x - radio_jugador()), int(y + radio_jugador())) == 0
-    and celda(m, int(x + radio_jugador()), int(y + radio_jugador())) == 0
+    celda(m, int(x - radio_jugador), int(y - radio_jugador)) == 0
+    and celda(m, int(x + radio_jugador), int(y - radio_jugador)) == 0
+    and celda(m, int(x - radio_jugador), int(y + radio_jugador)) == 0
+    and celda(m, int(x + radio_jugador), int(y + radio_jugador)) == 0
 
 // Avanza (adelante, a la derecha) en unidades de casilla. Cada eje se prueba por
 // separado, así el jugador se desliza junto a las paredes en vez de frenar en seco.
@@ -144,9 +144,9 @@ fn dda(m: Mapa, mx: int, my: int, sdx: float, sdy: float, ddx: float, ddy: float
 
 // El rayo de la columna col.
 fn rayo(m: Mapa, j: Jugador, col: int) Golpe = {
-    let cam = 2.0 * (float(col) + 0.5) / float(ancho()) - 1.0
-    let rx = j.dx - j.dy * campo() * cam
-    let ry = j.dy + j.dx * campo() * cam
+    let cam = 2.0 * (float(col) + 0.5) / float(ancho) - 1.0
+    let rx = j.dx - j.dy * campo * cam
+    let ry = j.dy + j.dx * campo * cam
     let mx = int(j.x)
     let my = int(j.y)
     let ddx = if rx == 0.0 { 1000000.0 } else { abs(1.0 / rx) }
@@ -158,9 +158,9 @@ fn rayo(m: Mapa, j: Jugador, col: int) Golpe = {
     let h = dda(m, mx, my, sdx, sdy, ddx, ddy, px, py, 0)
     // Dónde pegó a lo largo de la pared (0..1), para elegir la columna de la textura.
     let pared = if h.lado == 0 { j.y + h.dist * ry } else { j.x + h.dist * rx }
-    let tx = min(int(fraccion(pared) * float(lado_tex())), lado_tex() - 1)
+    let tx = min(int(fraccion(pared) * float(lado_tex)), lado_tex - 1)
     let espejo = (h.lado == 0 and rx > 0.0) or (h.lado == 1 and ry < 0.0)
-    Golpe(h.dist, h.tile, if espejo { lado_tex() - 1 - tx } else { tx }, h.lado, rx, ry)
+    Golpe(h.dist, h.tile, if espejo { lado_tex - 1 - tx } else { tx }, h.lado, rx, ry)
 }
 
 // ------------------------------------------------------------------ texturas
@@ -168,7 +168,7 @@ fn rayo(m: Mapa, j: Jugador, col: int) Golpe = {
 // 1 ladrillo, 2 piedra, 3 madera, 4 metal, 5 salida cerrada, 6 salida abierta,
 // 7 piso, 8 techo.
 
-fn num_texturas() int = 8
+const num_texturas: int = 8
 
 // Ruido determinista entre 0 y 1.
 fn ruido(x: int, y: int, s: int) float = {
@@ -283,12 +283,12 @@ fn desempacar(p: i32) Color = {
 
 // Todas las texturas en un solo slice: la t empieza en (t - 1) * 64 * 64.
 fn generar_texturas() []i32 = {
-    let n = lado_tex() * lado_tex()
-    range(num_texturas() * n) |> map(i => empacar(textura(i / n + 1, i % lado_tex(), i % n / lado_tex())))
+    let n = lado_tex * lado_tex
+    range(num_texturas * n) |> map(i => empacar(textura(i / n + 1, i % lado_tex, i % n / lado_tex)))
 }
 
 fn texel(tx: []i32, t: int, u: int, v: int) Color =
-    desempacar(tx[(t - 1) * lado_tex() * lado_tex() + v * lado_tex() + u])
+    desempacar(tx[(t - 1) * lado_tex * lado_tex + v * lado_tex + u])
 
 // ------------------------------------------------------------------ orbes
 
@@ -298,15 +298,15 @@ fn onda(t: float) float = abs(fraccion(t) * 2.0 - 1.0)
 fn proyectar(j: Jugador, o: Orbe, t: float, k: int) Figura = {
     let sx = o.x - j.x
     let sy = o.y - j.y
-    let cx = -j.dy * campo()
-    let cy = j.dx * campo()
+    let cx = -j.dy * campo
+    let cy = j.dx * campo
     let inv = 1.0 / (cx * j.dy - j.dx * cy)
     let lat = inv * (j.dy * sx - j.dx * sy)
     let prof = inv * (-cy * sx + cx * sy)
-    let escala = float(alto()) / max(prof, 0.01)
+    let escala = float(alto) / max(prof, 0.01)
     // Flotan a media altura y suben y bajan, cada uno a su ritmo.
     let altura = 0.42 + 0.06 * onda(t * 0.6 + float(k) * 0.37)
-    Figura(float(ancho()) / 2.0 * (1.0 + lat / prof), float(alto()) / 2.0 + (0.5 - altura) * escala, 0.14 * escala, prof)
+    Figura(float(ancho) / 2.0 * (1.0 + lat / prof), float(alto) / 2.0 + (0.5 - altura) * escala, 0.14 * escala, prof)
 }
 
 fn figuras(j: Jugador, orbes: []Orbe, t: float) []Figura =
@@ -340,13 +340,13 @@ fn niebla(d: float) float = 1.0 / (1.0 + d * d * 0.035)
 type Escena { mapa: Mapa, jugador: Jugador, orbes: []Orbe, abierta: bool, tiempo: float, ganaste: float }
 
 fn fondo(e: Escena, tex: []i32, g: Golpe, x: int, y: int) Color = {
-    let h = float(alto())
+    let h = float(alto)
     let linea = h / max(g.dist, 0.0001)
     let arriba = h / 2.0 - linea / 2.0
     let fy = float(y) + 0.5
     if fy >= arriba and fy < arriba + linea {
         let t = if g.tile == 5 and e.abierta { 6 } else { g.tile }
-        let v = min(int((fy - arriba) / linea * float(lado_tex())), lado_tex() - 1)
+        let v = min(int((fy - arriba) / linea * float(lado_tex)), lado_tex - 1)
         let sombra = if g.lado == 1 { 0.72 } else { 1.0 }
         escalar(texel(tex, t, g.tex_x, v), niebla(g.dist) * sombra)
     } else {
@@ -355,15 +355,15 @@ fn fondo(e: Escena, tex: []i32, g: Golpe, x: int, y: int) Color = {
         let d = (h / 2.0) / abs(fy - h / 2.0)
         let wx = e.jugador.x + d * g.rx
         let wy = e.jugador.y + d * g.ry
-        let u = min(int(fraccion(wx) * float(lado_tex())), lado_tex() - 1)
-        let v = min(int(fraccion(wy) * float(lado_tex())), lado_tex() - 1)
+        let u = min(int(fraccion(wx) * float(lado_tex)), lado_tex - 1)
+        let v = min(int(fraccion(wy) * float(lado_tex)), lado_tex - 1)
         escalar(texel(tex, if piso { 7 } else { 8 }, u, v), niebla(d) * if piso { 0.9 } else { 0.75 })
     }
 }
 
 // Profundidad de lo que hay detrás del píxel (la pared, o el piso o techo de esa fila).
 fn profundidad(g: Golpe, y: int) float = {
-    let h = float(alto())
+    let h = float(alto)
     let fy = float(y) + 0.5
     let linea = h / max(g.dist, 0.0001)
     if abs(fy - h / 2.0) < linea / 2.0 { g.dist } else { (h / 2.0) / abs(fy - h / 2.0) }
@@ -372,17 +372,17 @@ fn profundidad(g: Golpe, y: int) float = {
 // ------------------------------------------------------------------ interfaz
 
 // La interfaz crece con la resolución: u es el tamaño de un "punto" de diseño.
-fn u() int = max(alto() / 200, 1)
-fn escala_mapa() int = 3 * u()
-fn margen() int = 4 * u()
+const u: int = max(alto / 200, 1)
+const escala_mapa: int = 3 * u
+const margen: int = 4 * u
 
 fn minimapa(e: Escena, x: int, y: int, c: Color) Color = {
-    let mx = (x - margen()) / escala_mapa()
-    let my = (y - margen()) / escala_mapa()
+    let mx = (x - margen) / escala_mapa
+    let my = (y - margen) / escala_mapa
     let t = celda(e.mapa, mx, my)
     let j = e.jugador
-    let es_jugador = abs(float(x - margen()) / float(escala_mapa()) - j.x) < 0.5
-        and abs(float(y - margen()) / float(escala_mapa()) - j.y) < 0.5
+    let es_jugador = abs(float(x - margen) / float(escala_mapa) - j.x) < 0.5
+        and abs(float(y - margen) / float(escala_mapa) - j.y) < 0.5
     let hay_orbe = e.orbes |> filter(o => not o.tomado and int(o.x) == mx and int(o.y) == my) |> count > 0
     if es_jugador {
         rgb(255.0, 255.0, 80.0)
@@ -398,17 +398,17 @@ fn minimapa(e: Escena, x: int, y: int, c: Color) Color = {
 }
 
 fn en_minimapa(e: Escena, x: int, y: int) bool =
-    x >= margen() and y >= margen() and x < margen() + e.mapa.ancho * escala_mapa()
-    and y < margen() + e.mapa.alto * escala_mapa()
+    x >= margen and y >= margen and x < margen + e.mapa.ancho * escala_mapa
+    and y < margen + e.mapa.alto * escala_mapa
 
 // Contador de orbes abajo a la izquierda: uno lleno por cada orbe tomado.
 fn contador(e: Escena, x: int, y: int, c: Color) Color = {
-    let p = float(u())
-    let k = (x - 6 * u()) / (12 * u())
+    let p = float(u)
+    let k = (x - 6 * u) / (12 * u)
     let cx = float(k * 12 + 12) * p
-    let cy = float(alto()) - 10.0 * p
+    let cy = float(alto) - 10.0 * p
     let d = sqrt((float(x) + 0.5 - cx) * (float(x) + 0.5 - cx) + (float(y) + 0.5 - cy) * (float(y) + 0.5 - cy)) / p
-    if x < 6 * u() or k >= len(e.orbes) or d > 4.5 {
+    if x < 6 * u or k >= len(e.orbes) or d > 4.5 {
         c
     } else if e.orbes[k].tomado {
         if d < 3.5 { rgb(255.0, 200.0, 60.0) } else { rgb(120.0, 80.0, 20.0) }
@@ -418,8 +418,8 @@ fn contador(e: Escena, x: int, y: int, c: Color) Color = {
 }
 
 fn pixel(e: Escena, tex: []i32, cols: []Golpe, figs: []Figura, i: int) i32 = {
-    let x = i % ancho()
-    let y = i / ancho()
+    let x = i % ancho
+    let y = i / ancho
     let g = cols[x]
     let base = fondo(e, tex, g, x, y)
     let prof = profundidad(g, y)
@@ -433,7 +433,7 @@ fn pixel(e: Escena, tex: []i32, cols: []Golpe, figs: []Figura, i: int) i32 = {
 }
 
 fn cuadro(e: Escena, tex: []i32) []i32 = {
-    let cols = range(ancho()) |> map(x => rayo(e.mapa, e.jugador, x))
+    let cols = range(ancho) |> map(x => rayo(e.mapa, e.jugador, x))
     let figs = figuras(e.jugador, e.orbes, e.tiempo)
-    range(ancho() * alto()) |> map(i => pixel(e, tex, cols, figs, i))
+    range(ancho * alto) |> map(i => pixel(e, tex, cols, figs, i))
 }

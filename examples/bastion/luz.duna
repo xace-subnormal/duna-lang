@@ -10,7 +10,7 @@
 use three
 use "nivel.duna" as mapa
 
-fn tam_luxel() float = 0.5
+const tam_luxel: float = 0.5
 
 // Una cara visible de una caja: dónde está y qué parte del mapa de luz le toca.
 // o es su esquina 0; eu y ev, las direcciones de sus lados; lm, dónde empiezan sus
@@ -51,8 +51,8 @@ fn cara_visible(cs: []three.Box, l: Limites, i: int, lado: int) bool = {
 
 fn tamano(c: three.Box, lado: int) int = {
     let p0 = three.corner(c, lado, 0).p
-    let lw = int(three.length(three.sub(three.corner(c, lado, 1).p, p0)) / tam_luxel() + 0.999) + 1
-    let lh = int(three.length(three.sub(three.corner(c, lado, 3).p, p0)) / tam_luxel() + 0.999) + 1
+    let lw = int(three.length(three.sub(three.corner(c, lado, 1).p, p0)) / tam_luxel + 0.999) + 1
+    let lh = int(three.length(three.sub(three.corner(c, lado, 3).p, p0)) / tam_luxel + 0.999) + 1
     lw * lh
 }
 
@@ -60,8 +60,8 @@ fn hacer_cara(c: three.Box, i: int, lado: int, lm: int) Cara = {
     let p0 = three.corner(c, lado, 0).p
     let a = three.sub(three.corner(c, lado, 1).p, p0)
     let b = three.sub(three.corner(c, lado, 3).p, p0)
-    let lw = int(three.length(a) / tam_luxel() + 0.999) + 1
-    let lh = int(three.length(b) / tam_luxel() + 0.999) + 1
+    let lw = int(three.length(a) / tam_luxel + 0.999) + 1
+    let lh = int(three.length(b) / tam_luxel + 0.999) + 1
     Cara(i, lado, c.material, three.face_normal(lado), p0, three.normalize(a), three.normalize(b), three.length(a), three.length(b), lw, lh, lm)
 }
 
@@ -141,10 +141,10 @@ fn empacar(b: Brillo) i32 = i32(canal_luz(b.r) * 65_536 + canal_luz(b.g) * 256 +
 fn luxel(cs: []three.Box, ls: []mapa.Luz, caras: []Cara, i: int) i32 = {
     let f = caras[cara_de(caras, i, 0, len(caras))]
     let k = i - f.lm
-    let su = min(float(k % f.lw) * tam_luxel(), f.ancho)
-    let sv = min(float(k / f.lw) * tam_luxel(), f.alto)
+    let su = min(float(k % f.lw) * tam_luxel, f.ancho)
+    let sv = min(float(k / f.lw) * tam_luxel, f.alto)
     let p = three.add(three.add(f.o, three.add(three.mul(f.eu, su), three.mul(f.ev, sv))), three.mul(f.normal, 0.03))
-    let a = mapa.luz_ambiente()
+    let a = mapa.luz_ambiente
     empacar(ls |> fold(Brillo(a, a, a * 1.1), (b, l) => sumar(b, aporte(cs, l, p, f.normal))))
 }
 
@@ -174,7 +174,7 @@ fn mezcla(a: Brillo, b: Brillo, k: float) Brillo = Brillo(a.r + (b.r - a.r) * k,
 
 fn con_luz(x: three.Vertex, f: Cara) three.Vertex = {
     let d = three.sub(x.p, f.o)
-    x with { s: three.dot(d, f.eu) / tam_luxel(), t: three.dot(d, f.ev) / tam_luxel() }
+    x with { s: three.dot(d, f.eu) / tam_luxel, t: three.dot(d, f.ev) / tam_luxel }
 }
 
 // Los dos triángulos de una cara, con sus coordenadas en el mapa de luz.

@@ -1,7 +1,7 @@
 // Duna standard library: math.  Usage: use math
 
-fn pi() float = 3.141592653589793
-fn tau() float = 6.283185307179586
+const pi: float = 3.141592653589793
+const tau: float = 6.283185307179586
 
 // x clamped to the range [a, b]
 fn clamp(x: float, a: float, b: float) float = min(max(x, a), b)
@@ -11,8 +11,8 @@ fn clamp_int(x: int, a: int, b: int) int = min(max(x, a), b)
 fn lerp(a: float, b: float, t: float) float = a + (b - a) * t
 
 fn sign(x: float) float = if x > 0.0 { 1.0 } else if x < 0.0 { -1.0 } else { 0.0 }
-fn radians(degrees: float) float = degrees * pi() / 180.0
-fn degrees(rad: float) float = rad * 180.0 / pi()
+fn radians(degrees: float) float = degrees * pi / 180.0
+fn degrees(rad: float) float = rad * 180.0 / pi
 
 // base raised to n (n >= 0), by repeated squaring
 fn pow(base: float, n: int) float = pow_acc(base, n, 1.0)

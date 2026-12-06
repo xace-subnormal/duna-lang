@@ -11,8 +11,8 @@ use "texturas.duna"
 use "luz.duna"
 use "simulacion.duna"
 
-fn ancho() int = 480
-fn alto() int = 300
+const ancho: int = 480
+const alto: int = 300
 
 // ------------------------------------------------------------------ geometría que se mueve
 
@@ -36,34 +36,34 @@ fn octaedro(c: three.V3, r: float, a: float, m: int, k: int) three.Triangle = {
 }
 
 // Materiales que no son texturas del nivel.
-fn m_casco() int = 9
-fn m_brillo() int = 10
-fn m_botiquin() int = 11
-fn m_golpeado() int = 12       // un centinela recién herido: casco teñido de blanco
+const m_casco: int = 9
+const m_brillo: int = 10
+const m_botiquin: int = 11
+const m_golpeado: int = 12       // un centinela recién herido: casco teñido de blanco
 
 // Cada centinela son dos octaedros: el casco y el ojo que brilla adentro.
 fn centinela(c: simulacion.Centinela, t: float, k: int) three.Triangle = if k < 8 {
-    octaedro(c.pos, 0.55, c.fase * 1.4, if c.destello > 0.0 { m_golpeado() } else { m_casco() }, k)
+    octaedro(c.pos, 0.55, c.fase * 1.4, if c.destello > 0.0 { m_golpeado } else { m_casco }, k)
 } else {
-    octaedro(c.pos, if c.despierto { 0.24 } else { 0.14 }, -t * 3.0, m_brillo(), k - 8)
+    octaedro(c.pos, if c.despierto { 0.24 } else { 0.14 }, -t * 3.0, m_brillo, k - 8)
 }
 
 fn caja_botiquin(b: simulacion.Botiquin, t: float) three.Box = {
     let y = 0.1 * sin(t * 2.0)
-    three.Box(three.add(b.pos, three.v3(-0.3, y - 0.2, -0.3)), three.add(b.pos, three.v3(0.3, y + 0.2, 0.3)), m_botiquin(), 0.6)
+    three.Box(three.add(b.pos, three.v3(-0.3, y - 0.2, -0.3)), three.add(b.pos, three.v3(0.3, y + 0.2, 0.3)), m_botiquin, 0.6)
 }
 
 fn dinamicos(s: simulacion.Sim) []three.Triangle = {
     let t = s.est.tiempo
     let bs = s.botiq |> filter(b => not b.tomado)
     let a = range(len(s.cents) * 16) |> map(i => centinela(s.cents[i / 16], t, i % 16))
-    let b = range(len(s.balas) * 8) |> map(i => octaedro(s.balas[i / 8].pos, 0.18, t * 9.0, m_brillo(), i % 8))
+    let b = range(len(s.balas) * 8) |> map(i => octaedro(s.balas[i / 8].pos, 0.18, t * 9.0, m_brillo, i % 8))
     let c = range(len(bs) * 12) |> map(i => three.box_triangle(caja_botiquin(bs[i / 12], t), i % 12))
     let d = range(len(s.chispas) * 8) |> map(i => chispa(s.chispas[i / 8], i % 8))
     a + b + c + d
 }
 
-fn chispa(c: simulacion.Chispa, k: int) three.Triangle = octaedro(c.pos, c.tam * c.vida * 2.5, c.vida * 20.0, m_brillo(), k)
+fn chispa(c: simulacion.Chispa, k: int) three.Triangle = octaedro(c.pos, c.tam * c.vida * 2.5, c.vida * 20.0, m_brillo, k)
 
 // ------------------------------------------------------------------ sombreado
 
@@ -97,10 +97,10 @@ fn cielo(d: three.V3) i32 = {
 // Lo que se ve en un píxel del mundo.
 fn sombrear(f: three.Fragment, n: luz.Nivel, tex: []i32, ds: []Destello, t: float) i32 = if f.tri < 0 { cielo(f.dir) } else {
     let nivel = f.tri < len(n.tris)
-    let m = if f.material == m_golpeado() { m_casco() } else { f.material }
+    let m = if f.material == m_golpeado { m_casco } else { f.material }
     // La lava y el portal se mueven.
-    let u = if m == mapa.m_lava() { f.u + sin(f.v * 6.0 + t) * 0.05 + t * 0.03 } else if m == mapa.m_portal() { f.u + t * 0.25 } else { f.u }
-    let v = if m == mapa.m_lava() { f.v + t * 0.02 } else { f.v }
+    let u = if m == mapa.m_lava { f.u + sin(f.v * 6.0 + t) * 0.05 + t * 0.03 } else if m == mapa.m_portal { f.u + t * 0.25 } else { f.u }
+    let v = if m == mapa.m_lava { f.v + t * 0.02 } else { f.v }
     let c = texturas.muestra(tex, m, u, v)
     let base = if nivel { luz.luz_en(n.luz, n.caras[f.tri / 2], f.s, f.t) } else {
         // Los objetos que se mueven no tienen mapa de luz: luz de arriba y ambiente.
@@ -108,8 +108,8 @@ fn sombrear(f: three.Fragment, n: luz.Nivel, tex: []i32, ds: []Destello, t: floa
         luz.Brillo(k, k * 0.95, k * 0.9)
     }
     let b = ds |> fold(base, (acc, d) => sumar_destello(acc, d, f.pos, f.normal))
-    let propio = m == mapa.m_lava() or m == mapa.m_portal() or m == m_brillo()
-    let color = if propio { c } else if f.material == m_golpeado() { graphics.mix_color(aplicar(c, b), graphics.white(), 0.6) } else { aplicar(c, b) }
+    let propio = m == mapa.m_lava or m == mapa.m_portal or m == m_brillo
+    let color = if propio { c } else if f.material == m_golpeado { graphics.mix_color(aplicar(c, b), graphics.white, 0.6) } else { aplicar(c, b) }
     // Niebla: lo lejano se oscurece.
     graphics.scale_color(color, 1.0 / (1.0 + f.depth * f.depth * 0.0012))
 }
@@ -121,7 +121,7 @@ fn mundo(s: simulacion.Sim, n: luz.Nivel, tex: []i32) []i32 = {
     // El paso hace que la cámara se mueva apenas al caminar.
     let vaiven = if j.en_suelo { sin(j.paso) * 0.04 } else { 0.0 }
     let cam = simulacion.camara(j) with { pos: three.add(simulacion.ojo(j), three.v3(0.0, vaiven, 0.0)) }
-    three.draw3d(n.tris + dinamicos(s), cam, ancho(), alto(), f => sombrear(f, n, tex, ds, t))
+    three.draw3d(n.tris + dinamicos(s), cam, ancho, alto, f => sombrear(f, n, tex, ds, t))
 }
 
 // ------------------------------------------------------------------ HUD
@@ -131,8 +131,8 @@ type Hud { textos: []graphics.Text, salud: float, herido: float, retroceso: floa
 fn barra(x: int, y: int, h: Hud) i32 = {
     // La barra de salud, abajo a la izquierda.
     let lleno = int(h.salud * 1.2)
-    if x >= 8 and x < 130 and y >= alto() - 16 and y < alto() - 8 {
-        if x == 8 or x == 129 or y == alto() - 16 or y == alto() - 9 { graphics.rgb(30, 30, 30) }
+    if x >= 8 and x < 130 and y >= alto - 16 and y < alto - 8 {
+        if x == 8 or x == 129 or y == alto - 16 or y == alto - 9 { graphics.rgb(30, 30, 30) }
             else if x - 9 < lleno { if h.salud > 30.0 { graphics.rgb(60, 200, 80) } else { graphics.rgb(230, 60, 40) } } else { graphics.rgb(60, 20, 20) }
     } else { -1 }
 }
@@ -140,8 +140,8 @@ fn barra(x: int, y: int, h: Hud) i32 = {
 // El arma, abajo a la derecha: un cañón redondo con su mira y la empuñadura.
 // Se mece al caminar y retrocede al disparar.
 fn arma(x: int, y: int, h: Hud) i32 = {
-    let ox = ancho() / 2 + 56 + int(sin(h.paso * 0.5) * 4.0)
-    let oy = alto() - 74 + int(h.retroceso * 16.0) + int(abs(cos(h.paso * 0.5)) * 3.0)
+    let ox = ancho / 2 + 56 + int(sin(h.paso * 0.5) * 4.0)
+    let oy = alto - 74 + int(h.retroceso * 16.0) + int(abs(cos(h.paso * 0.5)) * 3.0)
     let dx = x - ox
     let dy = y - oy
     // El cañón se ensancha hacia abajo (está más cerca); k va de -1 a 1 a lo ancho.
@@ -160,8 +160,8 @@ fn arma(x: int, y: int, h: Hud) i32 = {
 }
 
 fn mira(x: int, y: int) bool = {
-    let dx = x - ancho() / 2
-    let dy = y - alto() / 2
+    let dx = x - ancho / 2
+    let dy = y - alto / 2
     (dx == 0 and abs(dy) >= 2 and abs(dy) <= 5) or (dy == 0 and abs(dx) >= 2 and abs(dx) <= 5)
 }
 
@@ -177,14 +177,14 @@ fn hud(c: i32, x: int, y: int, h: Hud) i32 = {
 
 fn centrado(s: string, y: int, escala: int, color: i32) graphics.Text = {
     let t = graphics.text(s, 0, y, escala, color)
-    t with { x: (ancho() - graphics.text_width(t.n, escala)) / 2 }
+    t with { x: (ancho - graphics.text_width(t.n, escala)) / 2 }
 }
 
 fn textos_hud(s: simulacion.Sim, pausa: bool, fps: int) []graphics.Text = {
     let e = s.est
     let fijos = [
-        graphics.text("{int(s.j.salud)}", 136, alto() - 17, 1, graphics.white()),
-        graphics.text("centinelas {len(s.cents)}/{s.total}", ancho() - 108, 6, 1, graphics.rgb(230, 120, 90)),
+        graphics.text("{int(s.j.salud)}", 136, alto - 17, 1, graphics.white),
+        graphics.text("centinelas {len(s.cents)}/{s.total}", ancho - 108, 6, 1, graphics.rgb(230, 120, 90)),
         graphics.text("{fps} cps", 6, 6, 1, graphics.rgb(150, 150, 150)),
     ]
     let nada: []graphics.Text = []
@@ -197,12 +197,12 @@ fn grandes(fin: int, pausa: bool) []graphics.Text = {
     let ayuda = centrado("Esc: seguir   R: empezar otra vez   X: salir", 160, 1, graphics.rgb(200, 200, 200))
     if fin == 1 { [centrado("CAÍSTE", 110, 4, graphics.rgb(220, 50, 40))] } else if fin == 2 {
         [centrado("¡ESCAPASTE!", 110, 4, graphics.rgb(120, 230, 255))]
-    } else if pausa { [centrado("PAUSA", 110, 4, graphics.white()), ayuda] } else { nada }
+    } else if pausa { [centrado("PAUSA", 110, 4, graphics.white), ayuda] } else { nada }
 }
 
 fn cuadro_final(s: simulacion.Sim, n: luz.Nivel, tex: []i32, pausa: bool, fps: int) []i32 = {
     let px = mundo(s, n, tex)
     let oscuro = if pausa { 0.55 } else if s.est.fin != 0 { min((s.est.tiempo - s.est.t_fin) * 0.4, 0.6) } else { 0.0 }
     let h = Hud(textos_hud(s, pausa, fps), s.j.salud, s.j.herido, s.arma.retroceso, s.arma.destello, s.j.paso, oscuro, pausa)
-    range(ancho() * alto()) |> map(i => hud(px[i], i % ancho(), i / ancho(), h))
+    range(ancho * alto) |> map(i => hud(px[i], i % ancho, i / ancho, h))
 }

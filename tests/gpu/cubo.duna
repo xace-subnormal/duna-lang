@@ -18,8 +18,8 @@ process dibujar
     write Drawing, Screen
 = {
     let cam = sandstorm.camera_matrix(three.Camera(three.v3(0.0, 0.0, -3.0), 0.0, 0.0, 1.2), float(ancho()) / float(alto()))
-    Drawing = Canvas(graphics.rgb(10, 20, 30), [sandstorm.basic_draw(0, 0, 0, cam, sandstorm.identity_matrix(), three.v3(0.0, 0.0, -1.0), graphics.white())])
-    Screen = range(ancho() * alto()) |> map(i => if i % ancho() < 8 and i / ancho() < 8 { graphics.white() } else { sandstorm.transparent() })
+    Drawing = Canvas(graphics.rgb(10, 20, 30), [sandstorm.basic_draw(0, 0, 0, cam, sandstorm.identity_matrix(), three.v3(0.0, 0.0, -1.0), graphics.white)])
+    Screen = range(ancho() * alto()) |> map(i => if i % ancho() < 8 and i / ancho() < 8 { graphics.white } else { sandstorm.transparent })
     if Frame.number >= 3 { exit() }
 }
 

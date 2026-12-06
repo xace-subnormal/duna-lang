@@ -108,7 +108,7 @@ use graphics
 fn fila(t: graphics.Text, y: int) string = range(graphics.text_width(t.n, 1)) |> map(x => if graphics.in_text(t, x, y) { "#" } else { "." }) |> join("")
 
 init {
-    let t = graphics.text("¡Hola!", 0, 0, 1, graphics.white())
+    let t = graphics.text("¡Hola!", 0, 0, 1, graphics.white)
     print(range(graphics.text_height(1)) |> map(y => fila(t, y)) |> join("\n"))
     let violeta = graphics.mix_color(graphics.rgb(255, 0, 0), graphics.rgb(0, 0, 255), 0.5)
     print(graphics.red(violeta), graphics.green(violeta), graphics.blue(violeta))
@@ -185,7 +185,7 @@ const ancho = 48
 const alto = 20
 
 // Cuánta luz recibe cada punto: depende del ángulo entre su cara y la luz.
-fn sombrear(f: three.Fragment) i32 = if f.tri < 0 { graphics.black() } else {
+fn sombrear(f: three.Fragment) i32 = if f.tri < 0 { graphics.black } else {
     let luz = three.normalize(three.v3(-0.8, 0.5, -0.6))
     let k = 0.15 + 0.85 * max(three.dot(f.normal, luz), 0.0)
     graphics.rgbf(k, k, k)
@@ -300,7 +300,7 @@ process dibujar
 = {
     let cam = sandstorm.camera_matrix(three.Camera(three.v3(0.0, 1.5, -3.0), 0.0, -0.4, 1.2), float(ancho) / float(alto))
     let modelo = sandstorm.rotation_y(Angulo)
-    Drawing = Canvas(graphics.rgb(30, 40, 70), [sandstorm.basic_draw(0, 0, 0, cam, modelo, three.v3(0.3, 1.0, -0.5), graphics.white())])
+    Drawing = Canvas(graphics.rgb(30, 40, 70), [sandstorm.basic_draw(0, 0, 0, cam, modelo, three.v3(0.3, 1.0, -0.5), graphics.white)])
 }
 
 process salir
@@ -335,7 +335,7 @@ Las piezas:
   `sandstorm.matrix_mul(a, b)` junta dos: primero `b`, después `a`.
 - `ancho` y `alto` siguen siendo el tamaño de `Screen`, pero la tarjeta dibuja
   con todos los píxeles de la ventana. Si además escribes `Screen`, se dibuja
-  encima, y los píxeles `sandstorm.transparent()` dejan ver el 3D: así se hace el marcador.
+  encima, y los píxeles `sandstorm.transparent` dejan ver el 3D: así se hace el marcador.
 
 Para mallas más grandes, `sandstorm.mesh_of_boxes` arma una sola malla con muchas cajas de
 `three`, como los niveles de Bastión. [`examples/sandstorm/cubos.duna`](../examples/sandstorm/cubos.duna)
@@ -345,12 +345,12 @@ mueve la cámara con WASD entre 49 cubos y muestra los cuadros por segundo con
 ### Transparencias y copias
 
 Un color puede ser **transparente**: `sandstorm.with_transparency(c, 0.5)` es el color `c` a
-medias, y `sandstorm.transparent()`, invisible. Si el tinte de `sandstorm.basic_draw` es transparente,
+medias, y `sandstorm.transparent`, invisible. Si el tinte de `sandstorm.basic_draw` es transparente,
 el objeto también: sirve para vidrio, agua o un fantasma. La tarjeta dibuja primero
 todo lo opaco y después lo transparente, en el orden de la lista; si dos objetos
 transparentes se tapan, pon primero el más lejano. Para fuego o chispas, que suman
 su luz a lo que hay detrás, cambia la mezcla: `basic_draw(...) with { blend:
-blend_add() }`.
+sandstorm.blend_add }`.
 
 Para dibujar **muchas veces la misma malla**, como un bosque, una multitud o
 partículas, no hace falta un trazo por objeto: `sandstorm.instanced_draw` dibuja todas las
@@ -368,7 +368,7 @@ fn cubo(i: int, t: float) sandstorm.Instance = {
 ```
 
 ```duna-fragmento
-    let cubos = sandstorm.instanced_draw(0, 0, 0, cam, sandstorm.identity_matrix(), range(400) |> map(i => cubo(i, J.t)), luz, graphics.white())
+    let cubos = sandstorm.instanced_draw(0, 0, 0, cam, sandstorm.identity_matrix(), range(400) |> map(i => cubo(i, J.t)), luz, graphics.white)
     let agua_m = sandstorm.matrix_mul(sandstorm.translation_matrix(three.v3(0.0, -0.4, 15.0)), sandstorm.scale_matrix(three.v3(44.0, 0.05, 50.0)))
     let agua = sandstorm.basic_draw(0, 0, 1, cam, agua_m, luz, sandstorm.with_transparency(graphics.rgb(60, 130, 210), 0.55))
     Drawing = Canvas(graphics.rgb(40, 50, 80), [piso, cubos, agua])
