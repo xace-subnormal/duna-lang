@@ -1,0 +1,11 @@
+// Un tipo genérico de un módulo, con prefijo y con alias.
+use "modulos/res.duna" as r
+
+fn mostrar(x: r.Resultado[int, string]) string = match x { Bien(v) => "bien {v}", r.Mal(e) => "mal: {e}" }
+
+init {
+    print(mostrar(r.dividir(7, 2)), mostrar(r.dividir(1, 0)))
+    let x: r.Resultado[float, int] = r.Mal(3)
+    let y: r.Resultado[float, int] = r.Bien(1.5)
+    print(x, y == r.Bien(1.5), y)
+}

@@ -1,0 +1,2 @@
+bien 3 mal: división entre cero
+res.Mal(e: 3) true res.Bien(v: 1.5)

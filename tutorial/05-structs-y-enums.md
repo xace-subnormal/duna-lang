@@ -156,6 +156,53 @@ Esa comprobación es la razón para preferir un enum antes que, por ejemplo, un
 string con el nombre de la forma: el compilador encuentra los casos olvidados
 por ti.
 
+## Tipos genéricos
+
+Como las funciones del capítulo 4, un struct o un enum puede tener **tipos
+genéricos** entre corchetes. `Par[A, B]` es un par de dos cosas de cualquier tipo,
+y `Quizas[T]` es «un valor de tipo `T`, o nada»:
+
+```duna
+type Par[A, B] { primero: A, segundo: B }
+type Quizas[T] { Hay(valor: T), Nada }
+
+fn buscar(nombres: []string, n: string) Quizas[int] = {
+    let i = range(len(nombres)) |> filter(k => nombres[k] == n) |> count
+    if i > 0 { Hay(i) } else { Nada }
+}
+
+fn o_si_no[T](q: Quizas[T], otro: T) T = match q {
+    Hay(v) => v,
+    Nada => otro
+}
+
+init {
+    let p = Par("Ana", 30)
+    let q: Par[float, bool] = Par(1.5, true)
+    print(p, p.segundo + 1, q.primero)
+    let nombres = ["Ana", "Luis", "Ana"]
+    print(buscar(nombres, "Ana"), buscar(nombres, "Eva"))
+    print(o_si_no(buscar(nombres, "Eva"), 0), o_si_no(Hay("sí"), "no"))
+}
+```
+
+```salida
+Par(primero: "Ana", segundo: 30) 31 1.5
+Hay(valor: 2) Nada
+0 sí
+```
+
+- Al crear un valor, los tipos se deducen de los argumentos: `Par("Ana", 30)` es
+  un `Par[string, int]`. Si los argumentos no alcanzan, salen del tipo esperado:
+  en `let q: Par[float, bool] = Par(1.5, true)`, o del resultado de `buscar`, que
+  dice que `Nada` es un `Quizas[int]`.
+- Al nombrar el tipo, se escriben sus tipos: `Quizas[int]`, `[]Par[string, int]`.
+  Un `Par` a secas no es un tipo completo.
+- Una función genérica puede recibirlos, como `o_si_no`, y deduce `T` del
+  argumento: con un `Quizas[string]`, `T` es `string`.
+- Como con las funciones, cada combinación de tipos es una versión aparte, sin
+  costo extra. Un `Par[string, int]` y un `Par[int, string]` son tipos distintos.
+
 ## Ejercicios
 
 1. Define `type Alumno { nombre: string, nota: int }` y un slice con cinco

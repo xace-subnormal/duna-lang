@@ -1,0 +1,4 @@
+// espera: 'Par[A, B]' takes 2 types, but you gave 1
+type Par[A, B] { a: A, b: B }
+fn f(p: Par[int]) int = 0
+init { print(0) }

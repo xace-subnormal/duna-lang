@@ -63,7 +63,8 @@ std::string lty(const Type& t) {
         case TK::U8: return "i8";
         case TK::F32: return "float";
         case TK::Bool: return "i1";
-        case TK::Struct: return "%\"struct." + t.s->name + "\"";
+        case TK::Struct:  // una variante lleva el nombre de su enum: Opcion[int].Algo y Opcion[float].Algo son distintas
+            return "%\"struct." + (t.s->parent ? t.s->parent->name + "::" : std::string()) + t.s->name + "\"";
         case TK::Enum: return "%\"enum." + t.s->name + "\"";
         case TK::Slice:
         case TK::Str: return "{ ptr, i64 }";
@@ -1881,7 +1882,7 @@ void CG::printVal(const Val& v, bool quoted) {
         }
         case TK::Struct: {
             const StructDecl* d = v.ty.s;
-            emit("call void @duna_print_str(ptr " + str(d->name + "(") + ")");
+            emit("call void @duna_print_str(ptr " + str((d->shown.empty() ? d->name : d->shown) + "(") + ")");
             for (size_t i = 0; i < d->fields.size(); i++) {
                 emit("call void @duna_print_str(ptr " + str((i ? ", " : "") + d->fields[i].name + ": ") + ")");
                 printVal(extract(v, (int)i), true);
@@ -2452,6 +2453,7 @@ void CG::genTables() {
 std::string CG::run(const std::string& src) {
     std::string types;
     for (auto& st : P.structs) {
+        if (st->isGeneric()) continue;  // plantilla: se generan sus versiones
         if (st->isEnum) {
             types += lty(Type::enumOf(st.get())) + " = type { i64, [" + std::to_string(st->payloadWords) + " x i64] }\n";
             for (auto& v : st->variants) {

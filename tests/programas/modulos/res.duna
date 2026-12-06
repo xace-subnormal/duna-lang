@@ -1,0 +1,5 @@
+// Módulo de prueba con un enum genérico.
+type Resultado[T, E] { Bien(v: T), Mal(e: E) }
+
+fn dividir(a: int, b: int) Resultado[int, string] =
+    if b == 0 { Mal("división entre cero") } else { Bien(a / b) }

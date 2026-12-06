@@ -1,0 +1,3 @@
+// espera: cannot deduce E when creating Bien
+type Res[T, E] { Bien(v: T), Mal(e: E) }
+init { let x = Bien(1) }

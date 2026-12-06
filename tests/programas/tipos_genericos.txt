@@ -1,0 +1,6 @@
+Par(a: 1, b: "uno") Par(a: 2.0, b: true) 1 2.0
+Algo(v: 3) Nada 7 hola
+Algo(v: 2) Nada
+Caja(peso: 1.0, cosas: ["x", "y"]) 2
+3 true true
+[Par(a: "a", b: 1), Par(a: "b", b: 2)] Algo(v: "b")

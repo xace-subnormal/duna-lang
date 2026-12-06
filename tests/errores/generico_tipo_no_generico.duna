@@ -1,0 +1,4 @@
+// espera: 'Punto' is not generic
+type Punto { x: float }
+fn f(p: Punto[int]) int = 0
+init { print(0) }
