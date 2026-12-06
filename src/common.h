@@ -81,6 +81,7 @@ struct TypeAnn {
     Loc loc;
     std::shared_ptr<FnTypeAnn> fn;  // fn(int, int) float: solo en parámetros de fn
     std::vector<TypeAnn> args;      // Par[int, string]: los tipos de un tipo genérico
+    bool map = false;               // [K: V]: un diccionario (args[0] es K y args[1] es V)
 };
 struct FnTypeAnn {
     std::vector<TypeAnn> params;
@@ -118,6 +119,9 @@ struct StructDecl {
     std::map<std::string, Type> subst;      // en una versión (y sus variantes): A → int
     std::string shown;                      // en una versión: el nombre al imprimir (Par)
     bool isGeneric() const { return !typeParams.empty(); }
+    // Un diccionario [K: V] es un slice de entradas { key: K, value: V } ordenadas
+    // por clave y sin claves repetidas: este struct es el de sus entradas.
+    bool mapEntry = false;
     const StructDecl* variant(const std::string& n) const {
         for (auto& v : variants)
             if (v->name == n) return v.get();
@@ -131,6 +135,8 @@ struct StructDecl {
 };
 
 std::string typeName(const Type& t);
+// ¿Es un diccionario [K: V]? (un slice de entradas, ver StructDecl::mapEntry)
+bool isMap(const Type& t);
 // ¿El tipo contiene strings? (al publicarlo hay que copiar sus bytes a la arena del dato)
 bool hasStr(const Type& t);
 // ¿Un valor de este tipo, dentro de un struct, tiene datos fuera de línea (bytes de

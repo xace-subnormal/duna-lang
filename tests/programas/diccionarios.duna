@@ -1,0 +1,71 @@
+// Diccionarios: [K: V], literales, m[k] como !V, with, contains, remove, keys,
+// values, recorrerlos como entradas, en datos, each y archivos.
+type Item { precio: float, tags: []string }
+type Caja[T] { nombre: string, cosas: [string: T] }
+
+fn total(m: [string: int]) int = values(m) |> sum
+fn tamano[K, V](m: [K: V]) int = len(m)
+fn o_si_no[V](m: [string: V], k: string, otro: V) V = m[k] else otro
+
+fn precio(m: [int: Item], k: int) !float = {
+    let it = try m[k]
+    it.precio * 2.0
+}
+
+arena Tienda {
+    data Stock:   [string: int] = ["pan": 3]
+    data Items:   [int: Item] = [:]
+    data Vueltas: int = 0
+    data C:       Caja[float] = Caja(nombre: "x", cosas: ["a": 1.0])
+}
+
+process vender
+    on     tick(2ms)
+    update Stock, Items, Vueltas
+= {
+    let n = Stock["pan"] else 0
+    Stock = Stock with ["pan": n + 1, "v{Vueltas}": Vueltas]
+    Items = Items with [Vueltas: Item(precio: 1.5 * float(Vueltas), tags: ["a"])]
+    Vueltas = Vueltas + 1
+}
+
+process mirar
+    on   each(Stock)
+    read Stock
+= if len(Stock) < 4 { print("each:", len(Stock), keys(Stock)) }
+
+process ver
+    on   changed(Vueltas)
+    read Stock, Items, Vueltas, C
+= if Vueltas == 3 {
+    print(Stock)
+    print(Items)
+    print(precio(Items, 2) else -1.0, precio(Items, 9) else -1.0)
+    unload Tienda to "build/prueba_diccionarios.txt"
+    load Tienda from "build/prueba_diccionarios.txt"
+    print(Stock == ["v2": 2, "v1": 1, "v0": 0, "pan": 6], len(Items), C)
+    exit()
+}
+
+init {
+    let stock = ["pan": 3, "leche": 2, "arroz": 5, "pan": 4]
+    print(stock, len(stock))
+    print(stock["pan"] else 0, stock["sal"] else -1)
+    print(contains(stock, "leche"), contains(stock, "sal"), contains("hola", "ol"))
+    let m2 = stock with ["sal": 1, "pan": 10]
+    print(m2, stock)
+    print(remove(m2, "leche"), remove(m2, "nada") == m2, keys(m2), values(m2), total(m2))
+    let vacio: [int: float] = [:]
+    print(vacio, vacio with [3: 1.5, 1: 2], len(vacio))
+    print(m2 |> filter(e => e.value > 2) |> map(e => "{e.key}={e.value}"))
+    let precios = [
+        "té": 2.5,
+        "café": 3,
+    ]
+    print(precios)
+    print(tamano(stock), tamano([1: "x"]), o_si_no(precios, "mate", 0.0), o_si_no(precios, "té", 0.0))
+    load Tienda
+    start vender
+    start mirar
+    start ver
+}

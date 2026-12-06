@@ -1,0 +1,4 @@
+// espera: dictionary keys are int or string, but this one is float
+arena A {
+    data M: [float: int] = [:]
+}

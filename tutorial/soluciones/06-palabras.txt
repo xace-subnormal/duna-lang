@@ -1,0 +1,2 @@
+["arena": 1, "de": 1, "duna": 2, "el": 1, "la": 3, "viento": 1, "y": 2]
+la que más se repite: la, 3 veces

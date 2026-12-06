@@ -344,6 +344,17 @@ private:
     Val elemPtr(const Type& et, const std::string& base, const std::string& idx) {
         return op("getelementptr " + lty(et) + ", ptr " + base + ", i64 " + idx, T_PTR);
     }
+    // Diccionarios: los argumentos comunes de duna_map_* y la clave en memoria.
+    std::string mapArgs(const Val& m) {
+        Val p = extract(m, 0), n = extract(m, 1);
+        return "ptr " + p.r + ", i64 " + n.r + ", i64 " + std::to_string(sizeOf(m.ty.elem(0))) + ", i1 " +
+               (m.ty.s->fields[0].ty.isStr() ? "true" : "false");
+    }
+    std::string keyPtr(const Val& k) {
+        std::string o = reservaLocal(lty(k.ty));
+        emit("store " + lty(k.ty) + " " + k.r + ", ptr " + o);
+        return o;
+    }
     void panicIf(const std::string& cond, const std::string& call) {
         std::string bad = blk("panic"), ok = blk("ok");
         condBr(cond, bad, ok);
@@ -1061,6 +1072,32 @@ Val CG::expr0(Expr* e) {
             }
             Val s = expr(e->a[0].get());
             std::string line = std::to_string(e->loc.line);
+            if (isMap(s.ty)) {  // m[k]: !V
+                Val k = expr(e->a[1].get());
+                std::string kp = keyPtr(k);
+                Val i = op("call i64 @duna_map_find(" + mapArgs(s) + ", ptr " + kp + ")", T_INT);
+                Type vt = e->ty.base(), et = s.ty.elem(0);
+                std::string out = reservaLocal(lty(e->ty));
+                std::string yes = blk("hay"), no = blk("no_hay"), end = blk("fin_clave");
+                Val found = op("icmp sge i64 " + i.r + ", 0", T_BOOL);
+                condBr(found.r, yes, no);
+                label(yes);
+                Val ep = elemPtr(et, extract(s, 0).r, i.r);
+                Val vp = op("getelementptr " + lty(et) + ", ptr " + ep.r + ", i32 0, i32 1", T_PTR);
+                Val v = op("load " + lty(vt) + ", ptr " + vp.r, vt);
+                Val ok = op("insertvalue " + lty(e->ty) + " zeroinitializer, " + lty(vt) + " " + v.r + ", 0", e->ty);
+                emit("store " + lty(e->ty) + " " + ok.r + ", ptr " + out);
+                br(end);
+                label(no);
+                Val err = op("call ptr @duna_map_missing(ptr " + kp + ", i1 " + (k.ty.isStr() ? "true" : "false") +
+                                 ", i64 " + line + ")",
+                             T_PTR);
+                Val bad = op("insertvalue " + lty(e->ty) + " zeroinitializer, ptr " + err.r + ", 1", e->ty);
+                emit("store " + lty(e->ty) + " " + bad.r + ", ptr " + out);
+                br(end);
+                label(end);
+                return op("load " + lty(e->ty) + ", ptr " + out, e->ty);
+            }
             if (s.ty.k == TK::RawPtr) {  // sin comprobaciones: es unsafe
                 Type et = s.ty.elem(0);
                 Val p = elemPtr(et, s.r, expr(e->a[1].get()).r);
@@ -1111,7 +1148,14 @@ Val CG::expr0(Expr* e) {
                 Val ep = elemPtr(el, buf.r, std::to_string(i));
                 emit("store " + lty(el) + " " + v.r + ", ptr " + ep.r);
             }
-            return makeSlice(buf.r, std::to_string(n), el);
+            Val s = makeSlice(buf.r, std::to_string(n), el);
+            if (!e->isMap || n < 2) return s;
+            // Un diccionario: ordenado por clave, sin repetidas (gana la última).
+            std::string o = reservaLocal(lty(s.ty));
+            emit("store " + lty(s.ty) + " " + s.r + ", ptr " + o);
+            emit("call void @duna_map_sort(ptr " + o + ", i64 " + std::to_string(sizeOf(el)) + ", i1 " +
+                 (el.s->fields[0].ty.isStr() ? "true" : "false") + ")");
+            return op("load " + lty(s.ty) + ", ptr " + o, s.ty);
         }
         case EK::Block: {
             if (e->isUnsafe) unsafeDepth++;
@@ -1123,6 +1167,16 @@ Val CG::expr0(Expr* e) {
         case EK::Match: return matchE(e);
         case EK::With: {
             Val v = expr(e->a[0].get());
+            if (e->isMap) {
+                Val c = expr(e->a[1].get());
+                Val cp = extract(c, 0), cn = extract(c, 1);
+                Val vp = extract(v, 0), vn = extract(v, 1);
+                return outCall("duna_map_merge",
+                               "ptr " + vp.r + ", i64 " + vn.r + ", ptr " + cp.r + ", i64 " + cn.r + ", i64 " +
+                                   std::to_string(sizeOf(v.ty.elem(0))) + ", i1 " +
+                                   (v.ty.s->fields[0].ty.isStr() ? "true" : "false"),
+                               v.ty);
+            }
             for (size_t k = 1; k < e->a.size(); k++) v = insert(v, expr(e->a[k].get()), e->fieldOf[k - 1]);
             return v;
         }
@@ -1893,6 +1947,37 @@ void CG::printVal(const Val& v, bool quoted) {
         case TK::Slice: {
             Type et = v.ty.elem(0);
             Val p = extract(v, 0), n = extract(v, 1);
+            if (isMap(v.ty)) {  // ["pan": 3, "sal": 1], o [:] si está vacío
+                std::string empty = blk("dicc_vacio"), full = blk("dicc"), end = blk("fin_dicc");
+                Val z = op("icmp eq i64 " + n.r + ", 0", T_BOOL);
+                condBr(z.r, empty, full);
+                label(empty);
+                emit("call void @duna_print_str(ptr " + str("[:]") + ")");
+                br(end);
+                label(full);
+                emit("call void @duna_print_str(ptr " + str("[") + ")");
+                loop(intV(0), n,
+                     [&](const Val& i) {
+                         Val ep = elemPtr(et, p.r, i.r);
+                         return std::vector<Val>{i, op("load " + lty(et) + ", ptr " + ep.r, et)};
+                     },
+                     [&](std::vector<Val>& el, const std::string&) {
+                         Val first = op("icmp eq i64 " + el[0].r + ", 0", T_BOOL);
+                         std::string sep = blk("sep"), item = blk("item");
+                         condBr(first.r, item, sep);
+                         label(sep);
+                         emit("call void @duna_print_str(ptr " + str(", ") + ")");
+                         br(item);
+                         label(item);
+                         printVal(extract(el[1], 0), true);
+                         emit("call void @duna_print_str(ptr " + str(": ") + ")");
+                         printVal(extract(el[1], 1), true);
+                     });
+                emit("call void @duna_print_str(ptr " + str("]") + ")");
+                br(end);
+                label(end);
+                break;
+            }
             emit("call void @duna_print_str(ptr " + str("[") + ")");
             loop(intV(0), n,
                  [&](const Val& i) {
@@ -2039,6 +2124,25 @@ Val CG::stringBuiltin(Expr* e) {
         emit("call void @duna_capture_begin()");
         printVal(v);
         return outCall("duna_capture_end", "", T_STR);
+    }
+    if ((n == "contains" || n == "remove" || n == "keys" || n == "values") && isMap(A[0]->ty)) {
+        Val m = expr(A[0].get());
+        if (n == "contains" || n == "remove") {
+            std::string kp = keyPtr(expr(A[1].get()));
+            if (n == "remove") return outCall("duna_map_remove", mapArgs(m) + ", ptr " + kp, e->ty);
+            Val i = op("call i64 @duna_map_find(" + mapArgs(m) + ", ptr " + kp + ")", T_INT);
+            return op("icmp sge i64 " + i.r + ", 0", T_BOOL);
+        }
+        Type et = m.ty.elem(0);
+        int f = n == "keys" ? 0 : 1;
+        Val off = op("ptrtoint ptr getelementptr (" + lty(et) + ", ptr null, i32 0, i32 " + std::to_string(f) +
+                         ") to i64",
+                     T_INT);
+        Val p = extract(m, 0), len = extract(m, 1);
+        return outCall("duna_map_column",
+                       "ptr " + p.r + ", i64 " + len.r + ", i64 " + std::to_string(sizeOf(et)) + ", i64 " + off.r +
+                           ", i64 " + std::to_string(sizeOf(et.s->fields[f].ty)),
+                       e->ty);
     }
     static const std::set<std::string> toStr = {"trim", "upper", "lower", "replace", "split", "find"};
     static const std::set<std::string> toBool = {"contains", "starts_with", "ends_with"};
@@ -2270,7 +2374,7 @@ static std::string desc(const Type& t) {
         case TK::F32: return "g";
         case TK::Bool: return "b";
         case TK::Str: return "s";
-        case TK::Slice: return "[" + desc(t.elem(0));
+        case TK::Slice: return (isMap(t) ? "{" : "[") + desc(t.elem(0));
         case TK::Enum: {  // <Circulo(r:f)|Vacio()>
             std::string r = "<";
             for (size_t i = 0; i < t.s->variants.size(); i++)
@@ -2540,6 +2644,12 @@ declare ptr @duna_slot_reserve(ptr, ptr, i64, i64, i64)
 declare void @duna_publish(i64, ptr, i64)
 declare void @duna_fail(ptr) noreturn
 declare ptr @duna_make_err(ptr, i64, i64)
+declare i64 @duna_map_find(ptr, i64, i64, i1 zeroext, ptr)
+declare void @duna_map_sort(ptr, i64, i1 zeroext)
+declare void @duna_map_merge(ptr, ptr, i64, ptr, i64, i64, i1 zeroext)
+declare void @duna_map_remove(ptr, ptr, i64, i64, i1 zeroext, ptr)
+declare void @duna_map_column(ptr, ptr, i64, i64, i64, i64)
+declare ptr @duna_map_missing(ptr, i1 zeroext, i64)
 declare void @duna_bufs_swap(ptr, ptr, ptr, ptr)
 declare void @duna_print_bytes(ptr, i64)
 declare void @duna_capture_begin()

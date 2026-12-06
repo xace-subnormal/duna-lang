@@ -1,0 +1,5 @@
+// espera: '+' is not used with dictionaries
+init {
+    let m = ["pan": 3]
+    print(m + ["sal": 1])
+}

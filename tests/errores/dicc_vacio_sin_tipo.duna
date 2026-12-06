@@ -1,0 +1,4 @@
+// espera: can't tell the type of this empty dictionary
+init {
+    let m = [:]
+}

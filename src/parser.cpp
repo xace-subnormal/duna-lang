@@ -231,7 +231,14 @@ TypeAnn Parser::type() {
         t.soa = true;
     }
     if (accept("[")) {
-        expect("]", M("en el tipo slice"), M("un slice se escribe []int"));
+        if (!accept("]")) {  // [K: V], un diccionario
+            t.map = true;
+            t.args.push_back(type());
+            expect(":", M("entre el tipo de la clave y el del valor"), M("un diccionario se escribe [string: int]"));
+            t.args.push_back(type());
+            expect("]", M("al final del tipo diccionario"), M("un diccionario se escribe [string: int]"));
+            return t;
+        }
         t.slice = true;
     }
     t.name = ident(M("un tipo (int, float, bool o []int...)"));
@@ -679,7 +686,19 @@ ExprP Parser::postfix() {
             ExprP w = mk(EK::With, cur().loc);
             p++;
             w->a.push_back(std::move(e));
-            expect("{", M("después de with"), M("por ejemplo: p with { x: 1.0 }"));
+            if (accept("[")) {  // m with ["pan": 4]: un diccionario con esas claves agregadas o cambiadas
+                w->isMap = true;
+                while (!is("]")) {
+                    w->a.push_back(expr());
+                    expect(":", M("entre la clave y el valor"), M("por ejemplo: m with [\"pan\": 4]"));
+                    w->a.push_back(expr());
+                    if (!accept(",")) break;
+                }
+                expect("]", M("al final de las claves de with"));
+                e = std::move(w);
+                continue;
+            }
+            expect("{", M("después de with"), M("por ejemplo: p with { x: 1.0 } o m with [\"pan\": 4]"));
             skipSep();
             while (!is("}")) {
                 w->argNames.push_back(ident(M("el nombre de un campo")));
@@ -788,7 +807,28 @@ ExprP Parser::primary() {
     if (is("[")) {
         ExprP e = mk(EK::SliceLit, t.loc);
         p++;
-        args(e->a, "]");
+        if (is(":") && tokIs(at(1), "]")) {  // [:], el diccionario vacío
+            p += 2;
+            e->isMap = true;
+            return e;
+        }
+        if (accept("]")) return e;
+        ExprP first = expr();
+        if (accept(":")) {  // ["pan": 3, "leche": 2]
+            e->isMap = true;
+            e->a.push_back(std::move(first));
+            e->a.push_back(expr());
+            while (accept(",") && !is("]")) {
+                e->a.push_back(expr());
+                expect(":", M("entre la clave y el valor"), M("por ejemplo: [\"pan\": 3, \"leche\": 2]"));
+                e->a.push_back(expr());
+            }
+            expect("]", M("al final del diccionario"));
+            return e;
+        }
+        e->a.push_back(std::move(first));
+        if (accept(",")) args(e->a, "]");
+        else expect("]", M("al final de la lista"));
         return e;
     }
     if (is("{")) return block();

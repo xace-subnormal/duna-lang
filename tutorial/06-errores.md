@@ -106,6 +106,62 @@ error en tiempo de ejecución: línea 2: no hay raíz de -1.0
 En un proceso, en cambio, un error hace fallar solo esa activación del proceso,
 y el programa decide qué hacer: lo verás en el capítulo 10.
 
+## Diccionarios: buscar algo que quizá no está
+
+Un **diccionario** asocia claves con valores, como un inventario: a cada
+producto, su cantidad. Su tipo se escribe `[string: int]` (claves `string`,
+valores `int`), y un diccionario se escribe con pares `clave: valor` entre
+corchetes:
+
+```duna
+init {
+    let stock = ["pan": 3, "leche": 2, "arroz": 5]
+    print(stock, len(stock))
+    print(stock["pan"] else 0, stock["sal"] else 0)
+    print(contains(stock, "leche"), contains(stock, "sal"))
+}
+```
+
+```salida
+["arroz": 5, "leche": 2, "pan": 3] 3
+3 0
+true false
+```
+
+Buscar una clave puede fallar: quizá no está. Por eso `stock["pan"]` no es un
+`int` sino un `!int`, y se maneja como cualquier error de este capítulo, con
+`else` o con `try`. Si solo quieres saber si está, usa `contains`.
+
+Fíjate en que el diccionario se imprimió con las claves **ordenadas**, no en el
+orden en que las escribiste. Siempre es así: los números van de menor a mayor y
+los textos en orden alfabético. Gracias a eso, un programa que imprime o recorre
+un diccionario hace lo mismo cada vez que corre.
+
+Como los structs, un diccionario no se modifica: `with` arma una copia con
+algunas claves cambiadas o agregadas, y `remove` una copia sin una clave.
+`keys` y `values` dan sus claves y sus valores como slices. Y al recorrerlo con
+una tubería, cada elemento es una **entrada** con dos campos, `key` y `value`:
+
+```duna
+init {
+    let stock = ["pan": 3, "leche": 2]
+    let nuevo = stock with ["pan": 4, "sal": 1]
+    print(nuevo, remove(nuevo, "leche"))
+    print(keys(nuevo), values(nuevo) |> sum)
+    print(nuevo |> filter(e => e.value > 1) |> map(e => "{e.key}: {e.value}"))
+}
+```
+
+```salida
+["leche": 2, "pan": 4, "sal": 1] ["pan": 4, "sal": 1]
+["leche", "pan", "sal"] 7
+["leche: 2", "pan: 4"]
+```
+
+Un diccionario vacío se escribe `[:]`, y como no tiene elementos de los que
+deducir el tipo, hay que anotarlo: `let m: [string: int] = [:]`. Las claves
+pueden ser `int` o `string`; los valores, de cualquier tipo, incluso structs.
+
 ## Ejercicios
 
 1. Escribe `fn dividir(a: int, b: int) !int` que falle con un mensaje claro si
@@ -116,5 +172,9 @@ y el programa decide qué hacer: lo verás en el capítulo 10.
    que no lo son (pista: `split`, `trim` e `int(...) else 0`). Muestra también
    cuántos no se pudieron leer.
    ([solución](soluciones/06-sumar-texto.duna))
+3. Cuenta cuántas veces aparece cada palabra de un texto, en un
+   `[string: int]`, y muestra la que más se repite (pista: `fold` acepta un
+   diccionario como valor inicial, y `m[p] else 0` da 0 para una palabra nueva).
+   ([solución](soluciones/06-palabras.duna))
 
 Siguiente: [Arenas, datos y procesos](07-arenas-y-procesos.md).

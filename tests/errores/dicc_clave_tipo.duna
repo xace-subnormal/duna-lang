@@ -1,0 +1,5 @@
+// espera: the keys of this dictionary are string, but this is int
+init {
+    let m = ["pan": 3]
+    print(m[0] else 0)
+}

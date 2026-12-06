@@ -1,0 +1,16 @@
+["arroz": 5, "leche": 2, "pan": 4] 3
+4 -1
+true false true
+["arroz": 5, "leche": 2, "pan": 10, "sal": 1] ["arroz": 5, "leche": 2, "pan": 4]
+["arroz": 5, "pan": 10, "sal": 1] true ["arroz", "leche", "pan", "sal"] [5, 2, 10, 1] 18
+[:] [1: 2.0, 3: 1.5] 0
+["arroz=5", "pan=10"]
+["café": 3.0, "té": 2.5]
+3 1 0.0 2.5
+each: 1 ["pan"]
+each: 2 ["pan", "v0"]
+each: 3 ["pan", "v0", "v1"]
+["pan": 6, "v0": 0, "v1": 1, "v2": 2]
+[0: Item(precio: 0.0, tags: ["a"]), 1: Item(precio: 1.5, tags: ["a"]), 2: Item(precio: 3.0, tags: ["a"])]
+6.0 -1.0
+true 3 Caja(nombre: "x", cosas: ["a": 1.0])
