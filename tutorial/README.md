@@ -56,6 +56,6 @@ Al final de cada capítulo hay ejercicios. Sus soluciones están en
 ## Referencia
 
 - [`README.md`](../README.md): la referencia completa del lenguaje y de `dunac`.
-- [`duna.md`](../duna.md): la filosofía y el diseño original.
+- [`docs/diseno.md`](../docs/diseno.md): la filosofía y el diseño original.
 - [`examples/`](../examples/): programas más largos, como un pong en la terminal, un chat por red y
   Bastión, un juego de disparos en 3D.

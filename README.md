@@ -40,7 +40,7 @@ init {
   biblioteca, gráficos, GPU, paralelismo, memoria, herramientas y cómo está hecho).
 - **[Ejemplos](examples/)**: desde `hola.duna` hasta Bastión, un juego de disparos
   en 3D (`examples/bastion`, y `bastion_gpu` con la tarjeta gráfica).
-- [duna.md](duna.md): el documento de diseño original. [PLAYTEST.md](PLAYTEST.md):
+- [docs/diseno.md](docs/diseno.md): el documento de diseño original. [docs/playtest.md](docs/playtest.md):
   la guía para probar Duna y contar qué falló.
 
 ## Instalación
@@ -52,8 +52,8 @@ ventanas, SDL3 (opcional: el runtime la carga recién al abrir una).
 - Void Linux: `sudo xbps-install llvm21 llvm21-devel clang make SDL3`.
 - Ubuntu/Debian: LLVM 21 desde [apt.llvm.org](https://apt.llvm.org) y
   `make LLVM_CONFIG=llvm-config-21` (así lo prueba GitHub Actions).
-- Windows (MSYS2, LLVM 23): ver [WINDOWS.md](WINDOWS.md).
-- Android: dos apps (ver abajo), o Termux: ver [TERMUX.md](TERMUX.md).
+- Windows (MSYS2, LLVM 23): ver [docs/windows.md](docs/windows.md).
+- Android: dos apps (ver abajo), o Termux: ver [docs/termux.md](docs/termux.md).
 
 ```sh
 make                                  # genera build/dunac y build/duna_rt.o
