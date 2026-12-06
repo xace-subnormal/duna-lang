@@ -187,6 +187,23 @@ la entrada solo se activan `preparar` y, después, `dibujar`; `avanzar` espera a
 tick siguiente. Por eso la salida es la misma con cualquier cantidad de hilos y
 aunque la entrada llegue lenta.
 
+Puedes comprobarlo con la traza de oleadas (capítulo 7):
+
+```text
+$ DUNA_TRACE=1 dunac run vida.duna -- 1 < vida.entrada
+...
+── oleada 7: Line ........
+   nivel 0  leer  cambia: Filas
+── oleada 8: InputEnd
+   nivel 1  preparar  cambia: Celdas, Ancho, Alto
+generación 0: 5 vivas
+...
+   nivel 3  dibujar
+── oleada 9: tick avanzar
+   nivel 2  avanzar  cambia: Celdas, Generacion
+...
+```
+
 ## Un detalle: el patrón vacío
 
 Si la entrada está vacía, `Filas[0]` no existe y `preparar` falla con un índice

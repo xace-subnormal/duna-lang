@@ -1,0 +1,34 @@
+// Un load en el nivel 1 despierta a un proceso del nivel 0: corre en una
+// segunda pasada de la misma oleada (la traza lo muestra, y dunac plan lo avisa).
+// entorno: DUNA_TRACE=1
+arena Juego {
+    data Vidas: int = 3
+}
+
+arena Control {
+    data Pedidos: int = 0
+}
+
+process mostrar
+    on   changed(Vidas)
+    read Vidas
+= print("vidas", Vidas)
+
+process eco
+    on   each(Line)
+    read Line
+    update Pedidos
+= Pedidos + 1
+
+process reiniciar
+    on   changed(Pedidos)
+    read Pedidos
+= if Pedidos == 3 { load Juego }
+
+init {
+    load Control
+    load Juego
+    start mostrar
+    start eco
+    start reiniciar
+}

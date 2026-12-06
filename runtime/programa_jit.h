@@ -19,6 +19,7 @@ typedef struct {
     const int64_t *nslots;
     const int64_t *slot_trig_off;
     const int64_t *slot_trig;
+    const char *const *slot_names;
     const int64_t *narenas;
     const char *const *arena_names;
     const int64_t *neach;
@@ -53,6 +54,7 @@ const char *duna_jit_enlazar(void *(*buscar)(const char *nombre));
 #define duna_nslots (*duna_programa.nslots)
 #define duna_slot_trig_off (duna_programa.slot_trig_off)
 #define duna_slot_trig (duna_programa.slot_trig)
+#define duna_slot_names (duna_programa.slot_names)
 #define duna_narenas (*duna_programa.narenas)
 #define duna_arena_names (duna_programa.arena_names)
 #define duna_neach (*duna_programa.neach)

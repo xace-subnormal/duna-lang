@@ -266,6 +266,26 @@ static void plan(Program& P) {
         names("update", pr->updates);
         printf("  %-16s on %-22s %s\n", pr->name.c_str(), on.c_str(), rw.c_str());
         if (!pr->exclusive.empty()) printf(M("  %-16s ↳ corre solo: %s\n"), "", pr->exclusive.c_str());
+        // Un load publica todos los datos de la arena: los procesos que despierta y que
+        // en el plan van antes de este ya pasaron, así que corren en una segunda pasada
+        // de la misma oleada.
+        for (Arena* a : pr->loads) {
+            std::string late;
+            int nlate = 0;
+            for (Process* q : P.order) {
+                if (q == pr) continue;
+                bool wakes = false;
+                for (auto& s : a->slots) wakes = wakes || q->trigSlots.count(s.get()) || q->eachSlot == s.get();
+                bool before = q->level < pr->level || (q->level == pr->level && (q->exclusive.empty() || q->order < pr->order));
+                if (wakes && before) late += (nlate++ ? ", " : "") + q->name;
+            }
+            if (nlate == 1)
+                printf(M("  %-16s ↳ load %s despierta a %s, que va antes en el plan: corre en una segunda pasada de la oleada\n"),
+                       "", a->name.c_str(), late.c_str());
+            else if (nlate > 1)
+                printf(M("  %-16s ↳ load %s despierta a %s, que van antes en el plan: corren en una segunda pasada de la oleada\n"),
+                       "", a->name.c_str(), late.c_str());
+        }
     }
     if (P.order.empty()) printf(M("\n(no hay procesos)\n"));
 }

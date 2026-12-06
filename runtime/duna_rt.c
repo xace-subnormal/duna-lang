@@ -130,6 +130,7 @@ extern const int64_t duna_proc_flags[];
 extern const int64_t duna_nslots;
 extern const int64_t duna_slot_trig_off[];
 extern const int64_t duna_slot_trig[];
+extern const char *const duna_slot_names[];
 extern const int64_t duna_narenas;
 extern const char *const duna_arena_names[];
 extern const int64_t duna_neach;
@@ -179,14 +180,11 @@ typedef struct {
 } Buf;
 
 static Buf *outbufs;                  // uno por proceso
+static Buf *trbufs;                   // DUNA_TRACE: los datos que cambió cada proceso
+static int64_t *nruns, *nskipped;     // activaciones y when falsos, desde el último after_run
 static _Thread_local Buf *tl_out;     // NULL: escribir directo a stdout
 
-static void out(const char *s, size_t n) {
-    Buf *b = tl_out;
-    if (!b) {
-        fwrite(s, 1, n, stdout);
-        return;
-    }
+static void buf_add(Buf *b, const char *s, size_t n) {
     if (b->len + n > b->cap) {
         size_t c = b->cap ? b->cap * 2 : 256;
         while (c < b->len + n) c *= 2;
@@ -196,6 +194,15 @@ static void out(const char *s, size_t n) {
     }
     memcpy(b->p + b->len, s, n);
     b->len += n;
+}
+
+static void out(const char *s, size_t n) {
+    Buf *b = tl_out;
+    if (!b) {
+        fwrite(s, 1, n, stdout);
+        return;
+    }
+    buf_add(b, s, n);
 }
 
 static void flush_buf(Buf *b) {
@@ -483,7 +490,14 @@ double duna_time(void) { return now(); }
 
 static bool *enabled, *last;
 static atomic_bool *pending;
-static double *next_tick;
+// Ticks en una grilla de milisegundos exactos: el próximo vencimiento de cada
+// proceso es el instante de la oleada en que arrancó más un múltiplo de su período.
+// Así los procesos que arrancan juntos vencen en los mismos instantes, y los ticks
+// del mismo instante comparten oleada sin depender de cuándo despierta el bucle.
+static int64_t *next_tick;
+static int64_t wave_ms;  // instante de la oleada actual (ms desde que arrancó el programa)
+
+static int64_t now_ms(void) { return (int64_t)(now() * 1000.0); }
 static int64_t *on_error;     // política del supervisor por proceso
 static int64_t *nfailed;      // fallos de la última ejecución
 static Buf *errbufs;          // mensajes de error de la última ejecución
@@ -498,7 +512,16 @@ extern const int64_t duna_sys_slot[];
 static bool pantalla_nueva;  // un proceso escribió Pantalla: hay que mostrarla
 static bool gpu_nueva, dibujo_nuevo;  // lo mismo con Gpu y Dibujo (sandstorm)
 
+static bool tracing;  // DUNA_TRACE=1
+
+static void buf_add(Buf *b, const char *s, size_t n);
+
 void duna_changed(int64_t slot) {
+    if (tracing && current >= 0) {  // cada proceso escribe solo en su buffer
+        Buf *b = &trbufs[current];
+        buf_add(b, b->len ? ", " : " ", b->len ? 2 : 1);
+        buf_add(b, duna_slot_names[slot], strlen(duna_slot_names[slot]));
+    }
     if (slot == duna_sys_slot[SYS_PANTALLA]) pantalla_nueva = true;
     else if (slot == duna_sys_slot[SYS_GPU]) gpu_nueva = true;
     else if (slot == duna_sys_slot[SYS_DIBUJO]) dibujo_nuevo = true;
@@ -591,7 +614,7 @@ void duna_start(int64_t p, int64_t policy) {
     on_error[p] = policy;
     if (enabled[p]) return;
     enabled[p] = true;
-    if (duna_tick_ms[p] > 0) next_tick[p] = now() + (double)duna_tick_ms[p] / 1000.0;
+    if (duna_tick_ms[p] > 0) next_tick[p] = wave_ms + duna_tick_ms[p];
 }
 
 void duna_stop(int64_t p) {
@@ -600,7 +623,13 @@ void duna_stop(int64_t p) {
     if (proc_each[p] >= 0) queue_clear(&queues[proc_each[p]]);
 }
 
+static void trace_run(int64_t i);
+
 void duna_exit(int64_t code) {
+    if (tracing && current >= 0) {  // exit() dentro de un proceso: su línea y su salida
+        trace_run(current);
+        flush_buf(&outbufs[current]);
+    }
     fflush(stdout);
     memory_report();
     exit((int)code);
@@ -625,7 +654,12 @@ static bool run_once(int64_t i) {
             run = v && !last[i];
             last[i] = v;
         }
-        if (run) duna_procs[i]();
+        if (run) {
+            nruns[i]++;
+            duna_procs[i]();
+        } else {
+            nskipped[i]++;
+        }
     } else {
         ok = false;
         nfailed[i]++;
@@ -640,6 +674,7 @@ static bool run_once(int64_t i) {
 
 static void run_proc(int64_t i, bool buffered) {
     current = i;
+    buffered = buffered || tracing;  // con la traza, la salida va debajo de la línea del proceso
     tl_out = buffered ? &outbufs[i] : NULL;
     int64_t k = proc_each[i];
     if (k < 0) {
@@ -656,9 +691,41 @@ static void run_proc(int64_t i, bool buffered) {
     tl_out = NULL;
 }
 
+// ---- DUNA_TRACE=1: en stderr, cada oleada con lo que la empezó, y cada proceso que
+// corrió, con su nivel y los datos que cambió. Se escribe en el hilo principal, en
+// el orden del plan, intercalado con la salida del programa.
+static long wave_no, wave_pass;
+static bool wave_shown;
+static char wave_cause[160];
+
+static void wave_header(void) {
+    if (wave_shown) return;
+    wave_shown = true;
+    fflush(stdout);
+    fprintf(stderr, M("── oleada %ld: %s\n"), wave_no, wave_cause);
+}
+
+static void trace_run(int64_t i) {
+    bool failed = nfailed[i] > 0;
+    if (!nruns[i] && !nskipped[i] && !failed) return;
+    wave_header();
+    fflush(stdout);
+    fprintf(stderr, M("   nivel %lld  %s"), (long long)duna_proc_level[i], duna_proc_names[i]);
+    if (wave_pass > 1) fprintf(stderr, M("  (pasada %ld)"), wave_pass);
+    if (nruns[i] > 1) fprintf(stderr, M("  ×%lld"), (long long)nruns[i]);
+    if (!nruns[i] && !failed)
+        fprintf(stderr, "%s", last[i] ? M("  when: ya era verdadero, no corre") : M("  when: falso, no corre"));
+    if (failed) fprintf(stderr, "%s", M("  falló, no publica"));
+    else if (trbufs[i].len) fprintf(stderr, M("  cambia:%.*s"), (int)trbufs[i].len, trbufs[i].p);
+    fputc('\n', stderr);
+}
+
 // Después de cada ejecución (en el hilo principal y en orden): imprime la salida y
 // los errores, y el supervisor aplica la política del proceso si falló.
 static void after_run(int64_t i) {
+    if (tracing) trace_run(i);
+    trbufs[i].len = 0;
+    nruns[i] = nskipped[i] = 0;
     flush_buf(&outbufs[i]);
     if (!nfailed[i]) return;
     nfailed[i] = 0;
@@ -847,7 +914,10 @@ static int64_t *par_items, *exc_items;
 
 static void run_waves(void) {
     long passes = 0;
+    wave_no++;
+    wave_shown = false;
     for (;;) {
+        wave_pass = passes + 1;
         int64_t i = 0;
         while (i < duna_nprocs) {
             int64_t lvl = duna_proc_level[i], np = 0, ne = 0;
@@ -876,6 +946,19 @@ static void run_waves(void) {
     }
 }
 
+
+// Una oleada que empieza un dato del sistema (con un detalle, para la traza).
+static const char *const sys_names[] = {"Args", "Line",  "InputEnd", "Key",     "Message", "Connections",
+                                        "Screen", "Frame", "Keys",   "Mouse", "Gpu",     "Drawing"};
+
+static void wave_from(int k, const char *detail, int n) {
+    wave_ms = now_ms();
+    if (tracing) {
+        if (detail) snprintf(wave_cause, sizeof wave_cause, "%s %.*s", sys_names[k], n, detail);
+        else snprintf(wave_cause, sizeof wave_cause, "%s", sys_names[k]);
+    }
+    run_waves();
+}
 
 // ---------------------------------------------------------------- fuentes externas
 // Los datos de la arena Sistema los escribe el runtime, entre oleadas:
@@ -1129,7 +1212,7 @@ static void end_input(void) {
     restore_terminal();
     if (USED(SYS_FIN)) {
         publish_int(SYS_FIN, 1, 1);
-        run_waves();
+        wave_from(SYS_FIN, NULL, 0);
     }
 }
 
@@ -1174,8 +1257,8 @@ static void read_input(void) {
     if (r <= 0) {
         if (USED(SYS_LINEA) && line_buf.len) {  // última línea sin salto final
             publish_text(SYS_LINEA, line_buf.p, line_buf.len);
+            wave_from(SYS_LINEA, line_buf.p, (int)line_buf.len);
             line_buf.len = 0;
-            run_waves();
         }
         end_input();
         return;
@@ -1190,7 +1273,7 @@ static void read_input(void) {
             size_t len;
             i += key_name(buf + i, (size_t)r - i, &name, &len);
             publish_text(SYS_TECLA, name, len);
-            run_waves();
+            wave_from(SYS_TECLA, name, (int)len);
         }
         return;
     }
@@ -1206,8 +1289,8 @@ static void read_input(void) {
         size_t n = line_buf.len;
         if (n && line_buf.p[n - 1] == '\r') n--;
         if (USED(SYS_LINEA)) publish_text(SYS_LINEA, line_buf.p, n);
+        wave_from(SYS_LINEA, line_buf.p, (int)n);
         line_buf.len = 0;
-        run_waves();
     }
 }
 
@@ -1308,7 +1391,7 @@ static void accept_client(void) {
     clients[nclients].in.len = 0;
     nclients++;
     publish_int(SYS_CONEXIONES, nclients, 8);
-    run_waves();
+    wave_from(SYS_CONEXIONES, NULL, 0);
 }
 
 static void read_client(int i) {
@@ -1320,7 +1403,7 @@ static void read_client(int i) {
         free(clients[i].in.p);
         clients[i] = clients[--nclients];
         publish_int(SYS_CONEXIONES, nclients, 8);
-        run_waves();
+        wave_from(SYS_CONEXIONES, NULL, 0);
         return;
     }
     Buf *b = &clients[i].in;  // las oleadas no cambian la lista de clientes
@@ -1335,8 +1418,8 @@ static void read_client(int i) {
         size_t n = b->len;
         if (n && b->p[n - 1] == '\r') n--;
         publish_message(id, b->p, n);
+        wave_from(SYS_MENSAJE, b->p, (int)n);
         b->len = 0;
-        run_waves();
     }
 }
 
@@ -1386,7 +1469,7 @@ void duna_capturar_raton(bool si) { vt_capturar(si); }
 static void al_pulsar(const char *nombre) {
     if (!USED(SYS_TECLA)) return;
     publish_text(SYS_TECLA, nombre, strlen(nombre));
-    run_waves();
+    wave_from(SYS_TECLA, nombre, (int)strlen(nombre));
 }
 
 static void publicar_teclas(void) {
@@ -1470,7 +1553,7 @@ static void paso_ventana(void) {
     memcpy(duna_sys_ptr[SYS_CUADRO], &c, sizeof c);
     duna_changed(duna_sys_slot[SYS_CUADRO]);
     duna_publish(duna_sys_slot[SYS_CUADRO], &c, (int64_t)sizeof c);
-    run_waves();
+    wave_from(SYS_CUADRO, NULL, 0);
     mostrar_pantalla();
     proximo_cuadro += 1.0 / vt_hz();
     if (proximo_cuadro < now()) proximo_cuadro = now();  // atrasado: no acumular
@@ -1567,7 +1650,8 @@ static void event_loop(void) {
     for (;;) {
         double best = INFINITY;
         for (int64_t i = 0; i < duna_nprocs; i++)
-            if (enabled[i] && duna_tick_ms[i] > 0 && arenas_ok(i) && next_tick[i] < best) best = next_tick[i];
+            if (enabled[i] && duna_tick_ms[i] > 0 && arenas_ok(i) && (double)next_tick[i] / 1000.0 < best)
+                best = (double)next_tick[i] / 1000.0;
         pollfd_t fds[3 + MAX_CLIENTS];
         int nfds = 0, in_ix = -1, ls_ix = -1, cl0 = 0, vivo_ix = -1;
         if (input_open) fds[in_ix = nfds++] = (pollfd_t){input_fd(), POLLIN, 0};
@@ -1607,17 +1691,31 @@ static void event_loop(void) {
                 }
         }
         if (con_ventana) paso_ventana();
-        double t = now();
-        bool due = false;
-        for (int64_t i = 0; i < duna_nprocs; i++) {
-            if (!enabled[i] || duna_tick_ms[i] <= 0 || next_tick[i] > t + 1e-6) continue;
-            atomic_store(&pending[i], true);
-            due = true;
-            double ms = (double)duna_tick_ms[i] / 1000.0;
-            next_tick[i] += ms;
-            if (next_tick[i] < t) next_tick[i] = t + ms;  // no acumular retraso
+        // Ticks vencidos: una oleada por instante de la grilla, del más viejo al más
+        // nuevo; los ticks del mismo instante van juntos en la misma oleada.
+        int64_t t = now_ms();
+        for (;;) {
+            int64_t at = INT64_MAX;
+            for (int64_t k = 0; k < duna_nprocs; k++)
+                if (enabled[k] && duna_tick_ms[k] > 0 && next_tick[k] <= t && next_tick[k] < at) at = next_tick[k];
+            if (at == INT64_MAX) break;
+            int n = 0;
+            if (tracing) snprintf(wave_cause, sizeof wave_cause, "tick");
+            for (int64_t k = 0; k < duna_nprocs; k++) {
+                if (!enabled[k] || duna_tick_ms[k] <= 0 || next_tick[k] != at) continue;
+                atomic_store(&pending[k], true);
+                int64_t ms = duna_tick_ms[k];
+                next_tick[k] += ms;
+                // Atrasado: salta los vencimientos perdidos, sin salirse de la grilla.
+                if (next_tick[k] <= t) next_tick[k] += ((t - next_tick[k]) / ms + 1) * ms;
+                if (tracing) {
+                    size_t l = strlen(wave_cause);
+                    snprintf(wave_cause + l, sizeof wave_cause - l, "%s%s", n++ ? ", " : " ", duna_proc_names[k]);
+                }
+            }
+            wave_ms = at;
+            run_waves();
         }
-        if (due) run_waves();
     }
 }
 
@@ -2194,8 +2292,12 @@ int main(int argc, char **argv) {
     // relajada es un mov normal y Helgrind no la distingue de una escritura común.
     ANNOTATE_BENIGN_RACE_SIZED(pending, n * sizeof(atomic_bool), "pending es atómico");
 #endif
-    next_tick = calloc(n, sizeof(double));
+    next_tick = calloc(n, sizeof(int64_t));
     outbufs = calloc(n, sizeof(Buf));
+    trbufs = calloc(n, sizeof(Buf));
+    nruns = calloc(n, sizeof(int64_t));
+    nskipped = calloc(n, sizeof(int64_t));
+    tracing = getenv("DUNA_TRACE") && strcmp(getenv("DUNA_TRACE"), "0") != 0;
     errbufs = calloc(n, sizeof(Buf));
     on_error = calloc(n, sizeof(int64_t));
     nfailed = calloc(n, sizeof(int64_t));
@@ -2218,9 +2320,11 @@ int main(int argc, char **argv) {
     set_arguments(argc, argv);
     vivo_iniciar();
     in_init = true;
+    wave_ms = now_ms();
     duna_program_init();
     in_init = false;
     scratch_reset();
+    snprintf(wave_cause, sizeof wave_cause, "init");
     run_waves();
 
     event_loop();
@@ -2637,6 +2741,7 @@ const char *duna_jit_enlazar(void *(*buscar)(const char *nombre)) {
     ENLAZAR(nslots, "duna_nslots")
     ENLAZAR(slot_trig_off, "duna_slot_trig_off")
     ENLAZAR(slot_trig, "duna_slot_trig")
+    ENLAZAR(slot_names, "duna_slot_names")
     ENLAZAR(narenas, "duna_narenas")
     ENLAZAR(arena_names, "duna_arena_names")
     ENLAZAR(neach, "duna_neach")

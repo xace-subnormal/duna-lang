@@ -111,6 +111,59 @@ Algunos procesos corren solos, después de los demás de su nivel: los que usan
 `load`, `unload`, `start`, `stop`, `exit` o `unsafe`, porque cambian el programa
 entero.
 
+## Las reglas de una oleada
+
+Juntas, para predecir qué pasa en cualquier oleada:
+
+1. **Una oleada, un evento.** La empieza un solo evento de afuera: el fin de
+   `init`, una línea, el fin de la entrada, una tecla, un mensaje, una conexión,
+   un cuadro de la ventana o un instante de los ticks. El evento siguiente espera
+   a que la oleada termine.
+2. **Ticks en una grilla.** Un `tick(10ms)` vence a los 10, 20, 30... ms exactos,
+   contados desde la oleada en que arrancó el proceso. Los procesos que arrancan
+   en la misma oleada (por ejemplo, en `init`) comparten ese punto de partida, así
+   que sus ticks coinciden de forma exacta: un `tick(10ms)` y un `tick(20ms)`
+   vencen juntos cada 20 ms y corren en la **misma** oleada, y en paralelo si no
+   se pisan. Los ticks de instantes distintos nunca se juntan. Esto no depende de
+   cuándo despierte el programa, así que cada vez agrupa igual.
+3. **Niveles en orden.** La oleada recorre el plan de `dunac plan` nivel por
+   nivel, y en cada nivel corren los procesos activados: primero los que pueden ir
+   en paralelo, después los que corren solos, en orden de declaración.
+4. **Qué activa a un proceso.** `changed(X)`, que `X` se publique con un valor
+   distinto del que tenía; `each(X)`, cada valor publicado, aunque se repita
+   (corre una vez por valor); `when(cond)`, que la condición pase de falsa a
+   verdadera (si ya era verdadera, no vuelve a correr); `tick`, su propio tick.
+   Un proceso no se activa con lo que publica él mismo.
+5. **Ve lo de los niveles anteriores.** Un proceso trabaja con lo último que se
+   publicó: lo que publicaron los niveles anteriores en esta misma oleada, y lo
+   demás como quedó en oleadas anteriores.
+6. **Una vez por pasada.** Como un proceso que lee un dato va después del que lo
+   escribe, lo que activa a un proceso casi siempre ocurre antes de su nivel, y
+   cada proceso corre a lo sumo una vez. La excepción es `load`: publica todos
+   los datos de la arena y puede despertar a un proceso que va antes en el plan.
+   Entonces la oleada da una **segunda pasada** y ese proceso corre en ella. (Los
+   ciclos de `unsafe process`, del final de este capítulo, también dan más
+   pasadas: la oleada sigue hasta que el ciclo se estabiliza.)
+   `dunac plan` lo avisa:
+
+   ```text
+   nivel 1
+     reiniciar        on changed(Pedidos)       read Pedidos
+                      ↳ corre solo: usa load
+                      ↳ load Juego despierta a mostrar, que va antes en el plan: corre en una segunda pasada de la oleada
+   ```
+
+Con `DUNA_TRACE=1` (capítulo 7) se ve cada una de estas reglas en acción: la
+causa de cada oleada, los procesos que corren, los `when` que no corren y por
+qué, los que fallan, y las segundas pasadas:
+
+```text
+── oleada 4: Line c
+   nivel 0  eco  cambia: Pedidos
+   nivel 1  reiniciar  cambia: Vidas
+   nivel 0  mostrar  (pasada 2)
+```
+
 ## Determinista
 
 Que corran a la vez no cambia el resultado:

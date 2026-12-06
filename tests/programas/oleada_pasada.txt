@@ -1,0 +1,15 @@
+── wave 1: init
+   level 0  mostrar
+vidas 3
+   level 1  reiniciar
+── wave 2: Line a
+   level 0  eco  changes: Pedidos
+   level 1  reiniciar
+── wave 3: Line b
+   level 0  eco  changes: Pedidos
+   level 1  reiniciar
+── wave 4: Line c
+   level 0  eco  changes: Pedidos
+   level 1  reiniciar  changes: Vidas
+   level 0  mostrar  (pass 2)
+vidas 3

@@ -203,6 +203,8 @@
 {"un nombre después de '", "a name after '"},
 {"los módulos se nombran con use, por ejemplo: use graphics", "modules are named with use, for example: use graphics"},
 {"el módulo '", "the module '"},
+{"  %-16s ↳ load %s despierta a %s, que va antes en el plan: corre en una segunda pasada de la oleada\n", "  %-16s ↳ load %s wakes %s, which comes earlier in the plan: it runs in a second pass of the wave\n"},
+{"  %-16s ↳ load %s despierta a %s, que van antes en el plan: corren en una segunda pasada de la oleada\n", "  %-16s ↳ load %s wakes %s, which come earlier in the plan: they run in a second pass of the wave\n"},
 {"' es un módulo, no un valor", "' is a module, not a value"},
 {"para usar algo suyo escribe ", "to use something from it write "},
 {".nombre", ".name"},
