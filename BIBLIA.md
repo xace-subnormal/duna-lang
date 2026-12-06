@@ -954,9 +954,10 @@ Probado en Linux x86-64 con musl y con glibc, más la variante del runtime sin
 código está, pero falta correr ahí `make test` (que necesita `timeout`, de
 coreutils).
 
-**Android**, con dos apps al estilo de LÖVE: un **ejecutor** (`dunac jit` con
-ventanas, OpenGL ES y toques) y un **IDE** (editor con los errores en vivo, proyectos
-y el tutorial), probados en un teléfono: ver [android/README.md](android/README.md).
+**Android**, con dos apps: un **ejecutor**, que corre archivos `.duna` (`dunac jit`)
+con ventanas, gráficos con OpenGL ES y pantalla táctil, y un **IDE**, para editar
+proyectos y correr sus programas. Probadas en un teléfono: ver
+[android/README.md](android/README.md).
 
 También con Termux (clang y LLVM de sus paquetes): ver [docs/termux.md](docs/termux.md).
 Funciona lo de consola; las ventanas y la GPU no. El runtime evita `aligned_alloc`

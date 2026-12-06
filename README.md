@@ -75,7 +75,7 @@ Todos los comandos y opciones: [BIBLIA.md](BIBLIA.md#comandos).
 
 ## Android
 
-Dos apps al estilo de LÖVE: un **ejecutor** (corre programas `.duna` con ventanas,
+Dos apps para Android: un **ejecutor** (corre programas `.duna` con ventanas,
 OpenGL ES y pantalla táctil) y un **IDE** (editor con los errores mientras se
 escribe, proyectos y el tutorial con cada programa listo para probar). Cómo
 compilarlas: [android/README.md](android/README.md).

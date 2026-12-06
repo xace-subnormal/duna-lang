@@ -1,8 +1,9 @@
 # Duna en Android
 
-Objetivo: dos apps al estilo de LÖVE. Un **ejecutor** con `dunac jit` y gráficos, que
-abre programas `.duna`, y un **IDE** (editor con CodeMirror en un WebView) que arma
-proyectos y los manda al ejecutor.
+Dos apps: un **ejecutor** con `dunac jit` y gráficos, que abre programas `.duna`, y
+un **IDE** (editor con CodeMirror en un WebView) que arma proyectos y los manda al
+ejecutor. La idea de separar así el ejecutor y el editor viene de LÖVE, pero es
+solo una inspiración: Duna no es compatible con la API de LÖVE ni con sus juegos.
 
 Estado: el **ejecutor** y el **IDE** funcionan (probados en un Galaxy A04s, Android
 14), con los errores marcados mientras se escribe.
