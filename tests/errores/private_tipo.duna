@@ -1,0 +1,4 @@
+// espera: 'caja.Secreto' is private to its module
+use "../programas/modulos/caja.duna"
+fn f(s: caja.Secreto) int = s.n
+init { print(0) }

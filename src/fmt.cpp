@@ -130,7 +130,8 @@ std::string formatSource(const std::string& src) {
         bool comment = c.empty();  // línea de solo comentario
         int extra = 0;
         if (!comment) {
-            if (depth == 0 && (startsWord(c, "process") || startsWord(c, "unsafe"))) inHeader = startsWith(c, "process") || c.find("process") != std::string::npos;
+            if (depth == 0 && (startsWord(c, "process") || startsWord(c, "unsafe") || startsWord(c, "private")))
+                inHeader = startsWith(c, "process") || c.find("process") != std::string::npos;
             if (depth == 0 && inHeader && (startsWord(c, "on") || startsWord(c, "read") || startsWord(c, "write") || startsWord(c, "update")))
                 extra = 1;
             else if (depth == 0 && startsWith(c, "=") && !startsWith(c, "==") && !startsWith(c, "=>"))

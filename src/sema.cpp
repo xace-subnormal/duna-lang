@@ -261,6 +261,23 @@ private:
         }
         return k;
     }
+    // private: una declaración privada solo se nombra desde el archivo que la declara.
+    bool hidden(bool priv, Loc decl, Loc use) const { return priv && !P.mods.empty() && modOf(decl) != modOf(use); }
+    bool hidden(const StructDecl* d, Loc use) const {
+        if (d && d->parent) d = d->parent;  // una variante es privada si su enum lo es
+        return d && hidden(d->isPrivate, d->loc, use);
+    }
+    bool hidden(const FnDecl* f, Loc use) const { return f && hidden(f->isPrivate, f->loc, use); }
+    bool hidden(const Slot* s, Loc use) const { return s && hidden(s->isPrivate, s->loc, use); }
+    bool hidden(const Arena* a, Loc use) const { return a && hidden(a->isPrivate, a->loc, use); }
+    bool hidden(const Process* p, Loc use) const { return p && hidden(p->isPrivate, p->loc, use); }
+    // Informa el uso de algo privado de otro módulo; devuelve si lo era.
+    template <class D> bool privateUse(const D* d, const std::string& shown, Loc use) {
+        if (!hidden(d, use)) return false;
+        diag.error(use, "'" + shown + M("' es privado de su módulo"),
+                   M("lo que se declara con private solo se puede usar dentro de su archivo"));
+        return true;
+    }
     void noModule(const std::string& q, Loc l) {
         std::vector<std::string> c;
         if (!P.mods.empty())
@@ -323,6 +340,7 @@ Type Sema::resolve(const TypeAnn& a) {
     else if (a.name == "string" && a.qual.empty()) el = STR;
     else if (structs.count(tk)) {
         StructDecl* d = structs[tk];
+        if (privateUse(d, (a.qual.empty() ? "" : a.qual + ".") + a.name, a.loc)) return ERR;
         if (d->state != 2) resolveStruct(d);
         el = d->isEnum ? Type::enumOf(d) : Type::structOf(d);
     } else {
@@ -420,7 +438,10 @@ std::vector<std::string> Sema::visibleNames() {
 Slot* Sema::findSlot(const std::string& name, const std::string& qual, Loc l, bool reportUnqualified) {
     if (!qual.empty() && aliasMod(qual, l) >= 0 && !arenas.count(own(qual, l))) {  // modulo.Dato
         auto it = slots.find(key(name, qual, l));
-        if (it != slots.end()) return it->second;
+        if (it != slots.end()) {
+            privateUse(it->second, qual + "." + name, l);  // se informa y se sigue con el dato
+            return it->second;
+        }
         if (reportUnqualified) diag.error(l, M("el módulo '") + qual + M("' no tiene un dato '") + name + "'");
         return nullptr;
     }
@@ -753,6 +774,7 @@ Type Sema::moduleName(Expr* e) {
     }
     if (fns.count(k) && fns[k]->isConst) {
         FnDecl* f = fns[k];
+        if (privateUse(f, shown, e->loc)) return ERR;
         if (f->state == 1) {
             diag.error(e->loc, M("la constante '") + shown + M("' depende de sí misma"));
             return ERR;
@@ -768,6 +790,7 @@ Type Sema::moduleName(Expr* e) {
     }
     if (variants.count(k)) {
         StructDecl* v = variants[k];
+        if (privateUse(v, shown, e->loc)) return ERR;
         if (!v->fields.empty()) {
             diag.error(e->loc, "'" + shown + M("' lleva datos: escribe ") + shown + "(...)");
             return ERR;
@@ -782,12 +805,12 @@ Type Sema::moduleName(Expr* e) {
     }
     std::vector<std::string> c;
     std::string pre = key("", e->qual, e->loc);
-    auto add = [&](const std::string& n) {
-        if (n.compare(0, pre.size(), pre) == 0) c.push_back(n.substr(pre.size()));
+    auto add = [&](const std::string& n, bool hid) {
+        if (!hid && n.compare(0, pre.size(), pre) == 0) c.push_back(n.substr(pre.size()));
     };
-    for (auto& kv : fns) add(kv.first);
-    for (auto& kv : slots) add(kv.first);
-    for (auto& kv : variants) add(kv.first);
+    for (auto& kv : fns) add(kv.first, hidden(kv.second, e->loc));
+    for (auto& kv : slots) add(kv.first, hidden(kv.second, e->loc));
+    for (auto& kv : variants) add(kv.first, hidden(kv.second, e->loc));
     std::string s = suggest(e->s, c);
     diag.error(e->loc, M("el módulo '") + e->qual + M("' no tiene '") + e->s + "'", s.empty() ? "" : M("¿quisiste decir '") + e->qual + "." + s + "'?");
     return ERR;
@@ -1352,9 +1375,16 @@ Type Sema::call(Expr* e, const Type* want) {
         diag.error(e->loc, "'" + e->s + M("' es un enum: crea una de sus variantes (") + names + ")");
         return ERR;
     }
-    if (sit != structs.end()) return construct(e, sit->second);
+    std::string callShown = e->qual.empty() ? e->s : e->qual + "." + e->s;
+    if (sit != structs.end()) {
+        if (privateUse(sit->second, callShown, e->loc)) return ERR;
+        return construct(e, sit->second);
+    }
     auto vit = variants.find(k);
-    if (vit != variants.end()) return construct(e, vit->second);
+    if (vit != variants.end()) {
+        if (privateUse(vit->second, callShown, e->loc)) return ERR;
+        return construct(e, vit->second);
+    }
     for (auto& n : e->argNames)
         if (!n.empty()) {
             diag.error(e->loc, M("solo la creación de structs acepta argumentos con nombre"),
@@ -1388,7 +1418,8 @@ Type Sema::call(Expr* e, const Type* want) {
         // Sugerencias con los nombres como se escriben desde este archivo.
         std::vector<std::string> c;
         std::string mine = own("", e->loc);
-        auto add = [&](const std::string& n) {
+        auto add = [&](const std::string& n, bool hid) {
+            if (hid) return;
             if (!e->qual.empty()) {
                 std::string pre = key("", e->qual, e->loc);
                 if (n.compare(0, pre.size(), pre) == 0) c.push_back(e->qual + "." + n.substr(pre.size()));
@@ -1401,8 +1432,8 @@ Type Sema::call(Expr* e, const Type* want) {
             }
         };
         if (e->qual.empty()) c.assign(BUILTINS.begin(), BUILTINS.end());
-        for (auto& kv : fns) add(kv.first);
-        for (auto& kv : structs) add(kv.first);
+        for (auto& kv : fns) add(kv.first, hidden(kv.second, e->loc));
+        for (auto& kv : structs) add(kv.first, hidden(kv.second, e->loc));
         std::string shown = e->qual.empty() ? e->s : e->qual + "." + e->s;
         std::string s = suggest(e->qual.empty() ? e->s : shown, c);
         if (s.empty() && e->qual.empty()) s = suggest(e->s, c);
@@ -1418,6 +1449,11 @@ Type Sema::call(Expr* e, const Type* want) {
         return ERR;
     }
     FnDecl* f = it->second;
+    if (privateUse(f, callShown, e->loc)) {
+        for (auto& a : e->a)
+            if (a->k != EK::Lambda) ex(a.get());
+        return ERR;
+    }
     std::vector<Type> pre(e->a.size());
     std::vector<bool> checked(e->a.size(), false);
     if (f->isGeneric()) {
@@ -1539,6 +1575,7 @@ Type Sema::fnArg(Expr* f, const std::vector<Type>& params, const std::string& wh
         auto it = fns.find(key(f->s, f->qual, f->loc));
         if (it != fns.end()) {
             FnDecl* fd = it->second;
+            if (privateUse(fd, (f->qual.empty() ? "" : f->qual + ".") + f->s, f->loc)) return ERR;
             if (fd->isGeneric()) {
                 diag.error(f->loc, "'" + fd->name + M("' es genérica, así que no se puede pasar por nombre"),
                            M("usa una función anónima: x => ") + fd->name + "(x)");
@@ -1959,6 +1996,7 @@ void Sema::stmt(Stmt* s) {
                 break;
             }
             auto it = arenas.find(ak);
+            if (it != arenas.end() && privateUse(it->second, (s->qual.empty() ? "" : s->qual + ".") + s->name, s->loc)) break;
             if (it == arenas.end()) {
                 std::vector<std::string> c;
                 for (auto& kv : arenas) c.push_back(kv.first);
@@ -2008,6 +2046,7 @@ void Sema::stmt(Stmt* s) {
                 break;
             }
             auto it = procs.find(pk);
+            if (it != procs.end() && privateUse(it->second, (s->qual.empty() ? "" : s->qual + ".") + s->name, s->loc)) break;
             if (it == procs.end()) {
                 std::vector<std::string> c;
                 for (auto& kv : procs) c.push_back(kv.first);
@@ -2612,6 +2651,7 @@ void Sema::run() {
             loadedSomewhere.insert(A.get());
         }
         for (auto& S : A->slots) {
+            if (A->isPrivate) S->isPrivate = true;
             if (S->name == "Time")
                 diag.error(S->loc, M("'Time' es un dato del sistema"), M("elige otro nombre"));
             auto prev = slots.find(S->name);
@@ -2737,7 +2777,9 @@ void Sema::run() {
         for (auto& pr : P.procs) {
             if (!pr->started) {
                 diag.warning(pr->loc, M("el proceso '") + pr->name + M("' nunca se inicia"),
-                             M("agrega 'start ") + pr->name + M("' en el bloque init"));
+                             hidden(pr.get(), P.initLoc)
+                                 ? M("es private: arráncalo con start desde un proceso de su módulo, o quita private")
+                                 : M("agrega 'start ") + pr->name + M("' en el bloque init"));
                 continue;
             }
             // Un proceso solo corre con sus arenas cargadas: si una nunca se carga, nunca corre.

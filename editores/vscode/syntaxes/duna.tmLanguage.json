@@ -31,7 +31,7 @@
         { "include": "#string" },
         { "include": "#rawstring" },
         { "name": "storage.type.declaration.duna", "match": "\\b(type|arena|data|fn|const|extern|process|init|use)\\b" },
-        { "name": "keyword.control.duna", "match": "\\b(if|else|match|try|on|read|write|update|load|unload|start|stop|let|var|unsafe|with)\\b" },
+        { "name": "keyword.control.duna", "match": "\\b(if|else|match|try|on|read|write|update|load|unload|start|stop|let|var|unsafe|with|private|as)\\b" },
         { "name": "keyword.operator.word.duna", "match": "\\b(and|or|not)\\b" },
         { "name": "constant.language.boolean.duna", "match": "\\b(true|false)\\b" },
         { "name": "support.type.duna", "match": "\\b(int|float|bool|string|i32|u8|f32|i64|f64|soa)\\b" },

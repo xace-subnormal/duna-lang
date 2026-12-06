@@ -137,6 +137,30 @@ Program Parser::program() {
                 u.alias = ident(M("el nombre con que se usará el módulo"));
             }
             P.uses.push_back(u);
+        } else if (cur().t == Tk::Ident && cur().s == "private" && T[p + 1].t == Tk::Kw) {
+            // private delante de una declaración ('private' no es palabra clave).
+            static const std::set<std::string> can = {"type", "arena", "fn", "const", "extern", "process", "unsafe"};
+            if (!can.count(T[p + 1].s))
+                fail(T[p + 1].loc, M("private va delante de type, arena, fn, const, extern o process"));
+            p++;
+            size_t ns = P.structs.size(), na = P.arenas.size(), nf = P.fns.size(), np = P.procs.size();
+            if (is("arena")) arena(P);
+            else if (is("type")) structDecl(P);
+            else if (is("fn")) fn(P, false);
+            else if (is("const")) constDecl(P);
+            else if (accept("extern")) {
+                if (!is("fn")) fail(cur().loc, M("se esperaba 'fn' después de extern"));
+                fn(P, true);
+            } else if (is("process")) process(P, false);
+            else {
+                p++;  // unsafe
+                if (!is("process")) fail(cur().loc, M("se esperaba 'process' después de unsafe"));
+                process(P, true);
+            }
+            for (size_t i = ns; i < P.structs.size(); i++) P.structs[i]->isPrivate = true;
+            for (size_t i = na; i < P.arenas.size(); i++) P.arenas[i]->isPrivate = true;
+            for (size_t i = nf; i < P.fns.size(); i++) P.fns[i]->isPrivate = true;
+            for (size_t i = np; i < P.procs.size(); i++) P.procs[i]->isPrivate = true;
         } else if (is("arena")) arena(P);
         else if (is("type")) structDecl(P);
         else if (is("fn")) fn(P, false);
@@ -227,10 +251,13 @@ void Parser::arena(Program& P) {
     skipSep();
     while (!is("}")) {
         if (atEnd()) fail(A->loc, M("falta '}' para cerrar la arena '") + A->name + "'");
+        bool priv = cur().t == Tk::Ident && cur().s == "private" && tokIs(T[p + 1], "data");
+        if (priv) p++;
         if (!is("data"))
             fail(cur().loc, M("dentro de una arena solo van declaraciones 'data', pero encontré ") + describe(cur()),
                  M("por ejemplo: data Contador: int = 0"));
         auto S = std::make_unique<Slot>();
+        S->isPrivate = priv;
         S->loc = cur().loc;
         p++;
         S->name = ident(M("el nombre del dato"));

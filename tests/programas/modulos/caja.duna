@@ -1,0 +1,34 @@
+// Módulo de prueba con declaraciones private: el programa usa solo lo público.
+private const LIMITE = 10
+private type Secreto { n: int }
+private type Modo { Rapido, Lento }
+
+private fn doble(x: int) int = x * 2
+
+fn publica(x: int) int = doble(x) + LIMITE
+fn secreto(n: int) int = Secreto(n).n + (match Rapido { Rapido => 0, Lento => 1 })
+
+arena Estado {
+    data Visible: int = 0
+    private data Interno: int = 1
+}
+
+private arena Oculta {
+    data Escondido: int = 5
+}
+
+private process cuidar
+    on   changed(Interno)
+    read Interno
+= print("interno", Interno)
+
+process mover
+    on     changed(Visible)
+    read   Visible
+    update Interno
+= Visible + Interno
+
+process arrancar
+    on   changed(Visible)
+    read Visible
+= { start cuidar }

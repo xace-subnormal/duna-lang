@@ -84,6 +84,7 @@ struct Stmt {
 struct Slot {
     std::string name;
     Loc loc;
+    bool isPrivate = false;  // private data (o de una arena private)
     TypeAnn ann;
     Type ty;
     ExprP init;
@@ -99,6 +100,7 @@ struct Slot {
 struct Arena {
     std::string name;
     Loc loc;
+    bool isPrivate = false;
     std::vector<std::unique_ptr<Slot>> slots;
     int id = 0;
     bool isSystem = false;  // la arena Sistema: datos que escribe el runtime
@@ -132,6 +134,7 @@ struct Param {
 struct FnDecl {
     std::string name;
     Loc loc;
+    bool isPrivate = false;
     std::vector<Param> params;
     TypeAnn retAnn;
     Type ret;
@@ -174,6 +177,7 @@ struct NameRef {
 struct Process {
     std::string name;
     Loc loc;
+    bool isPrivate = false;
     std::vector<Trigger> triggers;
     std::vector<NameRef> reads, writes, updates;
     ExprP body;
