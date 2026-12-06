@@ -1,4 +1,4 @@
-// espera: solo se puede escribir con [i] = a través de un puntero
+// espera: writing with [i] = is only possible through a pointer
 init {
     let xs = [1, 2]
     xs[0] = 5

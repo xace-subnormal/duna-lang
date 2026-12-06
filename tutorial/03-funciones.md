@@ -163,9 +163,9 @@ funciones no puede llamarse a sí misma.
 
 ## Ejercicios
 
-1. Escribe `fn gcd(a: int, b: int) int` con el algoritmo de Euclides: el máximo
+1. Escribe `fn mcd(a: int, b: int) int` con el algoritmo de Euclides: el máximo
    común divisor de `a` y `b` es `a` si `b` es 0, y si no, el de `b` y `a % b`.
-   ¿Es recursión de cola? Prueba con `gcd(84, 36)`.
+   ¿Es recursión de cola? Prueba con `mcd(84, 36)`.
    ([solución](soluciones/03-mcd.duna))
 2. Escribe `fn dia(n: int) string` que devuelva el nombre del día de la semana
    (1 es lunes) con `match`, y `"no existe"` para otros números.

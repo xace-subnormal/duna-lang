@@ -40,6 +40,7 @@
 #include "parser.h"
 #include "sema.h"
 #include "sistema.h"
+#include "idioma.h"
 #include "vivo.h"
 
 static std::string exeDir();
@@ -63,33 +64,70 @@ static std::string rtPath() {
 }
 
 static int usage() {
-    fprintf(stderr,
-            "uso: dunac <comando> programa.duna [opciones]\n\n"
-            "comandos:\n"
-            "  run     compila y ejecuta el programa\n"
-            "  build   genera un ejecutable (-o nombre para elegir el nombre)\n"
-            "  check   solo revisa errores\n"
-            "  ir      muestra el LLVM IR generado (--opt para verlo optimizado)\n"
-            "  plan    muestra en qué orden corren los procesos y cuáles van en paralelo\n"
-            "  mlir    emite las fn numéricas en el dialecto MLIR duna (ver mlir/)\n"
-            "  fmt     formatea el código (-w para reescribir el archivo)\n"
-            "  lsp     servidor LSP por stdin/stdout (dunac lsp, sin archivo): errores y formato\n\n"
-            "opciones:\n"
-            "  -o <archivo>   nombre del ejecutable\n"
-            "  -O0            sin optimizaciones\n"
-            "  -g             información de depuración (DWARF) con las líneas del programa\n"
-            "  -march=native  usa todas las instrucciones de este procesador (el ejecutable\n"
-            "                 puede no andar en otro)\n"
-            "  -l<lib>        enlaza una biblioteca de C (para extern fn)\n"
-            "  -- args...     (run) argumentos para el programa: dato Args\n"
-            "  --tsan         instrumenta con ThreadSanitizer para buscar carreras de datos\n"
-            "  --live         (run, experimental) recarga en caliente: al guardar un archivo,\n"
-            "                 recompila y sigue con el código nuevo, conservando las arenas\n"
-            "                 que escriben los procesos\n"
-            "  --target=<t>   genera para otro sistema de la misma arquitectura, por ejemplo\n"
-            "                 x86_64-w64-windows-gnu (enlaza con DUNA_CC y el runtime de DUNA_RT;\n"
-            "                 run lo ejecuta con DUNA_RUNNER, por ejemplo wine)\n\n"
-            "al ejecutar, DUNA_THREADS=n fija la cantidad de hilos (1 = secuencial)\n");
+    if (spanish())
+        fprintf(stderr, "%s",
+                "uso: dunac <comando> programa.duna [opciones]\n"
+                "\n"
+                "comandos:\n"
+                "  run     compila y ejecuta el programa\n"
+                "  build   genera un ejecutable (-o nombre para elegir el nombre)\n"
+                "  check   solo revisa errores\n"
+                "  ir      muestra el LLVM IR generado (--opt para verlo optimizado)\n"
+                "  plan    muestra en qué orden corren los procesos y cuáles van en paralelo\n"
+                "  mlir    emite las fn numéricas en el dialecto MLIR duna (ver mlir/)\n"
+                "  fmt     formatea el código (-w para reescribir el archivo)\n"
+                "  lsp     servidor LSP por stdin/stdout (dunac lsp, sin archivo): errores y formato\n"
+                "\n"
+                "opciones:\n"
+                "  -o <archivo>   nombre del ejecutable\n"
+                "  -O0            sin optimizaciones\n"
+                "  -g             información de depuración (DWARF) con las líneas del programa\n"
+                "  -march=native  usa todas las instrucciones de este procesador (el ejecutable\n"
+                "                 puede no andar en otro)\n"
+                "  -l<lib>        enlaza una biblioteca de C (para extern fn)\n"
+                "  -- args...     (run) argumentos para el programa: dato Args\n"
+                "  --tsan         instrumenta con ThreadSanitizer para buscar carreras de datos\n"
+                "  --live         (run, experimental) recarga en caliente: al guardar un archivo,\n"
+                "                 recompila y sigue con el código nuevo, conservando las arenas\n"
+                "                 que escriben los procesos\n"
+                "  --lang=<es|en> idioma de los mensajes (por omisión, el del sistema; también DUNA_LANG)\n"
+                "  --target=<t>   genera para otro sistema de la misma arquitectura, por ejemplo\n"
+                "                 x86_64-w64-windows-gnu (enlaza con DUNA_CC y el runtime de DUNA_RT;\n"
+                "                 run lo ejecuta con DUNA_RUNNER, por ejemplo wine)\n"
+                "\n"
+                "al ejecutar, DUNA_THREADS=n fija la cantidad de hilos (1 = secuencial)\n");
+    else
+        fprintf(stderr, "%s",
+                "usage: dunac <command> program.duna [options]\n"
+                "\n"
+                "commands:\n"
+                "  run     compiles and runs the program\n"
+                "  build   builds an executable (-o name to choose its name)\n"
+                "  check   only checks for errors\n"
+                "  ir      shows the generated LLVM IR (--opt to see it optimized)\n"
+                "  plan    shows the order in which processes run and which run in parallel\n"
+                "  mlir    emits the numeric fns in the duna MLIR dialect (see mlir/)\n"
+                "  fmt     formats the code (-w to rewrite the file)\n"
+                "  lsp     LSP server over stdin/stdout (dunac lsp, no file): errors and formatting\n"
+                "\n"
+                "options:\n"
+                "  -o <file>      name of the executable\n"
+                "  -O0            no optimizations\n"
+                "  -g             debug information (DWARF) with the program's lines\n"
+                "  -march=native  uses every instruction of this processor (the executable\n"
+                "                 may not work on another one)\n"
+                "  -l<lib>        links a C library (for extern fn)\n"
+                "  -- args...     (run) arguments for the program: data Args\n"
+                "  --tsan         instruments with ThreadSanitizer to look for data races\n"
+                "  --live         (run, experimental) hot reload: when a file is saved, it\n"
+                "                 recompiles and continues with the new code, keeping the arenas\n"
+                "                 written by processes\n"
+                "  --lang=<es|en> language of the messages (by default, the system's; also DUNA_LANG)\n"
+                "  --target=<t>   builds for another system of the same architecture, for example\n"
+                "                 x86_64-w64-windows-gnu (links with DUNA_CC and the runtime in DUNA_RT;\n"
+                "                 run executes it with DUNA_RUNNER, for example wine)\n"
+                "\n"
+                "when running, DUNA_THREADS=n sets the number of threads (1 = sequential)\n");
     return 2;
 }
 
@@ -108,8 +146,8 @@ static std::string tempPath(const char* suffix) { return sys::tempFile(suffix); 
 static std::string targetTriple;
 
 [[noreturn]] static void internal(const std::string& what) {
-    fprintf(stderr, "dunac: error interno del compilador: %s\n", what.c_str());
-    fprintf(stderr, "esto es un bug de dunac; puedes ver el IR con 'dunac ir'\n");
+    fprintf(stderr, M("dunac: error interno del compilador: %s\n"), what.c_str());
+    fprintf(stderr, M("esto es un bug de dunac; puedes ver el IR con 'dunac ir'\n"));
     exit(3);
 }
 
@@ -124,23 +162,23 @@ static std::string backend(const std::string& ir, int optLevel, const std::strin
 
     llvm::LLVMContext ctx;
     llvm::SMDiagnostic err;
-    std::unique_ptr<llvm::Module> M = llvm::parseAssemblyString(ir, err, ctx);
-    if (!M) {
+    std::unique_ptr<llvm::Module> mod = llvm::parseAssemblyString(ir, err, ctx);
+    if (!mod) {
         std::string s;
         llvm::raw_string_ostream os(s);
         err.print("dunac", os);
-        internal("IR inválido\n" + s);
+        internal(M("IR inválido\n") + s);
     }
     {
         std::string s;
         llvm::raw_string_ostream os(s);
-        if (llvm::verifyModule(*M, &os)) internal("el IR no pasa la verificación\n" + s);
+        if (llvm::verifyModule(*mod, &os)) internal(M("el IR no pasa la verificación\n") + s);
     }
 
     llvm::Triple triple(targetTriple.empty() ? llvm::sys::getDefaultTargetTriple() : targetTriple);
     std::string terr;
     const llvm::Target* target = llvm::TargetRegistry::lookupTarget(triple, terr);
-    if (!target) internal("no encontré el target nativo: " + terr);
+    if (!target) internal(M("no encontré el target nativo: ") + terr);
     llvm::TargetOptions opts;
     std::string cpu = "generic", features;
     if (native) {
@@ -151,11 +189,11 @@ static std::string backend(const std::string& ir, int optLevel, const std::strin
     std::unique_ptr<llvm::TargetMachine> TM(target->createTargetMachine(
         triple, cpu, features, opts, llvm::Reloc::PIC_, std::nullopt,
         optLevel > 0 ? llvm::CodeGenOptLevel::Default : llvm::CodeGenOptLevel::None));
-    M->setTargetTriple(triple);
-    M->setDataLayout(TM->createDataLayout());
+    mod->setTargetTriple(triple);
+    mod->setDataLayout(TM->createDataLayout());
 
     if (tsan)
-        for (llvm::Function& F : *M)
+        for (llvm::Function& F : *mod)
             if (!F.isDeclaration()) F.addFnAttr(llvm::Attribute::SanitizeThread);
 
     if (optLevel > 0 || tsan) {
@@ -175,22 +213,22 @@ static std::string backend(const std::string& ir, int optLevel, const std::strin
             MPM.addPass(llvm::ModuleThreadSanitizerPass());
             MPM.addPass(llvm::createModuleToFunctionPassAdaptor(llvm::ThreadSanitizerPass()));
         }
-        MPM.run(*M, MAM);
+        MPM.run(*mod, MAM);
     }
 
     if (!objPath.empty()) {
         std::error_code ec;
         llvm::raw_fd_ostream out(objPath, ec, llvm::sys::fs::OF_None);
-        if (ec) internal("no pude escribir " + objPath + ": " + ec.message());
+        if (ec) internal(M("no pude escribir ") + objPath + ": " + ec.message());
         llvm::legacy::PassManager pm;
         if (TM->addPassesToEmitFile(pm, out, nullptr, llvm::CodeGenFileType::ObjectFile))
-            internal("el target no puede emitir objetos");
-        pm.run(*M);
+            internal(M("el target no puede emitir objetos"));
+        pm.run(*mod);
         out.flush();
     }
     std::string s;
     llvm::raw_string_ostream os(s);
-    M->print(os, nullptr);
+    mod->print(os, nullptr);
     return s;
 }
 
@@ -205,13 +243,12 @@ static std::string trigText(const Trigger& t) {
 }
 
 static void plan(Program& P) {
-    printf("Plan de ejecución: en cada oleada los niveles corren en orden; los procesos\n"
-           "de un mismo nivel no comparten datos escritos y corren en paralelo.\n");
+    printf("%s", M("Plan de ejecución: en cada oleada los niveles corren en orden; los procesos\nde un mismo nivel no comparten datos escritos y corren en paralelo.\n"));
     int lvl = -1;
     for (Process* pr : P.order) {
         if (pr->level != lvl) {
             lvl = pr->level;
-            printf("\nnivel %d\n", lvl);
+            printf(M("\nnivel %d\n"), lvl);
         }
         std::string on, rw;
         for (auto& t : pr->triggers) on += (on.empty() ? "" : ", ") + trigText(t);
@@ -224,9 +261,9 @@ static void plan(Program& P) {
         names("write", pr->writes);
         names("update", pr->updates);
         printf("  %-16s on %-22s %s\n", pr->name.c_str(), on.c_str(), rw.c_str());
-        if (!pr->exclusive.empty()) printf("  %-16s ↳ corre solo: %s\n", "", pr->exclusive.c_str());
+        if (!pr->exclusive.empty()) printf(M("  %-16s ↳ corre solo: %s\n"), "", pr->exclusive.c_str());
     }
-    if (P.order.empty()) printf("\n(no hay procesos)\n");
+    if (P.order.empty()) printf(M("\n(no hay procesos)\n"));
 }
 
 // Lexer, parser (con los módulos de use) y análisis. Los errores quedan en diag.
@@ -246,8 +283,8 @@ static Program frontend(const std::string& file, const std::string& src) {
             std::string r = sys::fullPath(path);
             std::ifstream mi(path, std::ios::binary);
             if (r.empty() || !mi) {
-                diag.error(u.loc, u.isStd ? "no existe el módulo '" + u.path + "' en la biblioteca estándar (" + libDir() + ")"
-                                          : "no pude abrir '" + path + "'");
+                diag.error(u.loc, u.isStd ? M("no existe el módulo '") + u.path + M("' en la biblioteca estándar (") + libDir() + ")"
+                                          : M("no pude abrir '") + path + "'");
                 continue;
             }
             if (!loaded.insert(r).second) continue;
@@ -255,7 +292,7 @@ static Program frontend(const std::string& file, const std::string& src) {
             ms << mi.rdbuf();
             int idx = diag.addFile(path, ms.str());
             Program Q = parse(lex(ms.str(), idx));
-            if (Q.init) diag.error(Q.initLoc, "un módulo no puede tener init", "init va en el programa principal");
+            if (Q.init) diag.error(Q.initLoc, M("un módulo no puede tener init"), M("init va en el programa principal"));
             for (auto& x : Q.uses) P.uses.push_back(x);
             for (auto& x : Q.structs) P.structs.push_back(std::move(x));
             for (auto& x : Q.arenas) P.arenas.push_back(std::move(x));
@@ -302,6 +339,7 @@ static int realMain(int argc, char** argv) {
         else if (a == "-march=native") native = true;
         else if (a == "--tsan") tsan = true;
         else if (a == "--live") vivoMode = true;
+        else if (a.compare(0, 7, "--lang=") == 0) setLanguage(a.substr(7));
         else if (a.compare(0, 9, "--target=") == 0) targetTriple = a.substr(9);
         else if (a.size() > 2 && a.compare(0, 2, "-l") == 0) libs.push_back(a);
         else if (!a.empty() && a[0] == '-') return usage();
@@ -311,7 +349,7 @@ static int realMain(int argc, char** argv) {
 
     std::ifstream in(file, std::ios::binary);
     if (!in) {
-        fprintf(stderr, "dunac: no pude abrir '%s'\n", file.c_str());
+        fprintf(stderr, M("dunac: no pude abrir '%s'\n"), file.c_str());
         return 1;
     }
     std::stringstream ss;
@@ -338,8 +376,8 @@ static int realMain(int argc, char** argv) {
 
     Program P = frontend(file, src);
     if (diag.errors > 0) {
-        fprintf(stderr, "%d %s", diag.errors, diag.errors == 1 ? "error" : "errores");
-        if (diag.warnings) fprintf(stderr, ", %d %s", diag.warnings, diag.warnings == 1 ? "aviso" : "avisos");
+        fprintf(stderr, "%d %s", diag.errors, diag.errors == 1 ? "error" : M("errores"));
+        if (diag.warnings) fprintf(stderr, ", %d %s", diag.warnings, diag.warnings == 1 ? M("aviso") : M("avisos"));
         fprintf(stderr, "\n");
         return 1;
     }
@@ -360,7 +398,7 @@ static int realMain(int argc, char** argv) {
         return vivo(sys::exePath(), file, diag.files, opciones, progArgs);
     }
     if (cmd == "check") {
-        fprintf(stderr, "sin errores%s\n", diag.warnings ? (", " + std::to_string(diag.warnings) + " aviso(s)").c_str() : "");
+        fprintf(stderr, M("sin errores%s\n"), diag.warnings ? (", " + std::to_string(diag.warnings) + M(" aviso(s)")).c_str() : "");
         return 0;
     }
 
@@ -408,7 +446,7 @@ static int realMain(int argc, char** argv) {
     int rc = runCmd(link);
     remove(obj.c_str());
     if (rc != 0) {
-        fprintf(stderr, "dunac: falló el enlazado (¿existe %s?)\n", rt.c_str());
+        fprintf(stderr, M("dunac: falló el enlazado (¿existe %s?)\n"), rt.c_str());
         return 1;
     }
     if (!run) return 0;
@@ -428,7 +466,10 @@ static int realMain(int argc, char** argv) {
 int main(int argc, char** argv) {
     static std::vector<std::string> args = sys::setup(argc, argv);
     static std::vector<char*> ptrs;
-    for (auto& x : args) ptrs.push_back(x.data());
+    for (auto& x : args) {
+        if (x.compare(0, 7, "--lang=") == 0) setLanguage(x.substr(7));  // antes de cualquier mensaje
+        ptrs.push_back(x.data());
+    }
     ptrs.push_back(nullptr);
     struct Args { int argc; char** argv; } a{(int)args.size(), ptrs.data()};
     return sys::withBigStack(size_t(512) << 20, [](void* p) {

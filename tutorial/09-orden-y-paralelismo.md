@@ -202,7 +202,7 @@ paso a paso a una solución. Para eso existe `unsafe process` (capítulo 13).
 
 ## Ejercicios
 
-1. Agrega al programa de este capítulo un proceso `minimo` y otro `mean`.
+1. Agrega al programa de este capítulo un proceso `minimo` y otro `promedio`.
    Mira con `dunac plan` en qué nivel quedan, y comprueba con `DUNA_THREADS=1` y
    `DUNA_THREADS=8` que la salida no cambia.
    ([solución](soluciones/09-estadisticas.duna))

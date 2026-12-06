@@ -24,7 +24,7 @@ el proceso corra, corre una sola vez con el último valor.
 repita. Los valores esperan en una cola hasta que el proceso los atiende.
 
 ```duna
-arena Box {
+arena Caja {
     data Pago: int = 0
     data Paso: int = 0
 }
@@ -51,7 +51,7 @@ process eventos
 = print("    each ve", Pago)
 
 init {
-    load Box
+    load Caja
     start cobrar
     start estado
     start eventos
@@ -190,8 +190,8 @@ lo que escribió.
 
 ## Ejercicios
 
-1. Simula un semáforo: un dato `Luz` que pasa por `"green"`, `"amarillo"` y
-   `"red"` en cada tick, y un proceso con `when(Luz == "red")` que cuente
+1. Simula un semáforo: un dato `Luz` que pasa por `"verde"`, `"amarillo"` y
+   `"rojo"` en cada tick, y un proceso con `when(Luz == "rojo")` que cuente
    cuántas veces se puso en rojo. Termina tras 7 cambios de luz.
    ([solución](soluciones/08-semaforo.duna))
 2. En el ejemplo de la caja, agrega un dato `Total` que sume todos los pagos.

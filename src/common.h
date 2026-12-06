@@ -5,6 +5,8 @@
 #include <string>
 #include <vector>
 
+#include "idioma.h"
+
 struct Loc {
     int line = 0, col = 0;
     int file = 0;  // índice en diag.files (0: el programa principal)

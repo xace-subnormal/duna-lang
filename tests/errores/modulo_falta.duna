@@ -1,3 +1,3 @@
-// espera: no existe el módulo 'matematicas' en la biblioteca estándar
+// espera: there is no module 'matematicas' in the standard library (/home/xace/Proyectos/duna/build/../lib)
 use matematicas
 init { print(1) }

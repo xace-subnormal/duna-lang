@@ -1,4 +1,4 @@
-// espera: '*' entre dos structs no está definido
+// espera: '*' between two structs is not defined
 type Vec2 { x: float, y: float }
 fn f(a: Vec2, b: Vec2) Vec2 = a * b
 init { print(f(Vec2(1.0, 2.0), Vec2(3.0, 4.0))) }

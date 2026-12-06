@@ -1,4 +1,4 @@
-// espera: no declara dónde guardarlo
+// espera: the body of the process produces a value (int), but it does not declare where to store it
 arena X {
     data A: int = 0
 }

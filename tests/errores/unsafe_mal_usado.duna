@@ -1,2 +1,2 @@
-// espera: se esperaba 'process' después de unsafe
+// espera: expected 'process' after unsafe
 unsafe fn f() int = 1

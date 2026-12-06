@@ -1,4 +1,4 @@
-// espera: un dato no puede ser !int
+// espera: a data cannot be !int
 arena A {
     data X: !int = 0
 }

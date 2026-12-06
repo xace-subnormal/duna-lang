@@ -208,7 +208,7 @@ proyecto.
 Ya conoces todo el lenguaje y su biblioteca. Para seguir:
 
 - `examples/` tiene programas más grandes: un pong en la terminal, un chat por
-  red, una simulación de partículas y, con ventana, `window.duna` y Bastión
+  red, una simulación de partículas y, con ventana, `ventana.duna` y Bastión
   (`bastion/`), un juego de disparos en 3D.
 - `lib/` es la biblioteca estándar, escrita en Duna.
 - El `README.md` del proyecto es la referencia completa del lenguaje.

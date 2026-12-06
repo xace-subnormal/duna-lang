@@ -290,7 +290,7 @@ int lspMain(const std::function<void(const std::string&, const std::string&)>& c
             reply("[{\"range\":{\"start\":{\"line\":0,\"character\":0},\"end\":{\"line\":" + std::to_string(lines + 1) +
                   ",\"character\":0}},\"newText\":" + esc(f) + "}]");
         } else if (id.k != Json::Null) {
-            send("{\"jsonrpc\":\"2.0\",\"id\":" + id.raw + ",\"error\":{\"code\":-32601,\"message\":\"no implementado\"}}");
+            send("{\"jsonrpc\":\"2.0\",\"id\":" + id.raw + ",\"error\":{\"code\":-32601,\"message\":\"not implemented\"}}");
         }
     }
 }

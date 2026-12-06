@@ -1,2 +1,2 @@
-// espera: falta '}' para cerrar la interpolación
+// espera: missing '}' to close the interpolation
 init { print("hola {nombre") }

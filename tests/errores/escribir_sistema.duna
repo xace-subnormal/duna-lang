@@ -1,4 +1,4 @@
-// espera: 'Line' lo escribe el sistema; los procesos solo pueden leerlo
+// espera: 'Line' is written by the system; processes can only read it
 arena A {
     data X: int = 0
 }

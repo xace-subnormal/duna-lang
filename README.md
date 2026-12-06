@@ -12,6 +12,12 @@ make test                             # ejemplos + pruebas de errores
 ¿Primera vez con Duna? Empieza por el tutorial [Duna: de cero a experto](tutorial/README.md):
 15 capítulos con ejercicios, desde el primer `print` hasta un juego de la vida en paralelo.
 
+**Idioma.** El lenguaje se escribe en inglés: las palabras clave, los datos del
+sistema (`Screen`, `Keys`, `Frame`...), las funciones incorporadas y la biblioteca
+estándar. Los mensajes de error salen en inglés, o en español si el sistema está en
+español (`LANG=es_...`); `DUNA_LANG=es` o `--lang=es` (y `en`) lo eligen a mano.
+Esta documentación y el tutorial están en español, con los mensajes en español.
+
 ### Instalación
 
 Hace falta LLVM 21 o 23 con sus archivos de desarrollo (`llvm-config` en el PATH), un
@@ -40,6 +46,7 @@ el editor, ver `editores/` (Vim y VS Code) y `dunac lsp`.
 | `-O0`                            | desactiva las optimizaciones                |
 | `-march=native`                  | usa todas las instrucciones de este procesador (AVX2, AVX-512...) |
 | `-lfoo`                          | enlaza una biblioteca de C (para `extern fn`) |
+| `--lang=es` / `--lang=en`        | idioma de los mensajes (también `DUNA_LANG`; por omisión, el del sistema) |
 
 Al ejecutar, `DUNA_THREADS=n` fija la cantidad de hilos (`1` = todo secuencial).
 
@@ -270,7 +277,7 @@ sin slices intermedios; LLVM además suele vectorizarla. Puedes verlo con
 | `Connections: int` | clientes conectados | `on changed(Connections)` |
 
 `listen(puerto)` abre un puerto TCP (solo en esta máquina, 127.0.0.1);
-`send(cliente, text)` le escribe una línea a un cliente y `broadcast(text)`, a
+`send(client, text)` le escribe una línea a un cliente y `broadcast(text)`, a
 todos. Un programa no puede leer `Line` y `Key` a la vez. Mientras haya
 entrada por leer, un puerto abierto o ticks activos, el programa sigue corriendo.
 Con `Key`, la terminal pasa a modo raw y se restaura al terminar. Ver
@@ -291,7 +298,7 @@ llama a ninguna biblioteca de C ni usa `unsafe`.
 | `Frame: FrameInfo` | `{ number: int, dt: float }`, una vez por cuadro del monitor | `on changed(Frame)` |
 | `Screen: []i32` | la escribe el programa: ancho × alto colores `0xRRGGBB` | `write Screen` |
 | `Keys: []string` | las teclas apretadas ahora, por posición física (`"w"`, `"space"`, `"shift"`, `"ctrl"`...) | `read Keys` |
-| `Mouse: MouseState` | `{ x, y, dx, dy: float, izquierdo, derecho, middle: bool, wheel: int }`, en píxeles de `Screen` | `read Mouse` |
+| `Mouse: MouseState` | `{ x, y, dx, dy: float, left, right, middle: bool, wheel: int }`, en píxeles de `Screen` | `read Mouse` |
 
 `window(titulo, ancho, alto)` (en `init` o en un proceso) abre la ventana con ese
 tamaño lógico, escalada al mayor múltiplo entero que entre en el monitor. Con la
@@ -312,7 +319,7 @@ Dos bibliotecas, escritas en Duna:
   `scale_color`...), imágenes y texturas (`Image`, `sample`) y texto con una
   fuente propia de 5 × 7 con acentos, ñ, ¿ y ¡ (`text`, `over_text`).
 - **`use three`**: 3D por software (para 3D en la tarjeta gráfica, ver
-  [GPU: sandstorm](#gpu-sandstorm)). `dibujar3d(triangulos, camara, ancho, alto,
+  [GPU: sandstorm](#gpu-sandstorm)). `draw3d(triangulos, camara, ancho, alto,
   sombrear)` recorta contra el plano cercano, descarta las caras de espaldas, parte
   la pantalla en bloques de 32 × 32 y, en cada píxel, se queda con el triángulo más
   cercano y llama a `sombrear(Fragment)`: el sombreador es una función tuya que
@@ -320,7 +327,7 @@ Dos bibliotecas, escritas en Duna:
   `t`) para mapas de luz, con corrección de perspectiva. `box_triangles`
   arma mundos con cajas.
 
-Ejemplos: `examples/window.duna` (fondo animado, el ratón y las teclas, en unas 80
+Ejemplos: `examples/ventana.duna` (fondo animado, el ratón y las teclas, en unas 80
 líneas) y **`examples/bastion/`**, un juego de disparos en primera persona al
 estilo de Quake: nivel de cajas con mapas de luz horneados con sombras al cargar,
 luces dinámicas, centinelas que te persiguen y disparan, botiquines, lava, HUD,
@@ -388,7 +395,7 @@ en modo GPU si el programa escribe `Gpu` o `Drawing`.
 
 La biblioteca trae matrices (`camera_matrix` con la `Camera` de `three`,
 `translation_matrix`, `rotation_y`, `matrix_mul`...), mallas desde los triángulos
-y las cajas de `three` (`mesh_of_boxes`, `cube_mesh`), `texture_of(Image, suave)`,
+y las cajas de `three` (`mesh_of_boxes`, `cube_mesh`), `texture_of(Image, smooth)`,
 y un sombreador listo con textura, una luz, transparencia y copias:
 `basic_shader()`, `basic_draw` y `instanced_draw` (con un `[]Instance`: posición,
 giro, escala y color de cada una). Los colores llevan la transparencia en el byte
@@ -734,6 +741,9 @@ src/fmt.cpp       dunac fmt: sangría y espacios
 src/lsp.cpp       dunac lsp: diagnósticos y formato por JSON-RPC
 src/vivo.cpp      dunac run --live: vigila los archivos, recompila y relanza
 src/sistema.cpp   lo que cambia entre sistemas: procesos, rutas y argumentos
+src/idioma.cpp    el idioma de los mensajes: M("texto en español") da su traducción de
+                  src/mensajes_en.inc si el idioma es inglés (el runtime, igual, con
+                  runtime/mensajes_en.inc)
 runtime/duna_rt.c arenas, planificador por niveles con pool de hilos, ticks, colas de each,
                   fallos (setjmp/longjmp) y supervisor, print, archivos y recarga en caliente
 runtime/ventana.c la ventana: carga SDL3 al abrirla y publica Frame, Keys y Mouse

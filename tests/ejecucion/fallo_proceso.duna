@@ -1,4 +1,4 @@
-// espera: (proceso 'malo'): línea 14: índice 4 fuera de rango (el slice tiene 3 elementos); el proceso se detiene
+// espera: line 14: index 4 out of range (the slice has 3 elements); the process stops
 // El proceso que falla se detiene; el resto del programa sigue y termina con 101.
 arena A {
     data Paso: int = 0

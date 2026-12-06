@@ -14,10 +14,10 @@ std::string describe(const Token& t) {
     switch (t.t) {
         case Tk::Ident: return "'" + t.s + "'";
         case Tk::Int:
-        case Tk::Float: return "el número " + t.s;
-        case Tk::Str: return "un texto";
-        case Tk::NL: return "un salto de línea";
-        case Tk::End: return "el final del archivo";
+        case Tk::Float: return M("el número ") + t.s;
+        case Tk::Str: return M("un texto");
+        case Tk::NL: return M("un salto de línea");
+        case Tk::End: return M("el final del archivo");
         default: return "'" + t.s + "'";
     }
 }
@@ -125,7 +125,7 @@ static std::vector<Token> lexRaw(const std::string& src, int line0, int col0) {
                 t.t = Tk::Int;
                 t.i = strtoll(num.c_str(), nullptr, 10);
                 if (errno == ERANGE)
-                    lexFail(loc, "el número " + num + " no cabe en un int de 64 bits");
+                    lexFail(loc, M("el número ") + num + M(" no cabe en un int de 64 bits"));
             }
             raw.push_back(t);
             continue;
@@ -148,7 +148,7 @@ static std::vector<Token> lexRaw(const std::string& src, int line0, int col0) {
             adv();
             std::string s;
             while (true) {
-                if (i >= n) lexFail(loc, "texto sin cerrar", "agrega '`' al final del texto");
+                if (i >= n) lexFail(loc, M("texto sin cerrar"), M("agrega '`' al final del texto"));
                 if (src[i] == '`') { adv(); break; }
                 if (src[i] != '\r') s += src[i];
                 adv();
@@ -177,7 +177,7 @@ static std::vector<Token> lexRaw(const std::string& src, int line0, int col0) {
             };
             while (true) {
                 if (i >= n || src[i] == '\n')
-                    lexFail(loc, "texto sin cerrar", "agrega '\"' al final del texto");
+                    lexFail(loc, M("texto sin cerrar"), M("agrega '\"' al final del texto"));
                 char d = src[i];
                 if (d == '"') { adv(); break; }
                 if ((d == '{' || d == '}') && i + 1 < n && src[i + 1] == d) {  // {{ y }} son llaves literales
@@ -187,7 +187,7 @@ static std::vector<Token> lexRaw(const std::string& src, int line0, int col0) {
                     continue;
                 }
                 if (d == '}')
-                    lexFail({line, col}, "'}' sin '{' dentro del texto", "para escribir una llave usa }}");
+                    lexFail({line, col}, M("'}' sin '{' dentro del texto"), M("para escribir una llave usa }}"));
                 if (d == '{') {
                     Loc open{line, col};
                     textPart();
@@ -203,11 +203,11 @@ static std::vector<Token> lexRaw(const std::string& src, int line0, int col0) {
                         adv();
                     }
                     if (i >= n || src[i] != '}')
-                        lexFail(open, "falta '}' para cerrar la interpolación", "para escribir una llave usa {{");
+                        lexFail(open, M("falta '}' para cerrar la interpolación"), M("para escribir una llave usa {{"));
                     std::string code = src.substr(start, i - start);
                     adv();
                     if (code.find_first_not_of(" \t") == std::string::npos)
-                        lexFail(open, "interpolación vacía", "escribe una expresión entre las llaves: {x}");
+                        lexFail(open, M("interpolación vacía"), M("escribe una expresión entre las llaves: {x}"));
                     std::vector<Token> sub = lexRaw(code, inner.line, inner.col);
                     sub.pop_back();  // End
                     if (!parts.empty()) parts.push_back(tok(Tk::Punct, "+", open));
@@ -219,7 +219,7 @@ static std::vector<Token> lexRaw(const std::string& src, int line0, int col0) {
                 }
                 if (d == '\\') {
                     adv();
-                    if (i >= n) lexFail(loc, "texto sin cerrar");
+                    if (i >= n) lexFail(loc, M("texto sin cerrar"));
                     char e = src[i];
                     switch (e) {
                         case 'n': s += '\n'; break;
@@ -228,8 +228,8 @@ static std::vector<Token> lexRaw(const std::string& src, int line0, int col0) {
                         case '\\': s += '\\'; break;
                         case 'e': s += '\x1b'; break;  // ESC, para los códigos de la terminal
                         default:
-                            lexFail({line, col}, std::string("secuencia de escape desconocida '\\") + e + "'",
-                                    "las secuencias válidas son \\n, \\t, \\e, \\\" y \\\\");
+                            lexFail({line, col}, std::string(M("secuencia de escape desconocida '\\")) + e + "'",
+                                    M("las secuencias válidas son \\n, \\t, \\e, \\\" y \\\\"));
                     }
                     adv();
                     continue;
@@ -269,9 +269,9 @@ static std::vector<Token> lexRaw(const std::string& src, int line0, int col0) {
             continue;
         }
         if (c == '&' || c == '|')
-            lexFail(loc, std::string("carácter inesperado '") + c + "'",
-                    "los operadores lógicos se escriben 'and' y 'or'");
-        lexFail(loc, std::string("carácter inesperado '") + c + "'");
+            lexFail(loc, std::string(M("carácter inesperado '")) + c + "'",
+                    M("los operadores lógicos se escriben 'and' y 'or'"));
+        lexFail(loc, std::string(M("carácter inesperado '")) + c + "'");
     }
     {
         Token end;

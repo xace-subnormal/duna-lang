@@ -1,4 +1,4 @@
-// espera: índice 5 fuera de rango (el slice tiene 3 elementos)
+// espera: line 4: index 5 out of range (the slice has 3 elements)
 init {
     let xs = [1, 2, 3]
     print(xs[5])

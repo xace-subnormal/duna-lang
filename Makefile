@@ -26,7 +26,7 @@ all: build/dunac$(EXE) build/duna_rt.o
 build/dunac$(EXE): $(OBJ)
 	$(CXX) $(OBJ) -o $@ $(LLVM_LD) -pthread
 
-build/obj/%.o: src/%.cpp src/*.h | build/obj
+build/obj/%.o: src/%.cpp src/*.h src/*.inc | build/obj
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 
 # El runtime son tres archivos (el núcleo, la ventana y la GPU) unidos en un solo objeto.

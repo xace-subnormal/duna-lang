@@ -1,2 +1,2 @@
 20001370283.7898 138450000 5
-error en tiempo de ejecución (proceso 'simular'): línea 20: índice 3 fuera de rango (el slice tiene 3 elementos); el programa termina
+runtime error (process 'simular'): line 20: index 3 out of range (the slice has 3 elements); the program ends

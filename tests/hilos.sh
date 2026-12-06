@@ -2,6 +2,7 @@
 # Busca carreras de datos en el runtime y en el código generado, dentro de un
 # entorno glibc (tests/glibc/preparar.sh), donde ThreadSanitizer y Helgrind
 # funcionan bien. Cada herramienta se valida con un control que debe fallar.
+export DUNA_LANG=en  # los mensajes, en inglés
 cd "$(dirname "$0")/.." || exit 1
 G=tests/glibc/en-glibc.sh
 $G true || exit 1

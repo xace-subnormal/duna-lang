@@ -1,2 +1,2 @@
-// espera: 'int' puede devolver un error (!int) y hay que manejarlo
+// espera: 'int' can return an error (!int) and it must be handled
 init { print(int("42") + 1) }

@@ -1,4 +1,4 @@
-// espera: en 'tests/ejecucion/archivo_malo.datos', línea 2: se esperaba un int, pero encontré '"tres"'
+// espera: line 5: in 'tests/ejecucion/archivo_malo.datos', line 2: expected an int, but found '"tres"'
 arena A {
     data N: int = 0
 }

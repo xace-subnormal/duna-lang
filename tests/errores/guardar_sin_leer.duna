@@ -1,4 +1,4 @@
-// espera: para guardar la arena A, 'p' tiene que leer todos sus datos
+// espera: to save the arena A, 'p' has to read all its data
 arena A {
     data N: int = 0
     data M: int = 0

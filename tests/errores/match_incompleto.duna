@@ -1,4 +1,4 @@
-// espera: al match le faltan casos de Forma: Rect, Vacio
+// espera: the match is missing cases of Forma: Rect, Vacio
 type Forma { Circulo(r: float), Rect(w: float, h: float), Vacio }
 fn area(f: Forma) float = match f {
     Circulo(r) => r * r

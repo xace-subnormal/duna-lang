@@ -56,7 +56,7 @@ arena Conteo {
     data Palabras: int = 0
 }
 
-process count_of
+process contar
     on     each(Line)
     read   Line
     update Lineas, Palabras
@@ -72,7 +72,7 @@ process total
 
 init {
     load Conteo
-    start count_of
+    start contar
     start total
 }
 ```
@@ -87,7 +87,7 @@ la duna
 3 líneas, 7 palabras
 ```
 
-Se usa así: `dunac run count_of.duna < text.txt`, o escribiendo líneas y
+Se usa así: `dunac run contar.duna < texto.txt`, o escribiendo líneas y
 terminando con Ctrl-D. Mientras quede entrada por leer, el programa sigue
 corriendo.
 
@@ -204,7 +204,7 @@ pausa hasta que se vuelve a cargar.
 ## Red
 
 `listen(puerto)` abre un puerto TCP en esta máquina. Cada línea que llega es
-un `Message` con el número de `cliente` y el `text`; `send(cliente, text)`
+un `Message` con el número de `client` y el `text`; `send(client, text)`
 le responde a uno y `broadcast(text)` a todos. Un servidor de eco:
 
 ```duna

@@ -24,7 +24,7 @@ datos nuevos:
 | `Frame: FrameInfo` | se publica una vez por cuadro del monitor: `{ number: int, dt: float }`; `dt` son los segundos desde el anterior |
 | `Screen: []i32` | la **escribe el programa**: ancho × alto colores, fila por fila |
 | `Keys: []string` | las teclas apretadas en este momento |
-| `Mouse: MouseState` | `{ x, y, dx, dy: float, izquierdo, derecho, middle: bool, wheel: int }` |
+| `Mouse: MouseState` | `{ x, y, dx, dy: float, left, right, middle: bool, wheel: int }` |
 
 Este programa pinta un degradé que se mueve con el tiempo y se aclara cerca del
 ratón:
@@ -99,7 +99,7 @@ Para los gráficos hay cinco funciones matemáticas incluidas, además de `sqrt`
 `abs`: `sin`, `cos`, `tan`, `atan2(y, x)` y `floor`.
 
 Que el dibujo sea una función pura tiene otra ventaja: se puede probar sin
-ventana. Este programa usa la fuente de [`lib/grafico`](../lib/grafico.duna) y,
+ventana. Este programa usa la fuente de [`lib/graphics`](../lib/graphics.duna) y,
 en vez de mandar los píxeles a la pantalla, los imprime con `#` y `.`:
 
 ```duna
@@ -126,7 +126,7 @@ init {
 128 0 127
 ```
 
-## La biblioteca grafico
+## La biblioteca graphics
 
 `use graphics` trae lo básico para dibujar en 2D:
 
@@ -135,7 +135,7 @@ init {
   `mix_color(a, b, t)`, `scale_color(c, k)` y `add_color(a, b)` sirven
   para sombras, luces y transparencias.
 - **Imágenes.** `image(ancho, alto, f)` crea una `Image` llamando a
-  `f(x, y)` por cada píxel: así se generan texturas con código. `muestrear(img,
+  `f(x, y)` por cada píxel: así se generan texturas con código. `sample(img,
   u, v)` lee el color en las coordenadas `u` y `v` (de 0 a 1, y se repiten).
 - **Texto.** `text(s, x, y, escala, color)` prepara un texto con una fuente de
   5 × 7 píxeles que tiene acentos, ñ, ¿ y ¡. `in_text(t, x, y)` dice si el
@@ -165,7 +165,7 @@ agrandada), cuánto se movió desde el cuadro anterior (`dx`, `dy`), los botones
 la rueda. `capture_mouse(true)` esconde el cursor y lo deja fijo, para mirar
 alrededor como en un juego en primera persona: ahí solo importan `dx` y `dy`.
 
-## 3D con tres
+## 3D con three
 
 `use three` dibuja en 3D por software: le das triángulos, una cámara y una
 función que decide el color de cada píxel, y devuelve los píxeles. Los
@@ -234,7 +234,7 @@ Las piezas:
   abajo) y el ángulo de visión horizontal, en radianes.
 - El sombreador recibe un `Fragment`: qué triángulo se ve en ese píxel (`tri`, o
   -1 si no hay ninguno), su `material`, el punto del mundo (`pos`), la `normal`
-  de la cara, la distancia (`prof`) y las coordenadas de textura (`u`, `v`).
+  de la cara, la distancia (`depth`) y las coordenadas de textura (`u`, `v`).
 
 `draw3d` recorta los triángulos que cruzan la cámara, descarta las caras de
 espaldas, parte la pantalla en bloques y, en cada píxel, se queda con el
@@ -312,7 +312,7 @@ init {
 
 Las piezas:
 
-- `GpuResources(mallas, texturas, sombreadores)` son tres listas. Aquí, un cubo, una
+- `GpuResources(meshes, textures, shaders)` son tres listas. Aquí, un cubo, una
   textura de ajedrez hecha con `image` (como en `graphics`) y el sombreador que trae
   la biblioteca, con textura y una luz.
 - `basic_draw(0, 0, 0, ...)` usa el sombreador 0, la malla 0 y la textura 0: los
@@ -339,8 +339,8 @@ medias, y `transparent()`, invisible. Si el tinte de `basic_draw` es transparent
 el objeto también: sirve para vidrio, agua o un fantasma. La tarjeta dibuja primero
 todo lo opaco y después lo transparente, en el orden de la lista; si dos objetos
 transparentes se tapan, pon primero el más lejano. Para fuego o chispas, que suman
-su luz a lo que hay detrás, cambia la mezcla: `trazo_basico(...) with { mezcla:
-mezcla_suma() }`.
+su luz a lo que hay detrás, cambia la mezcla: `basic_draw(...) with { blend:
+blend_add() }`.
 
 Para dibujar **muchas veces la misma malla**, como un bosque, una multitud o
 partículas, no hace falta un trazo por objeto: `instanced_draw` dibuja todas las
