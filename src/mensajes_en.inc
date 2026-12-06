@@ -575,3 +575,7 @@
 {"Plan de ejecución: en cada oleada los niveles corren en orden; los procesos\nde un mismo nivel no comparten datos escritos y corren en paralelo.\n", "Execution plan: in each wave the levels run in order; processes of the same\nlevel do not share written data and run in parallel.\n"},
 {"\nnivel %d\n", "\nlevel %d\n"},
 {"  %-16s ↳ corre solo: %s\n", "  %-16s ↳ runs alone: %s\n"},
+{"no pude crear el JIT", "could not create the JIT"},
+{"no pude cargar el runtime", "could not load the runtime"},
+{"no pude compilar el programa", "could not compile the program"},
+{"dunac jit: el programa no define '%s'\n", "dunac jit: the program does not define '%s'\n"},

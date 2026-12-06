@@ -62,6 +62,27 @@ for f in tests/programas/*.duna; do
     if [ "$out" = "$(cat "${f%.duna}.txt")" ]; then pass; else bad "$f" "$out"; fi
 done
 
+# dunac jit: los ejemplos y los programas de prueba otra vez, compilados en memoria y
+# corridos dentro de dunac; deben dar exactamente lo mismo. Y los fallos en ejecución,
+# el mismo código de salida.
+for f in examples/*.duna tests/programas/*.duna; do
+    exp="tests/salidas/$(basename "$f" .duna).txt"
+    case "$f" in tests/*) exp="${f%.duna}.txt" ;; esac
+    [ -f "$exp" ] || continue
+    in="${f%.duna}.entrada"; [ -f "$in" ] || in=/dev/null
+    args=$(sed -n 's|^// args: ||p' "$f")
+    opts=$(sed -n 's|^// opciones: ||p' "$f")
+    out=$(eval "$DUNAC jit $opts \"\$f\" -- $args" < "$in" 2>&1)
+    if [ "$out" = "$(cat "$exp")" ]; then pass; else bad "jit $f" "$out"; fi
+done
+for f in tests/ejecucion/*.duna; do
+    want=$(sed -n 's|^// espera: ||p' "$f")
+    out=$($DUNAC jit "$f" 2>&1)
+    if [ $? -eq 101 ] && printf '%s' "$out" | grep -qF "$want"; then pass; else bad "jit $f" "$out"; fi
+done
+out=$($DUNAC jit examples/bastion/bastion.duna -- bench 2>&1 < /dev/null)
+if [ "$out" = "$(cat tests/salidas/bastion.txt)" ]; then pass; else bad "jit bastion bench" "$out"; fi
+
 # Ejemplos del tutorial sin salida esperada (los de ventana): que compilen.
 for f in tutorial/ejemplos/*.duna; do
     [ -f "${f%.duna}.txt" ] && continue

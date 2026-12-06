@@ -1,6 +1,7 @@
 // dunac: compilador de Duna.
 //
 //   dunac run   programa.duna          compila y ejecuta
+//   dunac jit   programa.duna          compila en memoria y ejecuta dentro de dunac
 //   dunac build programa.duna [-o x]   genera un ejecutable
 //   dunac check programa.duna          solo revisa errores
 //   dunac ir    programa.duna [--opt]  muestra el LLVM IR (sin o con optimizar)
@@ -41,6 +42,7 @@
 #include "sema.h"
 #include "sistema.h"
 #include "idioma.h"
+#include "jit.h"
 #include "vivo.h"
 
 static std::string exeDir();
@@ -70,6 +72,7 @@ static int usage() {
                 "\n"
                 "comandos:\n"
                 "  run     compila y ejecuta el programa\n"
+                "  jit     lo mismo, pero compila en memoria y lo corre dentro de dunac, sin enlazar\n"
                 "  build   genera un ejecutable (-o nombre para elegir el nombre)\n"
                 "  check   solo revisa errores\n"
                 "  ir      muestra el LLVM IR generado (--opt para verlo optimizado)\n"
@@ -102,6 +105,7 @@ static int usage() {
                 "\n"
                 "commands:\n"
                 "  run     compiles and runs the program\n"
+                "  jit     the same, but compiles in memory and runs it inside dunac, without linking\n"
                 "  build   builds an executable (-o name to choose its name)\n"
                 "  check   only checks for errors\n"
                 "  ir      shows the generated LLVM IR (--opt to see it optimized)\n"
@@ -345,7 +349,7 @@ static int realMain(int argc, char** argv) {
         else if (!a.empty() && a[0] == '-') return usage();
         else file = a;
     }
-    if (file.empty() || (cmd != "run" && cmd != "build" && cmd != "check" && cmd != "ir" && cmd != "plan" && cmd != "mlir" && cmd != "fmt")) return usage();
+    if (file.empty() || (cmd != "run" && cmd != "jit" && cmd != "build" && cmd != "check" && cmd != "ir" && cmd != "plan" && cmd != "mlir" && cmd != "fmt")) return usage();
 
     std::ifstream in(file, std::ios::binary);
     if (!in) {
@@ -406,6 +410,11 @@ static int realMain(int argc, char** argv) {
     if (cmd == "ir") {
         std::cout << (showOpt ? backend(ir, opt, "") : ir);
         return 0;
+    }
+
+    if (cmd == "jit") {
+        if (tsan || !targetTriple.empty()) return usage();
+        return runJit(backend(ir, opt, ""), file, progArgs);
     }
 
     std::string obj = tempPath(".o");

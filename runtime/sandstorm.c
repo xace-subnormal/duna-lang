@@ -10,6 +10,7 @@
 #include <string.h>
 
 #include "idioma.h"
+#include "salida_jit.h"
 #include "ventana.h"
 
 #if defined(_WIN32) && !defined(_WIN64)

@@ -39,6 +39,7 @@ el editor, ver `editores/` (Vim y VS Code) y `dunac lsp`.
 | Comando                          | Qué hace                                    |
 |----------------------------------|---------------------------------------------|
 | `dunac run prog.duna`            | compila y ejecuta                           |
+| `dunac jit prog.duna`            | compila en memoria y ejecuta dentro de `dunac`, sin enlazar (ver abajo) |
 | `dunac build prog.duna -o prog`  | genera un ejecutable                        |
 | `dunac check prog.duna`          | solo revisa errores y avisos                |
 | `dunac ir prog.duna [--opt]`     | muestra el LLVM IR, sin o con optimizar     |
@@ -739,6 +740,8 @@ src/main.cpp      LLVM como biblioteca: verifica, optimiza (-O2), emite .o y enl
 src/mlir.cpp      dunac mlir: fn numéricas → dialecto duna (mlir/: ODS, pases, duna-opt)
 src/fmt.cpp       dunac fmt: sangría y espacios
 src/lsp.cpp       dunac lsp: diagnósticos y formato por JSON-RPC
+src/jit.cpp       dunac jit: compila en memoria con ORC (el JIT de LLVM) y corre el
+                  programa con el runtime que va dentro de dunac
 src/vivo.cpp      dunac run --live: vigila los archivos, recompila y relanza
 src/sistema.cpp   lo que cambia entre sistemas: procesos, rutas y argumentos
 src/idioma.cpp    el idioma de los mensajes: M("texto en español") da su traducción de
@@ -749,6 +752,19 @@ runtime/duna_rt.c arenas, planificador por niveles con pool de hilos, ticks, col
 runtime/ventana.c la ventana: carga SDL3 al abrirla y publica Frame, Keys y Mouse
 runtime/sandstorm.c la GPU con OpenGL 3.3: sube Gpu y dibuja Drawing (y Screen encima)
 ```
+
+**`dunac jit`.** `dunac run` escribe un ejecutable y lo lanza; `dunac jit` compila
+el programa en memoria y lo corre dentro del mismo `dunac`, que lleva el runtime
+compilado adentro. Es el primer paso para un Duna en Android como app propia
+(Android no deja ejecutar archivos que la app crea, pero sí código compilado en
+memoria). Cómo encaja: el runtime se compila otra vez con `-DDUNA_JIT`, y en vez de
+enlazarse con las tablas del programa las busca en el JIT a través de punteros
+(`runtime/programa_jit.h`); el Makefile genera una tabla con la dirección de cada
+función `duna_*` del runtime, que el JIT ofrece al código del programa. Al salir no
+corren los destructores de las bibliotecas (`runtime/salida_jit.h`): un driver de
+OpenGL puede cargar otro LLVM, y con musl los dos se pisan. `make test` corre los
+ejemplos y los programas de prueba también por el JIT. Sin `--live`, `--tsan` ni
+`--target`.
 
 Cada dato es una variable global; cada proceso es una función
 `void proc.X()`; cada struct es un tipo con nombre de LLVM. El compilador genera
