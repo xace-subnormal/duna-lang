@@ -8,6 +8,8 @@ Está pensado para quien sabe lo básico de programación (variables, funciones,
 condicionales) en cualquier lenguaje. No hace falta saber nada de memoria,
 hilos ni compiladores: el tutorial explica lo que Duna necesita de eso.
 
+*(This tutorial is also [in English](en/README.md).)*
+
 ## Cómo leerlo
 
 Cada capítulo explica una idea con programas cortos y completos. Cópialos a un
@@ -55,7 +57,7 @@ Al final de cada capítulo hay ejercicios. Sus soluciones están en
 
 ## Referencia
 
-- [`README.md`](../README.md): la referencia completa del lenguaje y de `dunac`.
+- [`BIBLIA.md`](../BIBLIA.md): la referencia completa del lenguaje y de `dunac`.
 - [`docs/diseno.md`](../docs/diseno.md): la filosofía y el diseño original.
 - [`examples/`](../examples/): programas más largos, como un pong en la terminal, un chat por red y
   Bastión, un juego de disparos en 3D.

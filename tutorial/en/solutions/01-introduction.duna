@@ -1,0 +1,5 @@
+// Chapter 1, exercise 1.
+init {
+    print("My name is Ana")
+    print("hours in a year:", 365 * 24)
+}

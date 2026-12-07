@@ -15,6 +15,10 @@
 Una línea "// args: ..." en un bloque duna da los argumentos del programa.
 Cada programa corre en una carpeta temporal propia, así que puede escribir archivos.
 
+El tutorial en inglés (tutorial/en/) usa los mismos bloques con nombres en inglés:
+```input, ```output, ```duna-fragment (de tutorial/en/project/, tutorial/en/examples/
+o examples/sandstorm/) y "// expect: <texto>"; sus mensajes, en inglés.
+
 Uso: tests/tutorial.py ./build/dunac
 """
 import os
@@ -45,18 +49,39 @@ def bloques(ruta):
     return out
 
 
-def correr(args, entrada="", cwd=None):
-    # El tutorial está en español: sus mensajes, también.
+def correr(args, entrada="", cwd=None, idioma="es"):
+    # Los mensajes, en el idioma del tutorial.
     r = subprocess.run(args, input=entrada.encode(), stdout=subprocess.PIPE,
                        stderr=subprocess.STDOUT, cwd=cwd, timeout=60,
-                       env=dict(os.environ, DUNA_LANG="es"))
+                       env=dict(os.environ, DUNA_LANG=idioma))
     return r.returncode, r.stdout.decode(errors="replace")
+
+
+# Los nombres de los bloques en cada idioma.
+NOMBRES = {
+    "es": {"entrada": "entrada", "salida": "salida", "fragmento": "duna-fragmento", "espera": "espera",
+           "fuentes": ("proyecto", "ejemplos")},
+    "en": {"entrada": "input", "salida": "output", "fragmento": "duna-fragment", "espera": "expect",
+           "fuentes": ("project", "examples")},
+}
 
 
 def main():
     dunac = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else "build/dunac")
-    carpeta = os.path.join(RAIZ, "tutorial")
     ok = mal = 0
+    for idioma, carpeta in (("es", os.path.join(RAIZ, "tutorial")), ("en", os.path.join(RAIZ, "tutorial", "en"))):
+        if os.path.isdir(carpeta):
+            b, m = revisar(dunac, idioma, carpeta)
+            ok += b
+            mal += m
+    print(f"tutorial: {ok} bloques bien, {mal} mal")
+    sys.exit(1 if mal else 0)
+
+
+def revisar(dunac, idioma, carpeta):
+    N = NOMBRES[idioma]
+    ok = mal = 0
+    rel = os.path.relpath(carpeta, RAIZ)
 
     def falla(donde, msg):
         nonlocal mal
@@ -66,8 +91,8 @@ def main():
             print("    " + l)
 
     fuentes = []
-    for sub in ("proyecto", "ejemplos", os.path.join("..", "examples", "sandstorm")):
-        d = os.path.join(carpeta, sub)
+    for sub in N["fuentes"] + ("examples/sandstorm",):
+        d = os.path.join(carpeta, sub) if "/" not in sub else os.path.join(RAIZ, sub)
         if os.path.isdir(d):
             fuentes += [open(os.path.join(d, f), encoding="utf-8").read()
                         for f in sorted(os.listdir(d)) if f.endswith(".duna")]
@@ -78,45 +103,45 @@ def main():
         ruta = os.path.join(carpeta, nombre)
         bs = bloques(ruta)
         for i, (linea, tipo, texto) in enumerate(bs):
-            donde = f"tutorial/{nombre}:{linea}"
-            if tipo == "duna-fragmento":
+            donde = f"{rel}/{nombre}:{linea}"
+            if tipo == N["fragmento"]:
                 if any(texto in f for f in fuentes):
                     ok += 1
                 else:
-                    falla(donde, "el fragmento no aparece tal cual en tutorial/proyecto/, tutorial/ejemplos/ ni examples/sandstorm/")
+                    falla(donde, "el fragmento no aparece tal cual en " + ", ".join(N["fuentes"]) + " ni examples/sandstorm/")
                 continue
             if tipo not in ("duna", "duna-error"):
                 continue
             # entrada y salida: los bloques que siguen, hasta el próximo programa
             entrada, salida = "", None
             for _, t2, x2 in bs[i + 1:]:
-                if t2 in ("duna", "duna-error", "duna-fragmento"):
+                if t2 in ("duna", "duna-error", N["fragmento"]):
                     break
-                if t2 == "entrada":
+                if t2 == N["entrada"]:
                     entrada = x2
-                elif t2 == "salida":
+                elif t2 == N["salida"]:
                     salida = x2
             with tempfile.TemporaryDirectory() as tmp:
                 prog = os.path.join(tmp, "programa.duna")
                 with open(prog, "w", encoding="utf-8") as f:
                     f.write(texto)
                 if tipo == "duna-error":
-                    m = re.match(r"// espera: (.*)", texto)
+                    m = re.match(r"// " + N["espera"] + r": (.*)", texto)
                     if not m:
-                        falla(donde, "falta '// espera: ...' en la primera línea")
+                        falla(donde, f"falta '// {N['espera']}: ...' en la primera línea")
                         continue
-                    rc, out = correr([dunac, "check", prog], cwd=tmp)
+                    rc, out = correr([dunac, "check", prog], cwd=tmp, idioma=idioma)
                     if rc != 0 and m.group(1) in out:
                         ok += 1
                     else:
                         falla(donde, out)
                     continue
-                rc, out = correr([dunac, "fmt", prog], cwd=tmp)
+                rc, out = correr([dunac, "fmt", prog], cwd=tmp, idioma=idioma)
                 if rc != 0 or out != texto:
                     falla(donde + " (fmt)", out)
                     continue
                 if salida is None:
-                    rc, out = correr([dunac, "check", prog], cwd=tmp)
+                    rc, out = correr([dunac, "check", prog], cwd=tmp, idioma=idioma)
                     if rc == 0:
                         ok += 1
                     else:
@@ -124,13 +149,12 @@ def main():
                     continue
                 m = re.search(r"^// args: (.*)$", texto, re.M)
                 args = shlex.split(m.group(1)) if m else []
-                rc, out = correr([dunac, "run", prog, "--"] + args, entrada, cwd=tmp)
+                rc, out = correr([dunac, "run", prog, "--"] + args, entrada, cwd=tmp, idioma=idioma)
                 if out.rstrip("\n") == salida.rstrip("\n"):
                     ok += 1
                 else:
                     falla(donde, out)
-    print(f"tutorial: {ok} bloques bien, {mal} mal")
-    sys.exit(1 if mal else 0)
+    return ok, mal
 
 
 if __name__ == "__main__":

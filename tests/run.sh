@@ -105,21 +105,24 @@ out=$($DUNAC jit examples/bastion/bastion.duna -- bench 2>&1 < /dev/null)
 if [ "$out" = "$(cat tests/salidas/bastion.txt)" ]; then pass; else bad "jit bastion bench" "$out"; fi
 
 # Ejemplos del tutorial sin salida esperada (los de ventana): que compilen.
-for f in tutorial/ejemplos/*.duna; do
+for f in tutorial/ejemplos/*.duna tutorial/en/examples/*.duna; do
+    [ -f "$f" ] || continue
     [ -f "${f%.duna}.txt" ] && continue
     out=$($DUNAC ir --opt "$f" 2>&1 > /dev/null)
     if [ $? -eq 0 ]; then pass; else bad "ir --opt $f" "$out"; fi
 done
 
 # Tutorial: soluciones, ejemplos y proyecto final, con su salida en el .txt.
-# Corren en una carpeta temporal porque algunos escriben archivos. El tutorial está
-# en español, y sus mensajes también.
-for f in tutorial/soluciones/*.duna tutorial/ejemplos/*.duna tutorial/proyecto/*.duna; do
+# Corren en una carpeta temporal porque algunos escriben archivos. Los mensajes, en el
+# idioma del tutorial (tutorial/en/ es el de inglés; su entrada, .input).
+for f in tutorial/soluciones/*.duna tutorial/ejemplos/*.duna tutorial/proyecto/*.duna \
+         tutorial/en/solutions/*.duna tutorial/en/examples/*.duna tutorial/en/project/*.duna; do
     [ -f "${f%.duna}.txt" ] || continue
-    in="$PWD/${f%.duna}.entrada"; [ -f "$in" ] || in=/dev/null
+    case "$f" in tutorial/en/*) idioma=en; in="$PWD/${f%.duna}.input" ;; *) idioma=es; in="$PWD/${f%.duna}.entrada" ;; esac
+    [ -f "$in" ] || in=/dev/null
     args=$(sed -n 's|^// args: ||p' "$f")
     t=$(mktemp -d); raiz=$PWD
-    out=$(cd "$t" && eval "DUNA_LANG=es timeout 60 \"\$raiz/build/dunac\" run \"\$raiz/\$f\" -- $args" < "$in" 2>&1)
+    out=$(cd "$t" && eval "DUNA_LANG=$idioma timeout 60 \"\$raiz/build/dunac\" run \"\$raiz/\$f\" -- $args" < "$in" 2>&1)
     rm -rf "$t"
     if [ "$out" = "$(cat "${f%.duna}.txt")" ]; then pass; else bad "$f" "$out"; fi
 done
@@ -170,7 +173,8 @@ if [ "$(./build/dunac run -march=native tests/programas/soa_paralelo.duna 2>&1)"
 # Formateador: el código ya formateado no cambia, y sin sangría se reconstruye.
 # (Con textos crudos `...` de varias líneas solo se prueba lo primero: su contenido
 # va tal cual y no se puede reconstruir.)
-for f in examples/*.duna examples/*/*.duna lib/*.duna tests/programas/*.duna tests/ventana/*.duna tests/gpu/*.duna tests/vivo/*.duna tutorial/*/*.duna tutorial/*/*/*.duna; do
+for f in examples/*.duna examples/*/*.duna lib/*.duna tests/programas/*.duna tests/ventana/*.duna tests/gpu/*.duna tests/vivo/*.duna tutorial/*/*.duna tutorial/*/*/*.duna tutorial/*/*/*/*.duna; do
+    [ -f "$f" ] || continue
     t=$(mktemp)
     sed -e 's/^[ \t]*//' "$f" > "$t"
     if grep -q '`' "$f"; then cp "$f" "$t"; fi

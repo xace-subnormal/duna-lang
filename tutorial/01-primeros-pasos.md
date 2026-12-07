@@ -5,7 +5,15 @@ herramientas que vas a usar en el resto del tutorial.
 
 ## Instalar
 
-Duna necesita LLVM 21 o 23 (con sus archivos de desarrollo), un compilador de
+**La forma más rápida de empezar** es la versión JIT de `dunac`, de la [página
+de releases](https://github.com/xace-subnormal/duna-lang/releases) (para Linux y
+Windows): la descomprimes y corres los programas con `bin/dunac jit programa.duna`,
+sin instalar nada más. Duna es un lenguaje **compilado**: `dunac` convierte los
+programas a código de máquina con LLVM, y normalmente a un ejecutable. La versión
+JIT hace lo mismo en memoria y corre el código en el acto, así que no necesita un
+compilador de C.
+
+Para compilar `dunac` desde el código, Duna necesita LLVM 21 o 23 (con sus archivos de desarrollo), un compilador de
 C++17 y uno de C. En Windows, sigue [la guía de Windows](../docs/windows.md), que
 instala todo con MSYS2 (LLVM 23); en un teléfono Android, [la guía de
 Termux](../docs/termux.md). En Void Linux:
@@ -43,7 +51,8 @@ Y córrelo:
 dunac run hola.duna
 ```
 
-`dunac run` compila el programa a código nativo y lo ejecuta en un solo paso.
+`dunac run` compila el programa a código nativo y lo ejecuta en un solo paso. Con
+la versión JIT, usa `dunac jit hola.duna`: el resultado es el mismo.
 
 `init` es el bloque donde arranca un programa. En Duna no hay `main`: más
 adelante verás que `init` solo prepara el programa y que la lógica vive en
@@ -125,6 +134,7 @@ dunac check --lang=en hola.duna     # error: there is no function 'prnt'
 | Comando | Qué hace |
 |---|---|
 | `dunac run prog.duna` | compila y ejecuta |
+| `dunac jit prog.duna` | igual, compilando en memoria, sin enlazar un ejecutable |
 | `dunac run --live prog.duna` | igual, y al guardar un cambio sigue con el código nuevo sin perder el estado (experimental, capítulo 14) |
 | `dunac build prog.duna -o prog` | genera un ejecutable que puedes copiar y correr sin `dunac` |
 | `dunac check prog.duna` | solo revisa errores y avisos, sin compilar (es lo más rápido) |

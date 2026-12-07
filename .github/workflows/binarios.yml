@@ -6,7 +6,6 @@ name: binarios
 on:
   push:
     tags: ["v*"]
-    branches: [binarios]   # PROVISORIO: para probar la rama
   workflow_dispatch:
 
 env:
