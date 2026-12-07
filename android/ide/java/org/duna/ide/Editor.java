@@ -197,6 +197,18 @@ public class Editor extends Activity {
         }
     }
 
+    // Las carpetas (también las vacías), con su ruta dentro del proyecto.
+    private static void listarCarpetas(File dir, String prefijo, List<String> salida) {
+        File[] hijos = dir.listFiles();
+        if (hijos == null) return;
+        Arrays.sort(hijos);
+        for (File h : hijos) {
+            if (h.getName().startsWith(".") || !h.isDirectory()) continue;
+            salida.add(prefijo + h.getName());
+            listarCarpetas(h, prefijo + h.getName() + "/", salida);
+        }
+    }
+
     private static String json(List<String> xs) {
         StringBuilder b = new StringBuilder("[");
         for (String x : xs) {
@@ -326,6 +338,35 @@ public class Editor extends Activity {
             return json(fs);
         }
 
+        @JavascriptInterface public String carpetas(String p) {
+            List<String> cs = new ArrayList<>();
+            try { listarCarpetas(proyecto(p), "", cs); } catch (IOException ignorado) { }
+            return json(cs);
+        }
+
+        @JavascriptInterface public String crearCarpeta(String p, String c) {
+            try {
+                File a = archivo(p, c);
+                if (a.exists()) return tr("ya existe ", "already exists: ") + c;
+                return a.mkdirs() ? "" : tr("no pude crear ", "could not create ") + c;
+            } catch (IOException e) { return e.getMessage(); }
+        }
+
+        // Una carpeta con todo lo que tiene; el proyecto tiene que quedar con algún archivo.
+        @JavascriptInterface public String borrarCarpeta(String p, String c) {
+            try {
+                File a = archivo(p, c);
+                if (!a.isDirectory()) return tr("no es una carpeta: ", "not a folder: ") + c;
+                List<String> fs = new ArrayList<>();
+                listar(proyecto(p), "", fs);
+                boolean quedaAlgo = false;
+                for (String f : fs) if (!f.startsWith(c + "/")) quedaAlgo = true;
+                if (!quedaAlgo) return tr("un proyecto necesita al menos un archivo", "a project needs at least one file");
+                borrarTodo(a);
+                return "";
+            } catch (IOException e) { return e.getMessage(); }
+        }
+
         @JavascriptInterface public String leer(String p, String f) {
             try { return leerTodo(new FileInputStream(archivo(p, f))); } catch (IOException e) { return ""; }
         }
@@ -366,9 +407,15 @@ public class Editor extends Activity {
             try {
                 File a = archivo(p, f), b = archivo(p, nuevo);
                 if (b.exists()) return tr("ya existe ", "already exists: ") + nuevo;
+                if (b.getCanonicalPath().startsWith(a.getCanonicalPath() + File.separator))
+                    return tr("no se puede mover una carpeta dentro de sí misma", "cannot move a folder into itself");
+                String antes = Editor.this.principal(p);
                 b.getParentFile().mkdirs();
                 if (!a.renameTo(b)) return tr("no pude renombrar ", "could not rename ") + f;
-                if (f.equals(Editor.this.principal(p))) escribirTodo(new File(proyecto(p), ".principal"), nuevo);
+                // El principal se mueve con él (o con su carpeta).
+                if (antes.equals(f)) escribirTodo(new File(proyecto(p), ".principal"), nuevo);
+                else if (antes.startsWith(f + "/"))
+                    escribirTodo(new File(proyecto(p), ".principal"), nuevo + antes.substring(f.length()));
                 return "";
             } catch (IOException e) { return e.getMessage(); }
         }
