@@ -543,8 +543,8 @@ para repeticiones, pruebas y mundos generados). No sirve para criptografía.
 ```
 use random
 let r = random.seed(42)
-let (dado, r2) = random.integer(r, 1, 6)
-let (x, r3) = random.real(r2)                      // en [0, 1)
+let (dado, r2) = random.int(r, 1, 6)
+let (x, r3) = random.float(r2)                     // en [0, 1)
 let (carta, r4) = random.pick(r3, ["oro", "copa", "espada", "basto"])
 let (mazo, r5) = random.shuffle(r4, cartas)
 let (tiradas, r6) = random.ints(r5, 1000, 1, 6)    // 1000 dados, en paralelo
@@ -555,17 +555,16 @@ let (tiradas, r6) = random.ints(r5, 1000, 1, 6)    // 1000 dados, en paralelo
 | `seed(n)`, `seed_stream(n, secuencia)` | un generador; dos secuencias con la misma semilla son independientes |
 | `next(r)` | `(int, Rng)`: 32 bits sin signo, de 0 a 4294967295 (los de la implementación de referencia) |
 | `next64(r)` | 64 bits: cualquier `int` |
-| `integer(r, a, b)` | de `a` a `b`, los dos incluidos, sin sesgo (también rangos de más de 32 bits) |
-| `real(r)`, `real_in(r, a, b)` | real en `[0, 1)` con 53 bits de azar, o en `[a, b)` |
+| `int(r, a, b)` | de `a` a `b`, los dos incluidos, sin sesgo (también rangos de más de 32 bits) |
+| `float(r)`, `float_in(r, a, b)` | real en `[0, 1)` con 53 bits de azar, o en `[a, b)` |
 | `bool(r)`, `chance(r, p)` | `true` con probabilidad 1/2, o `p` |
 | `pick(r, xs)` | un elemento (genérica; `xs` no puede estar vacío) |
 | `shuffle(r, xs)` | los elementos en un orden al azar, todos con la misma probabilidad, en O(n log n) (genérica) |
 | `ints(r, n, a, b)`, `floats(r, n)` | n valores; cada posición usa su propio generador, así que se arman con `map` y en paralelo |
-| `fork(r, i)` | un generador independiente para la posición `i`, sin avanzar `r`: para llenar slices con `map` |
+| `split(r, i)` | un generador independiente para la posición `i`, sin avanzar `r`: para llenar slices con `map` |
 | `advance(r, k)` | salta `k` pasos en O(log k) |
 
-Los nombres son `integer` y `real` porque `int` y `float` son funciones incluidas. La
-semilla del sistema (distinta en cada corrida) será un dato del sistema, `Random`.
+La semilla del sistema (distinta en cada corrida) será un dato del sistema, `Random`.
 
 ### time
 
