@@ -250,6 +250,13 @@ tarda unos 200 ms con un hilo y unos 50 ms con ocho.
 Para que se reparta, las funciones de la tubería no deben tener efectos (como
 `print`) y el resultado no debe contener strings ni slices.
 
+Lo mismo pasa con las reducciones de enteros: `sum`, `count`, `min` y `max`, y
+los `fold` que solo suman (o multiplican, o toman el mínimo o el máximo) algo que
+no depende del acumulador, como `fold(0, (a, i) => a + costo(i))`. Cada tramo
+reduce lo suyo y al final se juntan; con enteros el orden no cambia el resultado.
+Con `float` sí cambia (el redondeo depende del orden), así que esas reducciones van
+siempre en orden: la salida es la misma con cualquier cantidad de hilos.
+
 ## Datos por columnas: soa
 
 Un `[]Particula` guarda cada partícula entera, una tras otra. Si una tubería

@@ -1,0 +1,39 @@
+// Reducciones de enteros repartidas entre hilos (sum, count, min, max y fold de la
+// forma acc ⊕ g(x)): el resultado tiene que ser el mismo que en orden, también al
+// desbordar, con filtros, con variables de afuera y dentro de otra tubería.
+type Punto { x: int, y: int }
+
+fn cuadrados(n: int) int = range(n) |> map(i => i * i % 1000) |> sum
+fn multiplos(n: int, k: int) int = range(1, n) |> filter(i => i % k == 0) |> count
+fn mayor(xs: []int) int = xs |> map(x => (x * 7919) % 100003) |> max
+fn menor(xs: []int, d: int) int = xs |> filter(x => x % 2 == 1) |> map(x => x - d) |> min
+fn hash(n: int) int = range(n) |> fold(1, (a, i) => a * (i * 2 + 1))
+fn suma_fold(n: int, desde: int) int = range(n) |> fold(desde, (a, i) => a + i % 97)
+fn izquierda(n: int) int = range(n) |> fold(5, (a, i) => (i % 13) + a)
+fn tope(n: int) int = range(n) |> fold(-1, (a, i) => max(a, (i * 31) % 65537))
+fn piso(n: int) int = range(n) |> fold(1000000, (a, i) => min((i * 17) % 999983, a))
+fn en_orden(n: int) int = range(n) |> fold(7, (a, i) => (a * 31 + i) % 1000003)
+
+init {
+    let n = 300000
+    let xs = range(n) |> map(i => (i * 48271) % 2147483647)
+    print(cuadrados(n), multiplos(n, 7), multiplos(n, 1000001))
+    print(mayor(xs), menor(xs, 5), xs |> sum, xs |> count)
+    // Desborda: el resultado da la vuelta igual en cualquier orden.
+    print(range(n) |> map(i => i * 1000000007 * 998244353) |> sum, hash(n), hash(10))
+    print(suma_fold(n, 0), suma_fold(n, -50), izquierda(n), tope(n), piso(n), en_orden(n))
+    // i32 y u8, que dan la vuelta en 32 y 8 bits.
+    let cortos = range(n) |> map(i => i32(i % 50000))
+    let bytes = range(n) |> map(i => u8(i % 256))
+    print(cortos |> sum, cortos |> max, cortos |> min, bytes |> sum, bytes |> max, bytes |> min)
+    print(bytes |> filter(b => b > u8(250)) |> count, bytes |> fold(u8(1), (a, b) => max(a, b)))
+    // Variables de afuera, structs en la tubería y una reducción dentro de otra.
+    let k = 3
+    let ps = range(n) |> map(i => Punto(i % 100, i % 7))
+    print(ps |> map(p => p.x * k + p.y) |> sum, ps |> filter(p => p.y == k) |> count)
+    print(range(40) |> map(j => range(20000) |> filter(i => i % (j + 1) == 0) |> count) |> sum)
+    print(range(30) |> fold(0, (a, j) => a + (range(50000) |> map(i => (i * 7 + j) % 40009) |> max)))
+    // Pocos elementos (en orden) y ninguno.
+    print(range(10) |> sum, range(0) |> sum, range(5) |> count, [4, 1, 9] |> max, range(3) |> fold(10, (a, i) => a * (i + 2)))
+    print(range(n) |> filter(i => i < 0) |> count, range(n) |> filter(i => i < 0) |> sum)
+}

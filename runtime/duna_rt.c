@@ -819,7 +819,7 @@ typedef void (*ParFn)(void *, int64_t, int64_t);
 static pthread_mutex_t par_busy = PTHREAD_MUTEX_INITIALIZER;
 static pthread_mutex_t par_mu = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t par_cv = PTHREAD_COND_INITIALIZER, par_done = PTHREAD_COND_INITIALIZER;
-static int par_helpers = -1;  // -1: todavía sin crear
+static _Atomic int par_helpers = -1;  // -1: todavía sin crear (se publica con par_min ya fijado)
 static ParFn par_fn;
 static void *par_ctx;
 static int64_t par_n, par_chunk;
@@ -830,7 +830,12 @@ static bool par_failed;
 static char par_msg[320];
 static int64_t par_min = 10000;
 
+// Dentro de un tramo (en cualquier hilo), un parallel_for anidado corre ahí mismo,
+// sin tocar el estado compartido.
+static _Thread_local bool par_inside;
+
 static void par_run(bool helper) {
+    par_inside = true;
     for (;;) {
         int64_t lo = atomic_fetch_add(&par_next, par_chunk);
         if (lo >= par_n) break;
@@ -849,6 +854,7 @@ static void par_run(bool helper) {
         fail_jmp = saved;
         if (helper) scratch_reset();  // el resultado no apunta a la memoria temporal
     }
+    par_inside = false;
 }
 
 static void *par_helper(void *arg) {
@@ -867,26 +873,39 @@ static void *par_helper(void *arg) {
     return NULL;
 }
 
+// La primera vez, crea los ayudantes (DUNA_THREADS - 1, o uno menos que los núcleos).
+// Devuelve false si otro hilo los está creando justo ahora.
+static bool par_init(void) {
+    if (par_helpers >= 0) return true;
+    if (pthread_mutex_trylock(&par_busy) != 0) return false;
+    if (par_helpers < 0) {
+        const char *h = getenv("DUNA_THREADS"), *m = getenv("DUNA_PAR_MIN");
+        long cores = h ? atol(h) : num_cores();
+        if (m) par_min = atol(m);
+        int k = cores > 1 ? (int)cores - 1 : 0, creados = 0;
+        for (int i = 0; i < k; i++) {
+            pthread_t th;
+            if (pthread_create(&th, NULL, par_helper, NULL) != 0) break;
+            pthread_detach(th);
+            creados++;
+        }
+        atomic_store(&par_helpers, creados);
+    }
+    pthread_mutex_unlock(&par_busy);
+    return true;
+}
+
+// ¿Conviene repartir n elementos entre hilos? (Las reducciones lo preguntan antes de
+// armar el contexto: si no, corren en orden, en la función que llama.)
+bool duna_par_vale(int64_t n) {
+    if (par_inside || !par_init()) return false;
+    return par_helpers > 0 && n >= par_min;
+}
+
 void duna_parallel_for(ParFn fn, void *ctx, int64_t n) {
-    if (par_helpers < 0) {  // la primera vez (con par_busy tomado nadie más llega aquí a la vez)
-        if (pthread_mutex_trylock(&par_busy) != 0) {
-            fn(ctx, 0, n);
-            return;
-        }
-        if (par_helpers < 0) {
-            const char *h = getenv("DUNA_THREADS"), *m = getenv("DUNA_PAR_MIN");
-            long cores = h ? atol(h) : num_cores();
-            if (m) par_min = atol(m);
-            int k = cores > 1 ? (int)cores - 1 : 0;
-            for (int i = 0; i < k; i++) {
-                pthread_t th;
-                if (pthread_create(&th, NULL, par_helper, NULL) != 0) break;
-                pthread_detach(th);
-                par_helpers = par_helpers < 0 ? 1 : par_helpers + 1;
-            }
-            if (par_helpers < 0) par_helpers = 0;
-        }
-        pthread_mutex_unlock(&par_busy);
+    if (par_inside || !par_init()) {
+        fn(ctx, 0, n);
+        return;
     }
     // Sin ayudantes, con pocos elementos o si otro proceso los está usando: en este hilo.
     if (par_helpers == 0 || n < par_min || pthread_mutex_trylock(&par_busy) != 0) {

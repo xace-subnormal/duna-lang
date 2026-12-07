@@ -467,6 +467,9 @@ private:
     Val convert(const Val& v, const Type& to);
     int parN = 0;
     Val parallelMap(Expr* e, Slot* s, bool soaOut = false);
+    void parallelFor(const std::vector<Val>& extra, const Val& n, const std::function<void(const std::vector<Val>&)>& cuerpo);
+    Val parallelReduce(Expr* e, const std::string& n, const Type& T, const Val* init = nullptr);
+    int parDepth = 0;  // > 0 mientras se genera una función de tramo
     std::vector<std::string> tailParams;
     std::string tailStart;
     static void markTail(Expr* e) {
@@ -1685,6 +1688,341 @@ static bool parSafe(Expr* e, const std::function<Expr*(const std::string&)>& res
     return true;
 }
 
+// Reparte [0, n) entre hilos: genera una función de tramo (ctx, lo, hi) que ve las
+// variables visibles (y las ligaduras y copias de trabajo) más los valores extra, y la
+// llama con duna_parallel_for. cuerpo genera, dentro de esa función, el trabajo de un
+// tramo [%lo, %hi), con los valores extra ya cargados del contexto.
+void CG::parallelFor(const std::vector<Val>& extra, const Val& n, const std::function<void(const std::vector<Val>&)>& cuerpo) {
+    // Contexto: las variables visibles, las copias de trabajo del proceso y los valores extra.
+    std::map<std::string, Val> vars;
+    for (auto& sc : scopes)
+        for (auto& [k, v] : sc)
+            if (!v.ty.isVoid() && !v.r.empty()) vars[k] = v;
+    std::vector<std::pair<std::string, Type>> fields;  // valor, tipo
+    auto add = [&](const std::string& r, const Type& t) {
+        fields.push_back({r, t});
+        return (int)fields.size() - 1;
+    };
+    std::map<std::string, int> varIdx;
+    for (auto& [k, v] : vars) varIdx[k] = add(v.r, v.ref ? T_PTR : v.ty);
+    // Los parámetros función ligados guardan el entorno donde se escribió cada lambda:
+    // sus valores también pasan por el contexto (cada registro, una vez).
+    std::vector<Binding*> allB;
+    std::function<void(const BindMap&)> collectB = [&](const BindMap& bm) {
+        for (auto& [k, b] : bm)
+            if (std::find(allB.begin(), allB.end(), b.get()) == allB.end()) {
+                allB.push_back(b.get());
+                collectB(b->binds);
+            }
+    };
+    collectB(binds);
+    std::map<std::string, int> regIdx;  // registro (o valor) + tipo → campo
+    auto regKey = [](const Val& v) { return v.r + "|" + lty(v.ref ? T_PTR : v.ty) + (v.ref ? "&" : ""); };
+    for (Binding* b : allB)
+        for (auto& sc : b->scopes)
+            for (auto& [k, v] : sc)
+                if (!v.ty.isVoid() && !v.r.empty() && !regIdx.count(regKey(v))) regIdx[regKey(v)] = add(v.r, v.ref ? T_PTR : v.ty);
+    std::map<Slot*, std::pair<int, int>> workIdx;
+    for (auto& [sl, w] : work) workIdx[sl] = {add(w.val, T_PTR), add(w.dirty, T_PTR)};
+    std::vector<int> iExtra;
+    for (const Val& v : extra) iExtra.push_back(add(v.r, v.ty));
+    std::string cty = "{ ";
+    for (size_t i = 0; i < fields.size(); i++) cty += (i ? ", " : "") + lty(fields[i].second);
+    cty += " }";
+    std::string ctx = reservaLocal(cty);
+    for (size_t i = 0; i < fields.size(); i++) {
+        Val fp = op("getelementptr " + cty + ", ptr " + ctx + ", i32 0, i32 " + std::to_string(i), T_PTR);
+        emit("store " + lty(fields[i].second) + " " + fields[i].first + ", ptr " + fp.r);
+    }
+
+    // La función del tramo (se genera aparte y se vuelve al estado actual).
+    std::string name = "@\"par." + std::to_string(parN++) + "\"";
+    auto sBody = body, sAllocas = allocas, sBlk = curBlk;
+    auto sScopes = std::move(scopes);  // con move: las referencias a sus nodos siguen valiendo
+    auto sWork = std::move(work);
+    int sUnsafe = unsafeDepth;
+    FnDecl* sFn = curFn;
+    Process* sProc = curProc;
+    int sSP = dbgSP, sFileIdx = dbgFileIdx;
+    Loc sLoc = dbgLoc;
+    beginFn();
+    curProc = sProc;
+    unsafeDepth = sUnsafe;
+    // Una constante (como el 0 de range(n)) no pasa por el contexto: así el optimizador
+    // la sigue viendo en la función del tramo.
+    auto constante = [](const std::string& r) {
+        return !r.empty() && (isdigit((unsigned char)r[0]) || (r[0] == '-' && r.size() > 1) || r == "true" || r == "false");
+    };
+    auto ld = [&](int i) {
+        if (constante(fields[i].first)) return Val{fields[i].first, fields[i].second};
+        Val fp = op("getelementptr " + cty + ", ptr %ctx, i32 0, i32 " + std::to_string(i), T_PTR);
+        return op("load " + lty(fields[i].second) + ", ptr " + fp.r, fields[i].second);
+    };
+    for (auto& [k, v] : vars) {
+        Val x = ld(varIdx[k]);
+        scopes.back()[k] = {x.r, v.ty, v.ref};
+    }
+    for (auto& [sl, ix] : workIdx) {
+        Work w = sWork.at(sl);
+        w.val = ld(ix.first).r;
+        w.dirty = ld(ix.second).r;
+        work[sl] = w;
+    }
+    // Las ligaduras, con sus entornos apuntando a los valores cargados del contexto.
+    std::map<std::string, std::string> regNew;
+    for (auto& [k, i] : regIdx) regNew[k] = ld(i).r;
+    std::map<Binding*, std::shared_ptr<Binding>> clones;
+    std::function<std::shared_ptr<Binding>(const std::shared_ptr<Binding>&)> clone =
+        [&](const std::shared_ptr<Binding>& b) -> std::shared_ptr<Binding> {
+        if (auto it = clones.find(b.get()); it != clones.end()) return it->second;
+        auto nb = std::make_shared<Binding>(*b);
+        clones[b.get()] = nb;
+        for (auto& sc : nb->scopes)
+            for (auto& [k, v] : sc)
+                if (!v.ty.isVoid() && !v.r.empty()) v.r = regNew.at(regKey(v));
+        nb->binds.clear();
+        for (auto& [k, bb] : b->binds) nb->binds[k] = clone(bb);
+        return nb;
+    };
+    BindMap sBinds = binds;
+    BindMap pBinds;
+    for (auto& [k, b] : sBinds) pBinds[k] = clone(b);
+    binds = pBinds;
+    // Los tramos son partes de [0, n): lo nunca es negativo.
+    emit("call void @llvm.assume(i1 " + op("icmp sge i64 %lo, 0", T_BOOL).r + ")");
+    std::vector<Val> xs;
+    for (int i : iExtra) xs.push_back(ld(i));
+    parDepth++;
+    cuerpo(xs);
+    parDepth--;
+    emit("ret void");
+    endFn("define internal void " + name + "(ptr %ctx, i64 %lo, i64 %hi)");
+    binds = sBinds;
+    body = sBody;
+    allocas = sAllocas;
+    curBlk = sBlk;
+    scopes = std::move(sScopes);
+    work = std::move(sWork);
+    dbgSP = sSP;
+    dbgFileIdx = sFileIdx;
+    dbgLoc = sLoc;
+    unsafeDepth = sUnsafe;
+    curFn = sFn;
+    curProc = sProc;
+
+    emit("call void @duna_parallel_for(ptr " + name + ", ptr " + ctx + ", i64 " + n.r + ")");
+}
+
+// Una reducción de enteros sobre una tubería de map y filter, repartida entre hilos:
+// sum, count, min, max, y los fold de la forma (acc, x) => acc ⊕ g(x) (o g(x) ⊕ acc)
+// con ⊕ en +, *, min o max y g sin acc. Cada tramo reduce lo suyo desde el neutro de ⊕
+// y lo combina con una operación atómica. En enteros ⊕ es asociativo y conmutativo,
+// también al desbordar, así que el resultado es el mismo que en orden, con cualquier
+// reparto. En float no (cambia el redondeo): esas reducciones siguen en orden.
+// Devuelve void si no se puede (y entonces no emitió nada).
+Val CG::parallelReduce(Expr* e, const std::string& n, const Type& T, const Val* init) {
+    const Val none{"", Type::of(TK::Void)};
+    if (parDepth > 0 || !T.isInt() || T.fallible) return none;
+    bool unbound = false;
+    auto resolver = [&](const std::string& nm) -> Expr* {
+        auto it = binds.find(nm);
+        if (it == binds.end()) {
+            unbound = true;
+            return nullptr;
+        }
+        return it->second->f;
+    };
+    auto puro = [&](Expr* f) {
+        if (!(f->k == EK::Lambda || (f->k == EK::Name && f->fn && !f->fn->isInline))) return false;
+        return f->k != EK::Lambda || (parSafe(f->a[0].get(), resolver) && !unbound);
+    };
+    // ⊕ y g. Para fold: la forma de la lambda; si no calza, va en orden.
+    std::string opr = n == "count" ? "+" : n == "sum" ? "+" : n;  // +, *, min, max
+    Expr* g = nullptr;
+    std::string xName;
+    if (n == "fold") {
+        Expr* f = e->a[2].get();
+        if (f->k != EK::Lambda || f->params.size() != 2) return none;
+        const std::string acc = f->params[0];
+        xName = f->params[1];
+        if (acc == xName) return none;
+        Expr* b = f->a[0].get();
+        auto esAcc = [&](const Expr* x) { return x->k == EK::Name && x->s == acc && !x->slot && !x->st && !x->fn; };
+        std::function<bool(const Expr*)> usa = [&](const Expr* x) {
+            if (!x) return false;
+            if (x->k == EK::Name && x->s == acc) return true;
+            for (auto& a : x->a)
+                if (usa(a.get())) return true;
+            for (auto& s : x->stmts)
+                if (usa(s->e.get()) || usa(s->target.get())) return true;
+            for (auto& pt : x->pats)
+                if (usa(pt.lit.get())) return true;
+            return false;
+        };
+        Expr *l = nullptr, *r = nullptr;
+        if (b->k == EK::Binary && (b->s == "+" || b->s == "*")) opr = b->s;
+        else if (b->k == EK::Call && !b->fn && !b->st && !b->callParam && (b->s == "min" || b->s == "max") && b->a.size() == 2) opr = b->s;
+        else return none;
+        l = b->a[0].get(), r = b->a[1].get();
+        if (b->ty.k != T.k || l->ty.k != T.k || r->ty.k != T.k) return none;
+        if (esAcc(l) && !usa(r)) g = r;
+        else if (esAcc(r) && !usa(l)) g = l;
+        else return none;
+        if (!parSafe(g, resolver) || unbound) return none;
+    }
+    // Las etapas (de adentro hacia afuera) y la fuente.
+    std::vector<std::pair<bool, Expr*>> etapas;  // (es filter, función)
+    Expr* src = e->a[0].get();
+    while (src->k == EK::Call && !src->fn && !src->st && (src->s == "map" || src->s == "filter")) {
+        if (!puro(src->a[1].get())) return none;
+        etapas.insert(etapas.begin(), {src->s == "filter", src->a[1].get()});
+        src = src->a[0].get();
+    }
+    bool isRange = src->k == EK::Call && !src->fn && !src->st && src->s == "range";
+    bool isSoa = src->k == EK::Name && src->slot && src->slot->soa;
+    if (!isRange && !isSoa && (src->ty.k != TK::Slice || outOfLine(src->ty.elem(0)))) return none;
+    if (src->k == EK::Call && !isRange && !src->fn && !src->st && src->s == "zip") return none;
+    if (n == "sum" || n == "min" || n == "max") {
+        // El tipo de los elementos que llegan al final de la tubería es el del resultado.
+        Type el = etapas.empty() ? (isRange ? T_INT : src->ty.elem(0)) : Type::of(TK::Void);
+        for (auto it = etapas.rbegin(); it != etapas.rend(); ++it)
+            if (!it->first) {
+                el = it->second->k == EK::Lambda ? it->second->a[0]->ty : it->second->fn->ret;
+                break;
+            }
+        if (el.k == TK::Void) el = isRange ? T_INT : src->ty.elem(0);
+        if (el.k != T.k) return none;
+    }
+
+    // Desde aquí se emite. La fuente y el tamaño, en el hilo que llama.
+    Val sv, rlo, rhi, cnt;
+    Type st;
+    if (isRange) {
+        rlo = src->a.size() == 1 ? intV(0) : expr(src->a[0].get());
+        Val hi = rhi = expr(src->a[src->a.size() == 1 ? 0 : 1].get());
+        Val d = op("sub i64 " + hi.r + ", " + rlo.r, T_INT);
+        cnt = op("call i64 @llvm.smax.i64(i64 " + d.r + ", i64 0)", T_INT);
+    } else {
+        sv = isSoa ? loadSlotRaw(src->slot) : expr(src);
+        st = sv.ty.elem(0);
+        cnt = extract(sv, 1);
+    }
+    std::string ty = lty(T);
+    bool u = T.k == TK::U8;
+    int bits = sizeOf(T) * 8;
+    std::string neutro = opr == "+" ? "0" : opr == "*" ? "1" : "";
+    if (opr == "min") neutro = u ? "-1" : bits == 64 ? "9223372036854775807" : "2147483647";
+    if (opr == "max") neutro = u ? "0" : bits == 64 ? "-9223372036854775808" : "-2147483648";
+    auto combinar = [&](const Val& a, const Val& b) {
+        if (opr == "+") return op("add " + ty + " " + a.r + ", " + b.r, T);
+        if (opr == "*") return op("mul " + ty + " " + a.r + ", " + b.r, T);
+        return minmax(opr, a, b);
+    };
+    // Un elemento de la fuente, y el paso de la reducción sobre él (en pacc y pvisto).
+    auto elemento = [&](const Val& i, const Val& fuente, const Val& largo) {
+        if (isRange) return op("add i64 " + fuente.r + ", " + i.r, T_INT);
+        if (isSoa) return soaLoad(st, extract(fuente, 0).r, largo.r, i.r);
+        return op("load " + lty(st) + ", ptr " + elemPtr(st, extract(fuente, 0).r, i.r).r, st);
+    };
+    bool cuenta = n == "count" || n == "min" || n == "max";  // los demás no necesitan saber cuántos pasaron
+    auto paso = [&](Val x, const std::string& cont, const std::string& pacc, const std::string& pvisto) {
+        for (auto& [esFiltro, f] : etapas) {
+            if (!esFiltro) {
+                x = apply(f, {x});
+                continue;
+            }
+            Val c = apply(f, {x});
+            std::string pasa = blk("keep");
+            condBr(c.r, pasa, cont);
+            label(pasa);
+        }
+        if (cuenta) {
+            Val v1 = op("load i64, ptr " + pvisto, T_INT);
+            emit("store i64 " + op("add i64 " + v1.r + ", 1", T_INT).r + ", ptr " + pvisto);
+        }
+        if (n == "count") return;  // la cuenta es visto
+        if (g) {
+            scopes.emplace_back();
+            scopes.back()[xName] = x;
+            x = expr(g);
+            scopes.pop_back();
+        }
+        Val a = op("load " + ty + ", ptr " + pacc, T);
+        emit("store " + ty + " " + combinar(a, x).r + ", ptr " + pacc);
+    };
+    std::string acc = reservaLocal(ty), visto = reservaLocal("i64");
+    emit("store " + ty + " " + neutro + ", ptr " + acc);
+    emit("store i64 0, ptr " + visto);
+    // Si no conviene repartir (pocos elementos, un solo hilo, ya dentro de un tramo),
+    // en orden y aquí mismo, como cualquier reducción.
+    std::string bPar = blk("par"), bSeq = blk("seq"), bFin = blk("reducido");
+    condBr(op("call zeroext i1 @duna_par_vale(i64 " + cnt.r + ")", T_BOOL).r, bPar, bSeq);
+    label(bSeq);
+    Val src0 = isRange ? rlo : sv;
+    {
+        // Con variables propias (acc y visto pasan por el contexto: el optimizador no
+        // podría tenerlas en registros).
+        std::string sacc = reservaLocal(ty), svisto = reservaLocal("i64");
+        emit("store " + ty + " " + neutro + ", ptr " + sacc);
+        emit("store i64 0, ptr " + svisto);
+        // Un range se recorre directo, de lo a hi, como en una tubería cualquiera.
+        if (isRange)
+            loop(rlo, rhi, [&](const Val& i) { return std::vector<Val>{i}; },
+                 [&](std::vector<Val>& el, const std::string& cont) { paso(el[0], cont, sacc, svisto); });
+        else
+            loop(intV(0), cnt, [&](const Val& i) { return std::vector<Val>{elemento(i, src0, cnt)}; },
+                 [&](std::vector<Val>& el, const std::string& cont) { paso(el[0], cont, sacc, svisto); });
+        emit("store " + ty + " " + op("load " + ty + ", ptr " + sacc, T).r + ", ptr " + acc);
+        emit("store i64 " + op("load i64, ptr " + svisto, T_INT).r + ", ptr " + visto);
+    }
+    br(bFin);
+    label(bPar);
+    parallelFor({{acc, T_PTR}, {visto, T_PTR}, cnt, src0}, cnt, [&](const std::vector<Val>& xv) {
+        const Val &pacc = xv[0], &pvisto = xv[1], &on = xv[2], &osrc = xv[3];
+        std::string lacc = reservaLocal(ty), lvisto = reservaLocal("i64");
+        emit("store " + ty + " " + neutro + ", ptr " + lacc);
+        emit("store i64 0, ptr " + lvisto);
+        loop({"%lo", T_INT}, {"%hi", T_INT}, [&](const Val& i) { return std::vector<Val>{elemento(i, osrc, on)}; },
+             [&](std::vector<Val>& el, const std::string& cont) { paso(el[0], cont, lacc, lvisto); });
+        // Lo del tramo se suma a lo de todos.
+        Val a = op("load " + ty + ", ptr " + lacc, T);
+        if (cuenta) {
+            Val k = op("load i64, ptr " + lvisto, T_INT);
+            emit("atomicrmw add ptr " + pvisto.r + ", i64 " + k.r + " seq_cst");
+        }
+        if (n == "count") return;
+        if (opr == "*") {
+            // No hay atomicrmw mul: compare-and-swap hasta que nadie se cruce.
+            std::string rep = blk("cas"), fin = blk("cas_ok"), visto0 = reservaLocal(ty);
+            Val viejo0 = op("load atomic " + ty + ", ptr " + pacc.r + " seq_cst, align " + std::to_string(sizeOf(T)), T);
+            emit("store " + ty + " " + viejo0.r + ", ptr " + visto0);
+            br(rep);
+            label(rep);
+            Val viejo = op("load " + ty + ", ptr " + visto0, T);
+            Val nuevo = op("mul " + ty + " " + viejo.r + ", " + a.r, T);
+            Val par = op("cmpxchg ptr " + pacc.r + ", " + ty + " " + viejo.r + ", " + ty + " " + nuevo.r + " seq_cst seq_cst", T_INT);
+            Val leido = op("extractvalue { " + ty + ", i1 } " + par.r + ", 0", T);
+            Val ok = op("extractvalue { " + ty + ", i1 } " + par.r + ", 1", T_BOOL);
+            emit("store " + ty + " " + leido.r + ", ptr " + visto0);
+            condBr(ok.r, fin, rep);
+            label(fin);
+        } else {
+            std::string rmw = opr == "+" ? "add" : (u ? "u" : "") + opr;
+            emit("atomicrmw " + rmw + " ptr " + pacc.r + ", " + ty + " " + a.r + " seq_cst");
+        }
+    });
+    br(bFin);
+    label(bFin);
+    Val r = op("load " + ty + ", ptr " + (n == "count" ? visto : acc), T);
+    if (n == "min" || n == "max") {
+        Val k = op("load i64, ptr " + visto, T_INT);
+        Val vacio = op("icmp eq i64 " + k.r + ", 0", T_BOOL);
+        panicIf(vacio.r, "call void @duna_panic_empty(i64 " + std::to_string(e->loc.line) + ", ptr " + str(n) + ")");
+    }
+    if (init) r = combinar(*init, r);
+    return r;
+}
+
 // Una tubería de map sobre un slice, range o dato soa: se compila el cuerpo en una
 // función que calcula un tramo [lo, hi) y el runtime reparte los tramos entre hilos.
 // Con soaOut, el resultado se escribe por columnas (para un dato soa o un temporal soa).
@@ -1745,123 +2083,21 @@ Val CG::parallelMap(Expr* e, Slot* s, bool soaOut) {
         buf = op("call ptr @duna_alloc(i64 0, i64 " + op("mul i64 " + n.r + ", " + std::to_string(esz), T_INT).r + ")",
                  T_PTR).r;
 
-    // Contexto: las variables visibles, las copias de trabajo del proceso, la fuente y el destino.
-    std::map<std::string, Val> vars;
-    for (auto& sc : scopes)
-        for (auto& [k, v] : sc)
-            if (!v.ty.isVoid() && !v.r.empty()) vars[k] = v;
-    std::vector<std::pair<std::string, Type>> fields;  // valor, tipo
-    auto add = [&](const std::string& r, const Type& t) {
-        fields.push_back({r, t});
-        return (int)fields.size() - 1;
-    };
-    std::map<std::string, int> varIdx;
-    for (auto& [k, v] : vars) varIdx[k] = add(v.r, v.ref ? T_PTR : v.ty);
-    // Los parámetros función ligados guardan el entorno donde se escribió cada lambda:
-    // sus valores también pasan por el contexto (cada registro, una vez).
-    std::vector<Binding*> allB;
-    std::function<void(const BindMap&)> collectB = [&](const BindMap& bm) {
-        for (auto& [k, b] : bm)
-            if (std::find(allB.begin(), allB.end(), b.get()) == allB.end()) {
-                allB.push_back(b.get());
-                collectB(b->binds);
-            }
-    };
-    collectB(binds);
-    std::map<std::string, int> regIdx;  // registro (o valor) + tipo → campo
-    auto regKey = [](const Val& v) { return v.r + "|" + lty(v.ref ? T_PTR : v.ty) + (v.ref ? "&" : ""); };
-    for (Binding* b : allB)
-        for (auto& sc : b->scopes)
-            for (auto& [k, v] : sc)
-                if (!v.ty.isVoid() && !v.r.empty() && !regIdx.count(regKey(v))) regIdx[regKey(v)] = add(v.r, v.ref ? T_PTR : v.ty);
-    std::map<Slot*, std::pair<int, int>> workIdx;
-    for (auto& [sl, w] : work) workIdx[sl] = {add(w.val, T_PTR), add(w.dirty, T_PTR)};
-    int iBuf = add(buf, T_PTR), iN = add(n.r, T_INT);
-    int iSrc = isRange ? add(rlo.r, T_INT) : add(sv.r, sv.ty);
-    std::string cty = "{ ";
-    for (size_t i = 0; i < fields.size(); i++) cty += (i ? ", " : "") + lty(fields[i].second);
-    cty += " }";
-    std::string ctx = reservaLocal(cty);
-    for (size_t i = 0; i < fields.size(); i++) {
-        Val fp = op("getelementptr " + cty + ", ptr " + ctx + ", i32 0, i32 " + std::to_string(i), T_PTR);
-        emit("store " + lty(fields[i].second) + " " + fields[i].first + ", ptr " + fp.r);
-    }
-
-    // La función del tramo (se genera aparte y se vuelve al estado actual).
-    std::string name = "@\"par." + std::to_string(parN++) + "\"";
-    auto sBody = body, sAllocas = allocas, sBlk = curBlk;
-    auto sScopes = std::move(scopes);  // con move: las referencias a sus nodos siguen valiendo
-    auto sWork = std::move(work);
-    int sUnsafe = unsafeDepth;
-    FnDecl* sFn = curFn;
-    Process* sProc = curProc;
-    int sSP = dbgSP, sFileIdx = dbgFileIdx;
-    Loc sLoc = dbgLoc;
-    beginFn();
-    curProc = sProc;
-    unsafeDepth = sUnsafe;
-    auto ld = [&](int i) {
-        Val fp = op("getelementptr " + cty + ", ptr %ctx, i32 0, i32 " + std::to_string(i), T_PTR);
-        return op("load " + lty(fields[i].second) + ", ptr " + fp.r, fields[i].second);
-    };
-    for (auto& [k, v] : vars) {
-        Val x = ld(varIdx[k]);
-        scopes.back()[k] = {x.r, v.ty, v.ref};
-    }
-    for (auto& [sl, ix] : workIdx) {
-        Work w = sWork.at(sl);
-        w.val = ld(ix.first).r;
-        w.dirty = ld(ix.second).r;
-        work[sl] = w;
-    }
-    // Las ligaduras, con sus entornos apuntando a los valores cargados del contexto.
-    std::map<std::string, std::string> regNew;
-    for (auto& [k, i] : regIdx) regNew[k] = ld(i).r;
-    std::map<Binding*, std::shared_ptr<Binding>> clones;
-    std::function<std::shared_ptr<Binding>(const std::shared_ptr<Binding>&)> clone =
-        [&](const std::shared_ptr<Binding>& b) -> std::shared_ptr<Binding> {
-        if (auto it = clones.find(b.get()); it != clones.end()) return it->second;
-        auto nb = std::make_shared<Binding>(*b);
-        clones[b.get()] = nb;
-        for (auto& sc : nb->scopes)
-            for (auto& [k, v] : sc)
-                if (!v.ty.isVoid() && !v.r.empty()) v.r = regNew.at(regKey(v));
-        nb->binds.clear();
-        for (auto& [k, bb] : b->binds) nb->binds[k] = clone(bb);
-        return nb;
-    };
-    BindMap sBinds = binds;
-    BindMap pBinds;
-    for (auto& [k, b] : sBinds) pBinds[k] = clone(b);
-    binds = pBinds;
-    Val obuf = ld(iBuf), on = ld(iN), osrc = ld(iSrc);
-    loop({"%lo", T_INT}, {"%hi", T_INT}, [](const Val& i) { return std::vector<Val>{i}; },
-         [&](std::vector<Val>& el, const std::string&) {
-             const Val& i = el[0];
-             Val x;
-             if (isRange) x = op("add i64 " + osrc.r + ", " + i.r, T_INT);
-             else if (isSoa) x = soaLoad(st, extract(osrc, 0).r, on.r, i.r);
-             else x = op("load " + lty(st) + ", ptr " + elemPtr(st, extract(osrc, 0).r, i.r).r, st);
-             for (Expr* f : maps) x = apply(f, {x});
-             if (soaOut) soaStore(coerce(x, et), obuf.r, on.r, i.r);
-             else emit("store " + lty(et) + " " + coerce(x, et).r + ", ptr " + elemPtr(et, obuf.r, i.r).r);
-         });
-    emit("ret void");
-    endFn("define internal void " + name + "(ptr %ctx, i64 %lo, i64 %hi)");
-    binds = sBinds;
-    body = sBody;
-    allocas = sAllocas;
-    curBlk = sBlk;
-    scopes = std::move(sScopes);
-    work = std::move(sWork);
-    dbgSP = sSP;
-    dbgFileIdx = sFileIdx;
-    dbgLoc = sLoc;
-    unsafeDepth = sUnsafe;
-    curFn = sFn;
-    curProc = sProc;
-
-    emit("call void @duna_parallel_for(ptr " + name + ", ptr " + ctx + ", i64 " + n.r + ")");
+    Val src0 = isRange ? rlo : sv;
+    parallelFor({{buf, T_PTR}, n, src0}, n, [&](const std::vector<Val>& x) {
+        const Val &obuf = x[0], &on = x[1], &osrc = x[2];
+        loop({"%lo", T_INT}, {"%hi", T_INT}, [](const Val& i) { return std::vector<Val>{i}; },
+             [&](std::vector<Val>& el, const std::string&) {
+                 const Val& i = el[0];
+                 Val x;
+                 if (isRange) x = op("add i64 " + osrc.r + ", " + i.r, T_INT);
+                 else if (isSoa) x = soaLoad(st, extract(osrc, 0).r, on.r, i.r);
+                 else x = op("load " + lty(st) + ", ptr " + elemPtr(st, extract(osrc, 0).r, i.r).r, st);
+                 for (Expr* f : maps) x = apply(f, {x});
+                 if (soaOut) soaStore(coerce(x, et), obuf.r, on.r, i.r);
+                 else emit("store " + lty(et) + " " + coerce(x, et).r + ", ptr " + elemPtr(et, obuf.r, i.r).r);
+             });
+    });
     return makeSlice(buf, n.r, et);
 }
 
@@ -2224,6 +2460,7 @@ Val CG::builtin(Expr* e) {
     }
     if (n == "min" || n == "max") {
         if (A.size() == 2) return minmax(n, expr(A[0].get()), expr(A[1].get()));
+        if (Val v = parallelReduce(e, n, T); !v.ty.isVoid()) return v;
         // Reducción: el primer elemento inicia el acumulador; un flujo vacío es un error.
         std::string seen = reservaLocal("i1");
         emit("store i1 false, ptr " + seen);
@@ -2238,6 +2475,8 @@ Val CG::builtin(Expr* e) {
         panicIf(empty.r, "call void @duna_panic_empty(i64 " + std::to_string(e->loc.line) + ", ptr " + str(n) + ")");
         return r;
     }
+    if (n == "sum" || n == "count")
+        if (Val v = parallelReduce(e, n, T); !v.ty.isVoid()) return v;
     if (n == "sum")
         return reduce(A[0].get(), zeroOf(T), [&](const Val& acc, std::vector<Val>& el) {
             return arith("+", acc, el[0], e->loc.line);
@@ -2248,6 +2487,7 @@ Val CG::builtin(Expr* e) {
         });
     if (n == "fold") {
         Val init = expr(A[1].get());
+        if (Val v = parallelReduce(e, n, T, &init); !v.ty.isVoid()) return v;
         Expr* f = A[2].get();
         // Un diccionario que se va armando (m with [...]): si la función no deja escapar
         // el acumulador, el fold lo modifica en su lugar (duna_map_merge_owned).
@@ -2946,6 +3186,8 @@ declare ptr @duna_parse_float(ptr, i64, i64, ptr) nounwind
 declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 declare void @llvm.memmove.p0.p0.i64(ptr, ptr, i64, i1)
 declare void @duna_parallel_for(ptr, ptr, i64) nounwind
+declare void @llvm.assume(i1 noundef)
+declare zeroext i1 @duna_par_vale(i64) nounwind
 declare void @duna_arena_load(i64) nounwind
 declare zeroext i1 @duna_vivo_tomar(i64, ptr, ptr) nounwind
 declare void @duna_vivo_escribir(ptr, ptr, i64) nounwind

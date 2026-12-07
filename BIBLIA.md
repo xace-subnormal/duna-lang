@@ -815,6 +815,18 @@ resultado no contiene strings ni slices; si un tramo falla (un índice fuera de
 rango), el fallo se lanza en el proceso cuando terminan todos. Si otro proceso ya
 está usando los hilos auxiliares, la tubería corre en el hilo propio.
 
+Las **reducciones de enteros** (`int`, `i32`, `u8`) también se reparten: `sum`,
+`count`, `min` y `max` de una tubería de `map` y `filter`, y los `fold` de la forma
+`(acc, x) => acc ⊕ g(x)` (o `g(x) ⊕ acc`), con `⊕` en `+`, `*`, `min` o `max` y `g`
+sin `acc`, por ejemplo `range(n) |> fold(0, (a, i) => a + costo(i))`. Cada tramo
+reduce lo suyo y lo combina con los demás con una operación atómica; como en enteros
+`⊕` es asociativo y conmutativo (también al desbordar), el resultado es el mismo que
+en orden. Las reducciones de `float` y los demás `fold` van siempre en orden, porque
+ahí el orden cambia el resultado. Con menos de 10 000 elementos, con un solo hilo o
+dentro de un tramo que ya corre en paralelo, la reducción va en orden en el mismo
+hilo, sin armar el tramo. En una máquina de 8 hilos, una suma o un `count` grande va
+de 3 a 4 veces más rápido.
+
 ## unsafe
 
 `unsafe` habilita, de forma explícita y localizada, lo que el compilador prohíbe:

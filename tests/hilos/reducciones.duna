@@ -1,0 +1,38 @@
+// Reducciones de enteros repartidas entre hilos, desde dos procesos que corren a la
+// vez (los dos preguntan si conviene repartir) y sobre un dato soa.
+type P { x: int, v: int }
+arena A {
+    data Ps:     soa []P = range(40_000) |> map(i => P(i, i % 7))
+    data Xs:     []int = range(60_000) |> map(i => (i * 48271) % 65537)
+    data Suma:   int = 0
+    data Maximo: int = 0
+    data Vuelta: int = 0
+}
+process sumar
+    on     tick(1ms)
+    read   Ps
+    update Suma
+= {
+    Suma = Suma + (Ps |> map(p => p.x * p.v) |> sum) + (Ps |> filter(p => p.v == 3) |> count)
+}
+process extremos
+    on     tick(1ms)
+    read   Xs
+    update Maximo
+= {
+    Maximo = Maximo + (Xs |> max) - (Xs |> filter(x => x % 2 == 1) |> min) +
+        (range(40) |> map(j => Xs |> filter(x => x % (j + 1) == 0) |> count) |> sum) +
+        (range(50_000) |> fold(1, (a, i) => a * (i * 2 + 1)))
+}
+process contar
+    on     tick(1ms)
+    read   Suma, Maximo
+    update Vuelta
+= {
+    Vuelta = Vuelta + 1
+    if Vuelta == 6 {
+        print(Suma > 0, Maximo != 0)
+        exit(0)
+    }
+}
+init { load A; start sumar on error exit; start extremos on error exit; start contar on error exit }

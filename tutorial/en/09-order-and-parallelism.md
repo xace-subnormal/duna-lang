@@ -249,6 +249,14 @@ program takes about 200 ms with one thread and about 50 ms with eight.
 For it to be split, the pipeline's functions must have no effects (like `print`)
 and the result must not contain strings or slices.
 
+The same goes for integer reductions: `sum`, `count`, `min` and `max`, and the
+`fold`s that only add (or multiply, or take the minimum or maximum of) something
+that doesn't depend on the accumulator, like `fold(0, (a, i) => a + cost(i))`. Each
+chunk reduces its own part and at the end they are combined; with integers the
+order doesn't change the result. With `float` it does (rounding depends on the
+order), so those reductions always go in order: the output is the same with any
+number of threads.
+
 ## Data by columns: soa
 
 A `[]Particle` stores each whole particle, one after another. If a pipeline only
