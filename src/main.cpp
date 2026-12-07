@@ -55,6 +55,10 @@
 #include "jit.h"
 #include "vivo.h"
 
+#ifndef DUNA_VERSION
+#define DUNA_VERSION "dev"
+#endif
+
 static std::string exeDir();
 
 // Los archivos de Duna: junto al compilador en el proyecto (build/dunac,
@@ -91,6 +95,7 @@ static int usage() {
                 "  fmt     formatea el código (-w para reescribir el archivo)\n"
                 "  lsp     servidor LSP por stdin/stdout (dunac lsp, sin archivo): errores y formato\n"
                 "  pkg     paquetes: dunac pkg add github.com/ana/json (dunac pkg, para ver más)\n"
+                "  --version  la versión de dunac y de LLVM\n"
                 "\n"
                 "opciones:\n"
                 "  -o <archivo>   nombre del ejecutable\n"
@@ -126,6 +131,7 @@ static int usage() {
                 "  fmt     formats the code (-w to rewrite the file)\n"
                 "  lsp     LSP server over stdin/stdout (dunac lsp, no file): errors and formatting\n"
                 "  pkg     packages: dunac pkg add github.com/ana/json (dunac pkg, to see more)\n"
+                "  --version  the version of dunac and LLVM\n"
                 "\n"
                 "options:\n"
                 "  -o <file>      name of the executable\n"
@@ -438,6 +444,10 @@ std::string dunacRevisar(const std::string& path) {
 static int realMain(int argc, char** argv) {
     if (argc == 2 && std::string(argv[1]) == "lsp")
         return lspMain(soloRevisar);
+    if (argc == 2 && (std::string(argv[1]) == "--version" || std::string(argv[1]) == "version")) {
+        printf("dunac %s (LLVM %s)\n", DUNA_VERSION, LLVM_VERSION_STRING);
+        return 0;
+    }
     if (argc >= 2 && std::string(argv[1]) == "pkg")
         return pkg::command(std::vector<std::string>(argv + 2, argv + argc));
     if (argc < 3) return usage();

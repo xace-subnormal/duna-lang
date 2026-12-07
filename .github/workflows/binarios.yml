@@ -1,0 +1,149 @@
+# Los binarios de la versión JIT de dunac (ver release/): Linux glibc, Linux musl y
+# Windows, cada uno probado en un sistema limpio. Con un tag v*, los sube al release
+# de ese tag (lo crea si no existe). Sin tag (a mano), quedan como artifacts.
+name: binarios
+
+on:
+  push:
+    tags: ["v*"]
+    branches: [binarios]   # PROVISORIO: para probar la rama
+  workflow_dispatch:
+
+env:
+  LLVM_LICENCIA_URL: https://raw.githubusercontent.com/llvm/llvm-project/main/llvm/LICENSE.TXT
+
+jobs:
+  linux-glibc:
+    # El glibc más viejo que da GitHub: un binario armado ahí anda en los más nuevos.
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v7
+      - name: versión
+        run: echo "VER=$(case "$GITHUB_REF" in refs/tags/v*) echo "${GITHUB_REF_NAME#v}" ;; *) echo "dev-${GITHUB_SHA::7}" ;; esac)" >> "$GITHUB_ENV"
+      - name: LLVM 21
+        run: |
+          wget -q https://apt.llvm.org/llvm.sh
+          sudo bash llvm.sh 21
+          sudo apt-get install -y llvm-21-dev libzstd-dev zlib1g-dev
+      - name: compilar y empaquetar
+        run: |
+          curl -sfL "$LLVM_LICENCIA_URL" -o build-llvm-licencia.txt
+          LLVM_CONFIG=llvm-config-21 release/compilar.sh "$VER"
+          LLVM_LICENCIA=build-llvm-licencia.txt release/empaquetar.sh "$VER" linux-x86_64-glibc
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-x86_64-glibc
+          path: build/release/duna-jit-*.tar.gz
+
+  linux-musl:
+    runs-on: ubuntu-24.04
+    container: alpine:3.23
+    steps:
+      - name: herramientas
+        run: apk add --no-cache build-base musl-utils git curl tar llvm21-dev llvm21-static zlib-static zstd-static
+      - uses: actions/checkout@v7
+      - name: versión
+        run: echo "VER=$(case "$GITHUB_REF" in refs/tags/v*) echo "${GITHUB_REF_NAME#v}" ;; *) echo "dev-$(echo "$GITHUB_SHA" | cut -c1-7)" ;; esac)" >> "$GITHUB_ENV"
+      - name: compilar y empaquetar
+        run: |
+          curl -sfL "$LLVM_LICENCIA_URL" -o build-llvm-licencia.txt
+          LLVM_CONFIG=/usr/lib/llvm21/bin/llvm-config release/compilar.sh "$VER"
+          LLVM_LICENCIA=build-llvm-licencia.txt release/empaquetar.sh "$VER" linux-x86_64-musl
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-x86_64-musl
+          path: build/release/duna-jit-*.tar.gz
+
+  windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            make zip curl
+            mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-llvm mingw-w64-ucrt-x86_64-sdl3
+            mingw-w64-ucrt-x86_64-zlib mingw-w64-ucrt-x86_64-zstd
+      - name: versión
+        run: echo "VER=$(case "$GITHUB_REF" in refs/tags/v*) echo "${GITHUB_REF_NAME#v}" ;; *) echo "dev-${GITHUB_SHA::7}" ;; esac)" >> "$GITHUB_ENV"
+      - name: compilar y empaquetar
+        run: |
+          curl -sfL "$LLVM_LICENCIA_URL" -o build-llvm-licencia.txt
+          lic=$(ls /ucrt64/share/licenses/SDL3/LICENSE* 2>/dev/null | head -1 || true)
+          release/compilar.sh "$VER"
+          LLVM_LICENCIA=build-llvm-licencia.txt SDL3_DLL=/ucrt64/bin/SDL3.dll SDL3_LICENCIA="$lic" \
+            release/empaquetar.sh "$VER" windows-x86_64
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-x86_64
+          path: build/release/duna-jit-*.zip
+
+  # Cada paquete, en un sistema donde no hay nada de Duna ni de LLVM.
+  probar-linux:
+    needs: [linux-glibc, linux-musl]
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { paquete: linux-x86_64-glibc, imagen: "debian:12" }
+          - { paquete: linux-x86_64-glibc, imagen: "fedora:latest" }
+          - { paquete: linux-x86_64-musl, imagen: "alpine:3.21" }
+    container: ${{ matrix.imagen }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ matrix.paquete }}
+      - name: dunac jit
+        run: |
+          tar xzf duna-jit-*.tar.gz
+          d=$(ls -d duna-jit-*/)
+          "$d/bin/dunac" --version
+          out=$("$d/bin/dunac" jit "$d/examples/hola.duna")
+          echo "$out"
+          [ "$(echo "$out" | tail -1)" = "contador: 5" ]
+          "$d/bin/dunac" check "$d/examples/fisica.duna"
+
+  probar-windows:
+    needs: windows
+    runs-on: windows-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-x86_64
+      - name: dunac jit (sin MSYS2)
+        shell: pwsh
+        run: |
+          Expand-Archive (Get-ChildItem duna-jit-*.zip).FullName -DestinationPath .
+          $d = (Get-ChildItem -Directory duna-jit-*).FullName
+          & "$d\bin\dunac.exe" --version
+          $out = & "$d\bin\dunac.exe" jit "$d\examples\hola.duna"
+          $out
+          if ($LASTEXITCODE -ne 0 -or $out[-1] -ne "contador: 5") { exit 1 }
+
+  publicar:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [probar-linux, probar-windows]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          merge-multiple: true
+      - name: subir al release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          ver=${GITHUB_REF_NAME#v}
+          sha256sum duna-jit-* > "SHA256SUMS-jit-$ver.txt"
+          gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1 ||
+            gh release create "$GITHUB_REF_NAME" --verify-tag --title "Duna $ver" \
+              --notes "Duna es un lenguaje compilado; estos paquetes son la versión JIT de dunac (ver su LEEME.md)."
+          gh release upload "$GITHUB_REF_NAME" duna-jit-* "SHA256SUMS-jit-$ver.txt" --clobber

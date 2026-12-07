@@ -6,11 +6,16 @@ LLVM_INC := $(shell $(LLVM_CONFIG) --includedir)
 # Las bibliotecas estáticas de LLVM, o la compartida si no están (Termux, por ejemplo,
 # trae solo libLLVM.so).
 LLVM_COMPS := core irreader asmparser passes target native orcjit
-LLVM_LIBS := $(shell $(LLVM_CONFIG) --libs $(LLVM_COMPS) 2>/dev/null || $(LLVM_CONFIG) --link-shared --libs $(LLVM_COMPS))
-LLVM_LD  := $(shell $(LLVM_CONFIG) --ldflags) $(LLVM_LIBS) $(shell $(LLVM_CONFIG) --system-libs 2>/dev/null)
+LLVM_LIBS ?= $(shell $(LLVM_CONFIG) --libs $(LLVM_COMPS) 2>/dev/null || $(LLVM_CONFIG) --link-shared --libs $(LLVM_COMPS))
+# Las bibliotecas del sistema que pide LLVM (zlib, zstd...). Los binarios que se
+# publican las cambian por sus versiones estáticas (ver release/).
+LLVM_SYSLIBS ?= $(shell $(LLVM_CONFIG) --system-libs 2>/dev/null)
+LLVM_LD  := $(shell $(LLVM_CONFIG) --ldflags) $(LLVM_LIBS) $(LLVM_SYSLIBS)
 
 CXXFLAGS ?= -O2 -g
 CXXFLAGS += -std=c++17 -Wall -Wextra -Wno-unused-parameter
+# La versión que muestra dunac --version (los binarios publicados la ponen del tag).
+DUNA_VERSION ?= dev
 # Los encabezados de LLVM van con -isystem (así -Wall no avisa de nada en ellos), salvo
 # que estén en una carpeta que el compilador ya busca por su cuenta: /usr/include (Arch,
 # Fedora), $PREFIX/include (Termux), /ucrt64/include (MSYS2). Repetirla con -isystem
@@ -44,7 +49,7 @@ NM ?= nm
 RTJIT_OBJ := build/obj/rtjit_duna_rt.o build/obj/rtjit_ventana.o build/obj/rtjit_sandstorm.o
 
 build/dunac$(EXE): $(OBJ) $(RTJIT_OBJ) build/obj/rtjit_simbolos.o
-	$(CXX) $(OBJ) $(RTJIT_OBJ) build/obj/rtjit_simbolos.o -o $@ $(LLVM_LD) -pthread -lm $(if $(EXE),$(WINLIBS),-ldl)
+	$(CXX) $(LDFLAGS) $(OBJ) $(RTJIT_OBJ) build/obj/rtjit_simbolos.o -o $@ $(LLVM_LD) -pthread -lm $(if $(EXE),$(WINLIBS),-ldl)
 
 build/obj/rtjit_%.o: runtime/%.c runtime/*.h runtime/*.inc | build/obj
 	$(CC) $(CFLAGS) -std=c11 -Wall -Wextra -DDUNA_JIT -Dmain=duna_rt_main -c $< -o $@
@@ -61,6 +66,13 @@ build/obj/rtjit_simbolos.o: build/obj/rtjit_simbolos.c
 
 build/obj/%.o: src/%.cpp src/*.h src/*.inc | build/obj
 	$(CXX) $(CXXFLAGS) -c $< -o $@
+
+# Solo main.cpp usa la versión; se recompila si cambia (build/version).
+build/obj/main.o: build/version
+build/obj/main.o: CXXFLAGS += -DDUNA_VERSION='"$(DUNA_VERSION)"'
+build/version: FORCE | build
+	@echo '$(DUNA_VERSION)' | cmp -s - $@ || echo '$(DUNA_VERSION)' > $@
+FORCE:
 
 # El runtime son tres archivos (el núcleo, la ventana y la GPU) unidos en un solo objeto.
 RT_OBJ := build/obj/rt_nucleo.o build/obj/rt_ventana.o build/obj/rt_sandstorm.o
@@ -129,4 +141,4 @@ clean:
 windows: all
 	./tests/windows.sh
 
-.PHONY: all test hilos windows mlir install uninstall clean
+.PHONY: all test hilos windows mlir install uninstall clean FORCE
