@@ -121,6 +121,21 @@ y lleva a cada uno). Solo se revisa lo que el archivo ★ usa. El servicio pide 
 permiso `io.github.xace_subnormal.duna.permiso.REVISAR`, de nivel *signature*: solo lo usan apps firmadas
 con la misma llave (las dos lo declaran, así no importa cuál se instala primero).
 
+## Paquetes en el IDE
+
+En el menú ⋯ de un proyecto, **Paquetes…** agrega, actualiza y quita paquetes
+(`use "github.com/ana/json"`, ver la BIBLIA), como `dunac pkg`, pero sin git:
+`ide/java/org/duna/ide/Paquetes.java` lee las versiones con el protocolo HTTP de git
+(`/info/refs`, cualquier servidor) y baja cada una como `.tar.gz` (de github.com,
+gitlab.com o codeberg.org) a `files/paquetes/`. Escribe `duna.toml`, `duna.lock`
+(con el mismo hash que `dunac`: el de los archivos) y siempre `vendor/`, que viaja
+con el proyecto al ejecutor y al revisor; el ejecutor no descarga nada. `[replace]`
+no se puede usar en el IDE.
+
+`android/prueba-paquetes.sh` prueba `Paquetes.java` en la PC contra `dunac` (los
+paquetes, de repositorios git locales con `git archive`): que `dunac` acepte el
+`duna.lock` y el `vendor/` del IDE y que un tarball dé el mismo hash que un `git clone`.
+
 ## Versión, íconos y firma
 
 La versión de las dos apps está en `config.sh` (`VERSION`, `VERSION_CODIGO`); los

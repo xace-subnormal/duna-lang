@@ -56,6 +56,8 @@ public class Editor extends Activity {
     static final String EJECUTOR = "io.github.xace_subnormal.duna.ejecutor";
     private WebView web;
     private File raiz;
+    // Los paquetes se bajan de a uno, fuera del hilo de la interfaz.
+    private final java.util.concurrent.ExecutorService hiloPaquetes = java.util.concurrent.Executors.newSingleThreadExecutor();
 
     // El servicio Revisor del ejecutor: los errores del proyecto mientras se escribe.
     private Messenger revisor;
@@ -316,6 +318,11 @@ public class Editor extends Activity {
         return zip;
     }
 
+    // La caché de paquetes, de todos los proyectos: files/paquetes/ruta@versión.
+    private Paquetes gestor(String p) throws IOException {
+        return new Paquetes(proyecto(p), new File(getFilesDir(), "paquetes"), new Paquetes.Web(espanol()), espanol());
+    }
+
     private Uri uri(File zip) { return Uri.parse("content://" + Archivos.AUTORIDAD + "/" + Uri.encode(zip.getName())); }
 
     // ---------------------------------------------------------------- el puente
@@ -490,7 +497,8 @@ public class Editor extends Activity {
                 listar(proyecto(p), "", fs);
                 List<String> duna = new ArrayList<>(), textos = new ArrayList<>();
                 for (String f : fs) {
-                    if (!f.endsWith(".duna")) continue;
+                    // Los .duna, y duna.toml y duna.lock (los de vendor/ también: los paquetes).
+                    if (!f.endsWith(".duna") && !f.endsWith("duna.toml") && !f.endsWith("duna.lock")) continue;
                     duna.add(f);
                     textos.add(leerTodo(new FileInputStream(archivo(p, f))));
                 }
@@ -508,6 +516,29 @@ public class Editor extends Activity {
             } catch (IOException | RemoteException e) {
                 return false;
             }
+        }
+
+        // Las dependencias directas del proyecto ("ruta versión"), de su duna.toml.
+        @JavascriptInterface public String dependencias(String p) {
+            try { return json(gestor(p).dependencias()); } catch (IOException e) { return "[]"; }
+        }
+
+        // add, remove, update o sync, en otro hilo; el resultado llega a
+        // recibirPaquetes(["ok" o "error", texto]).
+        @JavascriptInterface public void paquetes(String p, String accion, String arg) {
+            hiloPaquetes.execute(() -> {
+                List<String> r = new ArrayList<>();
+                try {
+                    String s = gestor(p).hacer(accion, arg);
+                    r.add("ok");
+                    r.add(s);
+                } catch (IOException | RuntimeException e) {
+                    r.add("error");
+                    r.add(String.valueOf(e.getMessage()));
+                }
+                String js = "window.recibirPaquetes && recibirPaquetes(" + json(r) + ")";
+                runOnUiThread(() -> web.evaluateJavascript(js, null));
+            });
         }
 
         // El tutorial, en assets/tutorial: los capítulos (y su README como índice).
