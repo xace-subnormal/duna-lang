@@ -112,7 +112,9 @@ expresión, e `if c { a } else { b }` como expresión.
 ```
 let nombre = "Ana"
 "hola {nombre}, tienes {edad + 1} años"   // interpolación; {{ y }} escriben llaves
-"\e[2J"                                   // \n, \t, \", \\ y \e (ESC, para códigos ANSI de la terminal)
+"\e[2J"                                   // \n, \t, \r, \", \\ y \e (ESC, para códigos ANSI de la terminal)
+"\u{F1}and\u{FA} \u{1F600}"               // un carácter Unicode por su código (1 a 6 dígitos hex), en UTF-8
+"\x0d\x0a"                                // un byte por su valor (2 dígitos hex): puede no ser UTF-8
 `varias
 líneas {sin} \interpolar`                // texto crudo, como en Go: tal cual, sin escapes
 "a" + "b"                                 // concatenación
@@ -120,6 +122,12 @@ a == b, a < b                             // comparación (orden lexicográfico)
 str(x)                                    // cualquier valor, con el formato de print
 int("42") else 0, try float(s)            // leer números: devuelven !int y !float
 ```
+
+`\u{...}` da un error de compilación si el código no es un carácter (más allá de
+`10FFFF` o un sustituto `D800`–`DFFF`). Como en Go, un texto crudo `` `...` `` no
+interpreta escapes y además **descarta los `\r`**: así un archivo guardado con
+finales de línea de Windows (`\r\n`) da el mismo texto que uno de Unix. Para un
+`\r` de verdad, usa `"\r"`.
 
 | Función | Resultado |
 |---|---|

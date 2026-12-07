@@ -49,6 +49,13 @@ static bool continuesBefore(const Token& t) {
 
 // Tokens sin filtrar los saltos de línea, terminados en End. line0/col0: posición
 // del primer carácter (para lexear el código dentro de una interpolación).
+static int hexDigit(char c) {
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    return -1;
+}
+
 static std::vector<Token> lexRaw(const std::string& src, int line0, int col0) {
     std::vector<Token> raw;
     std::vector<char> stack;  // pila de ( [ { abiertos
@@ -230,9 +237,59 @@ static std::vector<Token> lexRaw(const std::string& src, int line0, int col0) {
                         case '"': s += '"'; break;
                         case '\\': s += '\\'; break;
                         case 'e': s += '\x1b'; break;  // ESC, para los códigos de la terminal
+                        case 'r': s += '\r'; break;
+                        case 'x': {  // \xNN: un byte, con dos dígitos hexadecimales
+                            Loc at{line, col - 1};
+                            int v = 0;
+                            for (int k = 0; k < 2; k++) {
+                                int h = i + 1 < n ? hexDigit(src[i + 1]) : -1;
+                                if (h < 0)
+                                    lexFail(at, M("\\x necesita dos dígitos hexadecimales"), M("por ejemplo: \\x0d o \\xff"));
+                                v = v * 16 + h;
+                                adv();
+                            }
+                            s += (char)v;
+                            break;
+                        }
+                        case 'u': {  // \u{XXXX}: un carácter Unicode, de 1 a 6 dígitos, en UTF-8
+                            Loc at{line, col - 1};
+                            const char* ayuda = M("por ejemplo: \\u{e9} o \\u{1F600}");
+                            if (i + 1 >= n || src[i + 1] != '{') lexFail(at, M("\\u necesita el código entre llaves"), ayuda);
+                            adv();
+                            long v = 0;
+                            int digitos = 0;
+                            while (i + 1 < n && hexDigit(src[i + 1]) >= 0) {
+                                v = v * 16 + hexDigit(src[i + 1]);
+                                digitos++;
+                                adv();
+                                if (digitos > 6) lexFail(at, M("\\u{...} lleva de 1 a 6 dígitos hexadecimales"), ayuda);
+                            }
+                            if (i + 1 >= n || src[i + 1] != '}' || digitos == 0)
+                                lexFail(at, M("\\u{...} lleva de 1 a 6 dígitos hexadecimales"), ayuda);
+                            adv();
+                            if (v > 0x10FFFF || (v >= 0xD800 && v <= 0xDFFF))
+                                lexFail(at, M("\\u{...} no es un carácter Unicode válido"),
+                                        M("van de 0 a 10FFFF, sin los sustitutos D800–DFFF"));
+                            if (v < 0x80) {
+                                s += (char)v;
+                            } else if (v < 0x800) {
+                                s += (char)(0xC0 | (v >> 6));
+                                s += (char)(0x80 | (v & 0x3F));
+                            } else if (v < 0x10000) {
+                                s += (char)(0xE0 | (v >> 12));
+                                s += (char)(0x80 | ((v >> 6) & 0x3F));
+                                s += (char)(0x80 | (v & 0x3F));
+                            } else {
+                                s += (char)(0xF0 | (v >> 18));
+                                s += (char)(0x80 | ((v >> 12) & 0x3F));
+                                s += (char)(0x80 | ((v >> 6) & 0x3F));
+                                s += (char)(0x80 | (v & 0x3F));
+                            }
+                            break;
+                        }
                         default:
                             lexFail({line, col}, std::string(M("secuencia de escape desconocida '\\")) + e + "'",
-                                    M("las secuencias válidas son \\n, \\t, \\e, \\\" y \\\\"));
+                                    M("las secuencias válidas son \\n, \\t, \\r, \\e, \\\", \\\\, \\xNN y \\u{XXXX}"));
                     }
                     adv();
                     continue;

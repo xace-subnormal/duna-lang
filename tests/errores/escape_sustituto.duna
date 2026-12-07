@@ -1,0 +1,2 @@
+// espera: \u{...} is not a valid Unicode character
+const s = "a\u{D800}"

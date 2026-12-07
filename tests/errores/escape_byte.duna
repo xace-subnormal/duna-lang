@@ -1,0 +1,2 @@
+// espera: \x needs two hexadecimal digits
+const s = "\x4"
