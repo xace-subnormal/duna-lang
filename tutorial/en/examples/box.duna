@@ -1,0 +1,21 @@
+// A module with private parts (chapter 12): box_use.duna uses it.
+
+private const LIMIT = 10
+private fn double(x: int) int = x * 2
+
+fn public_fn(x: int) int = double(x) + LIMIT
+
+arena State {
+    data Visible: int = 0
+    private data Hidden: int = 1
+}
+
+// Only this module writes Hidden.
+process add_up
+    on     changed(Visible)
+    read   Visible
+    update Hidden
+= {
+    Hidden = Hidden + Visible
+    print("hidden:", Hidden)
+}

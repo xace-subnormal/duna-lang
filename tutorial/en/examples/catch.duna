@@ -1,0 +1,39 @@
+// Catch in a window: dunac run catch.duna (needs SDL3).
+// The processes only connect the system data with the logic.
+
+use "catch_logic.duna" as logic
+
+arena Match {
+    data G: logic.Game = logic.initial_game()
+}
+
+process play
+    on     changed(Frame)
+    read   Frame, Keys
+    update G
+= {
+    G = logic.move(G, Keys, Frame.dt)
+}
+
+process draw
+    on    changed(G)
+    read  G
+    write Screen
+= {
+    Screen = logic.frame(G)
+}
+
+process quit
+    on   each(Key)
+    read Key
+= {
+    if Key == "esc" { exit() }
+}
+
+init {
+    window("Catch", logic.width, logic.height)
+    load Match
+    start play
+    start draw
+    start quit
+}

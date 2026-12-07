@@ -1,0 +1,14 @@
+// A module: types and functions that other files use with
+//   use "geometry.duna"
+// A module has no init.
+
+type Point { x: float, y: float }
+
+fn distance(a: Point, b: Point) float = {
+    let dx = b.x - a.x
+    let dy = b.y - a.y
+    sqrt(dx * dx + dy * dy)
+}
+
+fn perimeter(points: []Point) float =
+    range(len(points)) |> map(i => distance(points[i], points[(i + 1) % len(points)])) |> sum

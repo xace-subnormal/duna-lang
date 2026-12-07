@@ -1,0 +1,48 @@
+// Catch: move the yellow square with WASD and catch the green dot.
+// This is the logic, without a window: pure functions that can be tested in the
+// terminal (catch_test.duna). The window is in catch.duna.
+
+use graphics
+
+const width = 160
+const height = 100
+const speed = 80.0     // pixels per second
+
+type Game { x: float, y: float, points: int, ox: int, oy: int }
+
+fn initial_game() Game = Game(76.0, 46.0, 0, 30, 20)
+
+// -------------------------------------------------- simulation
+
+fn pressed(ks: []string, k: string) bool = ks |> filter(x => x == k) |> count > 0
+fn one_if(b: bool) float = if b { 1.0 } else { 0.0 }
+fn axis(ks: []string, plus: string, minus: string) float = one_if(pressed(ks, plus)) - one_if(pressed(ks, minus))
+
+// Where dot number n appears: far from the previous one, without randomness (so it can be tested).
+fn dot_x(n: int) int = 10 + n * 53 % (width - 20)
+fn dot_y(n: int) int = 10 + n * 31 % (height - 20)
+
+fn move(g: Game, keys: []string, dt: float) Game = {
+    let x = min(max(g.x + axis(keys, "d", "a") * speed * dt, 0.0), float(width - 8))
+    let y = min(max(g.y + axis(keys, "s", "w") * speed * dt, 0.0), float(height - 8))
+    let caught = abs(x + 4.0 - float(g.ox)) < 6.0 and abs(y + 4.0 - float(g.oy)) < 6.0
+    if caught { Game(x, y, g.points + 1, dot_x(g.points + 1), dot_y(g.points + 1)) } else { g with { x: x, y: y } }
+}
+
+// -------------------------------------------------- drawing
+
+const yellow = graphics.rgb(240, 200, 80)
+
+fn pixel(g: Game, score: graphics.Text, x: int, y: int) i32 = {
+    let player = float(x) >= g.x and float(x) < g.x + 8.0 and float(y) >= g.y and float(y) < g.y + 8.0
+    let dx = x - g.ox
+    let dy = y - g.oy
+    let background = graphics.rgb(20, 24, 40 + y)
+    let c = if player { yellow } else if dx * dx + dy * dy <= 9 { graphics.rgb(90, 220, 120) } else { background }
+    graphics.over_text(score, x, y, c)
+}
+
+fn frame(g: Game) []i32 = {
+    let score = graphics.text("points: {g.points}", 4, 4, 1, graphics.white)
+    range(width * height) |> map(i => pixel(g, score, i % width, i / width))
+}

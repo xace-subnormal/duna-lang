@@ -1,0 +1,11 @@
+// Catch without a window: the same logic, with made-up keys, one frame per step.
+use "catch_logic.duna" as logic
+
+fn held_keys(k: int) []string = if k < 22 { ["a", "w"] } else if k < 38 { ["a"] } else { [] }
+
+init {
+    let g = range(60) |> fold(logic.initial_game(), (g, k) => logic.move(g, held_keys(k), 1.0 / 60.0))
+    print("x {int(g.x)}, y {int(g.y)}, points {g.points}, next dot at {g.ox}, {g.oy}")
+    let px = logic.frame(g)
+    print("{len(px)} pixels; the center of the player is yellow: {px[int(g.y + 4.0) * logic.width + int(g.x + 4.0)] == logic.yellow}")
+}

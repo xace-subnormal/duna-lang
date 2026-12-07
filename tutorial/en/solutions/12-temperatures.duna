@@ -1,0 +1,7 @@
+// Chapter 12, exercise 1.
+use "modules/temperatures.duna"
+
+init {
+    print(range(6) |> map(i => float(i * 20)) |> map(c => "{c} °C = {temperatures.to_fahrenheit(c)} °F") |> join("\n"))
+    print("there and back:", temperatures.to_celsius(temperatures.to_fahrenheit(37.0)))
+}

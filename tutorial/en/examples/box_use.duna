@@ -1,0 +1,9 @@
+// Uses the public parts of box.duna (chapter 12).
+use "box.duna"
+
+init {
+    print(box.public_fn(5))
+    load box.State
+    box.Visible = 3
+    start box.add_up
+}

@@ -1,0 +1,71 @@
+// Two cubes on the GPU: one with sandstorm's basic shader and another with one
+// of our own, written in GLSL (chapter 14). dunac run cubes_gpu.duna; Esc quits.
+
+use sandstorm
+use three
+use graphics
+
+const width = 320
+const height = 200
+
+fn checkers(x: int, y: int) i32 = if (x / 8 + y / 8) % 2 == 0 { graphics.rgb(230, 180, 60) } else { graphics.rgb(120, 60, 30) }
+
+fn colors() Shader = Shader(`
+layout(location = 0) in vec3 pos;
+layout(location = 1) in vec3 normal;
+uniform mat4 camera;
+uniform mat4 model;
+out vec3 n;
+
+void main() {
+    n = mat3(model) * normal;
+    gl_Position = camera * model * vec4(pos, 1.0);
+}
+`, `
+in vec3 n;
+out vec4 color;
+
+void main() {
+    color = vec4(normalize(n) * 0.5 + 0.5, 1.0);
+}
+`, ["camera", "model"])
+
+arena Scene {
+    data Angle: float = 0.0
+}
+
+process spin
+    on     changed(Frame)
+    read   Frame
+    update Angle
+= {
+    Angle = Angle + Frame.dt
+}
+
+process draw
+    on    changed(Angle)
+    read  Angle
+    write Drawing
+= {
+    let cam = sandstorm.camera_matrix(three.Camera(three.v3(0.0, 1.5, -3.0), 0.0, -0.4, 1.2), float(width) / float(height))
+    let left = sandstorm.matrix_mul(sandstorm.translation_matrix(three.v3(-0.8, 0.0, 0.0)), sandstorm.rotation_y(Angle))
+    let right = sandstorm.matrix_mul(sandstorm.translation_matrix(three.v3(0.8, 0.0, 0.0)), sandstorm.rotation_y(-Angle))
+    let basic = sandstorm.basic_draw(0, 0, 0, cam, left, three.v3(0.3, 1.0, -0.5), graphics.white)
+    Drawing = Canvas(graphics.rgb(30, 40, 70), [basic, Draw(shader: 1, mesh: 0, values: cam + right)])
+}
+
+process quit
+    on   each(Key)
+    read Key
+= {
+    if Key == "esc" { exit() }
+}
+
+init {
+    window("Cubes on the GPU", width, height)
+    Gpu = GpuResources([sandstorm.cube_mesh()], [sandstorm.texture_of(graphics.image(32, 32, checkers), false)], [sandstorm.basic_shader(), colors()])
+    load Scene
+    start spin
+    start draw
+    start quit
+}

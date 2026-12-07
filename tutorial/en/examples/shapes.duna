@@ -1,0 +1,9 @@
+// Uses the module geometry.duna, which is in the same folder.
+use "geometry.duna"
+use math
+
+init {
+    let triangle = [geometry.Point(0.0, 0.0), geometry.Point(3.0, 0.0), geometry.Point(3.0, 4.0)]
+    print("perimeter:", geometry.perimeter(triangle))
+    print("circumference of radius 1:", 2.0 * math.pi)
+}

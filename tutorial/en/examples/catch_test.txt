@@ -1,0 +1,2 @@
+x 25, y 16, points 1, next dot at 63, 41
+16000 pixels; the center of the player is yellow: true

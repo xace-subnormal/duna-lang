@@ -1,0 +1,12 @@
+// Chapter 12, exercise 2. reverse_text walks the positions from 0 to
+// len(s) - 1, takes for each one the character at the other end and joins it all.
+use text
+
+fn is_palindrome(s: string) bool = {
+    let clean = lower(replace(s, " ", ""))
+    clean == text.reverse_text(clean)
+}
+
+init {
+    print(is_palindrome("Never odd or even"), is_palindrome("Duna"), is_palindrome("racecar"))
+}
