@@ -475,7 +475,7 @@ física por ticks y dibujo con códigos ANSI, cada uno en su proceso).
 Otras funciones: `print(...)`, `exit(código?)`, `error("...")`, `len`, `abs`, `sqrt`,
 `sin`, `cos`, `tan`, `atan2(y, x)`, `floor`, `min(a, b)`, `max(a, b)`, `int`, `float`,
 `i32`, `u8`, `f32`, `listen`, `listen_public`, `connect`, `send`, `broadcast`,
-`disconnect`, `window`, `capture_mouse`, las de [archivos](#archivos) y las de
+`disconnect`, `window`, `capture_mouse`, `exec`, las de [archivos](#archivos) y las de
 [sonido](#sonido).
 
 ## Gráficos
@@ -757,7 +757,7 @@ El compilador exige que un proceso de fondo sea **el único que escribe sus dato
 (si otro los cambiara mientras calcula, esa escritura se perdería), que no escriba
 datos del sistema ni datos `soa`, y que no use `start`, `stop`, `load`, `unload`,
 `exit`, la red, el sonido, la ventana ni `unsafe`. Puede usar `print` (se muestra
-al publicar) y archivos: leerlos para cargar recursos, o escribirlos para guardar
+al publicar), `exec` y archivos: leerlos para cargar recursos, o escribirlos para guardar
 sin congelar el programa. Una escritura de archivo ocurre al calcular, no al
 publicar: si el proceso falla después, el archivo ya quedó escrito.
 
@@ -931,6 +931,9 @@ Para cualquier otro archivo (imágenes, informes, niveles hechos en otro program
 | `file_exists(ruta)` | `bool` |
 | `list_dir(ruta)` | `![]string`: los nombres de una carpeta, ordenados (`""` es la carpeta actual) |
 | `make_dir(ruta)` | crea la carpeta y las que falten en el camino (como `mkdir -p`); si ya existe, no hace nada |
+| `remove_file(ruta)` | borra un archivo (o una carpeta vacía) |
+| `rename(de, a)` | mueve o renombra; si `a` existe, lo reemplaza |
+| `file_info(ruta)` | `!FileInfo`: `{ size: int, modified: float, is_dir: bool }`; `modified` en segundos Unix (desde 1970) |
 
 Las rutas son relativas a la carpeta donde corre el programa. Leer puede fallar
 como valor (`read_file("x") else ""`, `try read_bytes(r)`); si escribir o crear
@@ -943,6 +946,32 @@ let ppm = "P3\n{ancho} {alto}\n255\n" + join(Pixeles |> map(p => "{p.0} {p.1} {p
 write_file("arena.ppm", ppm)
 let nivel = split(read_file("nivel1.txt") else "", "\n")
 ```
+
+### Ejecutar programas
+
+`exec(programa, args)` corre otro programa, espera a que termine y devuelve
+`!ExecOutput`: `{ code: int, stdout: string, stderr: string }`.
+
+```
+let r = try exec("git", ["log", "--oneline", "-3"])
+if r.code != 0 { error("git falló: {r.stderr}") }
+print(r.stdout)
+```
+
+- **Sin shell:** el programa se busca en `PATH` y cada argumento llega tal cual
+  (espacios, `$`, comillas). Para tuberías o redirecciones, pide la shell:
+  `exec("sh", ["-c", "ls | wc -l"])`.
+- **El error** es no poder lanzarlo (no existe, no se puede ejecutar). Un código
+  distinto de 0 no es un error: queda en `code`. Si lo mata una señal, `code` es
+  128 más la señal, como en la shell.
+- La entrada del programa está vacía; su salida y sus errores se leen a la vez,
+  así que no se traba aunque escriba mucho en los dos.
+- Es un efecto, como los archivos: va en procesos o en `init`, y el proceso que lo
+  usa corre solo. Mientras el programa corre, la oleada espera; para no frenar
+  nada, úsalo en un [proceso de fondo](#procesos-de-fondo), que publica el
+  resultado cuando termina (`tests/programas/exec_fondo.duna`).
+- En Windows, por ahora, `exec` siempre falla con el error «exec todavía no está
+  en Windows».
 
 ## Memoria
 

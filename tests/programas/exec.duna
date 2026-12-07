@@ -1,0 +1,14 @@
+// solo unix: en Windows, exec todavía falla con un error.
+// exec: código, salida y errores; sin shell (los argumentos van tal cual); mucha
+// salida por los dos lados a la vez; un programa que no existe es un error.
+fn mostrar(r: ExecOutput) string = "{r.code} [{r.stdout}] [{r.stderr}]"
+
+init {
+    let r = try exec("sh", ["-c", "echo hola; echo mal >&2; exit 3"])
+    print(mostrar(r))
+    print(mostrar(try exec("printf", ["%s|", "a b", "ñ", "$HOME", ""])))
+    let g = try exec("sh", ["-c", "head -c 200000 /dev/zero | tr '\\0' a; head -c 300000 /dev/zero | tr '\\0' b >&2"])
+    print(g.code, len(g.stdout), len(g.stderr))
+    print((try exec("sh", ["-c", "kill -9 $$"])).code)
+    print(exec("programa-que-no-existe", []) else ExecOutput(code: -1, stdout: "", stderr: "no se pudo"))
+}

@@ -1,0 +1,34 @@
+// solo unix
+// entorno: DUNA_BACKGROUND=wait
+// exec en un proceso de fondo: corre en su hilo y publica el resultado.
+arena A {
+    data Pedido: string = ""
+    data Salida: string = ""
+}
+
+process pedir
+    on start
+    write Pedido
+= "uno dos"
+
+process correr
+    on changed(Pedido)
+    read Pedido
+    write Salida
+    background
+= {
+    let r = try exec("echo", split(Pedido, " "))
+    "{r.code}: {trim(r.stdout)}"
+}
+
+process mostrar
+    on when(Salida != "")
+    read Salida
+= print(Salida)
+
+init {
+    load A
+    start pedir
+    start correr
+    start mostrar
+}

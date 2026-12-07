@@ -1,0 +1,4 @@
+// espera: line 3: could not remove 'build/no_existe_para_borrar.txt'
+init {
+    remove_file("build/no_existe_para_borrar.txt")
+}
