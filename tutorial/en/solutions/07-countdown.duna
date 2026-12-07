@@ -1,0 +1,23 @@
+// Chapter 7, exercise 1.
+arena Rocket {
+    data Left: int = 5
+}
+
+process lower
+    on     tick(10ms)
+    update Left
+= Left - 1
+
+process show
+    on   changed(Left)
+    read Left
+= if Left > 0 { print(Left) } else {
+    print("liftoff!")
+    exit()
+}
+
+init {
+    load Rocket
+    start lower
+    start show
+}

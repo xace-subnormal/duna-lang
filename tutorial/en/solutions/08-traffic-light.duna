@@ -1,0 +1,38 @@
+// Chapter 8, exercise 1.
+arena Corner {
+    data Light:   string = "green"
+    data Changes: int = 0
+    data Reds:    int = 0
+}
+
+process switch_light
+    on     tick(10ms)
+    update Light, Changes
+= {
+    Light = match Light {
+        "green" => "yellow"
+        "yellow" => "red"
+        else => "green"
+    }
+    Changes = Changes + 1
+}
+
+process count_reds
+    on     when(Light == "red")
+    update Reds
+= Reds + 1
+
+process show
+    on   changed(Changes)
+    read Light, Changes, Reds
+= {
+    print("change {Changes}: {Light} (reds: {Reds})")
+    if Changes == 7 { exit() }
+}
+
+init {
+    load Corner
+    start switch_light
+    start count_reds
+    start show
+}

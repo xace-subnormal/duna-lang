@@ -1,0 +1,8 @@
+change 0: green (reds: 0)
+change 1: yellow (reds: 0)
+change 2: red (reds: 1)
+change 3: green (reds: 1)
+change 4: yellow (reds: 1)
+change 5: red (reds: 2)
+change 6: green (reds: 2)
+change 7: yellow (reds: 2)

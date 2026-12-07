@@ -1,0 +1,31 @@
+// Chapter 7, exercise 2.
+arena State {
+    data Counter: int = 0
+    data Evens:   int = 0
+}
+
+process count_up
+    on     tick(10ms)
+    update Counter
+= Counter + 1
+
+process count_evens
+    on     changed(Counter)
+    read   Counter
+    update Evens
+= if Counter % 2 == 0 { Evens + 1 } else { Evens }
+
+process show
+    on   changed(Counter)
+    read Counter, Evens
+= if Counter >= 6 {
+    print("counter {Counter}, evens {Evens}")
+    exit()
+}
+
+init {
+    load State
+    start count_up
+    start count_evens
+    start show
+}

@@ -1,0 +1,37 @@
+// Chapter 8, exercise 2. With each(Payment) the total is 30: both payments of 5
+// count. With changed(Payment) it would be 25, because the second 5 doesn't change
+// the value.
+arena Till {
+    data Payment: int = 0
+    data Step:    int = 0
+    data Total:   int = 0
+}
+
+process charge
+    on     tick(10ms)
+    update Step
+    write  Payment
+= {
+    let payments = [5, 5, 20]
+    Payment = payments[Step]
+    Step = Step + 1
+    if Step == len(payments) { stop charge }
+}
+
+process add_up
+    on     each(Payment)
+    read   Payment
+    update Total
+= Total + Payment
+
+process show
+    on   changed(Total)
+    read Total
+= print("total:", Total)
+
+init {
+    load Till
+    start charge
+    start add_up
+    start show
+}
