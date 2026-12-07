@@ -1,0 +1,13 @@
+// Experimental (dunac mlir --experimental): min y max de una tubería, en paralelo.
+// En float, un NaN se salta (como llvm.minnum en dunac run); si todos son NaN, da NaN.
+fn menor(n: int) int = range(n) |> map(i => (i * 7919) % 100003 - 50000) |> filter(x => x % 5 != 0) |> min
+fn mayor(n: int) int = range(-n, n) |> map(i => i * i) |> map(x => x - 3 * x / 7) |> max
+fn menor_nan(n: int) float = range(n) |> map(i => if i % 3 == 0 { sqrt(-1.0) } else { float(i) * 0.5 - 7.0 }) |> min
+fn todo_nan(n: int) float = {
+    let m = range(n) |> map(i => sqrt(-1.0 - float(i))) |> max
+    if m != m { 1.0 } else { 0.0 }
+}
+fn anidado(n: int) int = range(n) |> map(i => range(i % 50 + 1) |> map(k => (k * 31 + i) % 97) |> max) |> sum
+init {
+    print(menor(200000), mayor(1000), menor_nan(100000), todo_nan(10), anidado(20000))
+}

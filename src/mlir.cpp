@@ -21,6 +21,14 @@ public:
     std::string out;
     int n = 0;
     std::vector<std::map<std::string, V>> env;
+    bool experimental = false;  // dunac mlir --experimental
+    bool usedExperimental = false;
+
+    // Una función experimental: sin --experimental, la fn queda fuera con un motivo.
+    void needExperimental(const std::string& what) {
+        if (!experimental) throw Unsupported{M("usa ") + what + M(", que es experimental (actívalo con dunac mlir --experimental)")};
+        usedExperimental = true;
+    }
 
     std::string ty(const Type& t) {
         if (t.fallible) throw Unsupported{M("usa valores que pueden ser errores")};
@@ -213,6 +221,13 @@ public:
             if (n == "float") return op("arith.sitofp " + v.r + " : " + v.ty + " to " + t, t, ind);
             return op("arith.fptosi " + v.r + " : " + v.ty + " to " + t, t, ind);
         }
+        if ((n == "min" || n == "max") && e->a.size() == 1) {
+            V s = stream(e->a[0].get(), ind);
+            needExperimental("'" + n + "'" + M(" sobre una tubería"));
+            std::string t = ty(e->ty);
+            return op("duna." + n + " " + s.r + " {line = " + std::to_string(e->loc.line) + " : i64} : " + s.ty + " -> " + t, t,
+                      ind);
+        }
         if ((n == "min" || n == "max") && e->a.size() == 2) {
             V a = expr(e->a[0].get(), ind), b = expr(e->a[1].get(), ind);
             // Como CG::minmax: en float, llvm.minnum/maxnum (un NaN da el otro operando); u8 compara sin signo.
@@ -235,7 +250,7 @@ public:
 
 }  // namespace
 
-std::string emitMlir(Program& P) {
+std::string emitMlir(Program& P, bool experimental) {
     std::string res = std::string("// ") + M("dialecto duna generado por dunac; se baja con:") +
                       "\n//   duna-opt --duna-fuse --duna-lower --convert-scf-to-cf --convert-to-llvm --reconcile-unrealized-casts\n"
                       "module {\n";
@@ -245,6 +260,7 @@ std::string emitMlir(Program& P) {
             continue;
         }
         Emitter em;
+        em.experimental = experimental;
         try {
             em.env.emplace_back();
             std::string params;
@@ -255,7 +271,8 @@ std::string emitMlir(Program& P) {
             }
             std::string rt = em.ty(f->ret);
             V v = em.expr(f->body.get(), 4);
-            res += "  func.func " + Emitter::sym(f->name) + "(" + params + ") -> " + rt + " {\n" + em.out + "    func.return " +
+            res += "  func.func " + Emitter::sym(f->name) + "(" + params + ") -> " + rt +
+                   (em.usedExperimental ? " attributes {duna.experimental}" : "") + " {\n" + em.out + "    func.return " +
                    v.r + " : " + rt + "\n  }\n";
         } catch (Unsupported& u) {
             res += "  // fn " + f->name + ": " + u.why + "\n";

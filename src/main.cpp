@@ -107,6 +107,8 @@ static int usage() {
                 "  -l<lib>        enlaza una biblioteca de C (para extern fn)\n"
                 "  -- args...     (run) argumentos para el programa: dato Args\n"
                 "  --tsan         instrumenta con ThreadSanitizer para buscar carreras de datos\n"
+                "  --experimental (mlir) emite también lo experimental del dialecto (ver BIBLIA.md);\n"
+                "                 esas fn llevan el atributo duna.experimental\n"
                 "  --live         (run, experimental) recarga en caliente: al guardar un archivo,\n"
                 "                 recompila y sigue con el código nuevo, conservando las arenas\n"
                 "                 que escriben los procesos\n"
@@ -143,6 +145,8 @@ static int usage() {
                 "  -l<lib>        links a C library (for extern fn)\n"
                 "  -- args...     (run) arguments for the program: data Args\n"
                 "  --tsan         instruments with ThreadSanitizer to look for data races\n"
+                "  --experimental (mlir) also emits the experimental parts of the dialect (see\n"
+                "                 BIBLIA.md); those fns carry the duna.experimental attribute\n"
                 "  --live         (run, experimental) hot reload: when a file is saved, it\n"
                 "                 recompiles and continues with the new code, keeping the arenas\n"
                 "                 written by processes\n"
@@ -454,7 +458,7 @@ static int realMain(int argc, char** argv) {
     std::string cmd = argv[1], file, out;
     std::vector<std::string> libs, progArgs;
     int opt = 2;
-    bool showOpt = false, tsan = false, write = false, debug = false, vivoMode = false, json = false;
+    bool showOpt = false, tsan = false, write = false, debug = false, vivoMode = false, json = false, experimental = false;
     for (int i = 2; i < argc; i++) {
         std::string a = argv[i];
         if (a == "--") {  // lo que sigue son los argumentos del programa (run)
@@ -470,6 +474,7 @@ static int realMain(int argc, char** argv) {
         else if (a == "--tsan") tsan = true;
         else if (a == "--live") vivoMode = true;
         else if (a == "--json" && cmd == "check") json = true;
+        else if (a == "--experimental" && cmd == "mlir") experimental = true;
         else if (a.compare(0, 7, "--lang=") == 0) setLanguage(a.substr(7));
         else if (a.compare(0, 9, "--target=") == 0) targetTriple = a.substr(9);
         else if (a.size() > 2 && a.compare(0, 2, "-l") == 0) libs.push_back(a);
@@ -517,7 +522,7 @@ static int realMain(int argc, char** argv) {
         return 1;
     }
     if (cmd == "mlir") {
-        std::cout << emitMlir(P);
+        std::cout << emitMlir(P, experimental);
         return 0;
     }
     if (cmd == "plan") {

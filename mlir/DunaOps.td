@@ -74,3 +74,15 @@ def Duna_FoldOp : Duna_Op<"fold", [Pure, SingleBlock]> {
   let regions = (region SizedRegion<1>:$body);
   let assemblyFormat = "$in `,` $init attr-dict `:` type($in) `,` type($init) `->` type($out) $body";
 }
+
+// Experimental (dunac mlir --experimental): min/max de un flujo. En float, como
+// llvm.minnum/maxnum (un NaN da el otro valor); un flujo vacío llama a
+// duna_panic_empty(line, "min"), como dunac run. No son Pure: pueden terminar el
+// programa.
+class Duna_ExtremumOp<string mnemonic> : Duna_Op<mnemonic> {
+  let arguments = (ins Duna_StreamType:$in, I64Attr:$line);
+  let results = (outs AnyType:$out);
+  let assemblyFormat = "$in attr-dict `:` type($in) `->` type($out)";
+}
+def Duna_MinOp : Duna_ExtremumOp<"min">;
+def Duna_MaxOp : Duna_ExtremumOp<"max">;

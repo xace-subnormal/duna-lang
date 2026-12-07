@@ -1,0 +1,7 @@
+// Experimental: min de una tubería vacía termina el programa con el mismo error que
+// en dunac run (duna_panic_empty, con la línea del min).
+fn menor(n: int) int = range(n) |> filter(x => x > 100) |> min
+init {
+    print(menor(1000))
+    print(menor(50))
+}

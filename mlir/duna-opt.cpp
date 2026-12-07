@@ -6,8 +6,13 @@
 //                  así que el bucle se puede repartir entre hilos (scf-to-openmp)
 //                  o volver secuencial (scf-to-cf). fold baja a scf.for: su función
 //                  no tiene por qué ser asociativa, así que va en orden.
+//                  Experimental: min/max también bajan a scf.parallel (con NaN o el
+//                  extremo del entero como neutro, y una cuenta para saber si el
+//                  flujo estaba vacío: entonces llaman a duna_panic_empty).
 #include "mlir/Dialect/Arith/IR/Arith.h"
 #include "mlir/Dialect/Func/IR/FuncOps.h"
+#include "mlir/Dialect/LLVMIR/FunctionCallUtils.h"
+#include "mlir/Dialect/LLVMIR/LLVMDialect.h"
 #include "mlir/Dialect/SCF/IR/SCF.h"
 #include "mlir/IR/Builders.h"
 #include "mlir/IR/DialectImplementation.h"
@@ -96,7 +101,7 @@ struct LowerPass : PassWrapper<LowerPass, OperationPass<>> {
     StringRef getArgument() const override { return "duna-lower"; }
     StringRef getDescription() const override { return "baja las tuberías de duna a scf.parallel"; }
     void getDependentDialects(DialectRegistry& r) const override {
-        r.insert<scf::SCFDialect, arith::ArithDialect>();
+        r.insert<scf::SCFDialect, arith::ArithDialect, LLVM::LLVMDialect>();
     }
 
     static Value zero(OpBuilder& b, Location l, Type t) {
@@ -108,10 +113,62 @@ struct LowerPass : PassWrapper<LowerPass, OperationPass<>> {
         return b.create<arith::AddIOp>(l, x, y);
     }
 
-    // El valor del elemento v desde la etapa k (los filter son scf.if): `leaf` lo da
-    // cuando pasa todas las etapas y `skip` cuando un filter lo descarta.
-    static Value contribution(OpBuilder& b, Location l, ArrayRef<Operation*> stages, size_t k, Value v, Type acc,
-                              function_ref<Value(OpBuilder&, Value)> leaf, function_ref<Value(OpBuilder&)> skip) {
+    // El neutro de min/max: en float, NaN (minnum/maxnum dan el otro valor, así que
+    // un flujo de puros NaN sigue dando NaN, como en dunac run); en enteros, el
+    // extremo opuesto. En Duna, i8 es siempre u8: sin signo.
+    static Value neutral(OpBuilder& b, Location l, Type t, bool isMin) {
+        if (auto f = dyn_cast<FloatType>(t))
+            return b.create<arith::ConstantOp>(l, b.getFloatAttr(t, APFloat::getNaN(f.getFloatSemantics())));
+        unsigned w = t.getIntOrFloatBitWidth();
+        APInt v = w == 8 ? (isMin ? APInt::getMaxValue(w) : APInt::getMinValue(w))
+                         : (isMin ? APInt::getSignedMaxValue(w) : APInt::getSignedMinValue(w));
+        return b.create<arith::ConstantOp>(l, b.getIntegerAttr(t, v));
+    }
+    // min/max de dos valores, como CG::minmax. En enteros, cmpi + select: es la forma
+    // que --convert-scf-to-openmp reconoce como reducción.
+    static Value pick(OpBuilder& b, Location l, Value x, Value y, bool isMin) {
+        Type t = x.getType();
+        if (isa<FloatType>(t)) {
+            if (isMin) return b.create<arith::MinNumFOp>(l, x, y);
+            return b.create<arith::MaxNumFOp>(l, x, y);
+        }
+        bool u = t.getIntOrFloatBitWidth() == 8;
+        using P = arith::CmpIPredicate;
+        P p = isMin ? (u ? P::ult : P::slt) : (u ? P::ugt : P::sgt);
+        Value c = b.create<arith::CmpIOp>(l, p, x, y);
+        return b.create<arith::SelectOp>(l, c, x, y);
+    }
+    // Si n == 0, llama a duna_panic_empty(line, what), como dunac run.
+    static void panicIfEmpty(OpBuilder& b, Location l, Operation* t, Value n, StringRef what) {
+        auto mod = t->getParentOfType<ModuleOp>();
+        MLIRContext* ctx = b.getContext();
+        auto ptr = LLVM::LLVMPointerType::get(ctx);
+        auto fn = LLVM::lookupOrCreateFn(b, mod, "duna_panic_empty", {b.getI64Type(), ptr}, LLVM::LLVMVoidType::get(ctx));
+        std::string name = ("duna_vacio_" + what).str();
+        auto g = mod.lookupSymbol<LLVM::GlobalOp>(name);
+        if (!g) {
+            OpBuilder mb = OpBuilder::atBlockBegin(mod.getBody());
+            std::string str = what.str();
+            str.push_back('\0');
+            g = mb.create<LLVM::GlobalOp>(l, LLVM::LLVMArrayType::get(mb.getI8Type(), str.size()), true,
+                                          LLVM::Linkage::Internal, name, mb.getStringAttr(str));
+        }
+        Value z = zero(b, l, b.getI64Type());
+        Value empty = b.create<arith::CmpIOp>(l, arith::CmpIPredicate::eq, n, z);
+        auto ifOp = b.create<scf::IfOp>(l, empty, false);
+        OpBuilder::InsertionGuard guard(b);
+        b.setInsertionPointToStart(ifOp.thenBlock());
+        Value line = b.create<arith::ConstantOp>(l, b.getI64IntegerAttr(t->getAttrOfType<IntegerAttr>("line").getInt()));
+        Value addr = b.create<LLVM::AddressOfOp>(l, g);
+        b.create<LLVM::CallOp>(l, *fn, ValueRange{line, addr});
+    }
+
+    using Vals = SmallVector<Value, 2>;
+
+    // Los valores del elemento v desde la etapa k (los filter son scf.if): `leaf` los
+    // da cuando pasa todas las etapas y `skip` cuando un filter lo descarta.
+    static Vals contribution(OpBuilder& b, Location l, ArrayRef<Operation*> stages, size_t k, Value v, TypeRange accs,
+                             function_ref<Vals(OpBuilder&, Value)> leaf, function_ref<Vals(OpBuilder&)> skip) {
         for (; k < stages.size(); k++) {
             if (auto m = dyn_cast<duna::MapOp>(stages[k])) {
                 v = inlineBody(b, m.getBody(), v);
@@ -119,16 +176,15 @@ struct LowerPass : PassWrapper<LowerPass, OperationPass<>> {
             }
             auto f = cast<duna::FilterOp>(stages[k]);
             Value c = inlineBody(b, f.getBody(), v);
-            auto ifOp = b.create<scf::IfOp>(l, TypeRange{acc}, c, true, true);
+            auto ifOp = b.create<scf::IfOp>(l, accs, c, true, true);
             {
                 OpBuilder::InsertionGuard g(b);
                 b.setInsertionPointToStart(ifOp.thenBlock());
-                Value r = contribution(b, l, stages, k + 1, v, acc, leaf, skip);
-                b.create<scf::YieldOp>(l, r);
+                b.create<scf::YieldOp>(l, contribution(b, l, stages, k + 1, v, accs, leaf, skip));
                 b.setInsertionPointToStart(ifOp.elseBlock());
                 b.create<scf::YieldOp>(l, skip(b));
             }
-            return ifOp.getResult(0);
+            return Vals(ifOp.getResults());
         }
         return leaf(b, v);
     }
@@ -136,7 +192,7 @@ struct LowerPass : PassWrapper<LowerPass, OperationPass<>> {
     void runOnOperation() override {
         SmallVector<Operation*> terminals;
         getOperation()->walk([&](Operation* op) {
-            if (isa<duna::SumOp, duna::CountOp, duna::FoldOp>(op)) terminals.push_back(op);
+            if (isa<duna::SumOp, duna::CountOp, duna::FoldOp, duna::MinOp, duna::MaxOp>(op)) terminals.push_back(op);
         });
         for (Operation* t : terminals) {
             // Recorre la tubería hacia atrás hasta el range.
@@ -168,40 +224,68 @@ struct LowerPass : PassWrapper<LowerPass, OperationPass<>> {
             Value hiOk = b.create<arith::MaxSIOp>(l, hi, lo);  // range vacío si hi < lo
             Value one = b.create<arith::ConstantIndexOp>(l, 1);
             Value result;
-            if (auto fold = dyn_cast<duna::FoldOp>(t)) {
+            bool extremum = isa<duna::MinOp, duna::MaxOp>(t), isMin = isa<duna::MinOp>(t);
+            Type i64 = b.getI64Type();
+            auto fold = dyn_cast<duna::FoldOp>(t);
+            // fold, y min/max de float, van en orden (scf.for): fold porque su función
+            // no tiene por qué ser asociativa; min/max de float porque la reducción de
+            // OpenMP no salta los NaN como minnum/maxnum.
+            if (fold || (extremum && isa<FloatType>(acc))) {
+                Vals init;
+                if (fold) init = {fold.getInit()};
+                else init = {neutral(b, l, acc, isMin), zero(b, l, i64)};
+                SmallVector<Type, 2> accs;
+                for (Value v : init) accs.push_back(v.getType());
                 auto loop = b.create<scf::ForOp>(
-                    l, lo, hiOk, one, ValueRange{fold.getInit()},
-                    [&](OpBuilder& nb, Location loc, Value iv, ValueRange iter) {
-                        Value i = nb.create<arith::IndexCastOp>(loc, nb.getI64Type(), iv);
-                        Value a = iter[0];
-                        Value r = contribution(
-                            nb, loc, stages, 0, i, acc,
-                            [&](OpBuilder& ib, Value v) {
-                                return inlineBody(ib, fold.getBody(), SmallVector<Value, 2>{a, v});
+                    l, lo, hiOk, one, init, [&](OpBuilder& nb, Location loc, Value iv, ValueRange iter) {
+                        Value i = nb.create<arith::IndexCastOp>(loc, i64, iv);
+                        Vals r = contribution(
+                            nb, loc, stages, 0, i, accs,
+                            [&](OpBuilder& ib, Value v) -> Vals {
+                                if (fold) return {inlineBody(ib, fold.getBody(), SmallVector<Value, 2>{iter[0], v})};
+                                Value c1 = ib.create<arith::ConstantOp>(loc, ib.getI64IntegerAttr(1));
+                                return {pick(ib, loc, iter[0], v, isMin), ib.create<arith::AddIOp>(loc, iter[1], c1)};
                             },
-                            [&](OpBuilder&) { return a; });
+                            [&](OpBuilder&) { return Vals(iter); });
                         nb.create<scf::YieldOp>(loc, r);
                     });
                 result = loop.getResult(0);
+                if (extremum) panicIfEmpty(b, l, t, loop.getResult(1), isMin ? "min" : "max");
             } else {
-                Value init = zero(b, l, acc);
+                // sum/count: un acumulador que suma. min/max de enteros: el extremo y
+                // una cuenta (para saber si el flujo estaba vacío).
+                SmallVector<Type, 2> accs{acc};
+                Vals init{extremum ? neutral(b, l, acc, isMin) : zero(b, l, acc)};
+                if (extremum) {
+                    accs.push_back(i64);
+                    init.push_back(zero(b, l, i64));
+                }
                 auto par = b.create<scf::ParallelOp>(
-                    l, ValueRange{lo}, ValueRange{hiOk}, ValueRange{one}, ValueRange{init},
+                    l, ValueRange{lo}, ValueRange{hiOk}, ValueRange{one}, init,
                     [&](OpBuilder& nb, Location loc, ValueRange ivs, ValueRange) {
-                        Value i = nb.create<arith::IndexCastOp>(loc, nb.getI64Type(), ivs[0]);
-                        Value v = contribution(
-                            nb, loc, stages, 0, i, acc,
-                            [&](OpBuilder& ib, Value x) -> Value {
-                                if (count) return ib.create<arith::ConstantOp>(loc, ib.getI64IntegerAttr(1));
-                                return x;
+                        Value i = nb.create<arith::IndexCastOp>(loc, i64, ivs[0]);
+                        Vals v = contribution(
+                            nb, loc, stages, 0, i, accs,
+                            [&](OpBuilder& ib, Value x) -> Vals {
+                                if (count) return {ib.create<arith::ConstantOp>(loc, ib.getI64IntegerAttr(1))};
+                                if (extremum) return {x, ib.create<arith::ConstantOp>(loc, ib.getI64IntegerAttr(1))};
+                                return {x};
                             },
-                            [&](OpBuilder& ib) { return zero(ib, loc, acc); });
-                        auto red = nb.create<scf::ReduceOp>(loc, ValueRange{v});
-                        Block& rb = red.getReductions()[0].front();
-                        OpBuilder rbld = OpBuilder::atBlockEnd(&rb);
-                        rbld.create<scf::ReduceReturnOp>(loc, add(rbld, loc, rb.getArgument(0), rb.getArgument(1)));
+                            [&](OpBuilder& ib) -> Vals {
+                                if (extremum) return {neutral(ib, loc, acc, isMin), zero(ib, loc, i64)};
+                                return {zero(ib, loc, acc)};
+                            });
+                        auto red = nb.create<scf::ReduceOp>(loc, ValueRange(v));
+                        for (size_t k = 0; k < v.size(); k++) {
+                            Block& rb = red.getReductions()[k].front();
+                            OpBuilder rbld = OpBuilder::atBlockEnd(&rb);
+                            Value x = rb.getArgument(0), y = rb.getArgument(1);
+                            Value r = extremum && k == 0 ? pick(rbld, loc, x, y, isMin) : add(rbld, loc, x, y);
+                            rbld.create<scf::ReduceReturnOp>(loc, r);
+                        }
                     });
                 result = par.getResult(0);
+                if (extremum) panicIfEmpty(b, l, t, par.getResult(1), isMin ? "min" : "max");
             }
             t->getResult(0).replaceAllUsesWith(result);
             t->erase();

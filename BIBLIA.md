@@ -1089,6 +1089,22 @@ que dice por qué, en el idioma de los mensajes. `tests/mlir.sh` compila `tests/
 secuencial y con OpenMP, y compara con `dunac run`. El compilador principal sigue
 generando LLVM IR directamente; el dialecto cubre por ahora las tuberías puras.
 
+### Seguro y experimental
+
+Lo de arriba es el camino **seguro**: da siempre lo mismo que `dunac run` y es lo
+único que `dunac mlir` emite por omisión. Lo **experimental** solo sale con
+`dunac mlir --experimental`; esas `fn` llevan el atributo `duna.experimental`, y sin
+la flag quedan como un comentario que dice que son experimentales y cómo activarlas.
+Sus pruebas están en `tests/mlir/experimental/` (`make mlir` corre las dos partes).
+
+| Experimental | Qué hace | Por qué es experimental |
+|---|---|---|
+| `min`/`max` de una tubería (`duna.min`, `duna.max`) | En enteros, `scf.parallel` con dos reducciones: el extremo (con `cmpi` + `select`, que OpenMP reconoce) y una cuenta. En float, `scf.for` en orden con `minnumf`/`maxnumf` y NaN como neutro. Un flujo vacío llama a `duna_panic_empty(línea, "min")`. | El código generado depende de `duna_panic_empty` del runtime (las pruebas la imitan en `panico.h`), y en float no se reparte entre hilos: la reducción de OpenMP no salta los NaN como `minnum`. Con `-0.0` y `0.0`, el signo del cero que gana puede depender del orden. |
+
+Lo que todavía no existe, ni siquiera como experimental: tuberías sobre slices
+(convertir `{ ptr, i64 }` a memref en la frontera de la función), structs
+numéricos y `fold` en paralelo (necesitaría saber que la función es asociativa).
+
 ## Cómo está hecho
 
 ```
