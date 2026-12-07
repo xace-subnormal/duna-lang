@@ -129,6 +129,14 @@ sesiones de trabajo como las de este proyecto.
 - Los cuatro proyectos de referencia en `examples/`, probados en la integración
   continua.
 
+## Pendiente por falta de slices anidados
+
+`chunks(xs, n)` espera a que existan los slices de slices (`[][]T`), que hoy el
+parser no acepta (sí `[K: []T]` y structs con campos slice). Con ellos también
+faltan los tipos recursivos a través de slices y diccionarios (un `Json` con
+`Arr([]Json)`), que piden `csv` y `json`. Es un cambio grande: print, publicar,
+guardar y los eventos tienen que recorrer slices dentro de slices.
+
 ## Prioridad
 
 Si hay que elegir, el orden según cuántos proyectos destraba cada cosa:

@@ -1,0 +1,3 @@
+// espera: 'sort' needs elements of numbers, bool, string or tuples of them, but it is Punto
+type Punto { x: int, y: int }
+fn f(ps: []Punto) []Punto = sort(ps)

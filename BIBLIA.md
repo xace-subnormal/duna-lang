@@ -447,6 +447,30 @@ Las funciones se pasan por nombre (`map(doble)`) o como funciones anónimas
 sin slices intermedios; LLVM además suele vectorizarla. Puedes verlo con
 `dunac ir --opt`.
 
+**Ordenar y agrupar:** devuelven un slice nuevo (o un diccionario); todos son
+estables (los iguales quedan en su orden original).
+
+| Función | Resultado |
+|---|---|
+| `sort(xs)`, `sort_desc(xs)` | los elementos en orden creciente o decreciente |
+| `sort(xs, f)`, `sort_by(xs, f)`, `sort_desc(xs, f)` | ordenados por la clave `f(x)`: `sort_by(gente, p => p.edad)` |
+| `unique(xs)` | sin repetidos: el primero de cada valor, en el orden original |
+| `group_by(xs, f)` | `[K: []T]`: los elementos agrupados por `f(x)`, cada grupo en su orden original |
+| `min_by(xs, f)`, `max_by(xs, f)` | el elemento de clave menor o mayor (el primero si empatan); con un slice vacío es un error, como `min` |
+| `sum_by(xs, f)` | `xs \|> map(f) \|> sum` |
+
+Se ordenan números, `bool`, `string` (por bytes, como `<`) y tuplas de ellos (por el
+primer elemento, luego el segundo...). Los structs se ordenan por una clave
+(`sort_by(ps, p => p.nombre)`, o una tupla para varias: `p => (p.edad, p.nombre)`).
+Las claves de `group_by` son las de un diccionario: `int`, `string` o tuplas de ellos.
+En `float`, `-0.0` y `0.0` son iguales y los `nan` van al final; `sort_desc` da
+exactamente el orden contrario (los `nan` primero), conservando el orden original de
+los iguales. Los números se ordenan por radix (sin comparar) y los strings por un
+prefijo de 8 bytes y `memcmp`; con más de 50 000 elementos, repartido entre hilos.
+Ordenar 10 millones de `int` toma 0,1 s con 8 hilos (0,24 s con uno; el `sort` de
+Rust, 0,27 s) y un millón de strings, 0,05 s (0,16 s; Rust, 0,24 s). Ver
+[bench/lenguajes/ordenar](bench/lenguajes/ordenar/).
+
 **Datos del sistema:** los escribe el runtime y los procesos solo los leen
 (declarándolos con `read`, como cualquier dato).
 

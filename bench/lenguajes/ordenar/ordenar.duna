@@ -1,0 +1,16 @@
+// Ordenar 10 millones de enteros y 1 millón de strings (con sort, estable).
+fn azar(i: int) int = {
+    let z = i * 0x9E3779B97F4A7C15 + 0x632BE59BD9B4E5B
+    let a = bxor(z, ushr(z, 30)) * 0xBF58476D1CE4E5B9
+    let b = bxor(a, ushr(a, 27)) * 0x94D049BB133111EB
+    bxor(b, ushr(b, 31))
+}
+
+init {
+    let n = 10_000_000
+    let xs = sort(range(n) |> map(i => azar(i)))
+    print(xs[0], xs[n / 2], xs[n - 1])
+    let m = 1_000_000
+    let ss = sort(range(m) |> map(i => "k{band(azar(i + n), 0xFFFFFFFF) % 1000000000}"))
+    print(ss[0], ss[m / 2], ss[m - 1])
+}

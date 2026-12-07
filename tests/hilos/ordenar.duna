@@ -1,0 +1,36 @@
+// sort y compañía en paralelo (radix y mergesort por tramos), bajo ThreadSanitizer.
+// entre hilos (radix para números, mergesort por tramos para strings y tuplas).
+// Se revisa que el resultado esté en orden, que sea una permutación y que sea estable.
+fn azar(i: int) int = band(i * 0x9E3779B97F4A7C15 + 0x632BE59BD9B4E5B, 0x7FFF_FFFF_FFFF_FFFF)
+
+fn en_orden(xs: []int) bool = range(len(xs) - 1) |> filter(i => xs[i] > xs[i + 1]) |> count == 0
+fn en_orden_s(xs: []string) bool = range(len(xs) - 1) |> filter(i => xs[i] > xs[i + 1]) |> count == 0
+
+process main
+    on start
+= {
+    let n = 300000
+    let xs = range(n) |> map(i => azar(i) % 1000000 - 500000)
+    let s = sort(xs)
+    print(en_orden(s), sum(s) == sum(xs), len(s))
+    let d = sort_desc(xs)
+    print(range(n) |> filter(i => d[i] != s[n - 1 - i]) |> count)
+    // Estable: pares (clave, posición) ordenados por clave; las posiciones, crecientes.
+    let ps = range(n) |> map(i => (azar(i) % 100, i))
+    let o = sort_by(ps, p => p.0)
+    print(range(n - 1) |> filter(i => o[i].0 > o[i + 1].0 or (o[i].0 == o[i + 1].0 and o[i].1 > o[i + 1].1)) |> count)
+    let od = sort_desc(ps, p => p.0)
+    print(range(n - 1) |> filter(i => od[i].0 < od[i + 1].0 or (od[i].0 == od[i + 1].0 and od[i].1 > od[i + 1].1)) |> count)
+    // Strings (con prefijos comunes largos) y tuplas.
+    let ts = range(n) |> map(i => "clave-{azar(i) % 50000}")
+    let st = sort(ts)
+    print(en_orden_s(st), len(unique(ts)), len(group_by(ts, t => t)))
+    let tu = sort(range(n) |> map(i => (azar(i) % 7, "{azar(i + 1) % 13}")))
+    print(range(n - 1) |> filter(i => tu[i].0 > tu[i + 1].0 or (tu[i].0 == tu[i + 1].0 and tu[i].1 > tu[i + 1].1)) |> count)
+    let fs = sort(xs |> map(x => float(x) / 7.0))
+    print(range(n - 1) |> filter(i => fs[i] > fs[i + 1]) |> count)
+    print(min_by(xs, x => x) == s[0], max_by(xs, x => x) == s[n - 1], len(unique(xs)))
+}
+init {
+    start main
+}

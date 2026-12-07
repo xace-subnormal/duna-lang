@@ -23,6 +23,7 @@ const std::set<std::string> BUILTINS = {"print", "exit", "len",   "int",   "floa
                                         "keys", "values", "remove",
                                         "band", "bor", "bxor", "bnot", "shl", "shr", "ushr",
                                         "bytes", "from_bytes", "code", "char",
+                                        "sort", "sort_by", "sort_desc", "unique", "group_by", "min_by", "max_by", "sum_by",
                                         // archivos, sonido y red (ver IO_BUILTINS)
                                         "read_file", "read_bytes", "write_file", "write_bytes", "append_file",
                                         "file_exists", "list_dir", "make_dir", "play_sound", "stop_sounds", "load_sound",
@@ -40,6 +41,17 @@ bool keyType(const Type& t) {
     if (t.k != TK::Struct || !t.s->isTuple) return false;
     for (auto& f : t.s->fields)
         if (!keyType(f.ty)) return false;
+    return true;
+}
+
+// ¿Se puede ordenar? Números, bool, string y tuplas de ellos (en orden lexicográfico).
+// Los structs no: se ordenan por una clave, con sort_by.
+bool sortable(const Type& t) {
+    if (t.fallible) return false;
+    if (t.numeric() || t.k == TK::Bool || t.k == TK::Str) return true;
+    if (t.k != TK::Struct || !t.s->isTuple) return false;
+    for (auto& f : t.s->fields)
+        if (!sortable(f.ty)) return false;
     return true;
 }
 
@@ -2406,6 +2418,45 @@ Type Sema::builtin(Expr* e) {
             return ERR;
         }
         return Type::streamOf2(a.elem(0), b.elem(0));
+    }
+    // Ordenar y agrupar: sort(xs), sort(xs, f), sort_by(xs, f), sort_desc(xs[, f]),
+    // unique(xs), group_by(xs, f), min_by(xs, f), max_by(xs, f) y sum_by(xs, f).
+    if (n == "sort" || n == "sort_by" || n == "sort_desc" || n == "unique" || n == "group_by" || n == "min_by" ||
+        n == "max_by" || n == "sum_by") {
+        bool optKey = n == "sort" || n == "sort_desc", noKey = n == "unique";
+        if (!arity(noKey ? 1 : optKey ? 1 : 2, noKey ? 1 : 2)) return ERR;
+        if (n == "sum_by") {  // sum_by(xs, f) es sum(map(xs, f))
+            auto m = std::make_unique<Expr>(EK::Call, l);
+            m->s = "map";
+            m->a = std::move(A);
+            A.clear();
+            A.push_back(std::move(m));
+            e->s = "sum";
+            return builtin(e);
+        }
+        Type s = asStream(A[0].get(), n);
+        if (s.err()) return ERR;
+        if (s.width != 1) {
+            diag.error(A[0]->loc, "'" + n + M("' necesita un slice, pero recibió ") + typeName(s), M("usa map para combinar los pares de zip"));
+            return ERR;
+        }
+        Type t = s.elem(0), k = t;
+        if (A.size() == 2) {
+            k = fnArg(A[1].get(), {t}, n);
+            if (k.err()) return ERR;
+        }
+        if (n == "group_by" ? !keyType(k) : !sortable(k)) {
+            std::string que = A.size() == 2 ? M("la clave de '") + n + M("' debe ser ") : "'" + n + M("' necesita elementos ");
+            diag.error(A.size() == 2 ? A[1]->loc : A[0]->loc,
+                       que + (n == "group_by" ? M("int, string o una tupla de ellos") : M("números, bool, string o tuplas de ellos")) +
+                           M(", pero es ") + typeName(k),
+                       A.size() == 2 ? "" : M("ordena por una clave: sort_by(xs, x => x.campo)"));
+            return ERR;
+        }
+        e->keyTy = k;
+        if (n == "min_by" || n == "max_by") return t;
+        if (n == "group_by") return mapOf(k, Type::sliceOf(t));
+        return Type::sliceOf(t);
     }
     if (n == "map" || n == "filter") {
         if (!arity(2, 2)) return ERR;

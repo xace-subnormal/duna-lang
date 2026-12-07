@@ -1,0 +1,13 @@
+[-1, 0, 3, 3, 5, 9] [9, 5, 3, 3, 0, -1]
+["", "Pera", "man", "manzana", "pera", "ñu"]
+[-1.0, -0.0, 2.5, inf, nan] [nan, 2.5, -1.0]
+[(1, "z"), (2, "a"), (2, "b")] [false, true, true]
+Luis Bo Ana Eva
+Ana Eva Luis Bo
+Ana Bo Eva Luis
+[3, 1, 2] ["b", "a"]
+[25: [Persona(nombre: "Luis", edad: 25), Persona(nombre: "Bo", edad: 25)], 30: [Persona(nombre: "Ana", edad: 30), Persona(nombre: "Eva", edad: 30)]]
+Luis Ana Ana
+110 [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
+[3, 200] [-5, 4] [-2.0, 1.5]
+[] [] [:]
