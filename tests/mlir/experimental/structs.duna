@@ -1,0 +1,18 @@
+// Experimental (dunac mlir --experimental): structs y tuplas de números, por valor
+// como en dunac run (en MLIR, !llvm.struct<...>).
+type Vec2 { x: float, y: float }
+type Cuerpo { masa: float, piezas: int }
+fn largo(v: Vec2) float = sqrt(v.x * v.x + v.y * v.y)
+fn escala(v: Vec2, k: float) Vec2 = Vec2(v.x * k, v.y * k)
+fn solo_y(x: float) float = Vec2(y: x).y + Vec2(y: 1.0).x
+fn pesado(c: Cuerpo) Cuerpo = Cuerpo(c.masa * 2.0, c.piezas + 1)
+fn par(n: int) int = {
+    let t = range(n) |> fold((0, 0), (acc, x) => (acc.0 + x * x, acc.1 + 1))
+    t.0 % 1000003 * 1000 + t.1
+}
+fn tuberia(n: int) float = range(n) |> map(i => Vec2(float(i), float(i % 7))) |> map(v => escala(v, 0.5)) |> map(v => largo(v)) |> sum
+init {
+    let e = escala(Vec2(1.5, -2.0), 3.0)
+    let c = pesado(Cuerpo(2.5, 3))
+    print(largo(Vec2(3.0, 4.0)), e.x, e.y, solo_y(5.0), c.masa, c.piezas, par(100000), tuberia(100000))
+}

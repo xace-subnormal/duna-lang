@@ -660,6 +660,7 @@
 {" sobre una tubería", " over a pipeline"},
 {"el slice ", "the slice "},
 {"devuelve un slice", "returns a slice"},
+{"el tipo ", "the type "},
 {"dunac: --live todavía no funciona en Windows\n", "dunac: --live does not work on Windows yet\n"},
 {"dunac: no pude crear la carpeta temporal", "dunac: could not create the temporary folder"},
 {"[live] vigilando %zu archivo%s: guarda uno para recargar (experimental)\n", "[live] watching %zu file%s: save one to reload (experimental)\n"},

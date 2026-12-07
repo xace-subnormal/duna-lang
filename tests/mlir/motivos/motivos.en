@@ -6,9 +6,10 @@
   // fn sobre_slice: uses the slice []int, which is experimental (turn it on with dunac mlir --experimental)
   // fn mismo: returns a slice
   // fn con_else: uses else with errors
-  // fn crea: uses an expression the dialect cannot represent
-  // fn largo: uses the type Vec2
-  // fn crea2: creates structs or calls function parameters
+  // fn crea: uses the type Vec2, which is experimental (turn it on with dunac mlir --experimental)
+  // fn largo: uses the type Vec2, which is experimental (turn it on with dunac mlir --experimental)
+  // fn crea2: uses the type Vec2, which is experimental (turn it on with dunac mlir --experimental)
+  // fn edad: uses the type Persona
   // fn aplicar: takes functions
   // fn llama_extern: uses unsafe
   // fn pares: uses 'zip' in a pipeline

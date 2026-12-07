@@ -49,8 +49,25 @@ public:
                     return SliceTy;
                 }
                 [[fallthrough]];
+            case TK::Struct:
+                // Experimental: un struct (o tupla) de números va por valor, como en codegen.
+                if (t.k == TK::Struct && numericStruct(t)) {
+                    needExperimental(M("el tipo ") + typeName(t));
+                    std::string r = "!llvm.struct<(";
+                    for (size_t i = 0; i < t.s->fields.size(); i++) r += (i ? ", " : "") + ty(t.s->fields[i].ty);
+                    return r + ")>";
+                }
+                [[fallthrough]];
             default: throw Unsupported{M("usa el tipo ") + typeName(t)};
         }
+    }
+    // Un struct o tupla cuyos campos son todos números (sin enums, diccionarios ni anidados).
+    static bool numericStruct(const Type& t) {
+        const StructDecl* d = t.s;
+        if (!d || d->isEnum || d->parent || d->mapEntry || d->isGeneric() || d->fields.empty()) return false;
+        for (auto& f : d->fields)
+            if (f.ty.fallible || !(isIntK(f.ty.k) || isFloatK(f.ty.k))) return false;
+        return true;
     }
     static std::string sym(const std::string& s) { return "@\"" + s + "\""; }
     std::string fresh() { return "%v" + std::to_string(n++); }
@@ -199,11 +216,29 @@ public:
                 return v;
             }
             case EK::Call: return call(e, ind);
+            case EK::Field: {
+                if (e->field < 0 || e->a[0]->ty.k != TK::Struct) throw Unsupported{M("usa una expresión que el dialecto no representa")};
+                V s = expr(e->a[0].get(), ind);
+                std::string t = ty(e->ty);
+                return op("llvm.extractvalue " + s.r + "[" + std::to_string(e->field) + "] : " + s.ty, t, ind);
+            }
             default: throw Unsupported{M("usa una expresión que el dialecto no representa")};
         }
     }
 
     V call(Expr* e, int ind) {
+        if (e->st && !e->callParam) {
+            // Experimental: arma el struct campo por campo (los que faltan quedan en cero).
+            std::string t = ty(e->ty);
+            V agg = op("llvm.mlir.zero : " + t, t, ind);
+            for (size_t i = 0; i < e->a.size(); i++) {
+                int fi = i < e->fieldOf.size() ? e->fieldOf[i] : (int)i;
+                V a = expr(e->a[i].get(), ind);
+                if (a.ty != ty(e->st->fields[fi].ty)) throw Unsupported{M("usa una expresión que el dialecto no representa")};
+                agg = op("llvm.insertvalue " + a.r + ", " + agg.r + "[" + std::to_string(fi) + "] : " + t, t, ind);
+            }
+            return agg;
+        }
         if (e->st || e->callParam) throw Unsupported{M("crea structs o llama parámetros función")};
         if (e->fn) {
             if (e->fn->isInline || e->fn->isExtern) throw Unsupported{M("llama a ") + ("'" + e->fn->name + "'")};

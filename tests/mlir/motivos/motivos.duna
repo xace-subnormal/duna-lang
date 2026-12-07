@@ -2,6 +2,7 @@
 // comentario con el motivo, en el idioma de los mensajes (tests/mlir.sh compara
 // con motivos.es y motivos.en).
 type Vec2 { x: float, y: float }
+type Persona { nombre: string, edad: int }
 extern fn abs_c(x: int) int
 fn raiz(x: float) !float = if x < 0.0 { error("negativo") } else { sqrt(x) }
 fn texto(s: string) int = len(s)
@@ -11,6 +12,7 @@ fn con_else(x: float) float = raiz(x) else 0.0
 fn crea(x: float) float = Vec2(x, x).x
 fn largo(v: Vec2) float = sqrt(v.x * v.x + v.y * v.y)
 fn crea2(x: float) float = largo(Vec2(x, x))
+fn edad(p: Persona) int = p.edad
 fn aplicar(f: fn(int) int, x: int) int = f(x)
 fn llama_extern(x: int) int = unsafe { abs_c(x) }
 fn pares(n: int) int = zip(range(n), range(n)) |> count
