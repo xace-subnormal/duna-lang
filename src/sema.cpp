@@ -3288,7 +3288,9 @@ void Sema::run() {
     }
     for (auto& F : P.fns) {
         std::string plain = F->name.substr(own("", F->loc).size());
-        if (BUILTINS.count(plain))
+        // En un módulo sí se puede (path.join): desde afuera se llama con prefijo, y
+        // dentro del módulo el nombre sin prefijo sigue siendo la función incluida.
+        if (BUILTINS.count(plain) && F->name == plain)
             diag.error(F->loc, "'" + F->name + M("' ya es una función de la biblioteca estándar"), M("elige otro nombre"));
         else if (structs.count(F->name))
             diag.error(F->loc, "'" + F->name + M("' ya es un tipo"), M("elige otro nombre para la función"));

@@ -208,7 +208,10 @@ privado de su módulo»). Un enum privado tiene sus variantes privadas, y una ar
 privada, sus datos. `private` no es palabra clave: solo cuenta delante de una
 declaración. Las funciones
 incluidas (`print`, `len`...), los datos del sistema (`Key`, `Screen`...) y sus
-tipos (`Mesh`, `FrameInfo`...) no llevan prefijo. En un `match`, las variantes de un
+tipos (`Mesh`, `FrameInfo`...) no llevan prefijo. Una `fn` de un módulo puede
+llamarse como una función incluida (`path.join`); desde afuera se llama con prefijo,
+y dentro del módulo el nombre sin prefijo sigue siendo la incluida (para usar la
+propia ahí, dale también otro nombre). En el programa principal no se puede. En un `match`, las variantes de un
 enum de otro módulo se pueden escribir sin prefijo. Cada archivo se carga una sola
 vez aunque varios lo usen, y los errores señalan el archivo donde ocurren. Un
 módulo puede declarar tipos, constantes, arenas, `fn` y procesos, pero no `init`.
