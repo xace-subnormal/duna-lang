@@ -478,6 +478,22 @@ Otras funciones: `print(...)`, `exit(código?)`, `error("...")`, `len`, `abs`, `
 `disconnect`, `window`, `capture_mouse`, las de [archivos](#archivos) y las de
 [sonido](#sonido).
 
+**Bits:** en enteros (`int`, `i32` y `u8`) hay funciones en lugar de operadores
+(`&`, `|` y `^` no existen). Cada una es una sola instrucción de la máquina.
+
+| Función | Resultado |
+|---|---|
+| `band(a, b)`, `bor(a, b)`, `bxor(a, b)` | y, o, o exclusivo, bit a bit (los dos del mismo tipo) |
+| `bnot(a)` | invierte todos los bits: `bnot(0)` es `-1` |
+| `shl(a, n)` | desplaza a la izquierda: `shl(1, 10)` es `1024` |
+| `shr(a, n)` | a la derecha, aritmético (conserva el signo): `shr(-16, 2)` es `-4` |
+| `ushr(a, n)` | a la derecha, lógico (entra con ceros): `ushr(-1, 60)` es `15` |
+
+El desplazamiento se toma módulo el ancho del tipo: `n & 63` en `int`, `n & 31` en
+`i32` y `n & 7` en `u8` (así `shl(1, 64)` es `1`, como en x86 y en Java). Con `u8`,
+que no tiene signo, `shr` y `ushr` son iguales. Un hash FNV-1a de 32 bits:
+`fold(bytes, 2166136261, (h, b) => band(bxor(h, int(b)) * 16777619, 4294967295))`.
+
 ## Gráficos
 
 Una ventana es otra fuente de datos del sistema, como `Key`: el programa no

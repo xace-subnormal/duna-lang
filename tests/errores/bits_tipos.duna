@@ -1,0 +1,2 @@
+// espera: 'band' needs two integers of the same type, but got int and u8
+fn f(a: int, b: u8) int = band(a, b)

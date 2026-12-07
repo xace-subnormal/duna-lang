@@ -1,0 +1,15 @@
+// Operaciones de bits: band, bor, bxor, bnot, shl, shr (aritmético) y ushr (lógico),
+// en int, i32 y u8. El desplazamiento se toma módulo el ancho (n & 63 en int).
+process main
+    on start
+= {
+    print(band(12, 10), bor(12, 10), bxor(12, 10), bnot(0))
+    print(shl(1, 62), shl(1, 64), shr(-16, 2), ushr(-16, 60))
+    let b: u8 = 200
+    print(band(b, 15), shr(b, 4), shl(b, 1), bnot(b))
+    let c: i32 = -8
+    print(shr(c, 1), ushr(c, 28), shl(c, 33))
+    let h = fold(range(10), 2166136261, (h, i) => band(bxor(h, i) * 16777619, 4294967295))
+    print(h)
+}
+init { start main }
