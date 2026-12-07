@@ -2354,7 +2354,10 @@ static void desc_layout(const char *d, size_t *size, size_t *align) {
                 d = desc_skip(d);
                 if (*d == ',') d++;
             }
+            // Como sema: un struct sin campos (una variante sin datos) ocupa al
+            // menos su alineación, 1 byte, y no 0.
             *size = (off + al - 1) / al * al;
+            if (*size < al) *size = al;
             *align = al;
             return;
         }

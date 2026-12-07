@@ -1,0 +1,26 @@
+// Slices y diccionarios de enums sin datos: ida y vuelta por un archivo.
+// Una variante sin datos ocupa lo mismo para el compilador y para el lector.
+type Celda { Vacia, Muro, Tesoro }
+type Otro { A, B(n: int) }
+
+arena M {
+    data Lista: []Celda = [Muro, Tesoro, Muro, Vacia]
+    data Mapa:  [(int, int): Celda] = [(-3, 0): Muro, (2, 1): Tesoro, (5, 5): Vacia]
+    data Mixto: []Otro = [B(5), A, B(7)]
+}
+
+process mostrar
+    on   start
+    read Lista, Mapa, Mixto
+= {
+    print(Lista, Lista[1] == Tesoro)
+    print(Mapa)
+    print(Mixto)
+}
+
+init {
+    load M
+    unload M to "build/prueba_enums.txt"
+    load M from "build/prueba_enums.txt"
+    start mostrar
+}
