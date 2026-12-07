@@ -30,7 +30,7 @@ jobs:
           curl -sfL "$LLVM_LICENCIA_URL" -o build-llvm-licencia.txt
           LLVM_CONFIG=llvm-config-21 release/compilar.sh "$VER"
           LLVM_LICENCIA=build-llvm-licencia.txt release/empaquetar.sh "$VER" linux-x86_64-glibc
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: linux-x86_64-glibc
           path: build/release/duna-jit-*.tar.gz
@@ -49,7 +49,7 @@ jobs:
           curl -sfL "$LLVM_LICENCIA_URL" -o build-llvm-licencia.txt
           LLVM_CONFIG=/usr/lib/llvm21/bin/llvm-config release/compilar.sh "$VER"
           LLVM_LICENCIA=build-llvm-licencia.txt release/empaquetar.sh "$VER" linux-x86_64-musl
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: linux-x86_64-musl
           path: build/release/duna-jit-*.tar.gz
@@ -78,7 +78,7 @@ jobs:
           release/compilar.sh "$VER"
           LLVM_LICENCIA=build-llvm-licencia.txt SDL3_DLL=/ucrt64/bin/SDL3.dll SDL3_LICENCIA="$lic" \
             release/empaquetar.sh "$VER" windows-x86_64
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: windows-x86_64
           path: build/release/duna-jit-*.zip
@@ -96,7 +96,7 @@ jobs:
           - { paquete: linux-x86_64-musl, imagen: "alpine:3.21" }
     container: ${{ matrix.imagen }}
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: ${{ matrix.paquete }}
       - name: dunac jit
@@ -113,7 +113,7 @@ jobs:
     needs: windows
     runs-on: windows-latest
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: windows-x86_64
       - name: dunac jit (sin MSYS2)
@@ -133,7 +133,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           merge-multiple: true
       - name: subir al release
