@@ -819,3 +819,5 @@
 {"%d paquete(s) en vendor/\n", "%d package(s) in vendor/\n"},
 {"no está", "missing"},
 {"vendor/ no corresponde a duna.lock\n", "vendor/ does not match duna.lock\n"},
+{"' necesita enteros, pero recibió ", "' needs integers, but got "},
+{"' necesita dos enteros del mismo tipo, pero recibió ", "' needs two integers of the same type, but got "},

@@ -2468,6 +2468,21 @@ Val CG::builtin(Expr* e) {
         return extract(v, 1);
     }
     if (Val r = stringBuiltin(e); !r.ty.isVoid() || n == "str") return r;
+    if (n == "band" || n == "bor" || n == "bxor" || n == "bnot" || n == "shl" || n == "shr" || n == "ushr") {
+        Val a = expr(A[0].get());
+        std::string t = lty(T);
+        if (n == "bnot") return op("xor " + t + " " + a.r + ", -1", T);
+        Val b = expr(A[1].get());
+        if (n == "band" || n == "bor" || n == "bxor")
+            return op(std::string(n == "band" ? "and " : n == "bor" ? "or " : "xor ") + t + " " + a.r + ", " + b.r, T);
+        // El desplazamiento se toma módulo el ancho (n & 63 en int): nunca es poison.
+        b = convert(b, T);
+        int bits = T.k == TK::Int ? 64 : T.k == TK::I32 ? 32 : 8;
+        Val m = op("and " + t + " " + b.r + ", " + std::to_string(bits - 1), T);
+        // u8 no tiene signo: su shr también es lógico.
+        std::string ins = n == "shl" ? "shl " : (n == "ushr" || T.k == TK::U8) ? "lshr " : "ashr ";
+        return op(ins + t + " " + a.r + ", " + m.r, T);
+    }
     if (n == "atan2") {
         Val y = convert(expr(A[0].get()), T_FLOAT), x = convert(expr(A[1].get()), T_FLOAT);
         return op("call double @llvm.atan2.f64(double " + y.r + ", double " + x.r + ")", T_FLOAT);
