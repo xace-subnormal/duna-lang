@@ -284,6 +284,8 @@ Descarga con `git` (`https://<ruta>`; `DUNA_REPOS` cambia la base, por ejemplo
 | `lists` | para slices de cualquier tipo (genéricas): `all`, `any`, `count_if`, `position`, `index_of`, `has`, `reverse`, `take`, `skip`, `step_range` |
 | `text` | `repeat`, `pad_left`, `pad_right`, `capitalize`, `count_of`, `reverse_text`, `words` |
 | `base64`, `hex` | codificar y decodificar bytes y textos: ver [Biblioteca estándar](#biblioteca-estándar) |
+| `csv` | leer y escribir CSV: ver [Biblioteca estándar](#biblioteca-estándar) |
+| `hash` | `crc32`, FNV-1a y SHA-256: ver [Biblioteca estándar](#biblioteca-estándar) |
 | `random` | números al azar con semilla (PCG32): ver [Biblioteca estándar](#biblioteca-estándar) |
 | `time` | fechas y calendario en UTC: ver [Biblioteca estándar](#biblioteca-estándar) |
 | `path` | rutas, sin tocar el disco: `join` (`path.join("datos", "a.txt")` es `"datos/a.txt"`; si la segunda es absoluta, gana), `join_all`, `base` (`"a.txt"`), `dir` (`"datos"`, o `"."` si no hay carpeta), `ext` (`".txt"`, con el punto; `".bashrc"` no tiene), `stem` (`"a"`), `is_abs`. Une con `/` y acepta `\` al leer |
@@ -558,6 +560,52 @@ hex.format_fixed(255, 4)                   // "00ff"
 Todo es lineal: cada carácter de salida se calcula por su posición con `map`, y el
 texto se arma de una vez desde sus bytes (10 MB ida y vuelta en base64 y hex, en
 unos 0,3 s).
+
+### csv
+
+CSV según el RFC 4180: campos entre comillas (con `""` para una comilla y saltos de
+línea adentro), filas separadas por `\n` o `\r\n`, y comillas al escribir solo donde
+hacen falta. Una fila es `csv.Row { fields: []string }`, y una tabla con
+encabezado, `csv.Table { header: []string, rows: []Row }`.
+
+```
+use csv
+let t = try csv.parse_table(read_file("notas.csv") else "")
+let nombres = try csv.column(t, "nombre")
+let nota = try csv.field(t, t.rows[0], "nota")
+write_file("salida.csv", csv.format(filas))
+```
+
+| Función | Resultado |
+|---|---|
+| `parse(texto)`, `parse_sep(texto, ";")` | `![]Row`; falla si una comilla no se cierra (con la línea) o si el separador no sirve. Un salto de línea al final no agrega una fila |
+| `parse_table(texto)`, `parse_table_sep(texto, sep)` | `!Table`: la primera fila es el encabezado |
+| `index(t, columna)` | la posición de la columna, o -1 |
+| `column(t, columna)` | `![]string`: toda la columna (en las filas cortas, `""`) |
+| `field(t, fila, columna)` | `!string`: un campo por el nombre de su columna |
+| `to_map(t, fila)` | la fila como `[string: string]` |
+| `format(filas)`, `format_sep(filas, sep)`, `format_table(t)` | el texto CSV, cada fila terminada en `\n` |
+| `quote(campo)`, `quote_sep(campo, sep)` | el campo entre comillas si tiene el separador, comillas o saltos de línea |
+
+Lee sin recorrer el texto carácter por carácter: lo parte por las comillas (los
+trozos impares quedan dentro de comillas), marca separadores y saltos de línea en
+los trozos de afuera y parte por las marcas, todo con `split`, `replace` y `join`,
+que son lineales: 15 MB leídos y vueltos a escribir en ~0,6 s. Da las mismas filas que
+el módulo `csv` de Python.
+
+### hash
+
+| Función | Resultado |
+|---|---|
+| `crc32(b)`, `crc32_str(s)` | el CRC-32 de zip, gzip y PNG, como `int` de 0 a 4294967295 |
+| `crc32_update(c, b)` | por partes: empieza con `4294967295` y al final `bxor(c, 4294967295)` |
+| `fnv1a32(b)`, `fnv1a64(b)` (y `_str`) | FNV-1a de 32 y 64 bits (el de 64 puede ser negativo: son sus 64 bits) |
+| `sha256(b)`, `sha256_str(s)` | los 32 bytes del SHA-256 |
+| `sha256_hex(b)`, `sha256_hex_str(s)` | en hexadecimal, como `sha256sum` |
+
+Dan lo mismo que `zlib.crc32` y `hashlib.sha256` de Python. SHA-256 lleva el estado
+y la ventana de 16 palabras en structs, sin slices: 10 MB en unos 0,1 s (con crc32
+y FNV-1a). `crc32` y FNV-1a no sirven para seguridad.
 
 ### random
 

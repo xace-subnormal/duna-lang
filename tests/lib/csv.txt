@@ -1,0 +1,21 @@
+[csv.Row(fields: ["a", "b", "c"]), csv.Row(fields: ["1", "2", "3"])]
+["nombre|nota", "Pérez, Ana|7", "dice \"hola\"|", "dos<CR>\nlíneas|x"]
+[csv.Row(fields: ["", "", ""]), csv.Row(fields: ["", "x", ""])] [] [csv.Row(fields: [""])] [csv.Row(fields: ["solo"])]
+[csv.Row(fields: ["a", "b\t", "c"]), csv.Row(fields: ["1", "2;3", "4"])] [csv.Row(fields: ["a", "b"]), csv.Row(fields: ["1", "2"])]
+["x|a<ESC>b", "y<ESC>|z"]
+["id", "nombre", "edad"] 3 2 -1
+["Ana", "Luis, el", "Eva"] ["30", "12", ""]
+Luis, el ? ?
+["edad": "12", "id": "2", "nombre": "Luis, el"] ["id": "3", "nombre": "Eva"]
+a,"b,c","d""e"
+,"línea
+nueva","<CR>"
+normal
+
+true "1;2";3
+ true
+sin nada "con ""comillas"""
+runtime error (process 'separador'): line 25: csv: el separador debe ser un carácter distinto de comilla y salto de línea, no '"'; the process keeps running
+runtime error (process 'malos'): line 29: csv: comilla sin cerrar en la línea 1; the process keeps running
+runtime error (process 'malos'): line 29: csv: comilla sin cerrar en la línea 3; the process keeps running
+[csv.Row(fields: ["ok", "bien"])]
