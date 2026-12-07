@@ -1,0 +1,6 @@
+// Un módulo puede tener fn con el nombre de una función incluida (join, len):
+// desde afuera se llaman con prefijo; aquí dentro, sin prefijo, son las incluidas.
+fn join(a: string, b: string) string = join([a, b], "+")
+fn len(s: string) int = len(s) * 10
+fn ambas(xs: []string) string = "{join(xs, ",")} {len(xs)} {largo("ab")}"
+fn largo(s: string) int = len(s) * 10  // la propia, con otro nombre para usarla aquí

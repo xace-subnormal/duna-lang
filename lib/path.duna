@@ -1,0 +1,57 @@
+// Biblioteca estándar de Duna: rutas de archivos.  Uso: use path
+// Funciones puras sobre textos: no tocan el disco. El separador es '/'; al leer
+// también se acepta '\' (rutas de Windows). join siempre une con '/', que Windows
+// también entiende.
+
+private fn is_sep(c: string) bool = c == "/" or c == "\\"
+
+// Posición del último separador, o -1 si no hay.
+private fn last_sep(p: string) int = range(len(p)) |> fold(-1, (a, i) => if is_sep(p[i]) { i } else { a })
+
+// La ruta sin los separadores del final (salvo que sea solo "/").
+private fn trim_end(p: string) string =
+    if len(p) > 1 and is_sep(p[len(p) - 1]) { trim_end(p[:len(p) - 1]) } else { p }
+
+// ¿Es absoluta? "/x", "\\x" o "C:/x".
+fn is_abs(p: string) bool = len(p) > 0 and is_sep(p[0]) or len(p) > 2 and p[1] == ":" and is_sep(p[2])
+
+// join("datos", "a.txt") es "datos/a.txt". Si b es absoluta, gana b.
+fn join(a: string, b: string) string = unir(a, b)
+
+// join dentro de este módulo (aquí, join sin prefijo es la función incluida).
+private fn unir(a: string, b: string) string =
+    if len(a) == 0 or is_abs(b) { b }
+    else if len(b) == 0 { a }
+    else if is_sep(a[len(a) - 1]) { a + b }
+    else { a + "/" + b }
+
+// join_all(["a", "b", "c.txt"]) es "a/b/c.txt".
+fn join_all(xs: []string) string = xs |> fold("", (a, b) => unir(a, b))
+
+// El último componente: base("datos/a.txt") es "a.txt"; base("datos/") es "datos".
+fn base(p: string) string = {
+    let q = trim_end(p)
+    let i = last_sep(q)
+    if i < 0 or len(q) == 1 { q } else { q[i + 1:] }
+}
+
+// La carpeta: dir("datos/a.txt") es "datos"; dir("a.txt") es "."; dir("/a") es "/".
+fn dir(p: string) string = {
+    let q = trim_end(p)
+    let i = last_sep(q)
+    if i < 0 { "." } else if i == 0 { q[:1] } else { trim_end(q[:i]) }
+}
+
+// La extensión con el punto: ext("foto.png") es ".png"; ext("README") y
+// ext(".bashrc") son "".
+fn ext(p: string) string = {
+    let b = base(p)
+    let i = range(len(b)) |> fold(-1, (a, k) => if b[k] == "." { k } else { a })
+    if i <= 0 { "" } else { b[i:] }
+}
+
+// El nombre sin la extensión: stem("datos/foto.png") es "foto".
+fn stem(p: string) string = {
+    let b = base(p)
+    b[:len(b) - len(ext(p))]
+}

@@ -1,0 +1,5 @@
+// espera: 'len' is already a function of the standard library
+fn len(s: string) int = 0
+init {
+    print(len("a"))
+}

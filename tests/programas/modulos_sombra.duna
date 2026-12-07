@@ -1,0 +1,9 @@
+// Funciones de un módulo con nombres de funciones incluidas (ver modulos/sombra.duna).
+use "modulos/sombra.duna"
+
+init {
+    print(sombra.join("a", "b"), join(["a", "b"], "-"))
+    print(sombra.len("abc"), len("abc"))
+    print(sombra.ambas(["x", "y"]))
+    print(["p", "q"] |> map(s => sombra.join(s, s)))
+}
