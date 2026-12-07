@@ -473,6 +473,10 @@ private:
     int parDepth = 0;  // > 0 mientras se genera una función de tramo
     std::vector<std::string> tailParams;
     std::string tailStart;
+    // Bucle de cola que libera la memoria temporal de cada vuelta (ver duna_scratch_keep):
+    // la marca, y por cada parámetro texto o slice, su variable y los bytes por elemento.
+    std::string tailMarca;
+    std::vector<std::pair<std::string, int>> tailGuardar;
     static void markTail(Expr* e) {
         if (!e) return;
         if (e->k == EK::Call) e->tail = true;
@@ -1547,6 +1551,17 @@ Val CG::call(Expr* e) {
         for (size_t i = 0; i < args.size(); i++)
             emit("store " + lty(e->fn->params[i].ty) + " " + coerce(args[i], e->fn->params[i].ty).r + ", ptr " +
                  tailParams[i]);
+        if (!tailMarca.empty()) {
+            std::string ty = "[" + std::to_string(tailGuardar.size()) + " x { ptr, i64 }]", lista = reservaLocal(ty);
+            for (size_t i = 0; i < tailGuardar.size(); i++) {
+                Val gv = op("getelementptr " + ty + ", ptr " + lista + ", i32 0, i32 " + std::to_string(i) + ", i32 0", T_PTR);
+                Val ge = op("getelementptr " + ty + ", ptr " + lista + ", i32 0, i32 " + std::to_string(i) + ", i32 1", T_PTR);
+                emit("store ptr " + tailGuardar[i].first + ", ptr " + gv.r);
+                emit("store i64 " + std::to_string(tailGuardar[i].second) + ", ptr " + ge.r);
+            }
+            emit("call void @duna_scratch_keep(ptr " + tailMarca + ", ptr " + lista + ", i64 " +
+                 std::to_string(tailGuardar.size()) + ")");
+        }
         br(tailStart);
         label(blk("tras_cola"));  // bloque inalcanzable: el valor no se usa
         return e->fn->ret.isVoid() ? Val{"", e->fn->ret} : Val{"poison", e->fn->ret};
@@ -2713,9 +2728,42 @@ void CG::genFn(FnDecl* f) {
         tailParams.push_back(slot);
     }
     tailStart = blk("inicio");
+    markTail(f->body.get());
+    // Si la fn se llama a sí misma en posición de cola y sus parámetros no tienen
+    // punteros adentro (números, structs de números, textos y slices de eso), cada
+    // vuelta libera lo que reservó, salvo los argumentos de la siguiente.
+    tailMarca.clear();
+    tailGuardar.clear();
+    std::function<bool(const Expr*)> llamaCola = [&](const Expr* x) {
+        if (!x) return false;
+        if (x->k == EK::Call && x->tail && x->fn == f && !x->inlineTail) return true;
+        for (auto& a : x->a)
+            if (llamaCola(a.get())) return true;
+        for (auto& s : x->stmts)
+            if (llamaCola(s->e.get())) return true;
+        return false;
+    };
+    auto plano = [](const Type& t) {
+        return !t.fallible && t.k != TK::RawPtr && t.k != TK::Ptr && t.k != TK::Stream && !outOfLine(t);
+    };
+    bool libera = llamaCola(f->body.get());
+    std::vector<std::pair<std::string, int>> guardar;
+    for (size_t i = 0; libera && i < f->params.size(); i++) {
+        const Type& t = f->params[i].ty;
+        if (f->params[i].isFn || plano(t)) continue;
+        if (!t.fallible && t.k == TK::Str) guardar.push_back({tailParams[i], 1});
+        else if (!t.fallible && t.k == TK::Slice && t.width != 2 && plano(t.elem(0))) guardar.push_back({tailParams[i], sizeOf(t.elem(0))});
+        else libera = false;
+    }
+    if (libera && !guardar.empty() && guardar.size() <= 16) {
+        tailMarca = reservaLocal("[4 x i64]");
+        tailGuardar = guardar;
+    }
+    // La marca se toma una vez, al entrar: cada vuelta vuelve a ese piso y los
+    // argumentos de la vuelta anterior (ya reemplazados) se pisan.
+    if (!tailMarca.empty()) emit("call void @duna_scratch_mark(ptr " + tailMarca + ")");
     br(tailStart);
     label(tailStart);
-    markTail(f->body.get());
     curFn = f;
     Val v = coerce(expr(f->body.get()), f->ret);
     emit("ret " + lty(f->ret) + " " + v.r);
@@ -3198,6 +3246,8 @@ declare void @duna_bufs_swap(ptr, ptr, ptr, ptr) nounwind
 declare void @duna_print_bytes(ptr, i64) nounwind
 declare void @duna_capture_begin() nounwind
 declare void @duna_str_int(ptr, i64) nounwind
+declare void @duna_scratch_mark(ptr) nounwind
+declare void @duna_scratch_keep(ptr, ptr, i64) nounwind
 declare void @duna_capture_end(ptr) nounwind
 declare zeroext i1 @duna_str_eq(ptr, i64, ptr, i64) nounwind willreturn memory(argmem: read)
 declare i64 @duna_str_cmp(ptr, i64, ptr, i64) nounwind willreturn memory(argmem: read)

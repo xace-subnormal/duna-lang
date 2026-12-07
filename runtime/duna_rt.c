@@ -363,6 +363,116 @@ static void chunks_reset(Chunk *c) {
 
 static void scratch_reset(void) { chunks_reset(scratch); }
 
+// Un bucle de recursión de cola (una fn que se llama a sí misma al final) marca la
+// memoria temporal al entrar. En la llamada de cola, lo único que pasa
+// a la vuelta siguiente son los argumentos: duna_scratch_keep los copia, libera todo
+// lo que se reservó en la vuelta y los vuelve a poner abajo. Así un bucle largo que
+// arma un valor nuevo en cada vuelta (una simulación) no acumula memoria. El
+// compilador solo lo usa si los argumentos no tienen punteros adentro (textos y
+// slices de números o de structs de números).
+static size_t round16(int64_t bytes);
+
+typedef struct {
+    Chunk *c;  // el bloque en uso al marcar (o NULL)
+    size_t used, last_off, last_len;
+} Marca;
+
+void duna_scratch_mark(Marca *m) {
+    m->c = scratch;
+    m->used = scratch ? scratch->used : 0;
+    m->last_off = scratch ? scratch->last_off : NO_LAST;
+    m->last_len = scratch ? scratch->last_len : 0;
+}
+
+typedef struct {
+    DunaSlice *v;  // el argumento (un texto o un slice), ya guardado en su variable
+    int64_t esz;   // bytes por elemento
+} Guardar;
+
+void duna_scratch_keep(const Marca *m, const Guardar *g, int64_t k) {
+    Chunk *head = scratch;
+    if (!head) return;
+    size_t piso = m->used;      // lo que queda en el bloque marcado
+    int64_t cruza = -1, nuevos = 0;
+    size_t total = 0;
+    unsigned char *base = m->c ? (unsigned char *)m->c + HDR : NULL;
+    // ¿Cada argumento es de esta vuelta? Lo de antes de la marca no se toca; uno que
+    // empieza antes y crece más allá (acc + [x] en su lugar) sube el piso.
+    bool fresco[16];
+    if (k > 16) return;
+    for (int64_t i = 0; i < k; i++) {
+        fresco[i] = false;
+        const unsigned char *p = g[i].v->p;
+        size_t n = (size_t)(g[i].v->len * g[i].esz);
+        if (!p || n == 0) continue;
+        bool nuevo = false;
+        for (Chunk *c = head; c && c != m->c; c = c->next)
+            if (p >= (unsigned char *)c + HDR && p < (unsigned char *)c + HDR + c->cap) nuevo = true;
+        if (!nuevo && base && p >= base && p < base + m->c->cap) {
+            size_t off = (size_t)(p - base);
+            if (off >= m->used) nuevo = true;
+            else if (off + n > piso) {
+                piso = round16(off + n);
+                cruza = i;
+            }
+        }
+        if (nuevo) {
+            fresco[i] = true;
+            nuevos++;
+            total += round16(n);
+        }
+    }
+    unsigned char *tmp = NULL, pila[4096];
+    if (nuevos) {
+        tmp = total <= sizeof pila ? pila : malloc(total);
+        if (!tmp) return;  // sin memoria para copiar: se deja todo como está
+        size_t o = 0;
+        for (int64_t i = 0; i < k; i++)
+            if (fresco[i]) {
+                memcpy(tmp + o, g[i].v->p, (size_t)(g[i].v->len * g[i].esz));
+                o += round16((size_t)(g[i].v->len * g[i].esz));
+            }
+    }
+    // Se libera: los bloques nuevos se vacían (se conserva el más reciente, el más
+    // grande) y el bloque marcado vuelve a su piso.
+    if (head != m->c) {
+        Chunk *c = head->next;
+        while (c && c != m->c) {
+            Chunk *nx = c->next;
+            free(c);
+            c = nx;
+        }
+        head->next = m->c;
+        head->used = 0;
+        head->last_off = NO_LAST;
+    }
+    if (m->c) {
+        m->c->used = piso;
+        if (cruza >= 0 && piso == round16((size_t)((const unsigned char *)g[cruza].v->p - base) +
+                                          (size_t)(g[cruza].v->len * g[cruza].esz))) {
+            m->c->last_off = (size_t)((const unsigned char *)g[cruza].v->p - base);  // sigue pudiendo crecer
+            m->c->last_len = (size_t)(g[cruza].v->len * g[cruza].esz);
+        } else if (piso == m->used) {
+            m->c->last_off = m->last_off;
+            m->c->last_len = m->last_len;
+        } else {
+            m->c->last_off = NO_LAST;
+        }
+    }
+    if (nuevos) {
+        size_t o = 0;
+        for (int64_t i = 0; i < k; i++)
+            if (fresco[i]) {
+                size_t n = (size_t)(g[i].v->len * g[i].esz);
+                void *d = duna_alloc(0, (int64_t)n);
+                memcpy(d, tmp + o, n);
+                g[i].v->p = d;
+                o += round16(n);
+            }
+        if (tmp != pila) free(tmp);
+    }
+}
+
 // Cuántas veces se cargó o descargó cada arena: un trabajo de fondo no publica si
 // una de sus arenas cambió mientras calculaba.
 static uint64_t arena_gen[MAX_ARENAS];

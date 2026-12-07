@@ -1,0 +1,26 @@
+// Los bucles de recursión de cola liberan la memoria temporal de cada vuelta y
+// conservan solo los argumentos de la siguiente.
+type Cuerpo { x: float, v: float }
+
+fn paso(cs: []Cuerpo, k: int) []Cuerpo =
+    if k == 0 { cs } else { paso(cs |> map(c => Cuerpo(c.x + c.v, c.v * 0.5)), k - 1) }
+
+// un argumento que no cambia, junto a otro que sí
+fn junta(fijo: []int, acc: []int, k: int) []int =
+    if k == 0 { acc } else { junta(fijo, acc + [fijo[k % 3]], k - 1) }
+
+// textos que crecen y vuelven a empezar
+fn texto(s: string, k: int) string =
+    if k == 0 { s } else if len(s) >= 12 { texto(str(k % 10), k - 1) } else { texto(s + str(k % 10), k - 1) }
+
+fn suma(xs: []int, k: int, total: int) int =
+    if k == 0 { total } else { suma(xs |> map(x => x + 1), k - 1, total + (xs |> sum)) }
+
+init {
+    let previo = [7, 8, 9]
+    print(paso([Cuerpo(0.0, 1.0), Cuerpo(1.0, 2.0)], 100000))
+    print(junta(previo, [], 10) |> len, junta(previo, [], 10))
+    print(texto("", 200000))
+    print(suma([1, 2, 3], 300000, 0))
+    print(previo)
+}

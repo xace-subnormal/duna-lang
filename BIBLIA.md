@@ -1004,6 +1004,10 @@ de 67 s a 0,05 s; un millón tarda 0,6 s.
   paso (el valor de la función, o de una rama de un `if` que es ese valor), la
   llamada se convierte en un salto: no usa pila, aun con `-O0`. Así se escriben
   los bucles: `fn suma(n: int, acc: int) int = if n == 0 { acc } else { suma(n - 1, acc + n) }`.
+  Un bucle así tampoco acumula memoria: si sus parámetros son números, textos,
+  structs de números o slices de eso, cada vuelta libera la memoria temporal que
+  reservó y conserva solo los argumentos de la siguiente (una simulación de
+  500 000 pasos usa lo mismo que con uno).
 - **Valores iniciales y arranque:** todo dato lleva valor inicial. `init` no puede
   usar un dato antes del `load` de su arena (una carga dentro de un `if` solo
   cuenta dentro de ese `if`), y es un error que un proceso use una arena que
