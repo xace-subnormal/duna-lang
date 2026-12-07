@@ -1,0 +1,73 @@
+// lib/random: PCG32 con semilla. Las primeras salidas de seed_stream(42, 54) son las de
+// la implementación de referencia (pcg32-demo): 0xa15c02b7 0x7b47f409 0xba1d3330...
+use random
+
+fn seis(r: random.Rng) []int = {
+    let (a, r1) = random.next(r)
+    let (b, r2) = random.next(r1)
+    let (c, r3) = random.next(r2)
+    let (d, r4) = random.next(r3)
+    let (e, r5) = random.next(r4)
+    let (f, _) = random.next(r5)
+    [a, b, c, d, e, f]
+}
+
+// k pasos de next, uno por uno
+fn pasos(r: random.Rng, k: int) random.Rng = if k == 0 { r } else { pasos(random.next(r).1, k - 1) }
+
+// ¿Todos los valores de 1 a 6 salen entre 9500 y 10500 veces en 60000 tiradas?
+fn parejo(xs: []int) bool = range(1, 7) |> map(v => xs |> filter(x => x == v) |> count) |> filter(c => c < 9500 or c > 10500) |> count == 0
+
+// Los 6 órdenes de [0, 1, 2], en 6000 mezclas: ¿cada uno sale entre 850 y 1150 veces?
+fn orden_parejo(r: random.Rng) bool = {
+    let codigos = range(6000) |> map(i => codigo(random.shuffle(random.fork(r, i), [0, 1, 2]).0))
+    range(6) |> map(c => codigos |> filter(x => x == c) |> count) |> filter(n => n < 850 or n > 1150) |> count == 0
+}
+fn codigo(p: []int) int = match p[0] * 10 + p[1] {
+    1 => 0
+    2 => 1
+    10 => 2
+    12 => 3
+    20 => 4
+    else => 5
+}
+
+process probar
+    on start
+= {
+    let r = random.seed_stream(42, 54)
+    print(seis(r))
+    print(seis(random.seed(7)) == seis(random.seed(7)), seis(random.seed(7)) == seis(random.seed(8)), seis(random.seed_stream(7, 1)) == seis(random.seed_stream(7, 2)))
+    print(random.advance(r, 5) == pasos(r, 5), random.advance(r, 1000) == pasos(r, 1000), random.advance(r, 0) == r)
+    let (d6, _) = random.ints(random.seed(1), 60000, 1, 6)
+    print(min(d6 |> min, 1), d6 |> max, parejo(d6))
+    let (xs, r2) = random.ints(random.seed(2), 1000, -3, 3)
+    print(xs |> min, xs |> max, r2 == random.advance(random.seed(2), 1))
+    let (fs, _) = random.floats(random.seed(3), 10000)
+    let media = sum(fs) / 10000.0
+    print(fs |> min >= 0.0, fs |> max < 1.0, media > 0.49 and media < 0.51)
+    let (grande, _) = random.ints(random.seed(4), 2000, 0, 1000000000000)
+    print(grande |> min >= 0, grande |> max <= 1000000000000, grande |> max > 900000000000)
+    let (todo, _) = random.ints(random.seed(5), 100, -9223372036854775807 - 1, 9223372036854775807)
+    print(todo |> filter(x => x < 0) |> count > 20, todo |> filter(x => x > 0) |> count > 20)
+    let (uno, _) = random.integer(r, 5, 5)
+    let (inv, _) = random.integer(r, 10, 1)
+    print(uno, inv >= 1 and inv <= 10)
+    let (x, r3) = random.real_in(r, -2.0, -1.0)
+    let (p, r4) = random.pick(r3, ["sol", "luna", "mar"])
+    let (sí, r5) = random.chance(r4, 1.0)
+    let (no, r6) = random.chance(r5, 0.0)
+    let (b, _) = random.bool(r6)
+    print(x >= -2.0 and x < -1.0, p, sí, no, b)
+    let (m, r7) = random.shuffle(r, range(10) |> map(i => i))
+    let (m2, _) = random.shuffle(r7, ["a", "b", "c"])
+    let (vacio, _) = random.shuffle(r, range(0) |> map(i => i))
+    let orden: []int = range(10) |> map(i => i)
+    print(m, m |> sum, m == orden, m2, vacio)
+    print(orden_parejo(r))
+    print(random.fork(r, 0) == random.fork(r, 0), random.fork(r, 0) == random.fork(r, 1), random.fork(r, 0) == r)
+}
+
+init {
+    start probar
+}

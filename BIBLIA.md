@@ -263,6 +263,7 @@ Descarga con `git` (`https://<ruta>`; `DUNA_REPOS` cambia la base, por ejemplo
 | `math` | `pi`, `tau`, `clamp`, `clamp_int`, `lerp`, `sign`, `radians`, `degrees`, `pow`, `pow_int`, `gcd`, `lcm`, `factorial`, `is_prime`, `mean` |
 | `lists` | para slices de cualquier tipo (genéricas): `all`, `any`, `count_if`, `position`, `index_of`, `has`, `reverse`, `take`, `skip`, `step_range` |
 | `text` | `repeat`, `pad_left`, `pad_right`, `capitalize`, `count_of`, `reverse_text`, `words` |
+| `random` | números al azar con semilla (PCG32): ver [Biblioteca estándar](#biblioteca-estándar) |
 | `time` | fechas y calendario en UTC: ver [Biblioteca estándar](#biblioteca-estándar) |
 
 **Constantes:** `const nombre = valor` o `const nombre: tipo = valor`, fuera de
@@ -510,6 +511,40 @@ que no tiene signo, `shr` y `ushr` son iguales. Un hash FNV-1a de 32 bits:
 
 Módulos escritos en Duna (en `lib/`), puros y portables. Se usan con `use nombre`;
 las funciones que pueden fallar devuelven `!T`, con un mensaje que dice qué falló.
+
+### random
+
+Números al azar con semilla: PCG32 (XSH-RR, de M. O'Neill), con 64 bits de estado.
+Es puro: cada función recibe el generador (`random.Rng`) y devuelve el valor y el
+generador siguiente, así que la misma semilla da siempre la misma secuencia (sirve
+para repeticiones, pruebas y mundos generados). No sirve para criptografía.
+
+```
+use random
+let r = random.seed(42)
+let (dado, r2) = random.integer(r, 1, 6)
+let (x, r3) = random.real(r2)                      // en [0, 1)
+let (carta, r4) = random.pick(r3, ["oro", "copa", "espada", "basto"])
+let (mazo, r5) = random.shuffle(r4, cartas)
+let (tiradas, r6) = random.ints(r5, 1000, 1, 6)    // 1000 dados, en paralelo
+```
+
+| Función | Resultado |
+|---|---|
+| `seed(n)`, `seed_stream(n, secuencia)` | un generador; dos secuencias con la misma semilla son independientes |
+| `next(r)` | `(int, Rng)`: 32 bits sin signo, de 0 a 4294967295 (los de la implementación de referencia) |
+| `next64(r)` | 64 bits: cualquier `int` |
+| `integer(r, a, b)` | de `a` a `b`, los dos incluidos, sin sesgo (también rangos de más de 32 bits) |
+| `real(r)`, `real_in(r, a, b)` | real en `[0, 1)` con 53 bits de azar, o en `[a, b)` |
+| `bool(r)`, `chance(r, p)` | `true` con probabilidad 1/2, o `p` |
+| `pick(r, xs)` | un elemento (genérica; `xs` no puede estar vacío) |
+| `shuffle(r, xs)` | los elementos en un orden al azar, todos con la misma probabilidad, en O(n log n) (genérica) |
+| `ints(r, n, a, b)`, `floats(r, n)` | n valores; cada posición usa su propio generador, así que se arman con `map` y en paralelo |
+| `fork(r, i)` | un generador independiente para la posición `i`, sin avanzar `r`: para llenar slices con `map` |
+| `advance(r, k)` | salta `k` pasos en O(log k) |
+
+Los nombres son `integer` y `real` porque `int` y `float` son funciones incluidas. La
+semilla del sistema (distinta en cada corrida) será un dato del sistema, `Random`.
 
 ### time
 
