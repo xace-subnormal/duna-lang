@@ -1,0 +1,98 @@
+// Biblioteca estándar de Duna: base64 (RFC 4648).  Uso: use base64
+// encode y decode trabajan con []u8; encode_str y decode_str, con texto UTF-8.
+// Las variantes _url usan el alfabeto para URLs y nombres de archivo (- y _ en lugar
+// de + y /) y escriben sin relleno. decode acepta texto con o sin relleno (=) y
+// saltos de línea o espacios en el medio.
+// Cada carácter (o byte) de salida se calcula por su posición, con map: no se arma
+// nada de a poco, así que todo es lineal.
+
+private const alfabeto = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+private const alfabeto_url = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+
+fn encode(b: []u8) string = codificar(b, alfabeto, true)
+fn encode_url(b: []u8) string = codificar(b, alfabeto_url, false)
+fn encode_str(s: string) string = encode(bytes(s))
+fn encode_url_str(s: string) string = encode_url(bytes(s))
+
+fn decode(s: string) ![]u8 = decodificar(s, 43, 47)
+fn decode_url(s: string) ![]u8 = decodificar(s, 45, 95)
+// Falla también si los bytes no son UTF-8 válido
+fn decode_str(s: string) !string = from_bytes(try decode(s))
+fn decode_url_str(s: string) !string = from_bytes(try decode_url(s))
+
+private fn codificar(b: []u8, alfa: string, relleno: bool) string = {
+    let letras = bytes(alfa)
+    let n = len(b)
+    // Sin relleno: 2, 3 o 4 caracteres por grupo de 3 bytes (el último puede estar incompleto)
+    let total = if relleno { (n + 2) / 3 * 4 } else { n / 3 * 4 + (n % 3 * 4 + 2) / 3 }
+    // Los bytes son ASCII: from_bytes no puede fallar
+    from_bytes(range(total) |> map(p => caracter(b, letras, p))) else ""
+}
+
+private fn caracter(b: []u8, letras: []u8, p: int) u8 = {
+    let g = p / 4 * 3
+    let k = p % 4
+    let quedan = len(b) - g
+    if (k == 2 and quedan < 2) or (k == 3 and quedan < 3) { u8(61) } else {
+        let b0 = int(b[g])
+        let b1 = if quedan > 1 { int(b[g + 1]) } else { 0 }
+        let b2 = if quedan > 2 { int(b[g + 2]) } else { 0 }
+        let v = match k {
+            0 => ushr(b0, 2)
+            1 => bor(shl(band(b0, 3), 4), ushr(b1, 4))
+            2 => bor(shl(band(b1, 15), 2), ushr(b2, 6))
+            else => band(b2, 63)
+        }
+        letras[v]
+    }
+}
+
+// El valor de 6 bits de un byte del texto, -1 si no es del alfabeto
+private fn valor(c: int, c62: int, c63: int) int = {
+    if c >= 65 and c <= 90 { c - 65 } else if c >= 97 and c <= 122 { c - 71 } else if c >= 48 and c <= 57 { c + 4 } else if c == c62 { 62 } else if c == c63 {
+        63
+    } else { -1 }
+}
+
+private fn espacio(c: int) bool = c == 32 or c == 10 or c == 13 or c == 9
+
+private fn decodificar(s: string, c62: int, c63: int) ![]u8 = {
+    let todo = bytes(s) |> filter(c => not espacio(int(c)))
+    // El relleno solo puede ir al final: uno o dos =
+    let iguales = if len(todo) > 0 and todo[len(todo) - 1] == u8(61) {
+        if len(todo) > 1 and todo[len(todo) - 2] == u8(61) { 2 } else { 1 }
+    } else { 0 }
+    let datos = todo[:len(todo) - iguales]
+    let v = datos |> map(c => valor(int(c), c62, c63))
+    let malo = primero_malo(v)
+    if malo >= 0 {
+        error("base64: carácter inválido {str_byte(datos[malo])} en el byte {posicion_en(s, malo)}")
+    } else if len(v) % 4 == 1 or (iguales > 0 and (len(v) + iguales) % 4 != 0) {
+        error("base64: largo inválido ({len(v)} caracteres y {iguales} de relleno)")
+    } else { range(len(v) * 3 / 4) |> map(j => byte_de(v, j)) }
+}
+
+private fn byte_de(v: []int, j: int) u8 = {
+    let g = j / 3 * 4
+    let k = j % 3
+    let x = match k {
+        0 => bor(shl(v[g], 2), ushr(v[g + 1], 4))
+        1 => bor(shl(band(v[g + 1], 15), 4), ushr(v[g + 2], 2))
+        else => bor(shl(band(v[g + 2], 3), 6), v[g + 3])
+    }
+    u8(x)
+}
+
+// La primera posición con -1, o -1
+private fn primero_malo(v: []int) int =
+    range(len(v)) |> filter(i => v[i] < 0) |> fold(-1, (m, i) => if m < 0 { i } else { m })
+
+private fn str_byte(c: u8) string = if int(c) >= 32 and int(c) < 127 { "'{char(int(c))}'" } else { "(byte {int(c)})" }
+
+// La posición (en bytes, desde 0) del carácter malo en el texto original, contando
+// también los espacios saltados
+private fn posicion_en(s: string, i: int) int = {
+    let b = bytes(s)
+    let lugares = range(len(b)) |> filter(k => not espacio(int(b[k])))
+    lugares[i]
+}

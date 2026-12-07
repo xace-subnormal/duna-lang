@@ -1,0 +1,55 @@
+// Biblioteca estándar de Duna: hexadecimal.  Uso: use hex
+// encode da dos dígitos en minúscula por byte; decode acepta minúsculas y mayúsculas.
+
+private const digitos = "0123456789abcdef"
+private const digitos_may = "0123456789ABCDEF"
+
+fn encode(b: []u8) string = codificar(b, digitos)
+fn encode_upper(b: []u8) string = codificar(b, digitos_may)
+fn encode_str(s: string) string = encode(bytes(s))
+
+private fn codificar(b: []u8, alfa: string) string = {
+    let d = bytes(alfa)
+    // Dos dígitos por byte, armados como bytes ASCII (from_bytes no puede fallar)
+    from_bytes(range(2 * len(b)) |> map(i => d[if i % 2 == 0 { ushr(int(b[i / 2]), 4) } else { band(int(b[i / 2]), 15) }])) else ""
+}
+
+fn decode(s: string) ![]u8 = {
+    let b = bytes(s)
+    let v = b |> map(c => valor(int(c)))
+    let malo = range(len(v)) |> filter(i => v[i] < 0) |> fold(-1, (m, i) => if m < 0 { i } else { m })
+    if malo >= 0 { error("hex: carácter inválido {mostrar(b[malo])} en el byte {malo}") } else if len(v) % 2 != 0 {
+        error("hex: cantidad impar de dígitos ({len(v)})")
+    } else { range(len(v) / 2) |> map(i => u8(v[2 * i] * 16 + v[2 * i + 1])) }
+}
+
+// Falla también si los bytes no son UTF-8 válido
+fn decode_str(s: string) !string = from_bytes(try decode(s))
+
+// Un número en hexadecimal, sin ceros a la izquierda (como enteros sin signo de 64 bits)
+fn format_int(n: int) string = if n == 0 { "0" } else {
+    let d = split(digitos, "")
+    let cifras = range(16) |> map(i => band(ushr(n, 60 - 4 * i), 15))
+    let primera = range(16) |> filter(i => cifras[i] != 0) |> fold(16, (m, i) => min(m, i))
+    cifras[primera:] |> map(c => d[c]) |> join("")
+}
+
+// Los últimos n dígitos de un número, con ceros a la izquierda: format_fixed(255, 4) es "00ff"
+fn format_fixed(x: int, n: int) string = {
+    let d = split(digitos, "")
+    range(n) |> map(i => if 4 * (n - 1 - i) >= 64 { "0" } else { d[band(ushr(x, 4 * (n - 1 - i)), 15)] }) |> join("")
+}
+
+// Lee un número hexadecimal (con o sin 0x delante), de hasta 16 dígitos
+fn parse_int(s0: string) !int = {
+    let s = if starts_with(s0, "0x") or starts_with(s0, "0X") { s0[2:] } else { s0 }
+    let v = bytes(s) |> map(c => valor(int(c)))
+    if len(v) == 0 or len(v) > 16 or (v |> filter(x => x < 0) |> count) > 0 { error("hex: número inválido \"{s0}\"") } else {
+        fold(v, 0, (acc, x) => bor(shl(acc, 4), x))
+    }
+}
+
+private fn mostrar(c: u8) string = if int(c) >= 32 and int(c) < 127 { "'{char(int(c))}'" } else { "(byte {int(c)})" }
+
+private fn valor(c: int) int =
+    if c >= 48 and c <= 57 { c - 48 } else if c >= 97 and c <= 102 { c - 87 } else if c >= 65 and c <= 70 { c - 55 } else { -1 }
