@@ -256,6 +256,12 @@ version = "v0.1.0"
 "github.com/ana/json" = "../json"
 ```
 
+Un paquete que usa una biblioteca de C (con `extern fn`) la declara en el
+`[package]` de su `duna.toml`, con nombres separados por espacios:
+`libs = "sqlite3 z"`. Quien lo usa no tiene que pasar `-lsqlite3`: `dunac build`
+y `run` la enlazan, y `dunac jit` la carga (también con los `-l` de la línea de
+comandos). Solo se aceptan nombres simples, no opciones del enlazador.
+
 Cada versión de `[deps]` es la **mínima** que se pide: de cada paquete (también
 de los que piden los paquetes) se elige la mayor de las versiones pedidas, como
 en Go. Lo elegido queda en `duna.lock`, con el hash de los archivos de cada

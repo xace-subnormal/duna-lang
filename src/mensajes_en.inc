@@ -837,3 +837,6 @@
 {"por ejemplo: 0xff", "for example: 0xff"},
 {"por ejemplo: 0b1010", "for example: 0b1010"},
 {" no cabe en 64 bits", " does not fit in 64 bits"},
+{"' pide una biblioteca de C con un nombre no válido: '", "' asks for a C library with an invalid name: '"},
+{"en libs van nombres como \"sqlite3\" o \"z\", separados por espacios", "libs holds names like \"sqlite3\" or \"z\", separated by spaces"},
+{"dunac jit: no encontré la biblioteca de C '%s'\n", "dunac jit: C library '%s' not found\n"},

@@ -23,6 +23,9 @@ bool isPackagePath(const std::string& usePath);
 struct Resolved {
     std::string file, name;    // el archivo .duna y el nombre del módulo
     std::string error, hint;   // si no se pudo
+    // Las bibliotecas de C del paquete (libs = "sqlite3 z" en el [package] de su
+    // duna.toml): se enlazan con -l, y dunac jit las carga.
+    std::vector<std::string> libs;
 };
 
 // Resuelve use "ruta" con el duna.toml y el duna.lock del proyecto de 'fromFile',

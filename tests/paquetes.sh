@@ -123,6 +123,16 @@ echo 'fn hola(n: string) string = "local {n}"' > "$d/local/saludo.duna"
 printf '\n[replace]\n"ejemplo.com/ana/saludo-duna" = "../local"\n' >> duna.toml
 [ "$($DUNAC run main.duna 2>&1)" = "local mundo" ] || falla "replace" "$($DUNAC run main.duna 2>&1)"
 
+# libs: un paquete pide una biblioteca de C (libm), con run y con jit; un nombre
+# que parece una opción del enlazador se rechaza.
+printf '[package]\nname = "saludo"\nlibs = "m"\n' > "$d/local/duna.toml"
+printf 'extern fn cbrt(x: float) float\nfn hola(n: string) string = "raiz {unsafe { cbrt(27.0) }} {n}"\n' > "$d/local/saludo.duna"
+[ "$($DUNAC run main.duna 2>&1)" = "raiz 3.0 mundo" ] || falla "libs (run)" "$($DUNAC run main.duna 2>&1)"
+[ "$($DUNAC jit main.duna 2>&1)" = "raiz 3.0 mundo" ] || falla "libs (jit)" "$($DUNAC jit main.duna 2>&1)"
+printf '[package]\nname = "saludo"\nlibs = "-Wl,-x"\n' > "$d/local/duna.toml"
+out=$($DUNAC run main.duna 2>&1) && falla "libs con opción" "$out"
+case "$out" in *"invalid name"*) ;; *) falla "libs con opción" "$out" ;; esac
+
 # Rutas y versiones no válidas.
 out=$($DUNAC pkg add ejemplo.com/../x 2>&1) && falla "ruta mala" "$out"
 out=$($DUNAC pkg add ejemplo.com/a/b@1.x 2>&1) && falla "versión mala" "$out"

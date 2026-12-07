@@ -143,8 +143,6 @@ sesiones de trabajo como las de este proyecto.
   capacidad propia por slice.
 - **Leer JSON directo a un struct**, generado por el compilador, como el guardado
   de las arenas.
-- **Bibliotecas de C de un paquete:** un paquete no puede declarar con qué
-  bibliotecas se enlaza (`-lsqlite3`); quien lo usa tiene que pasarlas a mano.
 - `tests/windows.sh` no aplica la línea `// entorno:` de las pruebas como
   `run.sh`: dos pruebas de oleadas fallan en Windows por eso.
 
