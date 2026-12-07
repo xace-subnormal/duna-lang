@@ -13,6 +13,7 @@ Este documento está en español, con los mensajes en español.
 
 - [Comandos](#comandos)
 - [El lenguaje en una página](#el-lenguaje-en-una-página)
+- [Biblioteca estándar](#biblioteca-estándar)
 - [Gráficos](#gráficos)
 - [GPU: sandstorm](#gpu-sandstorm)
 - [Recarga en caliente (experimental)](#recarga-en-caliente-experimental)
@@ -262,6 +263,7 @@ Descarga con `git` (`https://<ruta>`; `DUNA_REPOS` cambia la base, por ejemplo
 | `math` | `pi`, `tau`, `clamp`, `clamp_int`, `lerp`, `sign`, `radians`, `degrees`, `pow`, `pow_int`, `gcd`, `lcm`, `factorial`, `is_prime`, `mean` |
 | `lists` | para slices de cualquier tipo (genéricas): `all`, `any`, `count_if`, `position`, `index_of`, `has`, `reverse`, `take`, `skip`, `step_range` |
 | `text` | `repeat`, `pad_left`, `pad_right`, `capitalize`, `count_of`, `reverse_text`, `words` |
+| `time` | fechas y calendario en UTC: ver [Biblioteca estándar](#biblioteca-estándar) |
 
 **Constantes:** `const nombre = valor` o `const nombre: tipo = valor`, fuera de
 las funciones. Se usan sin paréntesis en funciones, procesos, `init` y valores
@@ -503,6 +505,46 @@ El desplazamiento se toma módulo el ancho del tipo: `n & 63` en `int`, `n & 31`
 `i32` y `n & 7` en `u8` (así `shl(1, 64)` es `1`, como en x86 y en Java). Con `u8`,
 que no tiene signo, `shr` y `ushr` son iguales. Un hash FNV-1a de 32 bits:
 `fold(bytes, 2166136261, (h, b) => band(bxor(h, int(b)) * 16777619, 4294967295))`.
+
+## Biblioteca estándar
+
+Módulos escritos en Duna (en `lib/`), puros y portables. Se usan con `use nombre`;
+las funciones que pueden fallar devuelven `!T`, con un mensaje que dice qué falló.
+
+### time
+
+Fechas y calendario en UTC a partir de segundos desde la época Unix
+(1970-01-01T00:00:00Z), con el calendario gregoriano proléptico y sin segundos
+intercalares. Una fecha es `time.Date { year, month, day, hour, minute, second }`.
+
+```
+use time
+let d = time.from_unix(1796638530)        // 2026-12-07T10:15:30Z
+time.format_iso(d)                         // "2026-12-07T10:15:30Z"
+time.weekday_name(d)                       // "Monday"
+time.add_months(time.date(2024, 1, 31), 1) // 2024-02-29: el día se ajusta al mes
+let f = try time.parse_iso("2026-12-07T10:05:30+02:00")   // queda en UTC: 08:05:30
+```
+
+| Función | Resultado |
+|---|---|
+| `from_unix(segundos)`, `from_seconds(x: float)` | la `Date`; la segunda descarta la fracción |
+| `to_unix(d)` | segundos desde la época; acepta campos fuera de rango y los normaliza |
+| `date(a, m, d)`, `normalize(d)`, `is_valid(d)` | fecha a medianoche; `date(2026, 1, 32)` normalizada es el 1 de febrero |
+| `add_seconds`, `add_minutes`, `add_hours`, `add_days` | `(d, n)`, con `n` negativo para restar |
+| `add_months(d, n)`, `add_years(d, n)` | si el día no existe en el mes de llegada, queda el último |
+| `diff_seconds(a, b)`, `diff_days(a, b)` | `a - b`; los días, completos (hacia abajo) |
+| `before(a, b)`, `after(a, b)` | comparación |
+| `weekday(d)`, `weekday_name(d)` | 1 es lunes y 7 domingo (ISO 8601); `"Monday"`... |
+| `month_name(m)`, `day_of_year(d)`, `start_of_day(d)` | `"January"`...; 1 el 1 de enero; medianoche |
+| `is_leap(año)`, `days_in_month(año, mes)` | |
+| `days_from_civil(a, m, d)`, `civil_from_days(n)` | días desde 1970-01-01, y al revés |
+| `format_iso(d)`, `format_date(d)`, `format_time(d)` | `"2026-12-07T10:15:30Z"`, `"2026-12-07"`, `"10:15:30"` |
+| `format_iso_offset(d, minutos)` | la hora local con un desfase fijo: `-180` da `"...T07:15:30-03:00"` |
+| `parse_iso(s)` | `!Date` en UTC. Acepta `2026-12-07`, `2026-12-07T10:05`, segundos con fracción (se descarta), `T` o espacio, y `Z`, `+02:00`, `+0200` o `-03` al final (sin zona, UTC) |
+
+Las zonas horarias con nombre (`America/Santiago`) y la hora del reloj (`Now`)
+no son parte del módulo.
 
 ## Gráficos
 

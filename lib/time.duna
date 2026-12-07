@@ -1,0 +1,201 @@
+// Biblioteca estándar de Duna: fechas y calendario en UTC.  Uso: use time
+// Todo es puro: parte de segundos desde la época Unix (1970-01-01T00:00:00Z).
+// Calendario gregoriano proléptico (también antes de 1582), sin segundos intercalares.
+
+type Date { year: int, month: int, day: int, hour: int, minute: int, second: int }
+
+// División y resto hacia abajo (la de Duna trunca hacia cero)
+private fn fdiv(a: int, b: int) int = if a % b != 0 and (a < 0) != (b < 0) { a / b - 1 } else { a / b }
+private fn fmod(a: int, b: int) int = a - fdiv(a, b) * b
+
+fn is_leap(y: int) bool = (y % 4 == 0 and y % 100 != 0) or y % 400 == 0
+
+fn days_in_month(y: int, m: int) int = match m {
+    2 => if is_leap(y) { 29 } else { 28 }
+    4 => 30
+    6 => 30
+    9 => 30
+    11 => 30
+    else => 31
+}
+
+// Días desde 1970-01-01 (algoritmo de Howard Hinnant). El mes puede salirse de 1..12
+// y el día de su mes: se normalizan.
+fn days_from_civil(y0: int, m0: int, d: int) int = {
+    let y1 = y0 + fdiv(m0 - 1, 12)
+    let m = fmod(m0 - 1, 12) + 1
+    let y = if m <= 2 { y1 - 1 } else { y1 }
+    let era = fdiv(y, 400)
+    let yoe = y - era * 400
+    let mp = if m > 2 { m - 3 } else { m + 9 }
+    let doy = (153 * mp + 2) / 5 + d - 1
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy
+    era * 146097 + doe - 719468
+}
+
+// La fecha (a medianoche) a z días de 1970-01-01
+fn civil_from_days(z0: int) Date = {
+    let z = z0 + 719468
+    let era = fdiv(z, 146097)
+    let doe = z - era * 146097
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100)
+    let mp = (5 * doy + 2) / 153
+    let d = doy - (153 * mp + 2) / 5 + 1
+    let m = if mp < 10 { mp + 3 } else { mp - 9 }
+    let y = yoe + era * 400
+    Date(if m <= 2 { y + 1 } else { y }, m, d, 0, 0, 0)
+}
+
+fn from_unix(secs: int) Date = {
+    let dias = fdiv(secs, 86400)
+    let resto = secs - dias * 86400
+    civil_from_days(dias) with { hour: resto / 3600, minute: resto % 3600 / 60, second: resto % 60 }
+}
+
+// Desde segundos con decimales (como Now): se descarta la fracción hacia abajo
+fn from_seconds(x: float) Date = from_unix(int(floor(x)))
+
+// Segundos desde la época. Acepta campos fuera de rango (minuto 75, día 0...) y los normaliza.
+fn to_unix(d: Date) int = days_from_civil(d.year, d.month, d.day) * 86400 + d.hour * 3600 + d.minute * 60 + d.second
+
+fn date(y: int, m: int, d: int) Date = Date(y, m, d, 0, 0, 0)
+
+// La misma fecha con los campos dentro de sus rangos: date(2026, 1, 32) es el 1 de febrero
+fn normalize(d: Date) Date = from_unix(to_unix(d))
+
+fn is_valid(d: Date) bool =
+    d.month >= 1 and d.month <= 12 and d.day >= 1 and d.day <= days_in_month(d.year, d.month) and
+    d.hour >= 0 and d.hour < 24 and d.minute >= 0 and d.minute < 60 and d.second >= 0 and d.second < 60
+
+fn add_seconds(d: Date, n: int) Date = from_unix(to_unix(d) + n)
+fn add_minutes(d: Date, n: int) Date = add_seconds(d, n * 60)
+fn add_hours(d: Date, n: int) Date = add_seconds(d, n * 3600)
+fn add_days(d: Date, n: int) Date = add_seconds(d, n * 86400)
+
+// Suma meses; si el día no existe en el mes de llegada, queda en el último (31 de enero + 1 = 28 o 29 de febrero)
+fn add_months(d: Date, n: int) Date = {
+    let total = d.year * 12 + d.month - 1 + n
+    let y = fdiv(total, 12)
+    let m = fmod(total, 12) + 1
+    d with { year: y, month: m, day: min(d.day, days_in_month(y, m)) }
+}
+fn add_years(d: Date, n: int) Date = add_months(d, n * 12)
+
+// a - b
+fn diff_seconds(a: Date, b: Date) int = to_unix(a) - to_unix(b)
+// Días completos de b a a (hacia abajo: de las 23:00 a las 01:00 del día siguiente es 0)
+fn diff_days(a: Date, b: Date) int = fdiv(diff_seconds(a, b), 86400)
+
+fn before(a: Date, b: Date) bool = to_unix(a) < to_unix(b)
+fn after(a: Date, b: Date) bool = to_unix(a) > to_unix(b)
+
+// Día de la semana como en ISO 8601: 1 es lunes y 7 domingo (1970-01-01 fue jueves)
+fn weekday(d: Date) int = fmod(days_from_civil(d.year, d.month, d.day) + 3, 7) + 1
+
+fn weekday_name(d: Date) string = match weekday(d) {
+    1 => "Monday"
+    2 => "Tuesday"
+    3 => "Wednesday"
+    4 => "Thursday"
+    5 => "Friday"
+    6 => "Saturday"
+    else => "Sunday"
+}
+
+fn month_name(m: int) string = match m {
+    1 => "January"
+    2 => "February"
+    3 => "March"
+    4 => "April"
+    5 => "May"
+    6 => "June"
+    7 => "July"
+    8 => "August"
+    9 => "September"
+    10 => "October"
+    11 => "November"
+    else => "December"
+}
+
+// 1 para el 1 de enero
+fn day_of_year(d: Date) int = days_from_civil(d.year, d.month, d.day) - days_from_civil(d.year, 1, 1) + 1
+
+// Medianoche del mismo día
+fn start_of_day(d: Date) Date = d with { hour: 0, minute: 0, second: 0 }
+
+// ---- ISO 8601 ----
+
+private fn zeros(n: int, ancho: int) string = {
+    let s = str(abs(n))
+    let relleno = range(max(ancho - len(s), 0)) |> map(i => "0") |> join("")
+    if n < 0 { "-" + relleno + s } else { relleno + s }
+}
+
+// "2026-12-07"
+fn format_date(d: Date) string = "{zeros(d.year, 4)}-{zeros(d.month, 2)}-{zeros(d.day, 2)}"
+// "10:05:00"
+fn format_time(d: Date) string = "{zeros(d.hour, 2)}:{zeros(d.minute, 2)}:{zeros(d.second, 2)}"
+// "2026-12-07T10:05:00Z"
+fn format_iso(d: Date) string = "{format_date(d)}T{format_time(d)}Z"
+
+// La hora local con un desfase fijo en minutos: format_iso_offset(d, -180) da "...T07:05:00-03:00"
+fn format_iso_offset(d: Date, minutos: int) string = {
+    let l = add_minutes(d, minutos)
+    let signo = if minutos < 0 { "-" } else { "+" }
+    "{format_date(l)}T{format_time(l)}{signo}{zeros(abs(minutos) / 60, 2)}:{zeros(abs(minutos) % 60, 2)}"
+}
+
+private fn digitos(s: string, a: int, n: int, que: string) !int = {
+    let t = if a + n <= len(s) { s[a:a + n] } else { "" }
+    if len(t) != n or not lists_digits(t) { error("fecha ISO inválida: falta {que} en \"{s}\"") } else { int(t) else 0 }
+}
+private fn lists_digits(t: string) bool = split(t, "") |> filter(c => c < "0" or c > "9") |> count == 0
+
+// Lee "2026-12-07", "2026-12-07T10:05", "2026-12-07T10:05:30", con fracción de segundo
+// (se descarta), y "Z", "+02:00", "+0200" o "-03" al final; sin zona, UTC. Acepta un
+// espacio en lugar de la T. El resultado queda en UTC.
+fn parse_iso(s0: string) !Date = {
+    let s = trim(s0)
+    let y = try digitos(s, 0, 4, "el año")
+    if len(s) < 10 or s[4] != "-" or s[7] != "-" { error("fecha ISO inválida: \"{s}\" (se espera AAAA-MM-DD)") } else {
+        let m = try digitos(s, 5, 2, "el mes")
+        let d = try digitos(s, 8, 2, "el día")
+        let base = Date(y, m, d, 0, 0, 0)
+        if len(s) == 10 { validar(base, s) } else if s[10] != "T" and s[10] != " " and s[10] != "t" {
+            error("fecha ISO inválida: \"{s}\" (se espera T después de la fecha)")
+        } else {
+            let h = try digitos(s, 11, 2, "la hora")
+            let mi = if len(s) > 13 and s[13] == ":" { try digitos(s, 14, 2, "los minutos") } else { -1 }
+            if mi < 0 { error("fecha ISO inválida: faltan los minutos en \"{s}\"") } else {
+                let con_seg = len(s) > 16 and s[16] == ":"
+                let sec = if con_seg { try digitos(s, 17, 2, "los segundos") } else { 0 }
+                let p0 = if con_seg { 19 } else { 16 }
+                let p = saltar_fraccion(s, p0)
+                let off = try zona(s, p)
+                let f = try validar(base with { hour: h, minute: mi, second: sec }, s)
+                add_minutes(f, -off)
+            }
+        }
+    }
+}
+
+private fn saltar_fraccion(s: string, p: int) int =
+    if p < len(s) and (s[p] == "." or s[p] == ",") { fin_digitos(s, p + 1) } else { p }
+private fn fin_digitos(s: string, p: int) int = if p < len(s) and s[p] >= "0" and s[p] <= "9" { fin_digitos(s, p + 1) } else { p }
+
+// El desfase en minutos de la zona que empieza en p
+private fn zona(s: string, p: int) !int = {
+    let fin = p == len(s) or ((s[p] == "Z" or s[p] == "z") and p + 1 == len(s))
+    if fin { 0 } else if s[p] == "+" or s[p] == "-" {
+        let signo = if s[p] == "-" { -1 } else { 1 }
+        let h = try digitos(s, p + 1, 2, "la hora de la zona")
+        let resto = s[p + 3:]
+        let m = if len(resto) == 0 { 0 } else if len(resto) == 3 and resto[0] == ":" {
+            try digitos(resto, 1, 2, "los minutos de la zona")
+        } else if len(resto) == 2 { try digitos(resto, 0, 2, "los minutos de la zona") } else { -1 }
+        if m < 0 or m >= 60 or h > 23 { error("fecha ISO inválida: zona mal escrita en \"{s}\"") } else { signo * (h * 60 + m) }
+    } else { error("fecha ISO inválida: sobra \"{s[p:]}\" en \"{s}\"") }
+}
+
+private fn validar(d: Date, s: string) !Date = if is_valid(d) { d } else { error("fecha ISO inválida: \"{s}\" no existe") }
