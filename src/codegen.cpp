@@ -112,6 +112,8 @@ Val zeroOf(const Type& t) {
 using Body = std::function<void(std::vector<Val>&, const std::string& cont)>;
 using Bound = std::function<void(const Val& n)>;
 
+static std::string desc(const Type& t);
+
 class CG {
 public:
     CG(Program& p) : P(p) {}
@@ -347,9 +349,12 @@ private:
     // Diccionarios: los argumentos comunes de duna_map_* y la clave en memoria.
     std::string mapArgs(const Val& m) {
         Val p = extract(m, 0), n = extract(m, 1);
-        return "ptr " + p.r + ", i64 " + n.r + ", i64 " + std::to_string(sizeOf(m.ty.elem(0))) + ", i1 " +
-               (m.ty.s->fields[0].ty.isStr() ? "true" : "false");
+        return "ptr " + p.r + ", i64 " + n.r + ", i64 " + std::to_string(sizeOf(m.ty.elem(0))) + ", " +
+               keyDesc(m.ty.s);
     }
+    // La descripción de la clave de las entradas de un diccionario (i, s o una tupla),
+    // con la que el runtime las compara.
+    std::string keyDesc(const StructDecl* entry) { return "ptr " + str(desc(entry->fields[0].ty)); }
     std::string keyPtr(const Val& k) {
         std::string o = reservaLocal(lty(k.ty));
         emit("store " + lty(k.ty) + " " + k.r + ", ptr " + o);
@@ -1089,8 +1094,7 @@ Val CG::expr0(Expr* e) {
                 emit("store " + lty(e->ty) + " " + ok.r + ", ptr " + out);
                 br(end);
                 label(no);
-                Val err = op("call ptr @duna_map_missing(ptr " + kp + ", i1 " + (k.ty.isStr() ? "true" : "false") +
-                                 ", i64 " + line + ")",
+                Val err = op("call ptr @duna_map_missing(ptr " + kp + ", " + keyDesc(s.ty.s) + ", i64 " + line + ")",
                              T_PTR);
                 Val bad = op("insertvalue " + lty(e->ty) + " zeroinitializer, ptr " + err.r + ", 1", e->ty);
                 emit("store " + lty(e->ty) + " " + bad.r + ", ptr " + out);
@@ -1153,8 +1157,8 @@ Val CG::expr0(Expr* e) {
             // Un diccionario: ordenado por clave, sin repetidas (gana la última).
             std::string o = reservaLocal(lty(s.ty));
             emit("store " + lty(s.ty) + " " + s.r + ", ptr " + o);
-            emit("call void @duna_map_sort(ptr " + o + ", i64 " + std::to_string(sizeOf(el)) + ", i1 " +
-                 (el.s->fields[0].ty.isStr() ? "true" : "false") + ")");
+            emit("call void @duna_map_sort(ptr " + o + ", i64 " + std::to_string(sizeOf(el)) + ", " + keyDesc(el.s) +
+                 ")");
             return op("load " + lty(s.ty) + ", ptr " + o, s.ty);
         }
         case EK::Block: {
@@ -1173,8 +1177,7 @@ Val CG::expr0(Expr* e) {
                 Val vp = extract(v, 0), vn = extract(v, 1);
                 return outCall("duna_map_merge",
                                "ptr " + vp.r + ", i64 " + vn.r + ", ptr " + cp.r + ", i64 " + cn.r + ", i64 " +
-                                   std::to_string(sizeOf(v.ty.elem(0))) + ", i1 " +
-                                   (v.ty.s->fields[0].ty.isStr() ? "true" : "false"),
+                                   std::to_string(sizeOf(v.ty.elem(0))) + ", " + keyDesc(v.ty.s),
                                v.ty);
             }
             for (size_t k = 1; k < e->a.size(); k++) v = insert(v, expr(e->a[k].get()), e->fieldOf[k - 1]);
@@ -1639,7 +1642,7 @@ static bool parSafe(Expr* e, const std::function<Expr*(const std::string&)>& res
         static const std::set<std::string> bad = {
             "print",      "exit",        "error",       "listen",     "send",          "broadcast",
             "read_file",  "read_bytes",  "write_file",  "write_bytes", "append_file",  "file_exists",
-            "list_dir",   "play_sound",  "stop_sounds", "load_sound", "listen_public", "connect", "disconnect"};
+            "list_dir",   "make_dir",    "play_sound",  "stop_sounds", "load_sound", "listen_public", "connect", "disconnect"};
         if (bad.count(e->s)) return false;
     }
     if (e->k == EK::Unary && e->s == "try") return false;
@@ -2057,6 +2060,10 @@ Val CG::builtin(Expr* e) {
         Val d = expr(A[1].get());  // string o []u8: { ptr, i64 }
         emit("call void @duna_" + std::string(n == "append_file" ? "append_file" : "file_write") + "(" + strArgs(path) +
              ", " + strArgs(d) + ", i64 " + line + ")");
+        return none;
+    }
+    if (n == "make_dir") {
+        emit("call void @duna_make_dir(" + strArgs(expr(A[0].get())) + ", i64 " + line + ")");
         return none;
     }
     if (n == "file_exists") return op("call zeroext i1 @duna_file_exists(" + strArgs(expr(A[0].get())) + ")", T_BOOL);
@@ -2698,12 +2705,12 @@ declare ptr @duna_slot_reserve(ptr, ptr, i64, i64, i64)
 declare void @duna_publish(i64, ptr, i64)
 declare void @duna_fail(ptr) noreturn
 declare ptr @duna_make_err(ptr, i64, i64)
-declare i64 @duna_map_find(ptr, i64, i64, i1 zeroext, ptr)
-declare void @duna_map_sort(ptr, i64, i1 zeroext)
-declare void @duna_map_merge(ptr, ptr, i64, ptr, i64, i64, i1 zeroext)
-declare void @duna_map_remove(ptr, ptr, i64, i64, i1 zeroext, ptr)
+declare i64 @duna_map_find(ptr, i64, i64, ptr, ptr)
+declare void @duna_map_sort(ptr, i64, ptr)
+declare void @duna_map_merge(ptr, ptr, i64, ptr, i64, i64, ptr)
+declare void @duna_map_remove(ptr, ptr, i64, i64, ptr, ptr)
 declare void @duna_map_column(ptr, ptr, i64, i64, i64, i64)
-declare ptr @duna_map_missing(ptr, i1 zeroext, i64)
+declare ptr @duna_map_missing(ptr, ptr, i64)
 declare void @duna_bufs_swap(ptr, ptr, ptr, ptr)
 declare void @duna_print_bytes(ptr, i64)
 declare void @duna_capture_begin()
@@ -2754,6 +2761,7 @@ declare ptr @duna_list_dir(ptr, i64, i64, ptr)
 declare ptr @duna_load_sound(ptr, i64, i64, ptr)
 declare void @duna_append_file(ptr, i64, ptr, i64, i64)
 declare zeroext i1 @duna_file_exists(ptr, i64)
+declare void @duna_make_dir(ptr, i64, i64)
 declare void @duna_play_sound(ptr, i64, i64)
 declare void @duna_stop_sounds()
 declare void @duna_enviar(i64, ptr, i64)

@@ -119,7 +119,7 @@ typedef struct {
 static char *scratch_bytes(int64_t n);
 static char *cpath(const char *p, int64_t n);
 void *duna_make_err(const char *p, int64_t n, int64_t line);
-void duna_map_sort(DunaSlice *m, int64_t esz, bool strkey);
+void duna_map_sort(DunaSlice *m, int64_t esz, const char *kd);
 
 // ---- tablas generadas por el compilador
 #ifdef DUNA_JIT
@@ -2079,6 +2079,50 @@ bool duna_file_exists(const char *pp, int64_t pn) {
     return r;
 }
 
+// make_dir(ruta): crea la carpeta y las que falten en el camino (como mkdir -p).
+// Si ya existe, no hace nada; si no se puede crear, el proceso falla.
+static int crear_carpeta(const char *p) {
+#ifdef _WIN32
+    return mkdir(p);
+#else
+    return mkdir(p, 0777);
+#endif
+}
+
+static bool es_carpeta(const char *p) {
+    struct stat st;
+    return stat(p, &st) == 0 && S_ISDIR(st.st_mode);
+}
+
+void duna_make_dir(const char *pp, int64_t pn, int64_t line) {
+    char *path = cpath(pp, pn), m[400];
+    size_t n = strlen(path);
+    bool ok = n > 0;
+    for (size_t i = 1; ok && i <= n; i++) {
+        bool sep = i == n || path[i] == '/' || path[i] == '\\';
+        if (!sep || path[i - 1] == '/' || path[i - 1] == '\\' || path[i - 1] == ':') continue;  // C:
+        char c = path[i];
+        path[i] = 0;
+        struct stat st;
+        if (stat(path, &st) == 0) {
+            if (!S_ISDIR(st.st_mode)) {  // un archivo en el camino
+                errno = ENOTDIR;
+                ok = false;
+            }
+        } else if (crear_carpeta(path) != 0 && !(errno == EEXIST && es_carpeta(path))) {
+            ok = false;
+        }
+        path[i] = c;
+    }
+    if (!ok) {
+        snprintf(m, sizeof m, M("línea %lld: no pude crear la carpeta '%s': %s"), (long long)line, path,
+                 n ? strerror(errno) : M("la ruta está vacía"));
+        free(path);
+        failure(m);
+    }
+    free(path);
+}
+
 static int cmp_str(const void *a, const void *b) {
     const DunaStr *x = a, *y = b;
     int64_t n = x->len < y->len ? x->len : y->len;
@@ -2570,7 +2614,7 @@ static void rd_value(const char *d, void *dst) {
             }
             ((DunaSlice *)dst)->p = p;
             ((DunaSlice *)dst)->len = n;
-            duna_map_sort(dst, (int64_t)es, *kd == 's');
+            duna_map_sort(dst, (int64_t)es, kd);
             return;
         }
         case '<': {
@@ -3204,25 +3248,42 @@ const char *duna_jit_enlazar(void *(*buscar)(const char *nombre)) {
 
 // ---------------------------------------------------------------- diccionarios
 // Un diccionario [K: V] es un slice de entradas { key: K, value: V }, ordenado por
-// clave y sin claves repetidas. La clave va al principio de cada entrada: un
-// int64 o un string (DunaStr).
+// clave y sin claves repetidas. La clave va al principio de cada entrada: un int64,
+// un string (DunaStr) o una tupla de claves. kd la describe como en los archivos:
+// i, s, o (0:X,1:Y...) para una tupla, que se compara elemento por elemento.
 
-static int map_cmp(const void *a, const void *b, bool strkey) {
-    if (strkey) {
+static int map_cmp(const void *a, const void *b, const char *kd) {
+    if (*kd == 's') {
         const DunaStr *x = a, *y = b;
         int64_t c = duna_str_cmp(x->p, x->len, y->p, y->len);
         return c < 0 ? -1 : c > 0;
+    }
+    if (*kd == '(') {
+        size_t off = 0;
+        const char *f = kd + 1;
+        while (*f != ')') {
+            const char *fd = strchr(f, ':') + 1;
+            size_t fs, fa;
+            desc_layout(fd, &fs, &fa);
+            off = (off + fa - 1) / fa * fa;
+            int c = map_cmp((const unsigned char *)a + off, (const unsigned char *)b + off, fd);
+            if (c) return c;
+            off += fs;
+            f = desc_skip(fd);
+            if (*f == ',') f++;
+        }
+        return 0;
     }
     int64_t x = *(const int64_t *)a, y = *(const int64_t *)b;
     return x < y ? -1 : x > y;
 }
 
 // Posición de la clave, o -(lugar donde iría) - 1.
-static int64_t map_search(const unsigned char *p, int64_t n, int64_t esz, bool strkey, const void *key) {
+static int64_t map_search(const unsigned char *p, int64_t n, int64_t esz, const char *kd, const void *key) {
     int64_t lo = 0, hi = n;
     while (lo < hi) {
         int64_t mid = lo + (hi - lo) / 2;
-        int c = map_cmp(p + mid * esz, key, strkey);
+        int c = map_cmp(p + mid * esz, key, kd);
         if (c == 0) return mid;
         if (c < 0) lo = mid + 1;
         else hi = mid;
@@ -3230,20 +3291,20 @@ static int64_t map_search(const unsigned char *p, int64_t n, int64_t esz, bool s
     return -lo - 1;
 }
 
-int64_t duna_map_find(const void *p, int64_t n, int64_t esz, bool strkey, const void *key) {
-    int64_t i = map_search(p, n, esz, strkey, key);
+int64_t duna_map_find(const void *p, int64_t n, int64_t esz, const char *kd, const void *key) {
+    int64_t i = map_search(p, n, esz, kd, key);
     return i < 0 ? -1 : i;
 }
 
 // Ordena por clave (estable) y deja la última de cada clave repetida. Trabaja
 // sobre un buffer recién armado (un literal o un archivo leído).
-void duna_map_sort(DunaSlice *m, int64_t esz, bool strkey) {
+void duna_map_sort(DunaSlice *m, int64_t esz, const char *kd) {
     unsigned char *p = m->p, *tmp = (unsigned char *)scratch_bytes(esz);
     int64_t n = m->len;
     for (int64_t i = 1; i < n; i++) {  // inserción: los literales son chicos y casi ordenados
         int64_t j = i;
         memcpy(tmp, p + i * esz, (size_t)esz);
-        while (j > 0 && map_cmp(p + (j - 1) * esz, tmp, strkey) > 0) {
+        while (j > 0 && map_cmp(p + (j - 1) * esz, tmp, kd) > 0) {
             memcpy(p + j * esz, p + (j - 1) * esz, (size_t)esz);
             j--;
         }
@@ -3251,7 +3312,7 @@ void duna_map_sort(DunaSlice *m, int64_t esz, bool strkey) {
     }
     int64_t w = 0;
     for (int64_t i = 0; i < n; i++) {
-        if (w > 0 && map_cmp(p + (w - 1) * esz, p + i * esz, strkey) == 0) w--;  // gana la última
+        if (w > 0 && map_cmp(p + (w - 1) * esz, p + i * esz, kd) == 0) w--;  // gana la última
         if (w != i) memcpy(p + w * esz, p + i * esz, (size_t)esz);
         w++;
     }
@@ -3260,12 +3321,12 @@ void duna_map_sort(DunaSlice *m, int64_t esz, bool strkey) {
 
 // a with b: las entradas de b reemplazan o se agregan a las de a. Los dos están
 // ordenados; el resultado es nuevo.
-void duna_map_merge(DunaSlice *o, const void *ap, int64_t an, const void *bp, int64_t bn, int64_t esz, bool strkey) {
+void duna_map_merge(DunaSlice *o, const void *ap, int64_t an, const void *bp, int64_t bn, int64_t esz, const char *kd) {
     const unsigned char *a = ap, *b = bp;
     unsigned char *r = duna_alloc(0, (an + bn) * esz);
     int64_t i = 0, j = 0, k = 0;
     while (i < an || j < bn) {
-        int c = i == an ? 1 : j == bn ? -1 : map_cmp(a + i * esz, b + j * esz, strkey);
+        int c = i == an ? 1 : j == bn ? -1 : map_cmp(a + i * esz, b + j * esz, kd);
         if (c < 0) memcpy(r + k * esz, a + i++ * esz, (size_t)esz);
         else {
             if (c == 0) i++;
@@ -3278,8 +3339,8 @@ void duna_map_merge(DunaSlice *o, const void *ap, int64_t an, const void *bp, in
 }
 
 // remove(m, k): sin esa clave. Si no está, el mismo diccionario.
-void duna_map_remove(DunaSlice *o, void *p, int64_t n, int64_t esz, bool strkey, const void *key) {
-    int64_t i = map_search(p, n, esz, strkey, key);
+void duna_map_remove(DunaSlice *o, void *p, int64_t n, int64_t esz, const char *kd, const void *key) {
+    int64_t i = map_search(p, n, esz, kd, key);
     o->p = p;
     o->len = n;
     if (i < 0) return;
@@ -3298,16 +3359,43 @@ void duna_map_column(DunaSlice *o, const void *p, int64_t n, int64_t esz, int64_
     o->len = n;
 }
 
-// El error de m[k] cuando la clave no está.
-void *duna_map_missing(const void *key, bool strkey, int64_t line) {
-    char m[200];
-    int k;
-    if (strkey) {
-        const DunaStr *s = key;
-        k = snprintf(m, sizeof m, M("no hay \"%.*s\" en el diccionario"), (int)(s->len > 60 ? 60 : s->len), s->p);
+// Escribe una clave como en Duna: 3, "pan" o (1, "a").
+static void key_text(Buf *b, const char *kd, const unsigned char *k) {
+    char t[32];
+    if (*kd == 's') {
+        const DunaStr *s = (const DunaStr *)k;
+        buf_add(b, "\"", 1);
+        buf_add(b, s->p, (size_t)(s->len > 60 ? 60 : s->len));
+        buf_add(b, "\"", 1);
+    } else if (*kd == '(') {
+        size_t off = 0;
+        const char *f = kd + 1;
+        buf_add(b, "(", 1);
+        while (*f != ')') {
+            const char *fd = strchr(f, ':') + 1;
+            size_t fs, fa;
+            desc_layout(fd, &fs, &fa);
+            off = (off + fa - 1) / fa * fa;
+            if (f != kd + 1) buf_add(b, ", ", 2);
+            key_text(b, fd, k + off);
+            off += fs;
+            f = desc_skip(fd);
+            if (*f == ',') f++;
+        }
+        buf_add(b, ")", 1);
     } else {
-        k = snprintf(m, sizeof m, M("no hay %lld en el diccionario"), (long long)*(const int64_t *)key);
+        int n = snprintf(t, sizeof t, "%lld", (long long)*(const int64_t *)k);
+        buf_add(b, t, (size_t)n);
     }
+}
+
+// El error de m[k] cuando la clave no está.
+void *duna_map_missing(const void *key, const char *kd, int64_t line) {
+    Buf b = {0};
+    key_text(&b, kd, key);
+    char m[300];
+    int k = snprintf(m, sizeof m, M("no hay %.*s en el diccionario"), (int)(b.len > 200 ? 200 : b.len), b.p);
+    free(b.p);
     if (k < 0) k = 0;
     if ((size_t)k >= sizeof m) k = sizeof m - 1;
     char *d = scratch_bytes(k);

@@ -836,6 +836,9 @@ ExprP Parser::primary() {
                 skipNL();
             } while (accept(","));
             expect(")", M("al final de la tupla"));
+            if (c->a.size() < 2)  // (1,)
+                fail(l, M("una tupla lleva al menos 2 elementos"),
+                     M("para un solo valor no hacen falta paréntesis ni coma: escribe solo el valor"));
             if (c->a.size() > kMaxTupla)
                 fail(l, M("una tupla tiene de 2 a ") + std::to_string(kMaxTupla) + M(" elementos"),
                      M("para más valores, declara un type"));

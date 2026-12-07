@@ -740,3 +740,6 @@
 {"agrega 'on changed(Dato)', 'on each(Dato)', 'on when(condición)', 'on tick(100ms)', 'on start' u 'on next'", "add 'on changed(Data)', 'on each(Data)', 'on when(condition)', 'on tick(100ms)', 'on start' or 'on next'"},
 {"next no se puede combinar con otros triggers", "next cannot be combined with other triggers"},
 {"next ya corre todo el tiempo: al arrancar y apenas termina cada oleada suya", "next already runs all the time: when it starts and as soon as each of its waves ends"},
+{"las claves de un diccionario son int, string o tuplas de ellos, pero esta es ", "dictionary keys are int, string or tuples of them, but this one is "},
+{"una tupla lleva al menos 2 elementos", "a tuple has at least 2 elements"},
+{"para un solo valor no hacen falta paréntesis ni coma: escribe solo el valor", "a single value needs no parentheses or comma: write just the value"},

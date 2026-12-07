@@ -254,7 +254,8 @@ fn par[A, B](a: A, b: B) string = "{a} y {b}"
 ultimo(["sol", "luna"])                   // T = string
 ```
 
-**Diccionarios:** `[K: V]` asocia claves `int` o `string` con valores de
+**Diccionarios:** `[K: V]` asocia claves `int`, `string` o tuplas de ellas
+(`[(int, int): Celda]`, para una grilla o un mapa de juego) con valores de
 cualquier tipo. Se escriben `["pan": 3, "leche": 2]`, y vacío `[:]` (con el tipo
 anotado o esperado). Leer una clave puede fallar, así que `m[k]` es `!V` y se
 maneja como cualquier error: `m["pan"] else 0` o `try m["pan"]`; si la clave no
@@ -272,7 +273,7 @@ mas |> filter(e => e.value > 1) |> map(e => e.key)   // ["leche", "pan"]
 ```
 
 Las claves están siempre **ordenadas** (números de menor a mayor, textos por
-bytes), sin importar en qué orden se agregaron, así que imprimir, recorrer y
+bytes, tuplas elemento por elemento: `(0, 5)` va antes que `(1, 0)`), sin importar en qué orden se agregaron, así que imprimir, recorrer y
 comparar con `==` dan lo mismo en cada corrida. Si una clave se repite en un
 literal, gana la última. Por dentro, un diccionario es un slice ordenado de
 entradas `{ key, value }`: buscar una clave es una búsqueda binaria, recorrerlo
@@ -280,7 +281,7 @@ con `map`/`filter` recorre las entradas (`e.key`, `e.value`), y `with` y `remove
 arman uno nuevo (costo lineal, como `Filas + [x]`). Pueden ser datos de una arena,
 campos de un struct, ir por `each` y guardarse en archivos, y las funciones
 genéricas los aceptan (`fn tamano[K, V](m: [K: V]) int`). No hay `+` entre
-diccionarios ni cortes `m[a:b]`; las claves no pueden ser `float` ni structs.
+diccionarios ni cortes `m[a:b]`; las claves no pueden ser `float` ni structs (sí tuplas de `int` y `string`).
 
 **Tuplas:** varios valores juntos sin declarar un struct. Se escriben entre
 paréntesis, `(1, "uno")`, y su tipo igual, `(int, string)`; llevan de 2 a 8
@@ -298,8 +299,9 @@ data Pares: [](string, int) = [("a", 1), ("b", 2)]
 ```
 
 Son valores como los structs: se comparan con `==`, van en slices, datos,
-diccionarios, `each` y archivos, y `print` los muestra como se escriben,
-`(3, "x")`. Los literales toman el tipo esperado (`let w: (float, int) = (1, 2)`).
+diccionarios (también como clave, si sus elementos son `int` o `string`: `[(x, y):
+Celda]`), `each` y archivos, y `print` los muestra como se escriben, `(3, "x")`.
+`(1,)` no es una tupla: llevan al menos 2 elementos. Los literales toman el tipo esperado (`let w: (float, int) = (1, 2)`).
 Por dentro, una tupla es un struct genérico del sistema con campos `0`, `1`...
 (monomorfización, como `Par[A, B]`), así que no cuesta más que un struct.
 
@@ -820,10 +822,12 @@ Para cualquier otro archivo (imágenes, informes, niveles hechos en otro program
 | `append_file(ruta, texto)` | agrega al final (lo crea si no existe) |
 | `file_exists(ruta)` | `bool` |
 | `list_dir(ruta)` | `![]string`: los nombres de una carpeta, ordenados (`""` es la carpeta actual) |
+| `make_dir(ruta)` | crea la carpeta y las que falten en el camino (como `mkdir -p`); si ya existe, no hace nada |
 
 Las rutas son relativas a la carpeta donde corre el programa. Leer puede fallar
-como valor (`read_file("x") else ""`, `try read_bytes(r)`); si escribir falla, el
-proceso falla, como `unload`. Son efectos: van en procesos o en `init`, no en `fn`,
+como valor (`read_file("x") else ""`, `try read_bytes(r)`); si escribir o crear
+una carpeta falla (también si la carpeta del archivo no existe: créala antes con
+`make_dir`), el proceso falla, como `unload`. Son efectos: van en procesos o en `init`, no en `fn`,
 y el proceso que los usa corre solo.
 
 ```

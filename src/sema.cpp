@@ -23,10 +23,21 @@ const std::set<std::string> BUILTINS = {"print", "exit", "len",   "int",   "floa
                                         "keys", "values", "remove",
                                         // archivos, sonido y red (ver IO_BUILTINS)
                                         "read_file", "read_bytes", "write_file", "write_bytes", "append_file",
-                                        "file_exists", "list_dir", "play_sound", "stop_sounds", "load_sound",
+                                        "file_exists", "list_dir", "make_dir", "play_sound", "stop_sounds", "load_sound",
                                         "listen_public", "connect", "disconnect"};
 const std::set<std::string> SCALARS = {"int", "i64", "float", "f64", "bool", "string", "i32", "u8", "f32"};
 const Type STR = Type::of(TK::Str);
+
+// ¿Puede ser la clave de un diccionario? int, string o una tupla de claves, como
+// (x, y) en una grilla: el runtime sabe compararlas (ver duna_map_* en el runtime).
+bool keyType(const Type& t) {
+    if (t.fallible) return false;
+    if (t.k == TK::Int || t.k == TK::Str) return true;
+    if (t.k != TK::Struct || !t.s->isTuple) return false;
+    for (auto& f : t.s->fields)
+        if (!keyType(f.ty)) return false;
+    return true;
+}
 
 // Un flujo de un solo valor se guarda como slice (se "recolecta").
 Type valueOf(const Type& t) {
@@ -342,8 +353,8 @@ Type Sema::resolve(const TypeAnn& a) {
     if (a.map) {  // [K: V]
         Type k = resolve(a.args[0]), v = resolve(a.args[1]);
         if (k.err() || v.err()) return ERR;
-        if (k != INT && k != STR) {
-            diag.error(a.args[0].loc, M("las claves de un diccionario son int o string, pero esta es ") + typeName(k));
+        if (!keyType(k)) {
+            diag.error(a.args[0].loc, M("las claves de un diccionario son int, string o tuplas de ellos, pero esta es ") + typeName(k));
             return ERR;
         }
         if (v.fallible || v.k == TK::RawPtr) {
@@ -702,8 +713,8 @@ Type Sema::mapLit(Expr* e, const Type* want) {
     }
     if (bad) return ERR;
     Type kt = known ? kw : ks[0], vt = known ? vw : (anyFloat && vs[0].k == TK::Int ? FLOAT : vs[0]);
-    if (kt != INT && kt != STR) {
-        diag.error(e->a[0]->loc, M("las claves de un diccionario son int o string, pero esta es ") + typeName(kt));
+    if (!keyType(kt)) {
+        diag.error(e->a[0]->loc, M("las claves de un diccionario son int, string o tuplas de ellos, pero esta es ") + typeName(kt));
         return ERR;
     }
     if (vt.isVoid() || vt.k == TK::Stream || vt.k == TK::RawPtr) {
@@ -2084,6 +2095,7 @@ Type Sema::builtin(Expr* e) {
         {"append_file", {{STR, STR}, VOID}},
         {"file_exists", {{STR}, BOOL}},
         {"list_dir", {{STR}, STRS.orError()}},
+        {"make_dir", {{STR}, VOID}},
         {"play_sound", {{F32S}, VOID}},
         {"stop_sounds", {{}, VOID}},
         {"load_sound", {{STR}, F32S.orError()}},

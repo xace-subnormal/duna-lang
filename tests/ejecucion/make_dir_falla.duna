@@ -1,0 +1,4 @@
+// espera: could not create the folder 'BIBLIA.md/x'
+init {
+    make_dir("BIBLIA.md/x")
+}
