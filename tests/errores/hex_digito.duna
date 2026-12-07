@@ -1,0 +1,2 @@
+// espera: invalid hexadecimal digit 'g'
+const s = 0x1g

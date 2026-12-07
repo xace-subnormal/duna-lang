@@ -1,3 +1,4 @@
+#include <cstdint>
 #include "lexer.h"
 
 #include <cerrno>
@@ -91,6 +92,47 @@ static std::vector<Token> lexRaw(const std::string& src, int line0, int col0) {
         if (c == ' ' || c == '\t' || c == '\r') { adv(); continue; }
         if (c == '/' && i + 1 < n && src[i + 1] == '/') {
             while (i < n && src[i] != '\n') adv();
+            continue;
+        }
+
+        // 0x... y 0b...: el patrón de 64 bits, así 0xFFFFFFFFFFFFFFFF es -1 (útil en
+        // hashes). Admiten _ como separador, como los decimales.
+        if (c == '0' && i + 1 < n && (src[i + 1] == 'x' || src[i + 1] == 'X' || src[i + 1] == 'b' || src[i + 1] == 'B')) {
+            bool hex = src[i + 1] == 'x' || src[i + 1] == 'X';
+            std::string text = src.substr(i, 2);
+            adv();
+            adv();
+            uint64_t v = 0;
+            int digitos = 0;
+            bool grande = false;
+            while (i < n) {
+                char d = src[i];
+                int h = hex ? hexDigit(d) : (d == '0' || d == '1') ? d - '0' : -1;
+                if (d == '_') {
+                    text += d;
+                    adv();
+                    continue;
+                }
+                if (h < 0) break;
+                if (v > (hex ? UINT64_MAX >> 4 : UINT64_MAX >> 1)) grande = true;
+                v = hex ? v * 16 + (uint64_t)h : v * 2 + (uint64_t)h;
+                digitos++;
+                text += d;
+                adv();
+            }
+            if (i < n && (isalnum((unsigned char)src[i]) || (unsigned char)src[i] >= 0x80))
+                lexFail({line, col}, std::string(hex ? M("dígito hexadecimal inválido '") : M("dígito binario inválido '")) + src[i] + "'",
+                        hex ? M("los dígitos hexadecimales son 0-9 y a-f") : M("los dígitos binarios son 0 y 1"));
+            if (digitos == 0)
+                lexFail(loc, hex ? M("falta el número después de 0x") : M("falta el número después de 0b"),
+                        hex ? M("por ejemplo: 0xff") : M("por ejemplo: 0b1010"));
+            if (grande) lexFail(loc, M("el número ") + text + M(" no cabe en 64 bits"));
+            Token t;
+            t.loc = loc;
+            t.s = text;
+            t.t = Tk::Int;
+            t.i = (int64_t)v;
+            raw.push_back(t);
             continue;
         }
 

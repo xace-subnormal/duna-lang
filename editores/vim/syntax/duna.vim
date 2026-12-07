@@ -18,6 +18,8 @@ syn keyword dunaBuiltin   bytes from_bytes code char
 syn keyword dunaSystem    Time Args Line InputEnd Key Message Connections
 syn keyword dunaSystem    Screen Frame Keys Mouse Gpu Drawing Touches
 syn match   dunaNumber    "\<\d[0-9_]*\(\.\d[0-9_]*\)\?\([eE][+-]\?\d\+\)\?\>"
+syn match   dunaNumber    "\<0[xX][0-9a-fA-F_]\+\>"
+syn match   dunaNumber    "\<0[bB][01_]\+\>"
 syn match   dunaDuration  "\<\d\+\(ms\|s\)\>"
 syn region  dunaInterp    contained matchgroup=dunaSpecial start="{" end="}" contains=TOP
 syn match   dunaEscape    contained "\\[nte\"\\]\|{{\|}}"
