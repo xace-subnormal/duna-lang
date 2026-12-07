@@ -14,6 +14,7 @@ syn keyword dunaBuiltin   listen send broadcast ptr as_slice is_null
 syn keyword dunaBuiltin   sin cos tan atan2 floor window capture_mouse
 syn keyword dunaBuiltin   read_file read_bytes write_file write_bytes append_file file_exists list_dir make_dir play_sound stop_sounds load_sound listen_public connect disconnect
 syn keyword dunaBuiltin   band bor bxor bnot shl shr ushr
+syn keyword dunaBuiltin   bytes from_bytes code char
 syn keyword dunaSystem    Time Args Line InputEnd Key Message Connections
 syn keyword dunaSystem    Screen Frame Keys Mouse Gpu Drawing Touches
 syn match   dunaNumber    "\<\d[0-9_]*\(\.\d[0-9_]*\)\?\([eE][+-]\?\d\+\)\?\>"

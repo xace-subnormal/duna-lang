@@ -5,11 +5,11 @@ fn cuadrados(n: int) int = range(n) |> filter(x => x % 3 != 0) |> fold(5, (a, x)
 fn producto(n: int) int = range(1, n) |> fold(1, (a, x) => a * (2 * (x % 13) + 1))
 fn menor(n: int) int = range(n) |> map(i => (i * 7919) % 100003) |> map(x => x - 50000) |> fold(1000000, (a, x) => min(a, x))
 fn derecha(n: int) int = range(n) |> fold(-7, (a, x) => x % 11 * 3 + a)
-fn bytes(xs: []u8, b: u8) u8 = xs |> fold(b, (a, x) => max(a, x))
+fn mayor_byte(xs: []u8, b: u8) u8 = xs |> fold(b, (a, x) => max(a, x))
 fn en_orden(n: int) int = range(n) |> fold(1, (a, x) => (a * 2 + x) % 1000003)
 fn dos_usos(n: int) int = range(n) |> fold(0, (a, x) => a + (if a > 1000 { 1 } else { x }))
 fn flotante(n: int) float = range(n) |> map(i => 1.0 / float(i + 1)) |> fold(0.0, (a, x) => a + x)
 init {
-    print(cuadrados(100000), producto(100000), menor(200000), derecha(100000), bytes([u8(3), u8(250), u8(7)], u8(9)))
+    print(cuadrados(100000), producto(100000), menor(200000), derecha(100000), mayor_byte([u8(3), u8(250), u8(7)], u8(9)))
     print(en_orden(100000), dos_usos(100000), flotante(100000))
 }

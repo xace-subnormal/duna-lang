@@ -2413,6 +2413,34 @@ Val CG::builtin(Expr* e) {
     if (n == "read_bytes") return fallible("duna_read_bytes", strArgs(expr(A[0].get())));
     if (n == "list_dir") return fallible("duna_list_dir", strArgs(expr(A[0].get())));
     if (n == "load_sound") return fallible("duna_load_sound", strArgs(expr(A[0].get())));
+    // Funciones puras del runtime: strings y slices van como (ptr, i64), int como i64 y
+    // float como double. out: dejan el resultado en *out; fallible: (..., línea, out) →
+    // error; line: reciben la línea (para sus fallos) y devuelven el valor.
+    enum RtK { RtOut, RtFallible, RtLine, RtDirect };
+    static const std::map<std::string, std::pair<std::string, RtK>> RT_PURE = {
+        {"bytes", {"duna_str_bytes", RtOut}},
+        {"from_bytes", {"duna_from_bytes", RtFallible}},
+        {"code", {"duna_code", RtLine}},
+        {"char", {"duna_char", RtOut}},
+    };
+    if (auto rp = RT_PURE.find(n); rp != RT_PURE.end()) {
+        std::string args;
+        for (auto& a : A) {
+            Val v = expr(a.get());
+            std::string s = v.ty.isStr() || v.ty.k == TK::Slice ? strArgs(v)
+                            : v.ty.isFloat()                    ? "double " + convert(v, T_FLOAT).r
+                                                                : "i64 " + convert(v, T_INT).r;
+            args += (args.empty() ? "" : ", ") + s;
+        }
+        const std::string& fn = rp->second.first;
+        switch (rp->second.second) {
+            case RtOut: return outCall(fn, args, T);
+            case RtFallible: return fallible(fn, args);
+            case RtLine:
+                return op("call " + lty(T) + " @" + fn + "(" + args + (args.empty() ? "" : ", ") + "i64 " + line + ")", T);
+            case RtDirect: return op("call " + lty(T) + " @" + fn + "(" + args + ")", T);
+        }
+    }
     if (n == "connect") {
         Val h = expr(A[0].get());
         Val port = expr(A[1].get());
@@ -3284,6 +3312,10 @@ declare void @duna_slice_concat(ptr, ptr, i64, ptr, i64, i64) nounwind
 declare void @duna_panic_slice(i64, i64, i64, i64) cold noreturn nounwind
 declare ptr @duna_parse_int(ptr, i64, i64, ptr) nounwind
 declare ptr @duna_parse_float(ptr, i64, i64, ptr) nounwind
+declare void @duna_str_bytes(ptr, ptr, i64) nounwind
+declare ptr @duna_from_bytes(ptr, i64, i64, ptr) nounwind
+declare i64 @duna_code(ptr, i64, i64) nounwind
+declare void @duna_char(ptr, i64) nounwind
 declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 declare void @llvm.memmove.p0.p0.i64(ptr, ptr, i64, i1)
 declare void @duna_parallel_for(ptr, ptr, i64) nounwind

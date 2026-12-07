@@ -1,0 +1,9 @@
+[195, 177, 97, 110, 100, 195, 186, 33] 8
+ñandú!
+mal
+cortado
+65 241 128512 233
+A ñ 😀 � � �
+abcde
+true
+runtime error (process 'falla'): line 19: the bytes are not valid UTF-8 (byte 0); the process stops

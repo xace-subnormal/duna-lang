@@ -22,6 +22,7 @@ const std::set<std::string> BUILTINS = {"print", "exit", "len",   "int",   "floa
                                         "sin", "cos", "tan", "atan2", "floor", "window", "capture_mouse",
                                         "keys", "values", "remove",
                                         "band", "bor", "bxor", "bnot", "shl", "shr", "ushr",
+                                        "bytes", "from_bytes", "code", "char",
                                         // archivos, sonido y red (ver IO_BUILTINS)
                                         "read_file", "read_bytes", "write_file", "write_bytes", "append_file",
                                         "file_exists", "list_dir", "make_dir", "play_sound", "stop_sounds", "load_sound",
@@ -2136,6 +2137,29 @@ Type Sema::builtin(Expr* e) {
                 diag.error(A[i]->loc, "'" + n + M("' espera ") + typeName(sig.args[i]) + M(" en el argumento ") +
                                           std::to_string(i + 1) + M(", pero recibió ") + typeName(t),
                            sig.args[i] == F32S ? M("las muestras son f32: xs |> map(x => f32(x))") : "");
+                bad = true;
+            }
+        }
+        return bad ? ERR : sig.ret;
+    }
+    // Funciones puras con argumentos de tipo fijo (las implementa el runtime).
+    static const std::map<std::string, IoSig> PURE_BUILTINS = {
+        {"bytes", {{STR}, U8S}},
+        {"from_bytes", {{U8S}, STR.orError()}},
+        {"code", {{STR}, INT}},
+        {"char", {{INT}, STR}},
+    };
+    if (auto pb = PURE_BUILTINS.find(n); pb != PURE_BUILTINS.end()) {
+        const IoSig& sig = pb->second;
+        if (!arity(sig.args.size(), sig.args.size())) return ERR;
+        bool bad = false;
+        for (size_t i = 0; i < sig.args.size(); i++) {
+            Type t = valueOf(ex(A[i].get(), &sig.args[i]));
+            if (t.err()) {
+                bad = true;
+            } else if (t != sig.args[i]) {
+                diag.error(A[i]->loc, "'" + n + M("' espera ") + typeName(sig.args[i]) + M(" en el argumento ") +
+                                          std::to_string(i + 1) + M(", pero recibió ") + typeName(t));
                 bad = true;
             }
         }

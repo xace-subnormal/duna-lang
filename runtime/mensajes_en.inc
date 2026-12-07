@@ -123,3 +123,5 @@
 {"  lanza de fondo", "  starts in the background"},
 {"  sigue calculando de fondo", "  still computing in the background"},
 {"  de fondo", "  from the background"},
+{"los bytes no son UTF-8 válido (byte %lld)", "the bytes are not valid UTF-8 (byte %lld)"},
+{"línea %lld: code de un texto vacío", "line %lld: code of an empty string"},

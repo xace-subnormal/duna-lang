@@ -3609,6 +3609,113 @@ void *duna_parse_float(const char *p, int64_t n, int64_t line, double *out) {
     return NULL;
 }
 
+// ---------------------------------------------------------------- bytes y códigos
+
+// Decodifica un carácter UTF-8 en p[0..n): devuelve su código y deja en *len cuántos
+// bytes ocupa, o -1 si no es UTF-8 válido (secuencias largas de más, sustitutos,
+// más allá de U+10FFFF o cortadas).
+static int64_t utf8_decode(const unsigned char *p, int64_t n, int64_t *len) {
+    unsigned char c = p[0];
+    int k;
+    int64_t v, minimo;
+    if (c < 0x80) {
+        *len = 1;
+        return c;
+    } else if ((c & 0xE0) == 0xC0) k = 2, v = c & 0x1F, minimo = 0x80;
+    else if ((c & 0xF0) == 0xE0) k = 3, v = c & 0x0F, minimo = 0x800;
+    else if ((c & 0xF8) == 0xF0) k = 4, v = c & 0x07, minimo = 0x10000;
+    else return -1;
+    if (n < k) return -1;
+    for (int i = 1; i < k; i++) {
+        if ((p[i] & 0xC0) != 0x80) return -1;
+        v = (v << 6) | (p[i] & 0x3F);
+    }
+    if (v < minimo || v > 0x10FFFF || (v >= 0xD800 && v <= 0xDFFF)) return -1;
+    *len = k;
+    return v;
+}
+
+// Escribe el código c en UTF-8 en d (hasta 4 bytes); un código inválido se vuelve
+// U+FFFD. Devuelve cuántos bytes escribió.
+static int utf8_encode(int64_t c, char *d) {
+    if (c < 0 || c > 0x10FFFF || (c >= 0xD800 && c <= 0xDFFF)) c = 0xFFFD;
+    if (c < 0x80) {
+        d[0] = (char)c;
+        return 1;
+    }
+    if (c < 0x800) {
+        d[0] = (char)(0xC0 | (c >> 6));
+        d[1] = (char)(0x80 | (c & 0x3F));
+        return 2;
+    }
+    if (c < 0x10000) {
+        d[0] = (char)(0xE0 | (c >> 12));
+        d[1] = (char)(0x80 | ((c >> 6) & 0x3F));
+        d[2] = (char)(0x80 | (c & 0x3F));
+        return 3;
+    }
+    d[0] = (char)(0xF0 | (c >> 18));
+    d[1] = (char)(0x80 | ((c >> 12) & 0x3F));
+    d[2] = (char)(0x80 | ((c >> 6) & 0x3F));
+    d[3] = (char)(0x80 | (c & 0x3F));
+    return 4;
+}
+
+// bytes(s): los bytes UTF-8 del texto, copiados.
+void duna_str_bytes(DunaSlice *o, const char *p, int64_t n) {
+    char *d = scratch_bytes(n);
+    if (n > 0) memcpy(d, p, (size_t)n);
+    o->p = d;
+    o->len = n;
+}
+
+// from_bytes(b): un texto con esos bytes, si son UTF-8 válido.
+void *duna_from_bytes(const char *p, int64_t n, int64_t line, DunaStr *o) {
+    o->p = "";
+    o->len = 0;
+    const unsigned char *u = (const unsigned char *)p;
+    for (int64_t i = 0; i < n;) {
+        if (u[i] < 0x80) {
+            i++;
+            continue;
+        }
+        int64_t k;
+        if (utf8_decode(u + i, n - i, &k) < 0) {
+            char m[120];
+            int w = snprintf(m, sizeof m, M("los bytes no son UTF-8 válido (byte %lld)"), (long long)i);
+            if (w < 0) w = 0;
+            if ((size_t)w >= sizeof m) w = sizeof m - 1;
+            char *d = scratch_bytes(w);
+            memcpy(d, m, (size_t)w);
+            return duna_make_err(d, w, line);
+        }
+        i += k;
+    }
+    char *d = scratch_bytes(n);
+    if (n > 0) memcpy(d, p, (size_t)n);
+    o->p = d;
+    o->len = n;
+    return NULL;
+}
+
+// code(s): el código del primer carácter (U+FFFD si no es UTF-8 válido).
+int64_t duna_code(const char *p, int64_t n, int64_t line) {
+    if (n <= 0) {
+        char m[128];
+        snprintf(m, sizeof m, M("línea %lld: code de un texto vacío"), (long long)line);
+        failure(m);
+    }
+    int64_t k, v = utf8_decode((const unsigned char *)p, n, &k);
+    return v < 0 ? 0xFFFD : v;
+}
+
+// char(c): el texto de un carácter; un código inválido da U+FFFD.
+void duna_char(DunaStr *o, int64_t c) {
+    char *d = scratch_bytes(4);
+    o->len = utf8_encode(c, d);
+    o->p = d;
+}
+
 // s[a:b] con posiciones en caracteres (como len). s[i] es s[i:i+1].
 void duna_str_slice(DunaStr *o, const char *p, int64_t n, int64_t lo, int64_t hi, bool toEnd, int64_t line) {
     // Solo se recorre hasta el carácter hi (antes se contaba el texto entero).
