@@ -23,6 +23,7 @@
 // Los valores locales se emiten en SSA; los acumuladores usan alloca en el bloque
 // de entrada y LLVM los convierte en registros (mem2reg).
 #include "codegen.h"
+#include "sema.h"
 
 #include <filesystem>
 #include <tuple>
@@ -1489,16 +1490,21 @@ Val CG::ifE(Expr* e) {
     bool hasElse = e->a.size() > 2;
     condBr(c.r, th, hasElse ? el : end);
     label(th);
-    Val a = expr(e->a[1].get());
-    if (e->hasValue) a = coerce(a, e->ty);
+    // Una rama que nunca produce valor (error(...), o un if con error en las dos
+    // ramas) puede tener otro tipo: su valor no se usa.
+    auto rama = [&](Expr* x) {
+        Val v = expr(x);
+        if (!e->hasValue) return v;
+        return isNever(x) ? Val{"poison", e->ty} : coerce(v, e->ty);
+    };
+    Val a = rama(e->a[1].get());
     std::string ab = curBlk;
     br(end);
     Val b;
     std::string bb;
     if (hasElse) {
         label(el);
-        b = expr(e->a[2].get());
-        if (e->hasValue) b = coerce(b, e->ty);
+        b = rama(e->a[2].get());
         bb = curBlk;
         br(end);
     }

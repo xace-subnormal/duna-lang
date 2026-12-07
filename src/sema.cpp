@@ -58,7 +58,9 @@ bool assignable(const Type& from, const Type& to) {
     return v == to || (to.fallible && v == to.base());
 }
 
-// Expresiones que nunca producen un valor porque cortan la ejecución: error("...").
+}  // namespace
+
+// (Fuera del espacio anónimo: codegen también la usa.) Expresiones que nunca producen un valor porque cortan la ejecución: error("...").
 bool isNever(const Expr* e) {
     if (e->k == EK::Call) return e->s == "error" && !e->fn && !e->st;
     if (e->k == EK::Block)
@@ -66,6 +68,8 @@ bool isNever(const Expr* e) {
     if (e->k == EK::If) return e->a.size() == 3 && isNever(e->a[1].get()) && isNever(e->a[2].get());
     return false;
 }
+
+namespace {
 
 // Cómo se escribe el valor cero de un tipo (para sugerencias).
 std::string zeroText(const Type& t) {
