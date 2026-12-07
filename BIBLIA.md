@@ -450,8 +450,18 @@ Las conexiones salientes son como los clientes: sus líneas llegan por `Message`
 con ese número, `send` les escribe y `Connections` las cuenta; la última línea
 llega aunque no termine en salto de línea. `send(client, text)` le escribe una
 línea a una conexión, `broadcast(text)` a todos los clientes aceptados (no a las
-salientes) y `disconnect(client)` cierra una (entre oleadas). No hay TLS: para
-`https` hace falta una biblioteca de C con `extern fn`. Un programa no puede leer
+salientes) y `disconnect(client)` cierra una (entre oleadas).
+
+`connect_tls(host, puerto)` es igual que `connect`, pero la conexión va cifrada
+con TLS (para `https`, el puerto 443): sus líneas llegan por `Message` y se usa
+con `send` y `disconnect`, como las demás. Verifica el certificado del servidor
+con los certificados del sistema y su nombre contra `host`; si no es válido,
+falla como un `connect` que no encuentra el host (`!int`), con el motivo. Las
+variables `SSL_CERT_FILE` y `SSL_CERT_DIR` permiten confiar en otros certificados
+(por ejemplo, uno propio para pruebas). Usa OpenSSL 3, que se carga la primera vez
+que se llama: el programa no depende de él, y donde no está instalado,
+`connect_tls` falla con un mensaje que lo dice. Los servidores TLS (`listen` con
+certificado) todavía no existen. Un programa no puede leer
 `Line` y `Key` a la vez. Mientras haya entrada por leer, un puerto o una conexión
 abierta, ticks activos, procesos con `next`, trabajos de fondo sin publicar o un
 sonido sonando, el programa sigue corriendo.
@@ -474,7 +484,7 @@ física por ticks y dibujo con códigos ANSI, cada uno en su proceso).
 
 Otras funciones: `print(...)`, `exit(código?)`, `error("...")`, `len`, `abs`, `sqrt`,
 `sin`, `cos`, `tan`, `atan2(y, x)`, `floor`, `min(a, b)`, `max(a, b)`, `int`, `float`,
-`i32`, `u8`, `f32`, `listen`, `listen_public`, `connect`, `send`, `broadcast`,
+`i32`, `u8`, `f32`, `listen`, `listen_public`, `connect`, `connect_tls`, `send`, `broadcast`,
 `disconnect`, `window`, `capture_mouse`, las de [archivos](#archivos) y las de
 [sonido](#sonido).
 

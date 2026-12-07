@@ -212,6 +212,21 @@ $cli"
     wait $py
     rm -f "$tmp/duna_srv.$$"
     if [ "$out" = "$(cat tests/salidas/red_saliente.txt)" ]; then pass; else bad "red saliente (tests/red_saliente.duna)" "$out"; fi
+    # connect_tls contra un servidor TLS en Python (si Python tiene ssl y hay OpenSSL 3):
+    # con el certificado de prueba como confiable, y sin él (tiene que rechazarlo).
+    if python3 -I -c "import ssl" 2>/dev/null; then
+        python3 -I tests/tls/servidor.py 18443 > "$tmp/duna_tls.$$" 2>&1 &
+        py=$!
+        for i in 1 2 3 4 5 6 7 8 9 10; do grep -q listo "$tmp/duna_tls.$$" 2>/dev/null && break; sleep 0.3; done
+        out=$(SSL_CERT_FILE=tests/tls/cert.pem $DUNAC run tests/tls/cliente.duna 2>&1 < /dev/null)
+        if [ "$out" = "$(cat tests/salidas/tls.txt)" ]; then pass
+        elif echo "$out" | grep -q "OpenSSL 3"; then pass  # sin libssl: el error claro también vale
+        else bad "tls (tests/tls/cliente.duna)" "$out"; fi
+        out=$(SSL_CERT_FILE=/dev/null SSL_CERT_DIR=/dev/null $DUNAC run tests/tls/cliente.duna 2>&1 < /dev/null)
+        if echo "$out" | grep -q "no es válido\|is not valid\|OpenSSL 3"; then pass; else bad "tls: certificado no confiable" "$out"; fi
+        wait $py
+        rm -f "$tmp/duna_tls.$$"
+    fi
 fi
 
 echo "$ok bien, $fail mal"

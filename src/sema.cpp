@@ -24,7 +24,7 @@ const std::set<std::string> BUILTINS = {"print", "exit", "len",   "int",   "floa
                                         // archivos, sonido y red (ver IO_BUILTINS)
                                         "read_file", "read_bytes", "write_file", "write_bytes", "append_file",
                                         "file_exists", "list_dir", "make_dir", "play_sound", "stop_sounds", "load_sound",
-                                        "listen_public", "connect", "disconnect"};
+                                        "listen_public", "connect", "connect_tls", "disconnect"};
 const std::set<std::string> SCALARS = {"int", "i64", "float", "f64", "bool", "string", "i32", "u8", "f32"};
 const Type STR = Type::of(TK::Str);
 
@@ -2120,6 +2120,7 @@ Type Sema::builtin(Expr* e) {
         {"load_sound", {{STR}, F32S.orError()}},
         {"listen_public", {{INT}, VOID}},
         {"connect", {{STR, INT}, INT.orError()}},
+        {"connect_tls", {{STR, INT}, INT.orError()}},
         {"disconnect", {{INT}, VOID}},
     };
     if (auto io = IO_BUILTINS.find(n); io != IO_BUILTINS.end()) {
