@@ -1,0 +1,18 @@
+// Literales hexadecimales y binarios: el patrón de 64 bits, con _ como separador.
+const FNV_BASE = 0xcbf2_9ce4_8422_2325
+const FNV_PRIMO = 0x100_0000_01b3
+
+fn fnv(s: string) int = fold(bytes(s), FNV_BASE, (h, b) => bxor(h, int(b)) * FNV_PRIMO)
+
+process main
+    on start
+= {
+    print(0xff, 0XFF, 0b1010, 0b_1111_0000, 0x0, 0b0)
+    print(0xFFFFFFFFFFFFFFFF, 0x7FFF_FFFF_FFFF_FFFF, 0x8000000000000000, 0x0000_0000_0000_0000_01)
+    let b: u8 = 0xF0
+    print(band(b, 0x3C), -0x10)
+    print(fnv(""), fnv("a"), ushr(fnv("hola"), 32))
+}
+init {
+    start main
+}

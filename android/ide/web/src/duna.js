@@ -70,6 +70,7 @@ function token(stream, st) {
     if (st.texto && c === "{") st.llaves++;
     if (!st.texto && "{([".includes(c)) st.prof++;
     if (!st.texto && "})]".includes(c)) st.prof = Math.max(0, st.prof - 1);
+    if (stream.match(/^0[xX][0-9a-fA-F_]+|^0[bB][01_]+/)) return "number";
     if (stream.match(/^\d[0-9_]*(\.\d[0-9_]*)?([eE][+-]?\d+)?(ms|s)?/)) return "number";
     if (stream.match(/^(\|>|=>|!)/)) return "operator";
     if (stream.match(/^[A-Za-z_][A-Za-z0-9_]*/)) {

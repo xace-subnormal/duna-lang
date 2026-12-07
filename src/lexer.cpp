@@ -1,3 +1,4 @@
+#include <cstdint>
 #include "lexer.h"
 
 #include <cerrno>
@@ -49,6 +50,13 @@ static bool continuesBefore(const Token& t) {
 
 // Tokens sin filtrar los saltos de línea, terminados en End. line0/col0: posición
 // del primer carácter (para lexear el código dentro de una interpolación).
+static int hexDigit(char c) {
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    return -1;
+}
+
 static std::vector<Token> lexRaw(const std::string& src, int line0, int col0) {
     std::vector<Token> raw;
     std::vector<char> stack;  // pila de ( [ { abiertos
@@ -84,6 +92,47 @@ static std::vector<Token> lexRaw(const std::string& src, int line0, int col0) {
         if (c == ' ' || c == '\t' || c == '\r') { adv(); continue; }
         if (c == '/' && i + 1 < n && src[i + 1] == '/') {
             while (i < n && src[i] != '\n') adv();
+            continue;
+        }
+
+        // 0x... y 0b...: el patrón de 64 bits, así 0xFFFFFFFFFFFFFFFF es -1 (útil en
+        // hashes). Admiten _ como separador, como los decimales.
+        if (c == '0' && i + 1 < n && (src[i + 1] == 'x' || src[i + 1] == 'X' || src[i + 1] == 'b' || src[i + 1] == 'B')) {
+            bool hex = src[i + 1] == 'x' || src[i + 1] == 'X';
+            std::string text = src.substr(i, 2);
+            adv();
+            adv();
+            uint64_t v = 0;
+            int digitos = 0;
+            bool grande = false;
+            while (i < n) {
+                char d = src[i];
+                int h = hex ? hexDigit(d) : (d == '0' || d == '1') ? d - '0' : -1;
+                if (d == '_') {
+                    text += d;
+                    adv();
+                    continue;
+                }
+                if (h < 0) break;
+                if (v > (hex ? UINT64_MAX >> 4 : UINT64_MAX >> 1)) grande = true;
+                v = hex ? v * 16 + (uint64_t)h : v * 2 + (uint64_t)h;
+                digitos++;
+                text += d;
+                adv();
+            }
+            if (i < n && (isalnum((unsigned char)src[i]) || (unsigned char)src[i] >= 0x80))
+                lexFail({line, col}, std::string(hex ? M("dígito hexadecimal inválido '") : M("dígito binario inválido '")) + src[i] + "'",
+                        hex ? M("los dígitos hexadecimales son 0-9 y a-f") : M("los dígitos binarios son 0 y 1"));
+            if (digitos == 0)
+                lexFail(loc, hex ? M("falta el número después de 0x") : M("falta el número después de 0b"),
+                        hex ? M("por ejemplo: 0xff") : M("por ejemplo: 0b1010"));
+            if (grande) lexFail(loc, M("el número ") + text + M(" no cabe en 64 bits"));
+            Token t;
+            t.loc = loc;
+            t.s = text;
+            t.t = Tk::Int;
+            t.i = (int64_t)v;
+            raw.push_back(t);
             continue;
         }
 
@@ -230,9 +279,59 @@ static std::vector<Token> lexRaw(const std::string& src, int line0, int col0) {
                         case '"': s += '"'; break;
                         case '\\': s += '\\'; break;
                         case 'e': s += '\x1b'; break;  // ESC, para los códigos de la terminal
+                        case 'r': s += '\r'; break;
+                        case 'x': {  // \xNN: un byte, con dos dígitos hexadecimales
+                            Loc at{line, col - 1};
+                            int v = 0;
+                            for (int k = 0; k < 2; k++) {
+                                int h = i + 1 < n ? hexDigit(src[i + 1]) : -1;
+                                if (h < 0)
+                                    lexFail(at, M("\\x necesita dos dígitos hexadecimales"), M("por ejemplo: \\x0d o \\xff"));
+                                v = v * 16 + h;
+                                adv();
+                            }
+                            s += (char)v;
+                            break;
+                        }
+                        case 'u': {  // \u{XXXX}: un carácter Unicode, de 1 a 6 dígitos, en UTF-8
+                            Loc at{line, col - 1};
+                            const char* ayuda = M("por ejemplo: \\u{e9} o \\u{1F600}");
+                            if (i + 1 >= n || src[i + 1] != '{') lexFail(at, M("\\u necesita el código entre llaves"), ayuda);
+                            adv();
+                            long v = 0;
+                            int digitos = 0;
+                            while (i + 1 < n && hexDigit(src[i + 1]) >= 0) {
+                                v = v * 16 + hexDigit(src[i + 1]);
+                                digitos++;
+                                adv();
+                                if (digitos > 6) lexFail(at, M("\\u{...} lleva de 1 a 6 dígitos hexadecimales"), ayuda);
+                            }
+                            if (i + 1 >= n || src[i + 1] != '}' || digitos == 0)
+                                lexFail(at, M("\\u{...} lleva de 1 a 6 dígitos hexadecimales"), ayuda);
+                            adv();
+                            if (v > 0x10FFFF || (v >= 0xD800 && v <= 0xDFFF))
+                                lexFail(at, M("\\u{...} no es un carácter Unicode válido"),
+                                        M("van de 0 a 10FFFF, sin los sustitutos D800–DFFF"));
+                            if (v < 0x80) {
+                                s += (char)v;
+                            } else if (v < 0x800) {
+                                s += (char)(0xC0 | (v >> 6));
+                                s += (char)(0x80 | (v & 0x3F));
+                            } else if (v < 0x10000) {
+                                s += (char)(0xE0 | (v >> 12));
+                                s += (char)(0x80 | ((v >> 6) & 0x3F));
+                                s += (char)(0x80 | (v & 0x3F));
+                            } else {
+                                s += (char)(0xF0 | (v >> 18));
+                                s += (char)(0x80 | ((v >> 12) & 0x3F));
+                                s += (char)(0x80 | ((v >> 6) & 0x3F));
+                                s += (char)(0x80 | (v & 0x3F));
+                            }
+                            break;
+                        }
                         default:
                             lexFail({line, col}, std::string(M("secuencia de escape desconocida '\\")) + e + "'",
-                                    M("las secuencias válidas son \\n, \\t, \\e, \\\" y \\\\"));
+                                    M("las secuencias válidas son \\n, \\t, \\r, \\e, \\\", \\\\, \\xNN y \\u{XXXX}"));
                     }
                     adv();
                     continue;

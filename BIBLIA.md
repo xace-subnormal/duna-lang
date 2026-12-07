@@ -102,6 +102,11 @@ Entre variables la conversión es explícita: `float(n)`, `int(x)`, `i32(x)`,
 `u8(300)` es 44, y el mínimo dividido entre -1 es el mismo mínimo); de real a entero
 se trunca hacia cero. Una expresión no puede anidarse más de 1000 niveles
 (paréntesis, bloques o una cadena `a + b + ...`): divídela con `let` o en funciones.
+Los literales enteros pueden llevar `_` como separador (`1_000_000`) y escribirse en
+hexadecimal (`0xff`, `0xCBF2_9CE4`) o en binario (`0b1010`). Los hexadecimales y
+binarios son el **patrón de 64 bits**: `0xFFFFFFFFFFFFFFFF` es `-1` y
+`0x8000000000000000` es el mínimo de `int`, lo útil en hashes. Más de 64 bits es un
+error. `dunac fmt` los deja como están escritos.
 
 **Expresiones:** `+ - * / %`, `== != < <= > >=`, `and or not`, `xs[i]`
 (con comprobación de rango), trozos `xs[a:b]`, `xs[a:]`, `xs[:b]` (sin copiar),
@@ -113,7 +118,9 @@ expresión, e `if c { a } else { b }` como expresión.
 ```
 let nombre = "Ana"
 "hola {nombre}, tienes {edad + 1} años"   // interpolación; {{ y }} escriben llaves
-"\e[2J"                                   // \n, \t, \", \\ y \e (ESC, para códigos ANSI de la terminal)
+"\e[2J"                                   // \n, \t, \r, \", \\ y \e (ESC, para códigos ANSI de la terminal)
+"\u{F1}and\u{FA} \u{1F600}"               // un carácter Unicode por su código (1 a 6 dígitos hex), en UTF-8
+"\x0d\x0a"                                // un byte por su valor (2 dígitos hex): puede no ser UTF-8
 `varias
 líneas {sin} \interpolar`                // texto crudo, como en Go: tal cual, sin escapes
 "a" + "b"                                 // concatenación
@@ -121,6 +128,12 @@ a == b, a < b                             // comparación (orden lexicográfico)
 str(x)                                    // cualquier valor, con el formato de print
 int("42") else 0, try float(s)            // leer números: devuelven !int y !float
 ```
+
+`\u{...}` da un error de compilación si el código no es un carácter (más allá de
+`10FFFF` o un sustituto `D800`–`DFFF`). Como en Go, un texto crudo `` `...` `` no
+interpreta escapes y además **descarta los `\r`**: así un archivo guardado con
+finales de línea de Windows (`\r\n`) da el mismo texto que uno de Unix. Para un
+`\r` de verdad, usa `"\r"`.
 
 | Función | Resultado |
 |---|---|
@@ -513,7 +526,7 @@ Otras funciones: `print(...)`, `exit(código?)`, `error("...")`, `len`, `abs`, `
 El desplazamiento se toma módulo el ancho del tipo: `n & 63` en `int`, `n & 31` en
 `i32` y `n & 7` en `u8` (así `shl(1, 64)` es `1`, como en x86 y en Java). Con `u8`,
 que no tiene signo, `shr` y `ushr` son iguales. Un hash FNV-1a de 32 bits:
-`fold(bytes, 2166136261, (h, b) => band(bxor(h, int(b)) * 16777619, 4294967295))`.
+`fold(bytes(s), 0x811C9DC5, (h, b) => band(bxor(h, int(b)) * 0x01000193, 0xFFFF_FFFF))`.
 
 ## Biblioteca estándar
 

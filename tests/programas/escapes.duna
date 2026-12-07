@@ -1,0 +1,16 @@
+// Secuencias de escape en los textos: \r, \xNN (un byte) y \u{XXXX} (un carácter
+// Unicode en UTF-8), además de \n, \t, \e, \" y \\.
+process main
+    on start
+= {
+    let crlf = "GET / HTTP/1.0\r\n"
+    print(bytes(crlf)[14:], len(crlf))
+    print("\u{41}\u{f1}\u{20AC}\u{1F600}", "\u{0}" == "\x00")
+    print(bytes("\xff\x0D\xaB"))
+    print(from_bytes(bytes("\xff")) else "no es UTF-8")
+    print(code("\u{10FFFF}"), "{{\u{7b}}}", "a{1 + 1}\u{62}")
+    print(`crudo \u{41} \r`)
+}
+init {
+    start main
+}
