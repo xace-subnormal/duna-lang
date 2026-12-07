@@ -1,0 +1,5 @@
+// espera: fn functions are pure: they cannot use exec
+fn correr() string = (exec("ls", []) else ExecOutput(code: 0, stdout: "", stderr: "")).stdout
+init {
+    print(correr())
+}

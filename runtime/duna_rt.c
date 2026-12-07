@@ -2757,6 +2757,232 @@ void *duna_list_dir(const char *pp, int64_t pn, int64_t line, DunaSlice *o) {
     return NULL;
 }
 
+// ---- sistema: exec, remove_file, rename y file_info. Como los archivos propios:
+// exec y file_info fallan como valor (!ExecOutput, !FileInfo); remove_file y
+// rename, como un fallo del proceso.
+
+typedef struct {
+    int64_t code;
+    DunaStr out, err;
+} DunaExecOutput;
+
+typedef struct {
+    int64_t size;
+    double modified;
+    bool is_dir;
+} DunaFileInfo;
+
+// Pasa un Buf a la memoria temporal y lo libera.
+static DunaStr buf_temporal(Buf *b) {
+    char *d = scratch_bytes((int64_t)b->len);
+    if (b->len) memcpy(d, b->p, b->len);
+    free(b->p);
+    return (DunaStr){d, (int64_t)b->len};
+}
+
+#ifdef _WIN32
+void *duna_exec(const char *pp, int64_t pn, const DunaStr *args, int64_t na, int64_t line, DunaExecOutput *o) {
+    (void)args;
+    (void)na;
+    memset(o, 0, sizeof *o);
+    char *path = cpath(pp, pn);
+    errno = ENOSYS;
+    void *e = file_err(line, M("no pude ejecutar '%s': exec todavía no está en Windows%.0s"), path);
+    free(path);
+    return e;
+}
+#else
+#if defined(__ANDROID__) && __ANDROID_API__ < 28
+#define DUNA_SIN_SPAWN  // posix_spawn llega con Android 9: antes, fork y exec
+#else
+#include <spawn.h>
+#endif
+#include <sys/wait.h>
+extern char **environ;
+
+// Una tubería cuyos extremos no heredan los programas que se lancen en otros hilos.
+static int tuberia(int p[2]) {
+#if defined(__linux__) || defined(__FreeBSD__) || defined(__OpenBSD__) || defined(__NetBSD__)
+    return pipe2(p, O_CLOEXEC);
+#else
+    if (pipe(p) != 0) return -1;
+    fcntl(p[0], F_SETFD, FD_CLOEXEC);
+    fcntl(p[1], F_SETFD, FD_CLOEXEC);
+    return 0;
+#endif
+}
+
+// Lanza argv[0] (buscándolo en PATH) con la entrada vacía y la salida y los errores
+// en las tuberías. Devuelve 0 o el código de errno.
+static int lanzar(char **argv, int sal, int err, pid_t *pid) {
+#ifdef DUNA_SIN_SPAWN
+    int aviso[2];  // el hijo escribe aquí el errno si exec falla
+    if (tuberia(aviso) != 0) return errno;
+    pid_t p = fork();
+    if (p < 0) {
+        int e = errno;
+        close(aviso[0]);
+        close(aviso[1]);
+        return e;
+    }
+    if (p == 0) {  // solo llamadas seguras tras fork en un programa con hilos
+        int nul = open("/dev/null", O_RDONLY);
+        if (nul >= 0) dup2(nul, 0);
+        dup2(sal, 1);
+        dup2(err, 2);
+        signal(SIGPIPE, SIG_DFL);
+        execvp(argv[0], argv);
+        int e = errno;
+        if (write(aviso[1], &e, sizeof e) < 0) _exit(127);
+        _exit(127);
+    }
+    close(aviso[1]);
+    int e = 0;
+    ssize_t r;
+    while ((r = read(aviso[0], &e, sizeof e)) < 0 && errno == EINTR) {
+    }
+    close(aviso[0]);
+    if (r == (ssize_t)sizeof e) {
+        while (waitpid(p, NULL, 0) < 0 && errno == EINTR) {
+        }
+        return e;
+    }
+    *pid = p;
+    return 0;
+#else
+    posix_spawn_file_actions_t fa;
+    posix_spawnattr_t at;
+    posix_spawn_file_actions_init(&fa);
+    posix_spawn_file_actions_addopen(&fa, 0, "/dev/null", O_RDONLY, 0);
+    posix_spawn_file_actions_adddup2(&fa, sal, 1);
+    posix_spawn_file_actions_adddup2(&fa, err, 2);
+    posix_spawnattr_init(&at);
+    sigset_t def, vacio;
+    sigemptyset(&def);
+    sigaddset(&def, SIGPIPE);  // el runtime puede ignorar SIGPIPE: el programa no
+    sigemptyset(&vacio);
+    posix_spawnattr_setsigdefault(&at, &def);
+    posix_spawnattr_setsigmask(&at, &vacio);
+    posix_spawnattr_setflags(&at, POSIX_SPAWN_SETSIGDEF | POSIX_SPAWN_SETSIGMASK);
+    int r = posix_spawnp(pid, argv[0], &fa, &at, argv, environ);
+    posix_spawn_file_actions_destroy(&fa);
+    posix_spawnattr_destroy(&at);
+    return r;
+#endif
+}
+
+// exec(programa, args): corre el programa sin shell, espera a que termine y
+// devuelve su código y lo que escribió. Lee la salida y los errores a la vez, para
+// que un programa que llena los dos no se trabe. Fallar al lanzarlo (no existe, no
+// se puede ejecutar) es el error; un código distinto de 0, no. Si lo mata una
+// señal, el código es 128 + la señal, como en la shell.
+void *duna_exec(const char *pp, int64_t pn, const DunaStr *args, int64_t na, int64_t line, DunaExecOutput *o) {
+    memset(o, 0, sizeof *o);
+    char **argv = malloc(((size_t)na + 2) * sizeof *argv);
+    if (!argv) fatal(M("sin memoria"));
+    argv[0] = cpath(pp, pn);
+    for (int64_t i = 0; i < na; i++) argv[i + 1] = cpath(args[i].p, args[i].len);
+    argv[na + 1] = NULL;
+    int ps[2] = {-1, -1}, pe[2] = {-1, -1};
+    pid_t pid = 0;
+    int r = tuberia(ps) != 0 || tuberia(pe) != 0 ? errno : lanzar(argv, ps[1], pe[1], &pid);
+    if (ps[1] >= 0) close(ps[1]);
+    if (pe[1] >= 0) close(pe[1]);
+    void *e = NULL;
+    if (r != 0) {
+        if (ps[0] >= 0) close(ps[0]);
+        if (pe[0] >= 0) close(pe[0]);
+        errno = r;
+        e = file_err(line, M("no pude ejecutar '%s': %s"), argv[0]);
+    } else {
+        Buf b[2] = {{0}, {0}};
+        struct pollfd fds[2] = {{ps[0], POLLIN, 0}, {pe[0], POLLIN, 0}};
+        int abiertas = 2;
+        char tmp[65536];
+        while (abiertas > 0) {
+            if (poll(fds, 2, -1) < 0) {
+                if (errno == EINTR) continue;
+                break;
+            }
+            for (int i = 0; i < 2; i++) {
+                if (fds[i].fd < 0 || !(fds[i].revents & (POLLIN | POLLHUP | POLLERR))) continue;
+                ssize_t k = read(fds[i].fd, tmp, sizeof tmp);
+                if (k > 0) {
+                    buf_add(&b[i], tmp, (size_t)k);
+                } else if (k == 0 || errno != EINTR) {
+                    close(fds[i].fd);
+                    fds[i].fd = -1;
+                    abiertas--;
+                }
+            }
+        }
+        for (int i = 0; i < 2; i++)
+            if (fds[i].fd >= 0) close(fds[i].fd);
+        int st = 0;
+        while (waitpid(pid, &st, 0) < 0 && errno == EINTR) {
+        }
+        o->code = WIFEXITED(st) ? WEXITSTATUS(st) : WIFSIGNALED(st) ? 128 + WTERMSIG(st) : -1;
+        o->out = buf_temporal(&b[0]);
+        o->err = buf_temporal(&b[1]);
+    }
+    for (int64_t i = 0; i <= na; i++) free(argv[i]);
+    free(argv);
+    return e;
+}
+#endif
+
+// remove_file(ruta): borra un archivo (o una carpeta vacía).
+void duna_remove_file(const char *pp, int64_t pn, int64_t line) {
+    char *path = cpath(pp, pn), m[400];
+#ifdef _WIN32
+    bool ok = remove(path) == 0 || (es_carpeta(path) && rmdir(path) == 0);
+#else
+    bool ok = remove(path) == 0;
+#endif
+    if (!ok) {
+        snprintf(m, sizeof m, M("línea %lld: no pude borrar '%s': %s"), (long long)line, path, strerror(errno));
+        free(path);
+        failure(m);
+    }
+    free(path);
+}
+
+// rename(de, a): mueve o renombra; si el destino existe, lo reemplaza.
+void duna_rename(const char *fp, int64_t fn, const char *tp, int64_t tn, int64_t line) {
+    char *de = cpath(fp, fn), *a = cpath(tp, tn), m[600];
+    if (replace_file(de, a) != 0) {
+        snprintf(m, sizeof m, M("línea %lld: no pude mover '%s' a '%s': %s"), (long long)line, de, a, strerror(errno));
+        free(de);
+        free(a);
+        failure(m);
+    }
+    free(de);
+    free(a);
+}
+
+// file_info(ruta): tamaño en bytes, fecha de modificación (segundos Unix, como Now)
+// y si es una carpeta.
+void *duna_file_info(const char *pp, int64_t pn, int64_t line, DunaFileInfo *o) {
+    char *path = cpath(pp, pn);
+    memset(o, 0, sizeof *o);
+    struct stat st;
+    if (stat(path, &st) != 0) {
+        void *e = file_err(line, M("no pude leer '%s': %s"), path);
+        free(path);
+        return e;
+    }
+    free(path);
+    o->size = (int64_t)st.st_size;
+    o->modified = (double)st.st_mtime;
+#if defined(__linux__) || defined(__ANDROID__)
+    o->modified += st.st_mtim.tv_nsec / 1e9;
+#elif defined(__APPLE__)
+    o->modified += st.st_mtimespec.tv_nsec / 1e9;
+#endif
+    o->is_dir = S_ISDIR(st.st_mode);
+    return NULL;
+}
+
 static bool name_ch(unsigned char c) { return c == '_' || c == '.' || isalnum(c) || c >= 0x80; }
 
 // El nombre sin el prefijo del módulo: la parte después del último punto.

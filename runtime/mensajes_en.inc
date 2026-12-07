@@ -127,3 +127,7 @@
 {"  lanza de fondo", "  starts in the background"},
 {"  sigue calculando de fondo", "  still computing in the background"},
 {"  de fondo", "  from the background"},
+{"no pude ejecutar '%s': %s", "could not run '%s': %s"},
+{"no pude ejecutar '%s': exec todavía no está en Windows%.0s", "could not run '%s': exec is not available on Windows yet%.0s"},
+{"línea %lld: no pude borrar '%s': %s", "line %lld: could not remove '%s': %s"},
+{"línea %lld: no pude mover '%s' a '%s': %s", "line %lld: could not move '%s' to '%s': %s"},

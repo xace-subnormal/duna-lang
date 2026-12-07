@@ -25,7 +25,9 @@ const std::set<std::string> BUILTINS = {"print", "exit", "len",   "int",   "floa
                                         // archivos, sonido y red (ver IO_BUILTINS)
                                         "read_file", "read_bytes", "write_file", "write_bytes", "append_file",
                                         "file_exists", "list_dir", "make_dir", "play_sound", "stop_sounds", "load_sound",
-                                        "listen_public", "connect", "connect_tls", "disconnect"};
+                                        "listen_public", "connect", "connect_tls", "disconnect",
+                                        // sistema
+                                        "exec", "remove_file", "rename", "file_info"};
 const std::set<std::string> SCALARS = {"int", "i64", "float", "f64", "bool", "string", "i32", "u8", "f32"};
 const Type STR = Type::of(TK::Str);
 
@@ -851,7 +853,8 @@ Slot* Sema::findSlot(const std::string& name, const std::string& qual, Loc l, bo
 // tiene que correr en el hilo principal.
 static bool backgroundAllows(const std::string& what) {
     static const std::set<std::string> ok = {"print",     "read_file",   "read_bytes", "list_dir",  "file_exists",
-                                             "write_file", "append_file", "make_dir",   "load_sound"};
+                                             "write_file", "append_file", "make_dir",   "load_sound",
+                                             "exec",       "remove_file", "rename",     "file_info"};
     return ok.count(what) > 0;
 }
 
@@ -2104,6 +2107,7 @@ Type Sema::builtin(Expr* e) {
     struct IoSig {
         std::vector<Type> args;
         Type ret;
+        const char* sysRet = nullptr;  // devuelve !struct del sistema: exec y file_info
     };
     static const Type U8S = Type::sliceOf(Type::of(TK::U8)), F32S = Type::sliceOf(Type::of(TK::F32)),
                       STRS = Type::sliceOf(STR);
@@ -2123,6 +2127,10 @@ Type Sema::builtin(Expr* e) {
         {"connect", {{STR, INT}, INT.orError()}},
         {"connect_tls", {{STR, INT}, INT.orError()}},
         {"disconnect", {{INT}, VOID}},
+        {"exec", {{STR, STRS}, VOID, "ExecOutput"}},
+        {"remove_file", {{STR}, VOID}},
+        {"rename", {{STR, STR}, VOID}},
+        {"file_info", {{STR}, VOID, "FileInfo"}},
     };
     if (auto io = IO_BUILTINS.find(n); io != IO_BUILTINS.end()) {
         effects(l, n);
@@ -2140,7 +2148,8 @@ Type Sema::builtin(Expr* e) {
                 bad = true;
             }
         }
-        return bad ? ERR : sig.ret;
+        if (bad) return ERR;
+        return sig.sysRet ? Type::structOf(structs[sig.sysRet]).orError() : sig.ret;
     }
     if (n == "listen" || n == "send" || n == "broadcast") {
         effects(l, n);
@@ -3155,6 +3164,8 @@ static void addSystem(Program& P) {
         P.structs.insert(P.structs.begin(), std::move(t));
     }
     tipo("NetMessage", {{"client", "int"}, {"text", "string"}});
+    tipo("ExecOutput", {{"code", "int"}, {"stdout", "string"}, {"stderr", "string"}});
+    tipo("FileInfo", {{"size", "int"}, {"modified", "float"}, {"is_dir", "bool"}});
     tipo("FrameInfo", {{"number", "int"}, {"dt", "float"}});
     tipo("Touch", {{"id", "int"}, {"x", "float"}, {"y", "float"}});
     tipo("MouseState", {{"x", "float"},

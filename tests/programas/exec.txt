@@ -1,0 +1,7 @@
+3 [hola
+] [mal
+]
+0 [a b|ñ|$HOME||] []
+0 200000 300000
+137
+ExecOutput(code: -1, stdout: "", stderr: "no se pudo")
