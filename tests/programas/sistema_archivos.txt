@@ -1,0 +1,6 @@
+7 false true
+true
+-1
+false hola ñ
+[]
+false

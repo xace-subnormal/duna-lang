@@ -42,6 +42,7 @@ done
 
 for f in tests/programas/*.duna tutorial/soluciones/*.duna tutorial/ejemplos/*.duna tutorial/proyecto/*.duna; do
     [ -f "${f%.duna}.txt" ] || continue
+    head -1 "$f" | grep -q '^// solo unix' && continue  # exec todavía no está en Windows
     in="$raiz/${f%.duna}.entrada"; [ -f "$in" ] || in=/dev/null
     args=$(sed -n 's|^// args: ||p' "$f")
     opts=$(sed -n 's|^// opciones: ||p' "$f")

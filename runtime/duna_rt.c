@@ -1498,6 +1498,167 @@ static void read_input(void) {
     }
 }
 
+// ---- TLS: connect_tls(host, puerto). OpenSSL (3.x) se carga con dlopen la primera
+// vez que se usa, así que el runtime no depende de libssl: donde no está, connect_tls
+// devuelve un error. Se verifica el certificado del servidor con los certificados del
+// sistema (SSL_CERT_FILE y SSL_CERT_DIR permiten usar otros) y se manda el nombre
+// del host (SNI). Después del saludo el socket queda sin bloqueo: leer y escribir no
+// detienen el bucle principal esperando un registro a medias.
+#ifdef _WIN32
+typedef HMODULE LibTls;
+static LibTls tls_abrir_lib(const char *n) { return LoadLibraryA(n); }
+static void *tls_sim(LibTls h, const char *s) { return h ? (void *)GetProcAddress(h, s) : NULL; }
+#else
+#include <dlfcn.h>
+typedef void *LibTls;
+static LibTls tls_abrir_lib(const char *n) { return dlopen(n, RTLD_NOW | RTLD_LOCAL); }
+static void *tls_sim(LibTls h, const char *s) { return h ? dlsym(h, s) : NULL; }
+#endif
+
+static struct {
+    int cargada;  // 0: sin intentar, 1: lista, -1: no está
+    void *ctx;
+    const void *(*client_method)(void);
+    void *(*ctx_new)(const void *);
+    int (*ctx_default_paths)(void *);
+    void (*ctx_set_verify)(void *, int, void *);
+    void *(*ssl_new)(void *);
+    int (*set_fd)(void *, int);
+    long (*ctrl)(void *, int, long, void *);
+    int (*set1_host)(void *, const char *);
+    int (*connect)(void *);
+    int (*get_error)(const void *, int);
+    int (*read)(void *, void *, int);
+    int (*write)(void *, const void *, int);
+    int (*pending)(const void *);
+    int (*shutdown)(void *);
+    void (*free)(void *);
+    long (*verify_result)(const void *);
+    const char *(*verify_string)(long);
+    unsigned long (*err_get)(void);
+    void (*err_string)(unsigned long, char *, size_t);
+} ossl;
+
+static bool tls_cargar(char *m, size_t mn) {
+    if (ossl.cargada) {
+        if (ossl.cargada < 0) snprintf(m, mn, "%s", M("TLS no disponible: no encontré OpenSSL 3 (libssl)"));
+        return ossl.cargada > 0;
+    }
+    ossl.cargada = -1;
+#if defined(_WIN32)
+    const char *ssl_n[] = {"libssl-3-x64.dll", "libssl-3.dll", NULL}, *cry_n[] = {"libcrypto-3-x64.dll", "libcrypto-3.dll", NULL};
+#elif defined(__APPLE__)
+    const char *ssl_n[] = {"libssl.3.dylib", "/opt/homebrew/opt/openssl@3/lib/libssl.3.dylib", "/usr/local/opt/openssl@3/lib/libssl.3.dylib", NULL},
+               *cry_n[] = {"libcrypto.3.dylib", "/opt/homebrew/opt/openssl@3/lib/libcrypto.3.dylib", "/usr/local/opt/openssl@3/lib/libcrypto.3.dylib", NULL};
+#else
+    const char *ssl_n[] = {"libssl.so.3", "libssl.so", NULL}, *cry_n[] = {"libcrypto.so.3", "libcrypto.so", NULL};
+#endif
+    LibTls s = NULL, c = NULL;
+    for (int i = 0; !s && ssl_n[i]; i++) s = tls_abrir_lib(ssl_n[i]);
+    for (int i = 0; !c && cry_n[i]; i++) c = tls_abrir_lib(cry_n[i]);
+    if (!s || !c) return tls_cargar(m, mn);
+#define TLS_SIM(campo, lib, nombre) \
+    if (!(*(void **)&ossl.campo = tls_sim(lib, nombre))) return tls_cargar(m, mn);
+    TLS_SIM(client_method, s, "TLS_client_method")
+    TLS_SIM(ctx_new, s, "SSL_CTX_new")
+    TLS_SIM(ctx_default_paths, s, "SSL_CTX_set_default_verify_paths")
+    TLS_SIM(ctx_set_verify, s, "SSL_CTX_set_verify")
+    TLS_SIM(ssl_new, s, "SSL_new")
+    TLS_SIM(set_fd, s, "SSL_set_fd")
+    TLS_SIM(ctrl, s, "SSL_ctrl")
+    TLS_SIM(set1_host, s, "SSL_set1_host")
+    TLS_SIM(connect, s, "SSL_connect")
+    TLS_SIM(get_error, s, "SSL_get_error")
+    TLS_SIM(read, s, "SSL_read")
+    TLS_SIM(write, s, "SSL_write")
+    TLS_SIM(pending, s, "SSL_pending")
+    TLS_SIM(shutdown, s, "SSL_shutdown")
+    TLS_SIM(free, s, "SSL_free")
+    TLS_SIM(verify_result, s, "SSL_get_verify_result")
+    TLS_SIM(verify_string, c, "X509_verify_cert_error_string")
+    TLS_SIM(err_get, c, "ERR_get_error")
+    TLS_SIM(err_string, c, "ERR_error_string_n")
+#undef TLS_SIM
+    ossl.ctx = ossl.ctx_new(ossl.client_method());
+    if (!ossl.ctx) return tls_cargar(m, mn);
+    ossl.ctx_default_paths(ossl.ctx);
+    ossl.ctx_set_verify(ossl.ctx, 1 /* SSL_VERIFY_PEER */, NULL);
+    ossl.cargada = 1;
+    return true;
+}
+
+static void tls_no_bloquear(sock_t fd) {
+#ifdef _WIN32
+    u_long uno = 1;
+    ioctlsocket(fd, FIONBIO, &uno);
+#else
+    fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK);
+#endif
+}
+
+// El saludo TLS sobre un socket ya conectado (con bloqueo). Devuelve la conexión o
+// NULL con el motivo en m.
+static void *tls_saludar(sock_t fd, const char *host, char *m, size_t mn) {
+    if (!tls_cargar(m, mn)) return NULL;
+    void *ssl = ossl.ssl_new(ossl.ctx);
+    if (!ssl) {
+        snprintf(m, mn, "%s", M("TLS: no pude crear la conexión"));
+        return NULL;
+    }
+    ossl.set_fd(ssl, (int)fd);
+    ossl.ctrl(ssl, 55 /* SSL_CTRL_SET_TLSEXT_HOSTNAME */, 0 /* TLSEXT_NAMETYPE_host_name */, (void *)host);
+    ossl.set1_host(ssl, host);
+    while (ossl.err_get()) {
+    }
+    if (ossl.connect(ssl) != 1) {
+        long v = ossl.verify_result(ssl);
+        if (v != 0) snprintf(m, mn, M("TLS: el certificado de %s no es válido: %s"), host, ossl.verify_string(v));
+        else {
+            char e[200] = "";
+            unsigned long c = ossl.err_get();
+            if (c) ossl.err_string(c, e, sizeof e);
+            snprintf(m, mn, M("TLS: falló el saludo con %s%s%s"), host, *e ? ": " : "", e);
+        }
+        ossl.free(ssl);
+        return NULL;
+    }
+    tls_no_bloquear(fd);
+    return ssl;
+}
+
+// Lee lo que haya: > 0 bytes, 0 si la conexión terminó, -2 si todavía no hay nada.
+static int tls_leer(void *ssl, void *buf, int n) {
+    int r = ossl.read(ssl, buf, n);
+    if (r > 0) return r;
+    int e = ossl.get_error(ssl, r);
+    return e == 2 /* WANT_READ */ || e == 3 /* WANT_WRITE */ ? -2 : 0;
+}
+
+// Escribe todo (esperando si el socket está lleno).
+static void tls_escribir(void *ssl, sock_t fd, const char *p, int64_t n) {
+    while (n > 0) {
+        int r = ossl.write(ssl, p, n > INT32_MAX ? INT32_MAX : (int)n);
+        if (r > 0) {
+            p += r;
+            n -= r;
+            continue;
+        }
+        int e = ossl.get_error(ssl, r);
+        if (e != 2 && e != 3) return;  // la conexión se cortó: la lectura lo va a notar
+        pollfd_t f = {fd, (short)(e == 2 ? POLLIN : POLLOUT), 0};
+#ifdef _WIN32
+        WSAPoll(&f, 1, 1000);
+#else
+        poll(&f, 1, 1000);
+#endif
+    }
+}
+
+static void tls_cerrar(void *ssl) {
+    ossl.shutdown(ssl);
+    ossl.free(ssl);
+}
+
 // ---- red: listen(puerto), listen_public(puerto), connect(host, puerto), send(id, texto),
 // broadcast(texto), disconnect(id). Los clientes aceptados y las conexiones salientes
 // van en la misma lista: cada una tiene su número, sus líneas llegan por Message y
@@ -1509,6 +1670,7 @@ static struct {
     int64_t id;
     Buf in;
     bool saliente;  // abierta con connect
+    void *tls;      // la conexión TLS (connect_tls), o NULL
     bool cerrar;    // disconnect: se cierra entre oleadas (las oleadas no cambian la lista)
 } clients[MAX_CLIENTS];
 static int nclients;
@@ -1588,7 +1750,13 @@ static void send_line(sock_t fd, const char *p, int64_t n) {
 
 void duna_enviar(int64_t id, const char *p, int64_t n) {
     int i = find_client(id);
-    if (i >= 0 && !clients[i].cerrar) send_line(clients[i].fd, p, n);
+    if (i >= 0 && !clients[i].cerrar) {
+        if (clients[i].tls) {
+            tls_escribir(clients[i].tls, clients[i].fd, p, n);
+            tls_escribir(clients[i].tls, clients[i].fd, "\n", 1);
+        } else
+            send_line(clients[i].fd, p, n);
+    }
 }
 
 void duna_difundir(const char *p, int64_t n) {
@@ -1610,7 +1778,15 @@ static void *net_error(int64_t line, const char *m) {
 
 // connect(host, puerto): abre una conexión TCP y devuelve su número (o un error).
 // Espera a que la conexión se establezca: corre en un proceso exclusivo.
+static void *conectar(const char *hp, int64_t hn, int64_t port, int64_t line, int64_t *id, bool tls);
 void *duna_conectar(const char *hp, int64_t hn, int64_t port, int64_t line, int64_t *id) {
+    return conectar(hp, hn, port, line, id, false);
+}
+void *duna_conectar_tls(const char *hp, int64_t hn, int64_t port, int64_t line, int64_t *id) {
+    return conectar(hp, hn, port, line, id, true);
+}
+
+static void *conectar(const char *hp, int64_t hn, int64_t port, int64_t line, int64_t *id, bool tls) {
     char m[400];
     *id = 0;
 #ifdef _WIN32
@@ -1655,6 +1831,12 @@ void *duna_conectar(const char *hp, int64_t hn, int64_t port, int64_t line, int6
         free(host);
         return net_error(line, m);
     }
+    void *ssl = NULL;
+    if (tls && !(ssl = tls_saludar(fd, host, m, sizeof m))) {
+        sock_close(fd);
+        free(host);
+        return net_error(line, m);
+    }
     free(host);
 #if !defined(MSG_NOSIGNAL) && defined(SO_NOSIGPIPE)
     int nosig = 1;
@@ -1669,12 +1851,14 @@ void *duna_conectar(const char *hp, int64_t hn, int64_t port, int64_t line, int6
     clients[nclients].in = (Buf){0};
     clients[nclients].saliente = true;
     clients[nclients].cerrar = false;
+    clients[nclients].tls = ssl;
     *id = clients[nclients].id;
     nclients++;
     return NULL;
 }
 
 static void quitar_cliente(int i) {
+    if (clients[i].tls) tls_cerrar(clients[i].tls);
     sock_close(clients[i].fd);
     free(clients[i].in.p);
     clients[i] = clients[--nclients];
@@ -1704,13 +1888,15 @@ static void accept_client(void) {
     clients[nclients].in = (Buf){0};
     clients[nclients].saliente = false;
     clients[nclients].cerrar = false;
+    clients[nclients].tls = NULL;
     nclients++;
     publicar_conexiones();
 }
 
 static void read_client(int i) {
     char buf[4096];
-    int r = (int)recv(clients[i].fd, buf, sizeof buf, 0);
+    int r = clients[i].tls ? tls_leer(clients[i].tls, buf, sizeof buf) : (int)recv(clients[i].fd, buf, sizeof buf, 0);
+    if (r == -2) return;  // TLS: llegó un registro a medias o un mensaje de control
     int64_t id = clients[i].id;
     if (r <= 0) {
         // La última línea, aunque no termine en salto de línea (una respuesta HTTP).
@@ -1741,6 +1927,9 @@ static void read_client(int i) {
         wave_from(SYS_MENSAJE, b->p, (int)n);
         b->len = 0;
     }
+    // TLS: OpenSSL puede tener datos ya descifrados que poll no ve.
+    i = find_client(id);
+    if (i >= 0 && clients[i].tls && !clients[i].cerrar && ossl.pending(clients[i].tls) > 0) read_client(i);
 }
 
 // ---- ventana
@@ -2565,6 +2754,232 @@ void *duna_list_dir(const char *pp, int64_t pn, int64_t line, DunaSlice *o) {
     if (n) qsort(xs, (size_t)n, sizeof(DunaStr), cmp_str);
     o->p = xs;
     o->len = n;
+    return NULL;
+}
+
+// ---- sistema: exec, remove_file, rename y file_info. Como los archivos propios:
+// exec y file_info fallan como valor (!ExecOutput, !FileInfo); remove_file y
+// rename, como un fallo del proceso.
+
+typedef struct {
+    int64_t code;
+    DunaStr out, err;
+} DunaExecOutput;
+
+typedef struct {
+    int64_t size;
+    double modified;
+    bool is_dir;
+} DunaFileInfo;
+
+// Pasa un Buf a la memoria temporal y lo libera.
+static DunaStr buf_temporal(Buf *b) {
+    char *d = scratch_bytes((int64_t)b->len);
+    if (b->len) memcpy(d, b->p, b->len);
+    free(b->p);
+    return (DunaStr){d, (int64_t)b->len};
+}
+
+#ifdef _WIN32
+void *duna_exec(const char *pp, int64_t pn, const DunaStr *args, int64_t na, int64_t line, DunaExecOutput *o) {
+    (void)args;
+    (void)na;
+    memset(o, 0, sizeof *o);
+    char *path = cpath(pp, pn);
+    errno = ENOSYS;
+    void *e = file_err(line, M("no pude ejecutar '%s': exec todavía no está en Windows%.0s"), path);
+    free(path);
+    return e;
+}
+#else
+#if defined(__ANDROID__) && __ANDROID_API__ < 28
+#define DUNA_SIN_SPAWN  // posix_spawn llega con Android 9: antes, fork y exec
+#else
+#include <spawn.h>
+#endif
+#include <sys/wait.h>
+extern char **environ;
+
+// Una tubería cuyos extremos no heredan los programas que se lancen en otros hilos.
+static int tuberia(int p[2]) {
+#if defined(__linux__) || defined(__FreeBSD__) || defined(__OpenBSD__) || defined(__NetBSD__)
+    return pipe2(p, O_CLOEXEC);
+#else
+    if (pipe(p) != 0) return -1;
+    fcntl(p[0], F_SETFD, FD_CLOEXEC);
+    fcntl(p[1], F_SETFD, FD_CLOEXEC);
+    return 0;
+#endif
+}
+
+// Lanza argv[0] (buscándolo en PATH) con la entrada vacía y la salida y los errores
+// en las tuberías. Devuelve 0 o el código de errno.
+static int lanzar(char **argv, int sal, int err, pid_t *pid) {
+#ifdef DUNA_SIN_SPAWN
+    int aviso[2];  // el hijo escribe aquí el errno si exec falla
+    if (tuberia(aviso) != 0) return errno;
+    pid_t p = fork();
+    if (p < 0) {
+        int e = errno;
+        close(aviso[0]);
+        close(aviso[1]);
+        return e;
+    }
+    if (p == 0) {  // solo llamadas seguras tras fork en un programa con hilos
+        int nul = open("/dev/null", O_RDONLY);
+        if (nul >= 0) dup2(nul, 0);
+        dup2(sal, 1);
+        dup2(err, 2);
+        signal(SIGPIPE, SIG_DFL);
+        execvp(argv[0], argv);
+        int e = errno;
+        if (write(aviso[1], &e, sizeof e) < 0) _exit(127);
+        _exit(127);
+    }
+    close(aviso[1]);
+    int e = 0;
+    ssize_t r;
+    while ((r = read(aviso[0], &e, sizeof e)) < 0 && errno == EINTR) {
+    }
+    close(aviso[0]);
+    if (r == (ssize_t)sizeof e) {
+        while (waitpid(p, NULL, 0) < 0 && errno == EINTR) {
+        }
+        return e;
+    }
+    *pid = p;
+    return 0;
+#else
+    posix_spawn_file_actions_t fa;
+    posix_spawnattr_t at;
+    posix_spawn_file_actions_init(&fa);
+    posix_spawn_file_actions_addopen(&fa, 0, "/dev/null", O_RDONLY, 0);
+    posix_spawn_file_actions_adddup2(&fa, sal, 1);
+    posix_spawn_file_actions_adddup2(&fa, err, 2);
+    posix_spawnattr_init(&at);
+    sigset_t def, vacio;
+    sigemptyset(&def);
+    sigaddset(&def, SIGPIPE);  // el runtime puede ignorar SIGPIPE: el programa no
+    sigemptyset(&vacio);
+    posix_spawnattr_setsigdefault(&at, &def);
+    posix_spawnattr_setsigmask(&at, &vacio);
+    posix_spawnattr_setflags(&at, POSIX_SPAWN_SETSIGDEF | POSIX_SPAWN_SETSIGMASK);
+    int r = posix_spawnp(pid, argv[0], &fa, &at, argv, environ);
+    posix_spawn_file_actions_destroy(&fa);
+    posix_spawnattr_destroy(&at);
+    return r;
+#endif
+}
+
+// exec(programa, args): corre el programa sin shell, espera a que termine y
+// devuelve su código y lo que escribió. Lee la salida y los errores a la vez, para
+// que un programa que llena los dos no se trabe. Fallar al lanzarlo (no existe, no
+// se puede ejecutar) es el error; un código distinto de 0, no. Si lo mata una
+// señal, el código es 128 + la señal, como en la shell.
+void *duna_exec(const char *pp, int64_t pn, const DunaStr *args, int64_t na, int64_t line, DunaExecOutput *o) {
+    memset(o, 0, sizeof *o);
+    char **argv = malloc(((size_t)na + 2) * sizeof *argv);
+    if (!argv) fatal(M("sin memoria"));
+    argv[0] = cpath(pp, pn);
+    for (int64_t i = 0; i < na; i++) argv[i + 1] = cpath(args[i].p, args[i].len);
+    argv[na + 1] = NULL;
+    int ps[2] = {-1, -1}, pe[2] = {-1, -1};
+    pid_t pid = 0;
+    int r = tuberia(ps) != 0 || tuberia(pe) != 0 ? errno : lanzar(argv, ps[1], pe[1], &pid);
+    if (ps[1] >= 0) close(ps[1]);
+    if (pe[1] >= 0) close(pe[1]);
+    void *e = NULL;
+    if (r != 0) {
+        if (ps[0] >= 0) close(ps[0]);
+        if (pe[0] >= 0) close(pe[0]);
+        errno = r;
+        e = file_err(line, M("no pude ejecutar '%s': %s"), argv[0]);
+    } else {
+        Buf b[2] = {{0}, {0}};
+        struct pollfd fds[2] = {{ps[0], POLLIN, 0}, {pe[0], POLLIN, 0}};
+        int abiertas = 2;
+        char tmp[65536];
+        while (abiertas > 0) {
+            if (poll(fds, 2, -1) < 0) {
+                if (errno == EINTR) continue;
+                break;
+            }
+            for (int i = 0; i < 2; i++) {
+                if (fds[i].fd < 0 || !(fds[i].revents & (POLLIN | POLLHUP | POLLERR))) continue;
+                ssize_t k = read(fds[i].fd, tmp, sizeof tmp);
+                if (k > 0) {
+                    buf_add(&b[i], tmp, (size_t)k);
+                } else if (k == 0 || errno != EINTR) {
+                    close(fds[i].fd);
+                    fds[i].fd = -1;
+                    abiertas--;
+                }
+            }
+        }
+        for (int i = 0; i < 2; i++)
+            if (fds[i].fd >= 0) close(fds[i].fd);
+        int st = 0;
+        while (waitpid(pid, &st, 0) < 0 && errno == EINTR) {
+        }
+        o->code = WIFEXITED(st) ? WEXITSTATUS(st) : WIFSIGNALED(st) ? 128 + WTERMSIG(st) : -1;
+        o->out = buf_temporal(&b[0]);
+        o->err = buf_temporal(&b[1]);
+    }
+    for (int64_t i = 0; i <= na; i++) free(argv[i]);
+    free(argv);
+    return e;
+}
+#endif
+
+// remove_file(ruta): borra un archivo (o una carpeta vacía).
+void duna_remove_file(const char *pp, int64_t pn, int64_t line) {
+    char *path = cpath(pp, pn), m[400];
+#ifdef _WIN32
+    bool ok = remove(path) == 0 || (es_carpeta(path) && rmdir(path) == 0);
+#else
+    bool ok = remove(path) == 0;
+#endif
+    if (!ok) {
+        snprintf(m, sizeof m, M("línea %lld: no pude borrar '%s': %s"), (long long)line, path, strerror(errno));
+        free(path);
+        failure(m);
+    }
+    free(path);
+}
+
+// rename(de, a): mueve o renombra; si el destino existe, lo reemplaza.
+void duna_rename(const char *fp, int64_t fn, const char *tp, int64_t tn, int64_t line) {
+    char *de = cpath(fp, fn), *a = cpath(tp, tn), m[600];
+    if (replace_file(de, a) != 0) {
+        snprintf(m, sizeof m, M("línea %lld: no pude mover '%s' a '%s': %s"), (long long)line, de, a, strerror(errno));
+        free(de);
+        free(a);
+        failure(m);
+    }
+    free(de);
+    free(a);
+}
+
+// file_info(ruta): tamaño en bytes, fecha de modificación (segundos Unix, como Now)
+// y si es una carpeta.
+void *duna_file_info(const char *pp, int64_t pn, int64_t line, DunaFileInfo *o) {
+    char *path = cpath(pp, pn);
+    memset(o, 0, sizeof *o);
+    struct stat st;
+    if (stat(path, &st) != 0) {
+        void *e = file_err(line, M("no pude leer '%s': %s"), path);
+        free(path);
+        return e;
+    }
+    free(path);
+    o->size = (int64_t)st.st_size;
+    o->modified = (double)st.st_mtime;
+#if defined(__linux__) || defined(__ANDROID__)
+    o->modified += st.st_mtim.tv_nsec / 1e9;
+#elif defined(__APPLE__)
+    o->modified += st.st_mtimespec.tv_nsec / 1e9;
+#endif
+    o->is_dir = S_ISDIR(st.st_mode);
     return NULL;
 }
 

@@ -1692,7 +1692,8 @@ static bool parSafe(Expr* e, const std::function<Expr*(const std::string&)>& res
         static const std::set<std::string> bad = {
             "print",      "exit",        "error",       "listen",     "send",          "broadcast",
             "read_file",  "read_bytes",  "write_file",  "write_bytes", "append_file",  "file_exists",
-            "list_dir",   "make_dir",    "play_sound",  "stop_sounds", "load_sound", "listen_public", "connect", "disconnect"};
+            "list_dir",   "make_dir",    "play_sound",  "stop_sounds", "load_sound", "listen_public", "connect", "connect_tls", "disconnect",
+            "exec",       "remove_file", "rename",      "file_info"};
         if (bad.count(e->s)) return false;
     }
     if (e->k == EK::Unary && e->s == "try") return false;
@@ -2441,16 +2442,32 @@ Val CG::builtin(Expr* e) {
             case RtDirect: return op("call " + lty(T) + " @" + fn + "(" + args + ")", T);
         }
     }
-    if (n == "connect") {
+    if (n == "connect" || n == "connect_tls") {
         Val h = expr(A[0].get());
         Val port = expr(A[1].get());
-        return fallible("duna_conectar", strArgs(h) + ", i64 " + port.r);
+        return fallible(n == "connect" ? "duna_conectar" : "duna_conectar_tls", strArgs(h) + ", i64 " + port.r);
     }
     if (n == "write_file" || n == "write_bytes" || n == "append_file") {
         Val path = expr(A[0].get());
         Val d = expr(A[1].get());  // string o []u8: { ptr, i64 }
         emit("call void @duna_" + std::string(n == "append_file" ? "append_file" : "file_write") + "(" + strArgs(path) +
              ", " + strArgs(d) + ", i64 " + line + ")");
+        return none;
+    }
+    if (n == "exec") {
+        Val prog = expr(A[0].get());
+        Val args = expr(A[1].get());
+        return fallible("duna_exec", strArgs(prog) + ", " + strArgs(args));
+    }
+    if (n == "file_info") return fallible("duna_file_info", strArgs(expr(A[0].get())));
+    if (n == "remove_file") {
+        emit("call void @duna_remove_file(" + strArgs(expr(A[0].get())) + ", i64 " + line + ")");
+        return none;
+    }
+    if (n == "rename") {
+        Val de = expr(A[0].get());
+        Val a = expr(A[1].get());
+        emit("call void @duna_rename(" + strArgs(de) + ", " + strArgs(a) + ", i64 " + line + ")");
         return none;
     }
     if (n == "make_dir") {
@@ -3337,6 +3354,7 @@ declare void @duna_file_close() nounwind
 declare void @duna_escuchar(i64, i64) nounwind
 declare void @duna_escuchar_publico(i64, i64) nounwind
 declare ptr @duna_conectar(ptr, i64, i64, i64, ptr) nounwind
+declare ptr @duna_conectar_tls(ptr, i64, i64, i64, ptr) nounwind
 declare void @duna_desconectar(i64) nounwind
 declare ptr @duna_read_file(ptr, i64, i64, ptr) nounwind
 declare ptr @duna_read_bytes(ptr, i64, i64, ptr) nounwind
@@ -3345,6 +3363,10 @@ declare ptr @duna_load_sound(ptr, i64, i64, ptr) nounwind
 declare void @duna_append_file(ptr, i64, ptr, i64, i64) nounwind
 declare zeroext i1 @duna_file_exists(ptr, i64) nounwind
 declare void @duna_make_dir(ptr, i64, i64) nounwind
+declare ptr @duna_exec(ptr, i64, ptr, i64, i64, ptr) nounwind
+declare ptr @duna_file_info(ptr, i64, i64, ptr) nounwind
+declare void @duna_remove_file(ptr, i64, i64) nounwind
+declare void @duna_rename(ptr, i64, ptr, i64, i64) nounwind
 declare void @duna_play_sound(ptr, i64, i64) nounwind
 declare void @duna_stop_sounds() nounwind
 declare void @duna_enviar(i64, ptr, i64) nounwind

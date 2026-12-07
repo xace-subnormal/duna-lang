@@ -1,0 +1,27 @@
+time.Date(year: 2026, month: 12, day: 7, hour: 10, minute: 15, second: 30) 2026-12-07T10:15:30Z 1 Monday
+1796638530 0 1970-01-01T00:00:00Z
+1969-12-31T23:59:59Z 1969-01-01T00:00:00Z
+2000-02-29 9999-12-31
+true false true 29 28
+2024-02-29 2024-02-29
+2024-02-29 2023-02-28 2022-12-15
+2025-02-28 2026-02-01
+18 86400
+366 60 February
+Saturday Wednesday 3
+2026-12-07T07:15:30-03:00 2026-12-07T15:45:30+05:30
+true false
+2026-12-07T00:00:00Z
+2026-12-07T10:05:00Z
+2026-12-07T10:05:30Z
+2026-12-07T08:05:30Z
+2026-12-07T04:00:00Z
+2027-01-01T02:30:00Z
+1969-12-31T23:59:59Z
+runtime error (process 'leer'): line 201: fecha ISO inválida: "2026-02-30" no existe; the process keeps running
+runtime error (process 'leer'): line 201: fecha ISO inválida: "2026-13-01" no existe; the process keeps running
+runtime error (process 'leer'): line 201: fecha ISO inválida: "2026-12-07T25:00" no existe; the process keeps running
+runtime error (process 'leer'): line 166: fecha ISO inválida: "2026-12-07X" (se espera T después de la fecha); the process keeps running
+runtime error (process 'leer'): line 161: fecha ISO inválida: "2026-1-07" (se espera AAAA-MM-DD); the process keeps running
+runtime error (process 'leer'): line 170: fecha ISO inválida: faltan los minutos en "2026-12-07T10"; the process keeps running
+runtime error (process 'leer'): line 151: fecha ISO inválida: falta la hora de la zona en "2026-12-07T10:05+2"; the process keeps running

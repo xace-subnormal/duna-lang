@@ -1,0 +1,16 @@
+// remove_file, rename y file_info.
+init {
+    make_dir("build/prueba_sistema")
+    write_file("build/prueba_sistema/a.txt", "hola ñ")
+    let i = try file_info("build/prueba_sistema/a.txt")
+    print(i.size, i.is_dir, i.modified > 1700000000.0)
+    print((file_info("build/prueba_sistema") else FileInfo(size: 0, modified: 0.0, is_dir: false)).is_dir)
+    print((file_info("build/prueba_sistema/no.txt") else FileInfo(size: -1, modified: 0.0, is_dir: false)).size)
+    write_file("build/prueba_sistema/b.txt", "viejo")
+    rename("build/prueba_sistema/a.txt", "build/prueba_sistema/b.txt")
+    print(file_exists("build/prueba_sistema/a.txt"), read_file("build/prueba_sistema/b.txt") else "?")
+    remove_file("build/prueba_sistema/b.txt")
+    print(list_dir("build/prueba_sistema") else ["?"])
+    remove_file("build/prueba_sistema")
+    print(file_exists("build/prueba_sistema"))
+}

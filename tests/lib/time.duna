@@ -1,0 +1,33 @@
+// lib/time: calendario puro en UTC.
+use time
+
+process datos
+    on start
+= {
+    let d = time.from_unix(1796638530)
+    print(d, time.format_iso(d), time.weekday(d), time.weekday_name(d))
+    print(time.to_unix(d), time.to_unix(time.date(1970, 1, 1)), time.format_iso(time.from_unix(0)))
+    print(time.format_iso(time.from_unix(-1)), time.format_iso(time.from_unix(-86400 * 365)))
+    print(time.format_date(time.from_unix(951782400)), time.format_date(time.from_unix(253402300799)))
+    print(time.is_leap(2000), time.is_leap(1900), time.is_leap(2024), time.days_in_month(2024, 2), time.days_in_month(2023, 2))
+    print(time.format_date(time.add_days(time.date(2024, 2, 28), 1)), time.format_date(time.add_days(time.date(2024, 3, 1), -1)))
+    print(time.format_date(time.add_months(time.date(2024, 1, 31), 1)), time.format_date(time.add_months(time.date(2023, 1, 31), 1)), time.format_date(time.add_months(time.date(2024, 11, 15), -23)))
+    print(time.format_date(time.add_years(time.date(2024, 2, 29), 1)), time.format_date(time.normalize(time.date(2026, 1, 32))))
+    print(time.diff_days(time.date(2026, 12, 25), time.date(2026, 12, 7)), time.diff_seconds(time.date(2026, 1, 1), time.date(2025, 12, 31)))
+    print(time.day_of_year(time.date(2024, 12, 31)), time.day_of_year(time.date(2026, 3, 1)), time.month_name(2))
+    print(time.weekday_name(time.date(2000, 1, 1)), time.weekday_name(time.date(1969, 12, 31)), time.weekday(time.date(1600, 3, 1)))
+    print(time.format_iso_offset(d, -180), time.format_iso_offset(d, 330))
+    print(time.before(time.date(2020, 1, 1), d), time.after(time.date(2020, 1, 1), d))
+}
+
+// Cada línea de la entrada es una fecha ISO; las inválidas muestran su error y se sigue.
+process leer
+    on each(Line)
+    read Line
+= print(time.format_iso(try time.parse_iso(Line)))
+
+init {
+    start datos
+    start datos
+    start leer on error continue
+}
