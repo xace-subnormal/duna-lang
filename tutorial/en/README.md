@@ -45,7 +45,7 @@ Each chapter ends with exercises. Their solutions are in
 7. [Arenas, data and processes](07-arenas-and-processes.md): the shape of a Duna program
 8. [Events](08-events.md): `changed`, `each`, `when`, `start`, `next` and several writers
 9. [Order and parallelism](09-order-and-parallelism.md): how the compiler decides what runs at the same time
-10. [Failures and the supervisor](10-failures.md): what happens when a process fails
+10. [Failures and supervisor](10-failures.md): what happens when a process fails
 
 **Part 3: real programs.**
 

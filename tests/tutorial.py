@@ -105,7 +105,7 @@ def revisar(dunac, idioma, carpeta):
         for i, (linea, tipo, texto) in enumerate(bs):
             donde = f"{rel}/{nombre}:{linea}"
             if tipo == N["fragmento"]:
-                if any(texto in f for f in fuentes):
+                if texto.strip() and any(texto in f for f in fuentes):
                     ok += 1
                 else:
                     falla(donde, "el fragmento no aparece tal cual en " + ", ".join(N["fuentes"]) + " ni examples/sandstorm/")

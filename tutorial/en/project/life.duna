@@ -1,0 +1,96 @@
+// Conway's game of life, the final project of the tutorial.
+//
+//   dunac run life.duna -- 4 < life.input
+//
+// Reads a pattern from standard input ('#' alive, '.' dead), simulates it
+// for the number of generations given by the first argument (4 if there is none)
+// and draws each generation.
+
+// Conway's rules: a live cell stays alive with 2 or 3 neighbors;
+// a dead one is born with exactly 3.
+fn rule(alive: bool, neighbors: int) bool =
+    if alive { neighbors == 2 or neighbors == 3 } else { neighbors == 3 }
+
+// 1 if the cell (x, y) is alive. The board wraps around at the edges:
+// column -1 is the last one.
+fn alive_at(cells: []bool, width: int, height: int, x: int, y: int) int = {
+    let i = (y + height) % height * width + (x + width) % width
+    if cells[i] { 1 } else { 0 }
+}
+
+// Live neighbors of cell i: the 8 around it (k from 0 to 8, without 4,
+// which is the cell itself).
+fn neighbors(cells: []bool, width: int, height: int, i: int) int = {
+    let x = i % width
+    let y = i / width
+    range(9) |> filter(k => k != 4) |> map(k => alive_at(cells, width, height, x + k % 3 - 1, y + k / 3 - 1)) |> sum
+}
+
+// The next generation: each cell is computed on its own, so with big boards
+// (10,000 cells or more) the runtime splits the map among the threads.
+fn next_gen(cells: []bool, width: int, height: int) []bool =
+    range(len(cells)) |> map(i => rule(cells[i], neighbors(cells, width, height, i)))
+
+// A row of the board as text.
+fn row(cells: []bool, width: int, y: int) string =
+    join(cells[y * width:(y + 1) * width] |> map(c => if c { "#" } else { "." }), "")
+
+// The pattern read (one line per row) as cells.
+fn build(rows: []string) []bool =
+    join(rows, "") |> split("") |> map(c => c == "#")
+
+arena World {
+    data Rows:       []string = []
+    data Cells:      []bool = []
+    data Width:      int = 0
+    data Height:     int = 0
+    data Generation: int = 0
+}
+
+// 1. Read the pattern, one line at a time. Empty lines don't count.
+process read_pattern
+    on     each(Line)
+    read   Line
+    update Rows
+= if len(trim(Line)) > 0 { Rows + [trim(Line)] } else { Rows }
+
+// 2. When the input ends, build the board.
+process prepare
+    on    when(InputEnd)
+    read  InputEnd, Rows
+    write Cells, Width, Height
+= {
+    Width = len(Rows[0])
+    Height = len(Rows)
+    Cells = build(Rows)
+}
+
+// 3. Advance one generation per tick, once there is a board.
+process advance
+    on     tick(10ms)
+    read   Width, Height
+    update Cells, Generation
+= if len(Cells) > 0 {
+    Cells = next_gen(Cells, Width, Height)
+    Generation = Generation + 1
+}
+
+// 4. Draw each generation and end when the requested one is reached.
+process draw
+    on   changed(Cells)
+    read Cells, Width, Height, Generation, Args
+= if len(Cells) > 0 {
+    let alive = Cells |> filter(c => c) |> count
+    print("generation {Generation}: {alive} alive")
+    print(join(range(Height) |> map(y => row(Cells, Width, y)), "\n"))
+    let last = if len(Args) > 0 { int(Args[0]) else 4 } else { 4 }
+    if Generation >= last { exit() }
+}
+
+init {
+    load World
+    start read_pattern
+    start prepare
+    start advance
+    start draw
+}
