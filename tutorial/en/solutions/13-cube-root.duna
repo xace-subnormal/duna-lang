@@ -1,0 +1,31 @@
+// Chapter 13, exercise 2: cube root of 10 with Newton's method.
+arena Computation {
+    data Estimate: float = 1.0
+    data Error:    float = 1.0
+    data Rounds:   int = 0
+}
+
+unsafe process improve
+    on     changed(Error)
+    update Estimate, Rounds
+= if Error > 0.000000001 {
+    Estimate = (2.0 * Estimate + 10.0 / (Estimate * Estimate)) / 3.0
+    Rounds = Rounds + 1
+}
+
+process measure
+    on    changed(Estimate)
+    write Error
+= abs(Estimate * Estimate * Estimate - 10.0)
+
+process report
+    on   when(Error <= 0.000000001)
+    read Estimate, Rounds
+= print("cube root of 10 ≈ {Estimate} in {Rounds} rounds")
+
+init {
+    load Computation
+    start improve
+    start measure
+    start report
+}

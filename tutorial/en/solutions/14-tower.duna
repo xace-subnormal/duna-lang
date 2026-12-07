@@ -1,0 +1,29 @@
+// Chapter 14, exercise 2: two stacked boxes, seen from the other side.
+use three
+use graphics
+
+const width = 48
+const height = 20
+
+fn shade(f: three.Fragment) i32 = if f.tri < 0 { graphics.black } else {
+    let light = three.normalize(three.v3(-0.8, 0.5, -0.6))
+    let k = 0.15 + 0.85 * max(three.dot(f.normal, light), 0.0)
+    graphics.rgbf(k, k, k)
+}
+
+fn character(c: i32) string = {
+    let tones = " .:-=+*#%@"
+    tones[min(graphics.red(c) * len(tones) / 256, len(tones) - 1)]
+}
+
+fn row(px: []i32, y: int) string = range(width) |> map(x => character(px[y * width + x])) |> join("")
+
+init {
+    let box = three.Box(three.v3(-1.0, 0.0, -1.0), three.v3(1.0, 2.0, 1.0), 1, 1.0)
+    let top = three.Box(three.v3(-0.5, 2.0, -0.5), three.v3(0.5, 3.0, 0.5), 1, 1.0)
+    let floor_box = three.Box(three.v3(-4.0, -0.2, -4.0), three.v3(4.0, 0.0, 4.0), 1, 1.0)
+    // From the opposite side: the camera at -x, +z, looking towards the center (a yaw of about 140°).
+    let cam = three.Camera(three.v3(-4.5, 4.5, 6.5), 2.5, -0.45, 1.2)
+    let px = three.draw3d(three.box_triangles([box, top, floor_box]), cam, width, height, shade)
+    print(range(height) |> map(y => row(px, y)) |> join("\n"))
+}

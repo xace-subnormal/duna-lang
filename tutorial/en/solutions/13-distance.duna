@@ -1,0 +1,8 @@
+// Chapter 13, exercise 1.
+extern fn hypot(x: float, y: float) float
+
+fn distance(x1: float, y1: float, x2: float, y2: float) float = unsafe { hypot(x2 - x1, y2 - y1) }
+
+init {
+    print(distance(0.0, 0.0, 3.0, 4.0), distance(1.0, 1.0, 4.0, 5.0))
+}
