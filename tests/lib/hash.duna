@@ -1,0 +1,25 @@
+// lib/hash: crc32, FNV-1a y SHA-256. Los valores esperados son los de Python
+// (zlib.crc32, hashlib.sha256) y los de los vectores de prueba de FNV.
+use hash
+use hex
+
+fn mil(n: int) []u8 = range(n) |> map(i => u8(i * 7 + 3))
+
+process probar
+    on start
+= {
+    let textos = ["", "a", "abc", "The quick brown fox jumps over the lazy dog", "ñandú 🦩"]
+    print(textos |> map(t => hash.crc32_str(t)))
+    print(textos |> map(t => hash.fnv1a32_str(t)))
+    print(textos |> map(t => hex.format_fixed(hash.fnv1a64_str(t), 16)))
+    print(textos |> map(t => hash.sha256_hex_str(t)))
+    // Largos alrededor de los bordes del relleno (55, 56, 63, 64 bytes) y varios bloques
+    print([55, 56, 63, 64, 65, 1000] |> map(n => hash.sha256_hex(mil(n))[:16]))
+    print(hash.crc32(mil(1000)), hash.crc32(mil(100)), hash.fnv1a32(mil(1000)))
+    let partes = hash.crc32_update(hash.crc32_update(4294967295, mil(1000)[:300]), mil(1000)[300:])
+    print(band(bxor(partes, 4294967295), 4294967295) == hash.crc32(mil(1000)), len(hash.sha256_str("x")))
+}
+
+init {
+    start probar
+}
