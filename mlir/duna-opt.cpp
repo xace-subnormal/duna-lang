@@ -8,7 +8,9 @@
 //                  no tiene por qué ser asociativa, así que va en orden.
 //                  Experimental: min/max también bajan a scf.parallel (con NaN o el
 //                  extremo del entero como neutro, y una cuenta para saber si el
-//                  flujo estaba vacío: entonces llaman a duna_panic_empty).
+//                  flujo estaba vacío: entonces llaman a duna_panic_empty). Una
+//                  tubería puede empezar en un slice (duna.from): cada vuelta lee su
+//                  elemento con getelementptr + load.
 #include "mlir/Dialect/Arith/IR/Arith.h"
 #include "mlir/Dialect/Func/IR/FuncOps.h"
 #include "mlir/Dialect/LLVMIR/FunctionCallUtils.h"
@@ -195,23 +197,23 @@ struct LowerPass : PassWrapper<LowerPass, OperationPass<>> {
             if (isa<duna::SumOp, duna::CountOp, duna::FoldOp, duna::MinOp, duna::MaxOp>(op)) terminals.push_back(op);
         });
         for (Operation* t : terminals) {
-            // Recorre la tubería hacia atrás hasta el range.
+            // Recorre la tubería hacia atrás hasta el origen: un range o un slice (from).
             SmallVector<Operation*> stages;
             Value s = t->getOperand(0);
-            duna::RangeOp range;
+            Operation* src = nullptr;
             while (true) {
                 Operation* d = s.getDefiningOp();
                 if (!d) break;
-                if (auto r = dyn_cast<duna::RangeOp>(d)) {
-                    range = r;
+                if (isa<duna::RangeOp, duna::FromOp>(d)) {
+                    src = d;
                     break;
                 }
                 if (!isa<duna::MapOp, duna::FilterOp>(d)) break;
                 stages.insert(stages.begin(), d);
                 s = d->getOperand(0);
             }
-            if (!range) {
-                t->emitError("duna-lower: la tubería debe empezar con range");
+            if (!src) {
+                t->emitError("duna-lower: la tubería debe empezar con range o con un slice");
                 return signalPassFailure();
             }
             OpBuilder b(t);
@@ -219,9 +221,20 @@ struct LowerPass : PassWrapper<LowerPass, OperationPass<>> {
             Type acc = t->getResult(0).getType();
             bool count = isa<duna::CountOp>(t);
             auto idx = b.getIndexType();
-            Value lo = b.create<arith::IndexCastOp>(l, idx, range.getLo());
-            Value hi = b.create<arith::IndexCastOp>(l, idx, range.getHi());
+            auto range = dyn_cast<duna::RangeOp>(src);
+            auto from = dyn_cast<duna::FromOp>(src);
+            Value lo = range ? b.create<arith::IndexCastOp>(l, idx, range.getLo()).getResult()
+                             : b.create<arith::ConstantIndexOp>(l, 0).getResult();
+            Value hi = b.create<arith::IndexCastOp>(l, idx, range ? range.getHi() : from.getLen());
             Value hiOk = b.create<arith::MaxSIOp>(l, hi, lo);  // range vacío si hi < lo
+            // El elemento de la vuelta iv: el número mismo (range) o el iv-ésimo del slice.
+            auto element = [&](OpBuilder& nb, Location loc, Value iv) -> Value {
+                Value i = nb.create<arith::IndexCastOp>(loc, nb.getI64Type(), iv);
+                if (range) return i;
+                Type et = cast<duna::StreamType>(from.getOut().getType()).getElem();
+                Value p = nb.create<LLVM::GEPOp>(loc, from.getPtr().getType(), et, from.getPtr(), ValueRange{i});
+                return nb.create<LLVM::LoadOp>(loc, et, p);
+            };
             Value one = b.create<arith::ConstantIndexOp>(l, 1);
             Value result;
             bool extremum = isa<duna::MinOp, duna::MaxOp>(t), isMin = isa<duna::MinOp>(t);
@@ -238,7 +251,7 @@ struct LowerPass : PassWrapper<LowerPass, OperationPass<>> {
                 for (Value v : init) accs.push_back(v.getType());
                 auto loop = b.create<scf::ForOp>(
                     l, lo, hiOk, one, init, [&](OpBuilder& nb, Location loc, Value iv, ValueRange iter) {
-                        Value i = nb.create<arith::IndexCastOp>(loc, i64, iv);
+                        Value i = element(nb, loc, iv);
                         Vals r = contribution(
                             nb, loc, stages, 0, i, accs,
                             [&](OpBuilder& ib, Value v) -> Vals {
@@ -263,7 +276,7 @@ struct LowerPass : PassWrapper<LowerPass, OperationPass<>> {
                 auto par = b.create<scf::ParallelOp>(
                     l, ValueRange{lo}, ValueRange{hiOk}, ValueRange{one}, init,
                     [&](OpBuilder& nb, Location loc, ValueRange ivs, ValueRange) {
-                        Value i = nb.create<arith::IndexCastOp>(loc, i64, ivs[0]);
+                        Value i = element(nb, loc, ivs[0]);
                         Vals v = contribution(
                             nb, loc, stages, 0, i, accs,
                             [&](OpBuilder& ib, Value x) -> Vals {
@@ -292,7 +305,7 @@ struct LowerPass : PassWrapper<LowerPass, OperationPass<>> {
             // Las etapas quedaron sin uso.
             for (auto it = stages.rbegin(); it != stages.rend(); ++it)
                 if ((*it)->use_empty()) (*it)->erase();
-            if (range->use_empty()) range->erase();
+            if (src->use_empty()) src->erase();
         }
     }
 };

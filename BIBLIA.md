@@ -1100,10 +1100,10 @@ Sus pruebas están en `tests/mlir/experimental/` (`make mlir` corre las dos part
 | Experimental | Qué hace | Por qué es experimental |
 |---|---|---|
 | `min`/`max` de una tubería (`duna.min`, `duna.max`) | En enteros, `scf.parallel` con dos reducciones: el extremo (con `cmpi` + `select`, que OpenMP reconoce) y una cuenta. En float, `scf.for` en orden con `minnumf`/`maxnumf` y NaN como neutro. Un flujo vacío llama a `duna_panic_empty(línea, "min")`. | El código generado depende de `duna_panic_empty` del runtime (las pruebas la imitan en `panico.h`), y en float no se reparte entre hilos: la reducción de OpenMP no salta los NaN como `minnum`. Con `-0.0` y `0.0`, el signo del cero que gana puede depender del orden. |
+| Tuberías sobre slices de números (`duna.from`) y `len(xs)` | El slice llega como `!llvm.struct<(ptr, i64)>`, la misma firma `{ ptr, i64 }` que usa codegen; `duna.from` baja a `getelementptr` + `load` dentro del bucle (también el paralelo). Sirve para `[]int`, `[]float`, `[]i32`, `[]f32` y `[]u8`, con `map`, `filter`, `sum`, `count`, `fold`, `min` y `max`. | Lee memoria que llega de afuera: depende de que quien llama pase un puntero y un largo correctos (las pruebas lo hacen desde C con un struct por valor, que en x86-64 y aarch64 coincide con `{ ptr, i64 }`). Una `fn` que devuelve un slice queda fuera. |
 
-Lo que todavía no existe, ni siquiera como experimental: tuberías sobre slices
-(convertir `{ ptr, i64 }` a memref en la frontera de la función), structs
-numéricos y `fold` en paralelo (necesitaría saber que la función es asociativa).
+Lo que todavía no existe, ni siquiera como experimental: structs numéricos,
+devolver slices y `fold` en paralelo (necesitaría saber que la función es asociativa).
 
 ## Cómo está hecho
 

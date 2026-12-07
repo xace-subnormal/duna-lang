@@ -86,3 +86,13 @@ class Duna_ExtremumOp<string mnemonic> : Duna_Op<mnemonic> {
 }
 def Duna_MinOp : Duna_ExtremumOp<"min">;
 def Duna_MaxOp : Duna_ExtremumOp<"max">;
+
+// Experimental (dunac mlir --experimental): los elementos de un slice de Duna, que
+// llega como { ptr, i64 } (puntero y largo, los elementos seguidos). --duna-lower
+// lee cada uno con getelementptr + load dentro del bucle.
+def Duna_FromOp : Duna_Op<"from", [Pure]> {
+  let summary = "los elementos de un slice";
+  let arguments = (ins AnyType:$ptr, I64:$len);
+  let results = (outs Duna_StreamType:$out);
+  let assemblyFormat = "$ptr `,` $len attr-dict `:` type($ptr) `->` type($out)";
+}

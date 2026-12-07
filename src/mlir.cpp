@@ -14,7 +14,10 @@ struct Unsupported {
 
 struct V {
     std::string r, ty;  // valor SSA y tipo MLIR
+    std::string elem;   // en un slice ({ ptr, i64 }), el tipo MLIR de sus elementos
 };
+
+const char* const SliceTy = "!llvm.struct<(ptr, i64)>";
 
 class Emitter {
 public:
@@ -39,6 +42,13 @@ public:
             case TK::I32: return "i32";
             case TK::F32: return "f32";
             case TK::U8: return "i8";
+            case TK::Slice:
+                // Experimental: un slice de números llega como { ptr, i64 }, igual que en codegen.
+                if ((isIntK(t.elem(0).k) || isFloatK(t.elem(0).k)) && !t.elem(0).fallible) {
+                    needExperimental(M("el slice ") + typeName(t));
+                    return SliceTy;
+                }
+                [[fallthrough]];
             default: throw Unsupported{M("usa el tipo ") + typeName(t)};
         }
     }
@@ -96,6 +106,13 @@ public:
 
     // Un flujo: range |> map |> filter. Devuelve el valor !duna.stream<T>.
     V stream(Expr* e, int ind) {
+        if (e->k == EK::Name && e->ty.k == TK::Slice) {
+            V s = expr(e, ind);
+            V p = op("llvm.extractvalue " + s.r + "[0] : " + s.ty, "!llvm.ptr", ind);
+            V len = op("llvm.extractvalue " + s.r + "[1] : " + s.ty, "i64", ind);
+            std::string st = "!duna.stream<" + s.elem + ">";
+            return op("duna.from " + p.r + ", " + len.r + " : !llvm.ptr -> " + st, st, ind);
+        }
         if (e->k != EK::Call || e->fn || e->st) throw Unsupported{M("usa un slice (solo se admiten tuberías sobre range)")};
         if (e->s == "range") {
             V lo = e->a.size() == 1 ? op("arith.constant 0 : i64", "i64", ind) : expr(e->a[0].get(), ind);
@@ -206,6 +223,11 @@ public:
             std::string t = ty(e->ty);
             return op("duna.sum " + s.r + " : " + s.ty + " -> " + t, t, ind);
         }
+        if (n == "len" && e->a.size() == 1 && e->a[0]->ty.k == TK::Slice) {
+            V s = expr(e->a[0].get(), ind);
+            if (s.elem.empty()) throw Unsupported{M("usa una expresión que el dialecto no representa")};
+            return op("llvm.extractvalue " + s.r + "[1] : " + s.ty, "i64", ind);
+        }
         if (n == "fold") {
             V s = stream(e->a[0].get(), ind);
             V init = expr(e->a[1].get(), ind);
@@ -263,11 +285,12 @@ std::string emitMlir(Program& P, bool experimental) {
         em.experimental = experimental;
         try {
             em.env.emplace_back();
+            if (f->ret.k == TK::Slice) throw Unsupported{M("devuelve un slice")};
             std::string params;
             for (size_t i = 0; i < f->params.size(); i++) {
                 std::string t = em.ty(f->params[i].ty), r = "%p" + std::to_string(i);
                 params += (i ? ", " : "") + r + ": " + t;
-                em.env.back()[f->params[i].name] = {r, t};
+                em.env.back()[f->params[i].name] = {r, t, t == SliceTy ? em.ty(f->params[i].ty.elem(0)) : ""};
             }
             std::string rt = em.ty(f->ret);
             V v = em.expr(f->body.get(), 4);
