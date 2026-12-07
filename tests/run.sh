@@ -55,7 +55,7 @@ done
 # Programas de prueba: la salida (stdout y stderr) debe coincidir con el .txt.
 # Si hay un .entrada, es la entrada estándar; "// args: ..." da los argumentos y
 # "// entorno: ..." variables de entorno (como DUNA_TRACE=1).
-for f in tests/programas/*.duna; do
+for f in tests/programas/*.duna tests/lib/*.duna; do
     in="${f%.duna}.entrada"; [ -f "$in" ] || in=/dev/null
     args=$(sed -n 's|^// args: ||p' "$f")
     opts=$(sed -n 's|^// opciones: ||p' "$f")
@@ -74,7 +74,7 @@ esac
 # dunac jit: los ejemplos y los programas de prueba otra vez, compilados en memoria y
 # corridos dentro de dunac; deben dar exactamente lo mismo. Y los fallos en ejecución,
 # el mismo código de salida.
-for f in examples/*.duna tests/programas/*.duna; do
+for f in examples/*.duna tests/programas/*.duna tests/lib/*.duna; do
     exp="tests/salidas/$(basename "$f" .duna).txt"
     case "$f" in tests/*) exp="${f%.duna}.txt" ;; esac
     [ -f "$exp" ] || continue
@@ -173,7 +173,7 @@ if [ "$(./build/dunac run -march=native tests/programas/soa_paralelo.duna 2>&1)"
 # Formateador: el código ya formateado no cambia, y sin sangría se reconstruye.
 # (Con textos crudos `...` de varias líneas solo se prueba lo primero: su contenido
 # va tal cual y no se puede reconstruir.)
-for f in examples/*.duna examples/*/*.duna lib/*.duna tests/programas/*.duna tests/ventana/*.duna tests/gpu/*.duna tests/vivo/*.duna tutorial/*/*.duna tutorial/*/*/*.duna tutorial/*/*/*/*.duna; do
+for f in examples/*.duna examples/*/*.duna lib/*.duna tests/programas/*.duna tests/lib/*.duna tests/ventana/*.duna tests/gpu/*.duna tests/vivo/*.duna tutorial/*/*.duna tutorial/*/*/*.duna tutorial/*/*/*/*.duna; do
     [ -f "$f" ] || continue
     t=$(mktemp)
     sed -e 's/^[ \t]*//' "$f" > "$t"
