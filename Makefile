@@ -10,13 +10,23 @@ LLVM_LIBS := $(shell $(LLVM_CONFIG) --libs $(LLVM_COMPS) 2>/dev/null || $(LLVM_C
 LLVM_LD  := $(shell $(LLVM_CONFIG) --ldflags) $(LLVM_LIBS) $(shell $(LLVM_CONFIG) --system-libs 2>/dev/null)
 
 CXXFLAGS ?= -O2 -g
-CXXFLAGS += -std=c++17 -Wall -Wextra -Wno-unused-parameter -isystem $(LLVM_INC)
+CXXFLAGS += -std=c++17 -Wall -Wextra -Wno-unused-parameter
+# Los encabezados de LLVM van con -isystem (así -Wall no avisa de nada en ellos), salvo
+# que estén en una carpeta que el compilador ya busca por su cuenta: /usr/include (Arch,
+# Fedora), $PREFIX/include (Termux), /ucrt64/include (MSYS2). Repetirla con -isystem
+# cambia el orden de búsqueda y rompe los #include_next de <cstdlib>.
+CXX_INC := $(shell $(CXX) -xc++ -E -v - </dev/null 2>&1 | sed -n '/^\#include <\.\.\.>/,/^End/s/^ \([^ ]*\).*/\1/p')
+ifeq ($(OS),Windows_NT)
+else ifeq ($(filter $(realpath $(LLVM_INC)),$(realpath $(CXX_INC))),)
+CXXFLAGS += -isystem $(LLVM_INC)
+endif
 CFLAGS ?= -O2
 
 # Windows (MSYS2 UCRT64): el compilador es build/dunac.exe y el runtime no lleva -fPIC.
 ifeq ($(OS),Windows_NT)
 EXE := .exe
 RTFLAGS :=
+WINLIBS := -lws2_32 -lwinmm   # dunac lleva el runtime (para jit): Winsock y timeBeginPeriod
 else
 EXE :=
 RTFLAGS := -fPIC
@@ -34,7 +44,7 @@ NM ?= nm
 RTJIT_OBJ := build/obj/rtjit_duna_rt.o build/obj/rtjit_ventana.o build/obj/rtjit_sandstorm.o
 
 build/dunac$(EXE): $(OBJ) $(RTJIT_OBJ) build/obj/rtjit_simbolos.o
-	$(CXX) $(OBJ) $(RTJIT_OBJ) build/obj/rtjit_simbolos.o -o $@ $(LLVM_LD) -pthread -lm $(if $(EXE),,-ldl)
+	$(CXX) $(OBJ) $(RTJIT_OBJ) build/obj/rtjit_simbolos.o -o $@ $(LLVM_LD) -pthread -lm $(if $(EXE),$(WINLIBS),-ldl)
 
 build/obj/rtjit_%.o: runtime/%.c runtime/*.h runtime/*.inc | build/obj
 	$(CC) $(CFLAGS) -std=c11 -Wall -Wextra -DDUNA_JIT -Dmain=duna_rt_main -c $< -o $@
