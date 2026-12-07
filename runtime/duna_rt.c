@@ -398,19 +398,27 @@ void duna_scratch_keep(const Marca *m, const Guardar *g, int64_t k) {
     unsigned char *base = m->c ? (unsigned char *)m->c + HDR : NULL;
     // ¿Cada argumento es de esta vuelta? Lo de antes de la marca no se toca; uno que
     // empieza antes y crece más allá (acc + [x] en su lugar) sube el piso.
+    // Un argumento que ya está al principio de lo que se libera (justo en el piso
+    // del bloque marcado, o al principio del bloque más nuevo) se deja donde está: así
+    // un acumulador que crece en su lugar (acc + [x]) no se copia en cada vuelta.
     bool fresco[16];
+    int64_t en_cabeza = -1;
     if (k > 16) return;
     for (int64_t i = 0; i < k; i++) {
         fresco[i] = false;
         const unsigned char *p = g[i].v->p;
         size_t n = (size_t)(g[i].v->len * g[i].esz);
         if (!p || n == 0) continue;
+        if (head != m->c && p == (unsigned char *)head + HDR) {
+            en_cabeza = i;
+            continue;
+        }
         bool nuevo = false;
         for (Chunk *c = head; c && c != m->c; c = c->next)
             if (p >= (unsigned char *)c + HDR && p < (unsigned char *)c + HDR + c->cap) nuevo = true;
         if (!nuevo && base && p >= base && p < base + m->c->cap) {
             size_t off = (size_t)(p - base);
-            if (off >= m->used) nuevo = true;
+            if (off > m->used) nuevo = true;
             else if (off + n > piso) {
                 piso = round16(off + n);
                 cruza = i;
@@ -445,6 +453,12 @@ void duna_scratch_keep(const Marca *m, const Guardar *g, int64_t k) {
         head->next = m->c;
         head->used = 0;
         head->last_off = NO_LAST;
+        if (en_cabeza >= 0) {  // se queda al principio del bloque, y puede seguir creciendo
+            size_t n = (size_t)(g[en_cabeza].v->len * g[en_cabeza].esz);
+            head->used = round16((int64_t)n);
+            head->last_off = 0;
+            head->last_len = n;
+        }
     }
     if (m->c) {
         m->c->used = piso;
