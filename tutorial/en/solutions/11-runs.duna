@@ -1,0 +1,11 @@
+// Chapter 11, exercise 2. Each time it runs, it shows one more.
+arena Record {
+    data Runs: int = 0
+}
+
+init {
+    load Record from "counter.txt"
+    Runs = Runs + 1
+    print("times this program was run:", Runs)
+    unload Record to "counter.txt"
+}

@@ -1,0 +1,38 @@
+// Chapter 10, exercise 2.
+arena Input {
+    data Text: string = ""
+    data Step: int = 0
+    data Sum:  int = 0
+}
+
+process send_texts
+    on     tick(10ms)
+    update Step
+    write  Text
+= {
+    let texts = ["10", "x", "25", "seven", "5"]
+    Text = texts[Step]
+    Step = Step + 1
+    if Step == len(texts) { stop send_texts }
+}
+
+// If the text is not a number, try makes the activation fail and the sum
+// doesn't change; with on error continue, the process goes on with the next text.
+fn parse(t: string) !int = if t == "" { 0 } else { try int(t) }
+
+process add_up
+    on     each(Text)
+    update Sum
+= Sum + try parse(Text)
+
+process show
+    on   changed(Step)
+    read Step, Sum
+= if Step == 5 { print("sum:", Sum) }
+
+init {
+    load Input
+    start send_texts
+    start add_up on error continue
+    start show
+}

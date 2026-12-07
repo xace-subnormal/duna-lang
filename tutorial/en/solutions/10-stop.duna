@@ -1,0 +1,46 @@
+// Chapter 10, exercise 1. With the default policy, ship stops when the order
+// of 50 fails, and the order of 4 is no longer shipped. The program ends with
+// code 101.
+fn take_out(stock: int, n: int) !int =
+    if n > stock { error("not enough stock for {n}") } else { stock - n }
+
+arena Warehouse {
+    data Order:   int = 0
+    data Stock:   int = 10
+    data Shipped: int = 0
+    data Step:    int = 0
+}
+
+process receive
+    on     tick(10ms)
+    update Step
+    write  Order
+= {
+    let orders = [3, 50, 4]
+    Order = orders[Step]
+    Step = Step + 1
+    if Step == len(orders) { stop receive }
+}
+
+process ship
+    on     each(Order)
+    update Stock, Shipped
+= if Order > 0 {
+    Shipped = Shipped + 1
+    Stock = try take_out(Stock, Order)
+    print("shipped {Order}: {Stock} left")
+}
+
+process report
+    on   changed(Step)
+    read Step, Stock, Shipped
+= if Step == 3 {
+    print("stock {Stock}, shipped {Shipped}")
+}
+
+init {
+    load Warehouse
+    start receive
+    start ship
+    start report
+}

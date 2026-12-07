@@ -1,0 +1,1 @@
+count 4, sum 23.5, average 5.875

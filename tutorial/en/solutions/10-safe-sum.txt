@@ -1,0 +1,3 @@
+runtime error (process 'add_up'): line 21: "x" is not a whole number; the process keeps running
+runtime error (process 'add_up'): line 21: "seven" is not a whole number; the process keeps running
+sum: 40

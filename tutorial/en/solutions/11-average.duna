@@ -1,0 +1,30 @@
+// Chapter 11, exercise 1: dunac run 11-average.duna < 11-average.input
+arena Numbers {
+    data Amount: int = 0
+    data Sum:    float = 0.0
+}
+
+process read_number
+    on     each(Line)
+    read   Line
+    update Amount, Sum
+= {
+    let n = float(trim(Line)) else -1.0
+    if n != -1.0 or trim(Line) == "-1" {
+        Amount = Amount + 1
+        Sum = Sum + n
+    }
+}
+
+process final
+    on   when(InputEnd)
+    read InputEnd, Amount, Sum
+= if Amount == 0 { print("there were no numbers") } else {
+    print("count {Amount}, sum {Sum}, average {Sum / float(Amount)}")
+}
+
+init {
+    load Numbers
+    start read_number
+    start final
+}
