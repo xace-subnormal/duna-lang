@@ -300,7 +300,12 @@ void duna_fail(const DunaErr *e) {
 typedef struct Chunk {
     struct Chunk *next;
     size_t cap, used;
+    // La última reserva del bloque: dónde empieza y cuántos bytes se pidieron (sin
+    // redondear). Lo usa scratch_extend para agrandarla en su lugar.
+    size_t last_off, last_len;
 } Chunk;
+
+#define NO_LAST ((size_t)-1)
 
 #define HDR ((sizeof(Chunk) + 15) & ~(size_t)15)
 #define MAX_ARENAS 64
@@ -323,13 +328,19 @@ static void *bump(Chunk **head, size_t n) {
         *head = c = nc;
     }
     void *p = (unsigned char *)c + HDR + c->used;
+    c->last_off = c->used;
+    c->last_len = n;
     c->used += n;
     return p;
 }
 
 void *duna_alloc(int64_t a, int64_t bytes) {
     size_t n = ((size_t)(bytes > 0 ? bytes : 0) + 15) & ~(size_t)15;
-    if (a == 0) return bump(&scratch, n);
+    if (a == 0) {
+        void *p = bump(&scratch, n);
+        scratch->last_len = (size_t)(bytes > 0 ? bytes : 0);
+        return p;
+    }
     mu_lock(&arena_mu[a]);
     void *p = bump(&arena_head[a], n);
     mu_unlock(&arena_mu[a]);
@@ -347,6 +358,7 @@ static void chunks_reset(Chunk *c) {
     }
     c->next = NULL;
     c->used = 0;
+    c->last_off = NO_LAST;
 }
 
 static void scratch_reset(void) { chunks_reset(scratch); }
@@ -397,6 +409,22 @@ static void memory_report(void) {
 }
 
 static size_t round16(int64_t bytes) { return ((size_t)(bytes > 0 ? bytes : 0) + 15) & ~(size_t)15; }
+
+// a + b sin copiar a: si a es exactamente lo último que se reservó en la memoria
+// temporal de este hilo (mismo comienzo y mismo largo, así que no es un trozo de algo
+// más grande) y el bloque tiene lugar, la reserva crece en su lugar. Lo que había en a
+// no cambia: solo se escribe después de su final, donde no había nada. Convierte un
+// fold que va agregando (acc + [x], acc + "x") de cuadrático en lineal.
+static bool scratch_extend(const void *p, int64_t have, int64_t extra) {
+    Chunk *c = scratch;
+    if (!c || have <= 0 || extra <= 0 || c->last_off == NO_LAST) return false;
+    if ((const unsigned char *)p != (unsigned char *)c + HDR + c->last_off || (size_t)have != c->last_len) return false;
+    size_t nw = round16(have + extra);
+    if (c->last_off + nw > c->cap) return false;
+    c->used = c->last_off + nw;
+    c->last_len = (size_t)(have + extra);
+    return true;
+}
 
 // Si p es lo último que se reservó en la arena y hay espacio, lo agranda sin moverlo.
 static bool grow_in_place(int64_t a, void *p, size_t old, size_t nw) {
@@ -3196,13 +3224,59 @@ int64_t duna_str_cmp(const char *a, int64_t an, const char *b, int64_t bn) {
 }
 
 // len cuenta caracteres (puntos de código), no bytes.
+// Caracteres UTF-8 en 8 bytes: los que no son de continuación (10xxxxxx).
+static inline int64_t chars8(const char *p) {
+    uint64_t x;
+    memcpy(&x, p, 8);
+    uint64_t cont = (x & ~(x << 1) & 0x8080808080808080ull) >> 7;  // 1 por byte 10xxxxxx
+    // La multiplicación suma los 8 bytes en el más alto (sin depender de popcount).
+    return 8 - (int64_t)((cont * 0x0101010101010101ull) >> 56);
+}
+
 int64_t duna_str_chars(const char *p, int64_t n) {
-    int64_t k = 0;
-    for (int64_t i = 0; i < n; i++) k += ((unsigned char)p[i] & 0xC0) != 0x80;
+    int64_t k = 0, i = 0;
+    // De a 32 bytes: las continuaciones se acumulan byte a byte (cada byte suma a lo
+    // sumo 4 por vuelta) y se suman todas cada 60 vueltas, antes de que un byte desborde.
+    while (i + 32 <= n) {
+        uint64_t acc = 0;
+        int64_t vueltas = 0;
+        for (; i + 32 <= n && vueltas < 60; i += 32, vueltas++) {
+            uint64_t w[4];
+            memcpy(w, p + i, 32);
+            for (int j = 0; j < 4; j++) acc += (w[j] & ~(w[j] << 1) & 0x8080808080808080ull) >> 7;
+        }
+        // Cada byte vale hasta 240: se suman de a pares en carriles de 16 bits (hasta
+        // 480 cada uno) y la multiplicación junta los cuatro carriles (hasta 1920).
+        uint64_t pares = (acc & 0x00FF00FF00FF00FFull) + ((acc >> 8) & 0x00FF00FF00FF00FFull);
+        k += vueltas * 32 - (int64_t)((pares * 0x0001000100010001ull) >> 48);
+    }
+    for (; i + 8 <= n; i += 8) k += chars8(p + i);
+    for (; i < n; i++) k += ((unsigned char)p[i] & 0xC0) != 0x80;
     return k;
 }
 
+// El byte donde empieza el carácter número c (o n, si el texto tiene c caracteres),
+// contando desde el byte i, que es el comienzo del carácter número k. Avanza de a
+// 8 bytes mientras no se pase. -1 si el texto tiene menos de c caracteres.
+static int64_t char_byte(const char *p, int64_t n, int64_t i, int64_t k, int64_t c) {
+    // i puede quedar a mitad de un carácter: el paso de a uno saltea las continuaciones.
+    for (int64_t d; i + 8 <= n && k + (d = chars8(p + i)) <= c; i += 8) k += d;
+    for (; i < n; i++) {
+        if (((unsigned char)p[i] & 0xC0) != 0x80) {
+            if (k == c) return i;
+            k++;
+        }
+    }
+    return k == c ? n : -1;
+}
+
 void duna_str_concat(DunaStr *o, const char *a, int64_t an, const char *b, int64_t bn) {
+    if (scratch_extend(a, an, bn)) {
+        memmove((char *)a + an, b, (size_t)bn);
+        o->p = a;
+        o->len = an + bn;
+        return;
+    }
     char *d = scratch_bytes(an + bn);
     if (an) memcpy(d, a, (size_t)an);
     if (bn) memcpy(d + an, b, (size_t)bn);
@@ -3212,8 +3286,13 @@ void duna_str_concat(DunaStr *o, const char *a, int64_t an, const char *b, int64
 
 static int64_t find(const char *h, int64_t hn, const char *s, int64_t sn, int64_t from) {
     if (sn == 0) return from <= hn ? from : -1;
-    for (int64_t i = from; i + sn <= hn; i++)
-        if (h[i] == s[0] && memcmp(h + i, s, (size_t)sn) == 0) return i;
+    // memchr salta al próximo candidato (en la libc suele usar instrucciones vectoriales).
+    for (int64_t i = from; i + sn <= hn; i++) {
+        const char *q = memchr(h + i, s[0], (size_t)(hn - sn + 1 - i));
+        if (!q) return -1;
+        i = q - h;
+        if (memcmp(h + i, s, (size_t)sn) == 0) return i;
+    }
     return -1;
 }
 
@@ -3366,24 +3445,16 @@ void *duna_parse_float(const char *p, int64_t n, int64_t line, double *out) {
 
 // s[a:b] con posiciones en caracteres (como len). s[i] es s[i:i+1].
 void duna_str_slice(DunaStr *o, const char *p, int64_t n, int64_t lo, int64_t hi, bool toEnd, int64_t line) {
-    int64_t chars = duna_str_chars(p, n);
-    if (toEnd) hi = chars;
-    if (lo < 0 || hi > chars || lo > hi) {
+    // Solo se recorre hasta el carácter hi (antes se contaba el texto entero).
+    int64_t a = lo >= 0 ? char_byte(p, n, 0, 0, lo) : -1, b = -1;
+    if (a >= 0) b = toEnd ? n : hi >= lo ? char_byte(p, n, a, lo, hi) : -1;
+    if (b < 0) {
+        int64_t chars = duna_str_chars(p, n);
+        if (toEnd) hi = chars;
         char m[200];
         snprintf(m, sizeof m, M("línea %lld: posiciones %lld:%lld fuera de rango (el string tiene %lld caracteres)"),
                  (long long)line, (long long)lo, (long long)hi, (long long)chars);
         failure(m);
-    }
-    int64_t i = 0, c = 0, a = n, b = n;
-    for (; i <= n; i++) {
-        if (i == n || ((unsigned char)p[i] & 0xC0) != 0x80) {
-            if (c == lo && a == n) a = i;
-            if (c == hi) {
-                b = i;
-                break;
-            }
-            c++;
-        }
     }
     o->p = p + a;
     o->len = b - a;
@@ -3396,6 +3467,12 @@ int64_t duna_str_find(const char *h, int64_t hn, const char *s, int64_t sn) {
 }
 
 void duna_slice_concat(DunaSlice *o, const void *a, int64_t an, const void *b, int64_t bn, int64_t esz) {
+    if (scratch_extend(a, an * esz, bn * esz)) {
+        memmove((unsigned char *)a + an * esz, b, (size_t)(bn * esz));
+        o->p = (void *)a;
+        o->len = an + bn;
+        return;
+    }
     unsigned char *d = duna_alloc(0, (an + bn) * esz);
     if (an) memcpy(d, a, (size_t)(an * esz));
     if (bn) memcpy(d + an * esz, b, (size_t)(bn * esz));
@@ -3576,6 +3653,25 @@ void duna_map_merge(DunaSlice *o, const void *ap, int64_t an, const void *bp, in
     const unsigned char *a = ap, *b = bp;
     unsigned char *r = duna_alloc(0, (an + bn) * esz);
     int64_t i = 0, j = 0, k = 0;
+    // Pocas entradas nuevas en un diccionario grande (m with [k: v]): cada una se ubica
+    // con búsqueda binaria y lo de a que queda antes se copia de una vez. Comparar todo a
+    // contra b costaría an comparaciones; así son unas bn * log2(an).
+    int64_t lg = 1;
+    while ((1ll << lg) <= an) lg++;
+    if (bn * lg < an) {
+        for (; j < bn; j++) {
+            int64_t s = map_search(a + i * esz, an - i, esz, kd, b + j * esz);
+            int64_t pos = s < 0 ? -s - 1 : s;  // cuántas de las que quedan van antes
+            memcpy(r + k * esz, a + i * esz, (size_t)(pos * esz));
+            k += pos;
+            i += pos + (s >= 0);  // si la clave ya estaba, gana la de b
+            memcpy(r + k++ * esz, b + j * esz, (size_t)esz);
+        }
+        memcpy(r + k * esz, a + i * esz, (size_t)((an - i) * esz));
+        o->p = r;
+        o->len = k + an - i;
+        return;
+    }
     while (i < an || j < bn) {
         int c = i == an ? 1 : j == bn ? -1 : map_cmp(a + i * esz, b + j * esz, kd);
         if (c < 0) memcpy(r + k * esz, a + i++ * esz, (size_t)esz);

@@ -301,6 +301,11 @@ private:
     void condBr(const std::string& c, const std::string& a, const std::string& b) {
         emit("br i1 " + c + ", label %" + a + ", label %" + b);
     }
+    // xs + [a, b]: el literal de la derecha va en la pila, no en la memoria temporal.
+    // Así xs sigue siendo lo último reservado y duna_slice_concat puede agrandarlo en
+    // su lugar (un fold con acc + [x] queda lineal). La copia lo saca de la pila.
+    bool literalEnPila = false;
+
     std::string reservaLocal(const std::string& ty) {
         std::string r = "%v" + std::to_string(tmpN++);
         allocas += "  " + r + " = alloca " + ty + "\n";
@@ -1152,7 +1157,10 @@ Val CG::expr0(Expr* e) {
             Type el = e->ty.elem(0);
             size_t n = e->a.size();
             if (n == 0) return makeSlice("null", "0", el);
-            Val buf = op("call ptr @duna_alloc(i64 0, i64 " + std::to_string(n * sizeOf(el)) + ")", T_PTR);
+            bool enPila = literalEnPila && !e->isMap;
+            literalEnPila = false;  // solo este literal, no los que tenga adentro
+            Val buf = enPila ? Val{reservaLocal("[" + std::to_string(n) + " x " + lty(el) + "]"), T_PTR}
+                             : op("call ptr @duna_alloc(i64 0, i64 " + std::to_string(n * sizeOf(el)) + ")", T_PTR);
             for (size_t i = 0; i < n; i++) {
                 Val v = expr(e->a[i].get());
                 Val ep = elemPtr(el, buf.r, std::to_string(i));
@@ -1351,7 +1359,9 @@ Val CG::binary(Expr* e) {
                   e->ty);
     }
     Val l = expr(e->a[0].get());
+    literalEnPila = o == "+" && l.ty.k == TK::Slice && e->a[1]->k == EK::SliceLit;
     Val r = expr(e->a[1].get());
+    literalEnPila = false;
     if (l.ty.k == TK::RawPtr && (o == "+" || o == "-")) {
         Type et = l.ty.elem(0);
         if (r.ty.k == TK::RawPtr) {  // distancia en elementos

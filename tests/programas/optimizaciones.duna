@@ -1,0 +1,64 @@
+// Casos borde de las optimizaciones del runtime: índices y trozos de texto con
+// caracteres de varios bytes en todas las posiciones respecto de los bloques de 8
+// bytes, búsqueda, concatenación que agranda en su lugar (sin tocar alias ni trozos)
+// y diccionarios con pocas o muchas entradas nuevas.
+use text
+
+fn trozos(s: string) string = range(len(s) + 1) |> map(i => s[i:] + "|" + s[:i]) |> join(",")
+fn largo_mal(c: string, n: int) bool = {
+    let s = text.repeat(c, n)
+    len(s) != n * len(c) or (n > 0 and s[n * len(c) - 1] != c[len(c) - 1])
+}
+fn letras(s: string) string = range(len(s)) |> map(i => s[i]) |> join(".")
+
+init {
+    let bases = ["", "a", "ñ", "abcdefgh", "abcdefgñ", "ñabcdefg", "abcdefghñ", "ñññññññññ", "€𝄞aé€𝄞aé€𝄞aé", text.repeat("añ€𝄞", 20)]
+    print(bases |> map(s => len(s)))
+    print(bases |> map(s => letras(s)) |> join("\n"))
+    print(trozos("abcdefgñijklmnopq€rstuvwxyz𝄞"))
+    let largo = text.repeat("0123456789", 50) + "ñ" + text.repeat("abcdefghij", 50)
+    print(len(largo), largo[499:502], largo[500], largo[1000], largo[1000:], largo[:1])
+    print(find("ñandú y ñandú", "dú"), find("aaaab", "aab"), find("abc", ""), find("abc", "abcd"), find("x", "y"))
+    print(contains("hola mundo", "mundo"), contains("hola", "hola!"), split("a,,b,", ","), replace("aaa", "a", "bb"))
+    print(split("ñ€𝄞", ""), replace("ñañaña", "ña", "-"))
+
+    // len y el último carácter, para todos los largos hasta 2000 (cuenta de a 8 y de a 32 bytes).
+    let malos = ["a", "ñ", "€", "𝄞", "aé"] |> map(c => range(2000) |> filter(n => largo_mal(c, n)) |> count)
+    print("largos mal:", malos)
+
+    // Agrandar en su lugar: ni el alias ni un trozo cambian.
+    let xs = [1, 2, 3]
+    let ys = xs
+    let a = xs + [4]
+    let b = ys + [5]
+    let c = xs[0:2] + [9]
+    print(xs, ys, a, b, c, a + a, xs + xs)
+    let e: []int = []
+    print(range(300) |> fold(e, (acc, i) => acc + [i, i * 2]) |> sum)
+    let s = "abc"
+    let t = s + "d"
+    let u = s + "e"
+    let v = s[0:2] + "z"
+    print(s, t, u, v, t + t, s + s[1:])
+    print(range(500) |> fold("", (acc, i) => acc + "ñ") |> len)
+    let ws = range(5) |> map(i => "w{i}")
+    let zs = ws + ["x"]
+    print(ws, zs, ws + ["y"])
+
+    // Diccionarios: con pocas entradas nuevas usa búsqueda binaria; con muchas, mezcla.
+    let vacio: [int: int] = [:]
+    let m = range(200) |> fold(vacio, (m, i) => m with [(i * 37) % 211: i])
+    print(len(m), keys(m) |> sum, values(m) |> sum, m[0] else -1, m[37] else -1, m[210] else -1)
+    let m2 = m with [0: -1, 5: -5, 500: 1, -3: 3]
+    let m3 = m with [1000: 1]
+    let m4 = m with [-1000: 1]
+    print(len(m2), m2[0] else 9, m2[-3] else 9, m2[500] else 9, len(m3), m3[1000] else 9, len(m4), keys(m4)[0])
+    let grande = range(50) |> fold(vacio, (acc, i) => acc with [i: i])
+    let otro = range(40) |> fold(vacio, (acc, i) => acc with [i * 2: -i])
+    let todo = grande with [1: 100]
+    print(len(todo), todo[1] else 0, todo[2] else 0)
+    let palabras = ["sol", "luna", "sol", "mar", "luna", "sol", "árbol", "zeta", "abeja"]
+    let vs: [string: int] = [:]
+    print(palabras |> fold(vs, (m, w) => m with [w: (m[w] else 0) + 1]))
+    print(len(otro), otro[78] else 0, otro[1] else 7)
+}

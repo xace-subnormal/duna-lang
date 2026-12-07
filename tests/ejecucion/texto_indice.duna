@@ -1,0 +1,6 @@
+// espera: positions 3:4 out of range (the string has 3 characters)
+// Texto fuera de rango: el error dice las posiciones y cuántos caracteres hay.
+init {
+    let s = "abñ"
+    print(s[3])
+}
