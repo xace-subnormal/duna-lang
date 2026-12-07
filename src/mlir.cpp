@@ -69,6 +69,29 @@ public:
             if (f.ty.fallible || !(isIntK(f.ty.k) || isFloatK(f.ty.k))) return false;
         return true;
     }
+    // ¿Aparece el nombre n en e?
+    static bool mentions(Expr* e, const std::string& n) {
+        if (!e) return false;
+        if (e->k == EK::Name && e->s == n) return true;
+        for (auto& c : e->a)
+            if (mentions(c.get(), n)) return true;
+        for (auto& st : e->stmts)
+            if (mentions(st->e.get(), n)) return true;
+        return false;
+    }
+    // Un fold (acc, x) => acc ⊕ g(x) con ⊕ en +, *, min o max, en enteros (donde son
+    // asociativos y conmutativos, también al desbordar) y g sin acc.
+    static bool assocFold(Expr* f, const std::string& t) {
+        if ((t != "i64" && t != "i32" && t != "i8") || f->k != EK::Lambda || f->params.size() != 2) return false;
+        Expr* b = f->a[0].get();
+        bool op = (b->k == EK::Binary && (b->s == "+" || b->s == "*")) ||
+                  (b->k == EK::Call && !b->fn && !b->st && (b->s == "min" || b->s == "max") && b->a.size() == 2);
+        if (!op) return false;
+        const std::string& acc = f->params[0];
+        auto isAcc = [&](Expr* x) { return x->k == EK::Name && x->s == acc; };
+        Expr *l = b->a[0].get(), *r = b->a[1].get();
+        return (isAcc(l) && !mentions(r, acc)) || (isAcc(r) && !mentions(l, acc));
+    }
     static std::string sym(const std::string& s) { return "@\"" + s + "\""; }
     std::string fresh() { return "%v" + std::to_string(n++); }
     V op(const std::string& ins, const std::string& t, int ind) {
@@ -267,7 +290,15 @@ public:
             V s = stream(e->a[0].get(), ind);
             V init = expr(e->a[1].get(), ind);
             std::string t = ty(e->ty), r = fresh();
-            out += std::string(ind, ' ') + r + " = duna.fold " + s.r + ", " + init.r + " : " + s.ty + ", " + init.ty + " -> " + t + " ";
+            // Experimental: acc ⊕ g(x) en enteros, con ⊕ asociativo y conmutativo, se puede
+            // repartir entre hilos (--duna-lower lo vuelve a comprobar en el MLIR).
+            std::string attr;
+            if (experimental && assocFold(e->a[2].get(), t)) {
+                needExperimental("fold");
+                attr = " {parallel}";
+            }
+            out += std::string(ind, ' ') + r + " = duna.fold " + s.r + ", " + init.r + attr + " : " + s.ty + ", " + init.ty +
+                   " -> " + t + " ";
             region(e->a[2].get(), {t, s.ty.substr(13, s.ty.size() - 14)}, ind);
             return {r, t};
         }

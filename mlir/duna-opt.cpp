@@ -10,7 +10,9 @@
 //                  extremo del entero como neutro, y una cuenta para saber si el
 //                  flujo estaba vacío: entonces llaman a duna_panic_empty). Una
 //                  tubería puede empezar en un slice (duna.from): cada vuelta lee su
-//                  elemento con getelementptr + load.
+//                  elemento con getelementptr + load. Un fold marcado {parallel}
+//                  cuya región es acc ⊕ g(x) (⊕ en +, *, min, max de enteros) también
+//                  va en scf.parallel: g(x) por elemento, reducido con ⊕ desde su neutro.
 #include "mlir/Dialect/Arith/IR/Arith.h"
 #include "mlir/Dialect/Func/IR/FuncOps.h"
 #include "mlir/Dialect/LLVMIR/FunctionCallUtils.h"
@@ -165,6 +167,36 @@ struct LowerPass : PassWrapper<LowerPass, OperationPass<>> {
         b.create<LLVM::CallOp>(l, *fn, ValueRange{line, addr});
     }
 
+    // Experimental: un fold marcado {parallel} cuya región es acc ⊕ g(x), con ⊕ en
+    // addi, muli, min o max de enteros y acc usado solo ahí: devuelve la operación ⊕.
+    static Operation* assocCombiner(duna::FoldOp f) {
+        if (!f->hasAttr("parallel")) return nullptr;
+        Block& blk = f.getBody().front();
+        Value acc = blk.getArgument(0);
+        if (!isa<IntegerType>(acc.getType()) || !acc.hasOneUse()) return nullptr;
+        Operation* c = cast<duna::YieldOp>(blk.getTerminator()).getValue().getDefiningOp();
+        if (!c || c->getBlock() != &blk || *acc.getUsers().begin() != c) return nullptr;
+        if (!isa<arith::AddIOp, arith::MulIOp, arith::MinSIOp, arith::MaxSIOp, arith::MinUIOp, arith::MaxUIOp>(c))
+            return nullptr;
+        return c;
+    }
+    static bool combMin(Operation* c) { return isa<arith::MinSIOp, arith::MinUIOp>(c); }
+    static bool combExtremum(Operation* c) {
+        return isa<arith::MinSIOp, arith::MaxSIOp, arith::MinUIOp, arith::MaxUIOp>(c);
+    }
+    // El neutro de ⊕: 0 para +, 1 para *, el extremo opuesto para min/max.
+    static Value combNeutral(OpBuilder& b, Location l, Operation* c, Type t) {
+        if (isa<arith::AddIOp>(c)) return zero(b, l, t);
+        if (isa<arith::MulIOp>(c)) return b.create<arith::ConstantOp>(l, b.getIntegerAttr(t, 1));
+        return neutral(b, l, t, combMin(c));
+    }
+    // x ⊕ y (min/max con cmpi + select, que OpenMP reconoce como reducción).
+    static Value combine(OpBuilder& b, Location l, Operation* c, Value x, Value y) {
+        if (isa<arith::AddIOp>(c)) return b.create<arith::AddIOp>(l, x, y);
+        if (isa<arith::MulIOp>(c)) return b.create<arith::MulIOp>(l, x, y);
+        return pick(b, l, x, y, combMin(c));
+    }
+
     using Vals = SmallVector<Value, 2>;
 
     // Los valores del elemento v desde la etapa k (los filter son scf.if): `leaf` los
@@ -240,10 +272,12 @@ struct LowerPass : PassWrapper<LowerPass, OperationPass<>> {
             bool extremum = isa<duna::MinOp, duna::MaxOp>(t), isMin = isa<duna::MinOp>(t);
             Type i64 = b.getI64Type();
             auto fold = dyn_cast<duna::FoldOp>(t);
+            Operation* comb = fold ? assocCombiner(fold) : nullptr;
             // fold, y min/max de float, van en orden (scf.for): fold porque su función
-            // no tiene por qué ser asociativa; min/max de float porque la reducción de
-            // OpenMP no salta los NaN como minnum/maxnum.
-            if (fold || (extremum && isa<FloatType>(acc))) {
+            // no tiene por qué ser asociativa (salvo el experimental acc ⊕ g(x), que va
+            // en paralelo); min/max de float porque la reducción de OpenMP no salta los
+            // NaN como minnum/maxnum.
+            if ((fold && !comb) || (extremum && isa<FloatType>(acc))) {
                 Vals init;
                 if (fold) init = {fold.getInit()};
                 else init = {neutral(b, l, acc, isMin), zero(b, l, i64)};
@@ -268,7 +302,7 @@ struct LowerPass : PassWrapper<LowerPass, OperationPass<>> {
                 // sum/count: un acumulador que suma. min/max de enteros: el extremo y
                 // una cuenta (para saber si el flujo estaba vacío).
                 SmallVector<Type, 2> accs{acc};
-                Vals init{extremum ? neutral(b, l, acc, isMin) : zero(b, l, acc)};
+                Vals init{comb ? combNeutral(b, l, comb, acc) : extremum ? neutral(b, l, acc, isMin) : zero(b, l, acc)};
                 if (extremum) {
                     accs.push_back(i64);
                     init.push_back(zero(b, l, i64));
@@ -281,10 +315,15 @@ struct LowerPass : PassWrapper<LowerPass, OperationPass<>> {
                             nb, loc, stages, 0, i, accs,
                             [&](OpBuilder& ib, Value x) -> Vals {
                                 if (count) return {ib.create<arith::ConstantOp>(loc, ib.getI64IntegerAttr(1))};
+                                // acc ⊕ g(x) con acc = neutro: g(x).
+                                if (comb)
+                                    return {inlineBody(ib, fold.getBody(),
+                                                       SmallVector<Value, 2>{combNeutral(ib, loc, comb, acc), x})};
                                 if (extremum) return {x, ib.create<arith::ConstantOp>(loc, ib.getI64IntegerAttr(1))};
                                 return {x};
                             },
                             [&](OpBuilder& ib) -> Vals {
+                                if (comb) return {combNeutral(ib, loc, comb, acc)};
                                 if (extremum) return {neutral(ib, loc, acc, isMin), zero(ib, loc, i64)};
                                 return {zero(ib, loc, acc)};
                             });
@@ -293,11 +332,15 @@ struct LowerPass : PassWrapper<LowerPass, OperationPass<>> {
                             Block& rb = red.getReductions()[k].front();
                             OpBuilder rbld = OpBuilder::atBlockEnd(&rb);
                             Value x = rb.getArgument(0), y = rb.getArgument(1);
-                            Value r = extremum && k == 0 ? pick(rbld, loc, x, y, isMin) : add(rbld, loc, x, y);
+                            Value r = comb                     ? combine(rbld, loc, comb, x, y)
+                                      : extremum && k == 0 ? pick(rbld, loc, x, y, isMin)
+                                                           : add(rbld, loc, x, y);
                             rbld.create<scf::ReduceReturnOp>(loc, r);
                         }
                     });
                 result = par.getResult(0);
+                // El valor inicial del fold entra una sola vez: init ⊕ (⊕ de todos).
+                if (comb) result = combine(b, l, comb, fold.getInit(), result);
                 if (extremum) panicIfEmpty(b, l, t, par.getResult(1), isMin ? "min" : "max");
             }
             t->getResult(0).replaceAllUsesWith(result);
