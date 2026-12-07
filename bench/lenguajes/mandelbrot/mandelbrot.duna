@@ -1,0 +1,21 @@
+// El conjunto de Mandelbrot en 800 × 600 puntos, hasta 256 vueltas: la suma de las vueltas.
+const ANCHO = 800
+const ALTO = 600
+const VUELTAS = 256
+
+fn vueltas(cr: float, ci: float, zr: float, zi: float, k: int) int =
+    if k == VUELTAS or zr * zr + zi * zi > 4.0 {
+        k
+    } else {
+        vueltas(cr, ci, zr * zr - zi * zi + cr, 2.0 * zr * zi + ci, k + 1)
+    }
+
+fn punto(p: int) int = {
+    let x = p % ANCHO
+    let y = p / ANCHO
+    vueltas(-2.0 + 3.0 * float(x) / float(ANCHO), -1.0 + 2.0 * float(y) / float(ALTO), 0.0, 0.0, 0)
+}
+
+init {
+    print(range(ANCHO * ALTO) |> map(punto) |> sum)
+}

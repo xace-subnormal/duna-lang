@@ -1,0 +1,5 @@
+// Los números de 0 a 3 millones unidos con comas: el largo del texto y cuántos 7 tiene.
+init {
+    let s = range(3_000_000) |> map(i => str(i)) |> join(",")
+    print(len(s), len(split(s, "7")) - 1)
+}

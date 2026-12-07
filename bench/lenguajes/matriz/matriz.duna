@@ -1,0 +1,13 @@
+// El producto de dos matrices de 300 × 300, guardadas por filas en un slice.
+const N = 300
+
+init {
+    let a = range(N * N) |> map(p => float((p / N) * (p % N) % 7 + 1) / 7.0)
+    let b = range(N * N) |> map(p => float((p / N + 2 * (p % N)) % 5) / 5.0)
+    let c = range(N * N) |> map(p => {
+        let i = p / N
+        let j = p % N
+        range(N) |> fold(0.0, (s, k) => s + a[i * N + k] * b[k * N + j])
+    })
+    print(int((c |> fold(0.0, (s, v) => s + v)) * 1000.0))
+}

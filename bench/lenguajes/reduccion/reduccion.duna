@@ -1,0 +1,4 @@
+// Una suma de enteros sobre 100 millones de elementos.
+init {
+    print(range(100_000_000) |> map(i => i * 7919 % 1009) |> sum)
+}

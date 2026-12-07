@@ -1,0 +1,8 @@
+// La cadena de Collatz más larga que empieza por debajo de un millón. La clave
+// pasos * 1_000_000 + inicio da a la vez el largo y (en un empate) el inicio mayor.
+fn pasos(n: int, k: int) int = if n == 1 { k } else if n % 2 == 0 { pasos(n / 2, k + 1) } else { pasos(3 * n + 1, k + 1) }
+
+init {
+    let mejor = range(1, 1_000_000) |> map(i => pasos(i, 0) * 1_000_000 + i) |> max
+    print(mejor % 1_000_000, mejor / 1_000_000)
+}

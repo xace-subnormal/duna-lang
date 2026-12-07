@@ -1,0 +1,36 @@
+// Cuatro cuerpos que se atraen, 500 000 pasos. Cada cuerpo suma la atracción de los
+// demás en orden; después se mueven todos a la vez.
+type Cuerpo { x: float, y: float, z: float, vx: float, vy: float, vz: float, m: float }
+
+const DT = 0.001
+
+fn mover(cs: []Cuerpo, i: int) Cuerpo = {
+    let c = cs[i]
+    let a = range(len(cs)) |> filter(j => j != i) |> fold((0.0, 0.0, 0.0), (a, j) => {
+        let o = cs[j]
+        let dx = o.x - c.x
+        let dy = o.y - c.y
+        let dz = o.z - c.z
+        let d2 = dx * dx + dy * dy + dz * dz + 0.01
+        let f = o.m / (d2 * sqrt(d2))
+        (a.0 + dx * f, a.1 + dy * f, a.2 + dz * f)
+    })
+    let vx = c.vx + a.0 * DT
+    let vy = c.vy + a.1 * DT
+    let vz = c.vz + a.2 * DT
+    Cuerpo(c.x + vx * DT, c.y + vy * DT, c.z + vz * DT, vx, vy, vz, c.m)
+}
+
+fn simular(cs: []Cuerpo, k: int) []Cuerpo =
+    if k == 0 { cs } else { simular(range(len(cs)) |> map(i => mover(cs, i)), k - 1) }
+
+init {
+    let cs = [
+        Cuerpo(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 10.0),
+        Cuerpo(1.0, 0.0, 0.0, 0.0, 3.0, 0.0, 0.1),
+        Cuerpo(0.0, 2.0, 0.0, -2.2, 0.0, 0.1, 0.2),
+        Cuerpo(-3.0, 0.0, 0.5, 0.0, -1.8, 0.0, 0.05),
+    ]
+    let fin = simular(cs, 500_000)
+    print(int((fin |> map(c => c.x + c.y + c.z) |> fold(0.0, (s, v) => s + v)) * 1_000_000.0))
+}

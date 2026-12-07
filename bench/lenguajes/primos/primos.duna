@@ -1,0 +1,10 @@
+// Cuántos primos hay por debajo de 3 millones, probando divisores impares hasta la raíz.
+fn sin_divisor(n: int, d: int) bool =
+    if d * d > n { true } else if n % d == 0 { false } else { sin_divisor(n, d + 2) }
+
+fn es_primo(n: int) bool =
+    if n < 2 { false } else if n % 2 == 0 { n == 2 } else { sin_divisor(n, 3) }
+
+init {
+    print(range(3_000_000) |> filter(es_primo) |> count)
+}
