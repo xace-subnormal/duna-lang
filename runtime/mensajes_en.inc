@@ -120,3 +120,6 @@
 {"no pude convertir el sonido '%s': %s", "could not convert the sound '%s': %s"},
 {"línea %lld: no pude crear la carpeta '%s': %s", "line %lld: could not create the folder '%s': %s"},
 {"la ruta está vacía", "the path is empty"},
+{"  lanza de fondo", "  starts in the background"},
+{"  sigue calculando de fondo", "  still computing in the background"},
+{"  de fondo", "  from the background"},

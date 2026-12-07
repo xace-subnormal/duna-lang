@@ -1,0 +1,13 @@
+// espera: a background process cannot use connect
+arena A {
+    data R: int = 0
+}
+process calc
+    on    start
+    write R
+    background
+= connect("127.0.0.1", 80) else 0
+init {
+    load A
+    start calc
+}

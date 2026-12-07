@@ -498,9 +498,14 @@ void Parser::process(Program& P, bool isUnsafe) {
         } else if (accept("read")) nameList(Pr->reads);
         else if (accept("write")) nameList(Pr->writes);
         else if (accept("update")) nameList(Pr->updates);
-        else if (is("=")) break;
+        else if (cur().t == Tk::Ident && cur().s == "background") {  // no es palabra reservada
+            if (Pr->background) fail(cur().loc, M("'background' aparece dos veces"));
+            Pr->background = true;
+            Pr->bgLoc = cur().loc;
+            p++;
+        } else if (is("=")) break;
         else
-            fail(cur().loc, M("se esperaba on, read, write, update o '=', pero encontré ") + describe(cur()),
+            fail(cur().loc, M("se esperaba on, read, write, update, background o '=', pero encontré ") + describe(cur()),
                  M("la cabecera de un proceso declara su trigger y sus datos, y '=' inicia el cuerpo"));
     }
     p++;  // '='

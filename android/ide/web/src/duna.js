@@ -4,7 +4,7 @@ import { StreamLanguage } from "@codemirror/language";
 const palabras = (s) => new Set(s.split(/\s+/).filter(Boolean));
 
 const declaraciones = palabras("type arena data fn const extern process init use");
-const claves = palabras("on read write update load unload start stop let var unsafe with match try private as if else");
+const claves = palabras("on read write update background load unload start stop let var unsafe with match try private as if else");
 const operadores = palabras("and or not");
 const booleanos = palabras("true false");
 const tipos = palabras("int float bool string i32 u8 f32 i64 f64 soa");

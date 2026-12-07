@@ -323,6 +323,7 @@ private:
     const std::map<std::string, Type>* subst = nullptr;  // T → tipo, al revisar una versión
     void stmt(Stmt* s);
     void checkProcess(Process* pr);
+    void checkBackground();
     void graph();
 };
 
@@ -844,9 +845,24 @@ Slot* Sema::findSlot(const std::string& name, const std::string& qual, Loc l, bo
     return nullptr;
 }
 
+// Lo que puede hacer un proceso de fondo: imprimir (se muestra al publicar) y usar
+// archivos. Lo demás cambia el plan, las arenas o el estado global del runtime, y
+// tiene que correr en el hilo principal.
+static bool backgroundAllows(const std::string& what) {
+    static const std::set<std::string> ok = {"print",     "read_file",   "read_bytes", "list_dir",  "file_exists",
+                                             "write_file", "append_file", "make_dir",   "load_sound"};
+    return ok.count(what) > 0;
+}
+
 bool Sema::effects(Loc l, const std::string& what) {
     switch (C().k) {
         case CtxK::Proc:
+            if (C().proc->background && !backgroundAllows(what)) {
+                diag.error(l, M("un proceso de fondo no puede usar ") + what,
+                           M("start, stop, load, unload, exit, la red, el sonido y la ventana corren en el hilo principal; "
+                             "hazlo en otro proceso que reaccione al resultado"));
+                return false;
+            }
             if (what != "print") exclusive("usa " + what);
             return true;
         case CtxK::Init: return true;
@@ -1061,6 +1077,9 @@ Type Sema::ex_(Expr* e, const Type* want) {
             return ERR;
         case EK::Block: {
             if (e->isUnsafe) {
+                if (C().k == CtxK::Proc && C().proc->background)
+                    diag.error(e->loc, M("un proceso de fondo no puede usar unsafe"),
+                               M("no se puede saber qué toca el código de C desde otro hilo"));
                 C().unsafeDepth++;
                 exclusive("usa unsafe");
             }
@@ -2828,6 +2847,9 @@ void Sema::constCycles() {
 
 void Sema::checkProcess(Process* pr) {
     if (pr->isUnsafe) pr->exclusive = M("es unsafe");
+    if (pr->isUnsafe && pr->background)
+        diag.error(pr->bgLoc, M("un proceso de fondo no puede ser unsafe"),
+                   M("no se puede saber qué toca el código de C desde otro hilo"));
     std::map<Slot*, std::string> seen;
     auto list = [&](std::vector<NameRef>& L, const char* kind) {
         for (auto& r : L) {
@@ -3150,6 +3172,34 @@ static void addSystem(Program& P) {
     P.arenas.push_back(std::move(a));
 }
 
+// Un proceso de fondo publica en otra oleada lo que calculó con los valores de cuando
+// se lanzó. Si otro proceso escribiera los mismos datos en el medio, esa escritura se
+// perdería: por eso tiene que ser el único que los escribe.
+void Sema::checkBackground() {
+    for (auto& pr : P.procs) {
+        if (!pr->background) continue;
+        for (auto* L : {&pr->reads, &pr->writes, &pr->updates})
+            for (auto& r : *L)
+                if (r.slot && r.slot->soa)
+                    diag.error(r.loc, M("un proceso de fondo todavía no admite datos soa"),
+                               M("lee o escribe una copia que no sea soa"));
+        for (auto* L : {&pr->writes, &pr->updates})
+            for (auto& r : *L) {
+                if (!r.slot) continue;
+                if (r.slot->arena->isSystem) {
+                    diag.error(r.loc, M("un proceso de fondo no puede escribir '") + r.name + "'",
+                               M("los datos del sistema los publica el hilo principal; escribe un dato propio y "
+                                 "dibújalo desde otro proceso"));
+                    continue;
+                }
+                for (auto& q : P.procs)
+                    if (q.get() != pr.get() && q->writable.count(r.slot))
+                        diag.error(r.loc, "'" + r.name + M("' también lo escribe el proceso '") + q->name + "'",
+                                   M("un proceso de fondo tiene que ser el único que escribe sus datos"));
+            }
+    }
+}
+
 void Sema::run() {
     addSystem(P);
     // Registro de nombres
@@ -3285,6 +3335,7 @@ void Sema::run() {
 
     for (auto& F : P.fns) checkFn(F.get());
     for (auto& pr : P.procs) checkProcess(pr.get());
+    checkBackground();
 
     if (P.init) {
         pushCtx(CtxK::Init);

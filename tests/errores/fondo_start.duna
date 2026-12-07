@@ -1,0 +1,21 @@
+// espera: a background process cannot use start
+arena A {
+    data P: int = 1
+    data R: int = 0
+}
+process calc
+    on     changed(P)
+    read   P
+    write  R
+    background
+= {
+    start otro
+    P * 2
+}
+process otro
+    on start
+= print("hola")
+init {
+    load A
+    start calc
+}

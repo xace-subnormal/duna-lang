@@ -151,6 +151,8 @@ extern void duna_program_init(void);
 #define FLAG_EXCLUSIVE 1
 #define FLAG_START 2  // on start: corre cada vez que arranca
 #define FLAG_NEXT 4   // on next: corre de nuevo apenas termina su oleada
+#define FLAG_BACKGROUND 8  // background: calcula en otro hilo y publica en su propia oleada
+#define FLAG_REPEAT 16     // changed, when o start: un pedido mientras calcula de fondo se repite al terminar
 enum { ON_ERROR_STOP, ON_ERROR_CONTINUE, ON_ERROR_EXIT };
 
 // Con -DDUNA_HELGRIND la sincronización se describe a Helgrind mediante anotaciones
@@ -349,12 +351,18 @@ static void chunks_reset(Chunk *c) {
 
 static void scratch_reset(void) { chunks_reset(scratch); }
 
+// Cuántas veces se cargó o descargó cada arena: un trabajo de fondo no publica si
+// una de sus arenas cambió mientras calculaba.
+static uint64_t arena_gen[MAX_ARENAS];
+
 void duna_arena_load(int64_t a) {
+    arena_gen[a]++;
     chunks_reset(arena_head[a]);
     loaded_mask |= 1ull << a;
 }
 
 void duna_arena_unload(int64_t a) {
+    arena_gen[a]++;
     Chunk *c = arena_head[a];
     while (c) {
         Chunk *nx = c->next;
@@ -506,6 +514,12 @@ static int64_t *next_tick;
 static int64_t wave_ms;  // instante de la oleada actual (ms desde que arrancó el programa)
 
 static int64_t now_ms(void) { return (int64_t)(now() * 1000.0); }
+// ---- procesos de fondo: a lo sumo un trabajo en curso por proceso
+typedef struct Job Job;
+static Job **bg_job;          // por proceso: su trabajo en curso, o NULL
+static bool *bg_again;        // por proceso: llegó otro pedido mientras calculaba
+static bool *bg_force;        // por proceso: relanzar sin volver a revisar su when
+static char *bg_note;         // para la traza: 1 lanzó, 2 seguía ocupado, 3 publicó
 static int64_t *on_error;     // política del supervisor por proceso
 static int64_t *nfailed;      // fallos de la última ejecución
 static Buf *errbufs;          // mensajes de error de la última ejecución
@@ -632,7 +646,7 @@ static bool arenas_ok(int64_t i) { return (duna_proc_arenas[i] & loaded_mask) ==
 // ¿Hay procesos con on next listos para otra oleada?
 static bool next_ready(void) {
     for (int64_t i = 0; i < duna_nprocs; i++)
-        if ((duna_proc_flags[i] & FLAG_NEXT) && enabled[i] && arenas_ok(i)) return true;
+        if ((duna_proc_flags[i] & FLAG_NEXT) && enabled[i] && arenas_ok(i) && !bg_job[i]) return true;
     return false;
 }
 
@@ -665,7 +679,9 @@ static bool run_once(int64_t i) {
     fail_jmp = &jb;
     if (DUNA_SETJMP(jb) == 0) {
         bool run = true;
-        if (duna_guards[i]) {
+        if (bg_force[i]) {
+            bg_force[i] = false;  // el when ya se cumplió mientras el trabajo anterior calculaba
+        } else if (duna_guards[i]) {
             // when(cond): solo se activa cuando la condición pasa de falsa a verdadera.
             bool v = duna_guards[i]();
             scratch_reset();
@@ -698,8 +714,10 @@ static void run_proc(int64_t i, bool buffered) {
     if (k < 0) {
         run_once(i);
     } else {
-        // on each: una activación por cada valor en la cola, en orden.
-        while (queue_pop(&queues[k], &queues[k].cur, &queues[k].curcap)) {
+        // on each: una activación por cada valor en la cola, en orden. Un proceso de
+        // fondo toma un evento por trabajo: los demás esperan en la cola.
+        bool bg = duna_proc_flags[i] & FLAG_BACKGROUND;
+        while (!(bg && bg_job[i]) && queue_pop(&queues[k], &queues[k].cur, &queues[k].curcap)) {
             memcpy(duna_each_buf[k], queues[k].cur, (size_t)duna_each_size[k]);
             *duna_each_base[k] = queues[k].cur;
             if (!run_once(i) && on_error[i] != ON_ERROR_CONTINUE) break;
@@ -733,6 +751,10 @@ static void trace_run(int64_t i) {
     if (nruns[i] > 1) fprintf(stderr, M("  ×%lld"), (long long)nruns[i]);
     if (!nruns[i] && !failed)
         fprintf(stderr, "%s", last[i] ? M("  when: ya era verdadero, no corre") : M("  when: falso, no corre"));
+    if (bg_note[i] == 1) fprintf(stderr, "%s", M("  lanza de fondo"));
+    else if (bg_note[i] == 2) fprintf(stderr, "%s", M("  sigue calculando de fondo"));
+    else if (bg_note[i] == 3) fprintf(stderr, "%s", M("  de fondo"));
+    bg_note[i] = 0;
     if (failed) fprintf(stderr, "%s", M("  falló, no publica"));
     else if (trbufs[i].len) fprintf(stderr, M("  cambia:%.*s"), (int)trbufs[i].len, trbufs[i].p);
     fputc('\n', stderr);
@@ -930,10 +952,16 @@ static void run_parallel(const int64_t *items, int64_t n) {
 
 static int64_t *par_items, *exc_items;
 
+static void run_passes(void);
+
 static void run_waves(void) {
-    long passes = 0;
     wave_no++;
     wave_shown = false;
+    run_passes();
+}
+
+static void run_passes(void) {
+    long passes = 0;
     for (;;) {
         wave_pass = passes + 1;
         int64_t i = 0;
@@ -942,7 +970,8 @@ static void run_waves(void) {
             for (; i < duna_nprocs && duna_proc_level[i] == lvl; i++) {
                 if (!atomic_exchange(&pending[i], false)) continue;
                 if (!enabled[i] || !arenas_ok(i)) continue;
-                if (duna_proc_flags[i] & FLAG_EXCLUSIVE) exc_items[ne++] = i;
+                // Lanzar un trabajo de fondo es corto y toca el estado del runtime: en el hilo principal.
+                if (duna_proc_flags[i] & (FLAG_EXCLUSIVE | FLAG_BACKGROUND)) exc_items[ne++] = i;
                 else par_items[np++] = i;
             }
             if (np >= 2 && nthreads > 1) run_parallel(par_items, np);
@@ -1829,15 +1858,215 @@ static void vivo_recargar(void) {
     exit(0);
 }
 
+// ---------------------------------------------------------------- procesos de fondo
+// Al activarse, el proceso copia en un registro lo que lee (en la oleada, en el hilo
+// principal) y el cálculo corre en un hilo propio, con su propia memoria. El
+// resultado es un evento externo más: el hilo principal lo publica en una oleada
+// propia. Con DUNA_BACKGROUND=wait (o DUNA_THREADS=1) el cálculo corre enseguida, en
+// el mismo hilo, y se publica en la oleada siguiente: el programa es determinista.
+
+typedef void (*BgFn)(void *);
+struct Job {
+    int64_t proc;
+    void *rec;               // las copias de lo que lee y lo que escribió
+    BgFn calc, commit;
+    Chunk *mem;              // memoria del trabajo: las copias y lo que calcula
+    Buf out;                 // lo que imprimió (se muestra al publicar)
+    bool failed;
+    char msg[320];
+    uint64_t gen[MAX_ARENAS];
+    Job *next;
+};
+
+static Job *bg_head, *bg_tail;  // trabajos terminados, en orden
+static pthread_mutex_t bg_mu = PTHREAD_MUTEX_INITIALIZER;
+static int bg_running;          // lanzados y todavía sin publicar (solo el hilo principal)
+static bool bg_wait;            // modo determinista
+static _Thread_local Chunk *bg_saved_scratch;
+#ifndef _WIN32
+static int bg_pipe[2] = {-1, -1};  // un hilo terminó: despierta al poll
+#endif
+
+static void bg_setup(void) {
+    const char *w = getenv("DUNA_BACKGROUND"), *h = getenv("DUNA_THREADS");
+    bg_wait = (w && strcmp(w, "wait") == 0) || (h && atol(h) == 1);
+#ifndef _WIN32
+    if (!bg_wait) {
+        bool any = false;
+        for (int64_t i = 0; i < duna_nprocs; i++) any = any || (duna_proc_flags[i] & FLAG_BACKGROUND);
+        if (any && pipe(bg_pipe) != 0) bg_wait = true;
+        if (any && !bg_wait) {
+            fcntl(bg_pipe[0], F_SETFL, fcntl(bg_pipe[0], F_GETFL) | O_NONBLOCK);
+            fcntl(bg_pipe[1], F_SETFL, fcntl(bg_pipe[1], F_GETFL) | O_NONBLOCK);
+        }
+    }
+#endif
+}
+
+// Empieza un trabajo: devuelve dónde copiar lo que lee, o NULL si el proceso ya
+// tiene uno en curso. Lo que se reserva hasta duna_bg_launch va a la memoria del trabajo.
+void *duna_bg_begin(int64_t i, int64_t size) {
+    if (bg_job[i]) {
+        // changed, when y start: al terminar, otra vez con los valores nuevos. Los
+        // ticks solos se saltan, como los atrasados; each espera en su cola.
+        if (duna_proc_flags[i] & FLAG_REPEAT) bg_again[i] = true;
+        bg_note[i] = 2;
+        return NULL;
+    }
+    bg_note[i] = 1;
+    Job *j = calloc(1, sizeof(Job));
+    if (!j) fatal(M("sin memoria"));
+    j->proc = i;
+    bg_job[i] = j;
+    bg_saved_scratch = scratch;
+    scratch = NULL;
+    j->rec = duna_alloc(0, size);
+    return j->rec;
+}
+
+static void bg_calc(Job *j) {
+    Chunk *saved = scratch;
+    Buf *saved_out = tl_out;
+    int64_t saved_cur = current;
+    duna_jmp_buf jb, *saved_jmp = fail_jmp;
+    scratch = j->mem;
+    tl_out = &j->out;
+    current = j->proc;
+    fail_jmp = &jb;
+    if (DUNA_SETJMP(jb) == 0) {
+        j->calc(j->rec);
+    } else {
+        j->failed = true;
+        snprintf(j->msg, sizeof j->msg, "%s", fail_msg);
+    }
+    j->mem = scratch;
+    scratch = saved;
+    tl_out = saved_out;
+    current = saved_cur;
+    fail_jmp = saved_jmp;
+}
+
+static void bg_finish(Job *j) {
+    mu_lock(&bg_mu);
+    if (bg_tail) bg_tail->next = j;
+    else bg_head = j;
+    bg_tail = j;
+    mu_unlock(&bg_mu);
+#ifndef _WIN32
+    if (bg_pipe[1] >= 0) {
+        char c = 1;
+        ssize_t w = write(bg_pipe[1], &c, 1);  // si el pipe está lleno, ya hay un aviso pendiente
+        (void)w;
+    }
+#endif
+}
+
+static void *bg_thread(void *arg) {
+    Job *j = arg;
+    bg_calc(j);
+    bg_finish(j);
+    return NULL;
+}
+
+void duna_bg_launch(int64_t i, void *rec, void *calc, void *commit) {
+    Job *j = bg_job[i];
+    (void)rec;
+    j->calc = (BgFn)calc;
+    j->commit = (BgFn)commit;
+    j->mem = scratch;
+    scratch = bg_saved_scratch;
+    memcpy(j->gen, arena_gen, sizeof arena_gen);
+    bg_running++;
+    if (!bg_wait) {
+        pthread_t th;
+        if (pthread_create(&th, NULL, bg_thread, j) == 0) {
+            pthread_detach(th);
+            return;
+        }
+    }
+    bg_calc(j);  // modo determinista (o no se pudo crear el hilo)
+    bg_finish(j);
+}
+
+static void bg_free(Job *j) {
+    for (Chunk *c = j->mem; c;) {
+        Chunk *nx = c->next;
+        free(c);
+        c = nx;
+    }
+    free(j->out.p);
+    free(j);
+}
+
+// Publica un trabajo terminado, en una oleada propia. Devuelve false si no había ninguno.
+static bool bg_commit(void) {
+    mu_lock(&bg_mu);
+    Job *j = bg_head;
+    if (j) {
+        bg_head = j->next;
+        if (!bg_head) bg_tail = NULL;
+    }
+    mu_unlock(&bg_mu);
+    if (!j) return false;
+    int64_t i = j->proc;
+    bg_running--;
+    bg_job[i] = NULL;
+    // Si el proceso se detuvo o una de sus arenas se cargó o descargó mientras
+    // calculaba, el resultado ya no corresponde: se descarta, sin error.
+    bool valid = enabled[i] && arenas_ok(i);
+    for (int64_t a = 0; valid && a < MAX_ARENAS; a++)
+        if ((duna_proc_arenas[i] >> a & 1) && j->gen[a] != arena_gen[a]) valid = false;
+    wave_ms = now_ms();
+    if (tracing) snprintf(wave_cause, sizeof wave_cause, "background %s", duna_proc_names[i]);
+    wave_no++;
+    wave_shown = false;
+    wave_pass = 1;
+    if (valid) {
+        buf_add(&outbufs[i], j->out.p ? j->out.p : "", j->out.len);
+        current = i;
+        nruns[i]++;
+        bg_note[i] = 3;
+        if (j->failed) {
+            nfailed[i]++;
+            const char *const what[] = {M("el proceso se detiene"), M("el proceso sigue activo"), M("el programa termina")};
+            buf_printf(&errbufs[i], M("error en tiempo de ejecución (proceso '%s'): %s; %s\n"), duna_proc_names[i], j->msg,
+                       what[on_error[i]]);
+        } else {
+            j->commit(j->rec);
+        }
+        current = -1;
+        after_run(i);
+    }
+    bg_free(j);
+    // El pedido siguiente, si llegó alguno mientras calculaba.
+    if (enabled[i]) {
+        if (proc_each[i] >= 0) {
+            Queue *q = &queues[proc_each[i]];
+            mu_lock(&q->mu);
+            bool more = q->head < q->len;
+            mu_unlock(&q->mu);
+            if (more) atomic_store(&pending[i], true);
+        } else if (bg_again[i]) {
+            atomic_store(&pending[i], true);
+            bg_force[i] = true;
+        }
+    }
+    bg_again[i] = false;
+    run_passes();
+    return true;
+}
+
 static void event_loop(void) {
     start_input();
     for (;;) {
+        // Un trabajo de fondo terminado empieza su propia oleada, antes que lo demás.
+        if (bg_commit()) continue;
         net_pendientes();
         double best = INFINITY;
         for (int64_t i = 0; i < duna_nprocs; i++)
             if (enabled[i] && duna_tick_ms[i] > 0 && arenas_ok(i) && (double)next_tick[i] / 1000.0 < best)
                 best = (double)next_tick[i] / 1000.0;
-        pollfd_t fds[3 + MAX_CLIENTS];
+        pollfd_t fds[4 + MAX_CLIENTS];
         int nfds = 0, in_ix = -1, ls_ix = -1, cl0 = 0, vivo_ix = -1;
         if (input_open) fds[in_ix = nfds++] = (pollfd_t){input_fd(), POLLIN, 0};
         if (listen_fd != BAD_SOCK) fds[ls_ix = nfds++] = (pollfd_t){listen_fd, POLLIN, 0};
@@ -1851,9 +2080,14 @@ static void event_loop(void) {
         // Mientras suena algo, el programa no termina (se revisa cada 50 ms).
         double sonando = vt_sonando();
         if (sonando > 0 && now() + (sonando < 0.05 ? sonando : 0.05) < best) best = now() + (sonando < 0.05 ? sonando : 0.05);
-        if (best == INFINITY && nfds == 0 && !siguiente) break;  // nada más que esperar
+        if (best == INFINITY && nfds == 0 && !siguiente && bg_running == 0) break;  // nada más que esperar
+        int bg_ix = -1;
 #ifndef _WIN32
         if (vivo_dir) fds[vivo_ix = nfds++] = (pollfd_t){vivo_pipe[0], POLLIN, 0};
+        if (bg_running > 0 && bg_pipe[0] >= 0) fds[bg_ix = nfds++] = (pollfd_t){bg_pipe[0], POLLIN, 0};
+#else
+        // Sin pipe en WSAPoll: mientras haya trabajos de fondo, se revisa cada 2 ms.
+        if (bg_running > 0 && (best == INFINITY || best > now() + 0.002)) best = now() + 0.002;
 #endif
         fflush(stdout);
         int timeout = -1;
@@ -1871,6 +2105,15 @@ static void event_loop(void) {
         if (r < 0 && errno != EINTR) fatal(M("poll falló"));
 #endif
         if (r > 0 && vivo_ix >= 0 && fds[vivo_ix].revents) vivo_recargar();
+#ifndef _WIN32
+        if (r > 0 && bg_ix >= 0 && fds[bg_ix].revents) {
+            char drain[64];
+            while (read(bg_pipe[0], drain, sizeof drain) > 0) {
+            }
+        }
+#else
+        (void)bg_ix;
+#endif
         if (r > 0) {
             if (in_ix >= 0 && fds[in_ix].revents) read_input();
             if (ls_ix >= 0 && fds[ls_ix].revents) accept_client();
@@ -1914,7 +2157,7 @@ static void event_loop(void) {
             int n = 0;
             if (tracing) snprintf(wave_cause, sizeof wave_cause, "next");
             for (int64_t k = 0; k < duna_nprocs; k++) {
-                if (!(duna_proc_flags[k] & FLAG_NEXT) || !enabled[k] || !arenas_ok(k)) continue;
+                if (!(duna_proc_flags[k] & FLAG_NEXT) || !enabled[k] || !arenas_ok(k) || bg_job[k]) continue;
                 atomic_store(&pending[k], true);
                 if (tracing) {
                     size_t l = strlen(wave_cause);
@@ -2779,6 +3022,11 @@ int main(int argc, char **argv) {
     errbufs = calloc(n, sizeof(Buf));
     on_error = calloc(n, sizeof(int64_t));
     nfailed = calloc(n, sizeof(int64_t));
+    bg_job = calloc(n, sizeof(Job *));
+    bg_again = calloc(n, sizeof(bool));
+    bg_force = calloc(n, sizeof(bool));
+    bg_note = calloc(n, 1);
+    bg_setup();
     proc_each = malloc(n * sizeof(int64_t));
     for (size_t i = 0; i < n; i++) proc_each[i] = -1;
     queues = calloc(duna_neach > 0 ? (size_t)duna_neach : 1, sizeof(Queue));

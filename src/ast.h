@@ -187,6 +187,8 @@ struct Process {
     std::vector<NameRef> reads, writes, updates;
     ExprP body;
     bool isUnsafe = false;
+    bool background = false;  // calcula en su propio hilo, sobre una copia de lo que lee
+    Loc bgLoc;
 
     // Rellenado por sema
     std::set<Slot*> readable, writable, trigSlots, usedRead, usedWrite;

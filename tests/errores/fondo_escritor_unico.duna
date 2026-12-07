@@ -1,0 +1,18 @@
+// espera: a background process must be the only one that writes its data
+arena A {
+    data R: int = 0
+}
+process calc
+    on    start
+    write R
+    background
+= 1
+process otro
+    on    tick(1s)
+    write R
+= 2
+init {
+    load A
+    start calc
+    start otro
+}

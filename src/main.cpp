@@ -278,6 +278,8 @@ static void plan(Program& P) {
         names("update", pr->updates);
         printf("  %-16s on %-22s %s\n", pr->name.c_str(), on.c_str(), rw.c_str());
         if (!pr->exclusive.empty()) printf(M("  %-16s ↳ corre solo: %s\n"), "", pr->exclusive.c_str());
+        if (pr->background)
+            printf(M("  %-16s ↳ de fondo: calcula en otro hilo y publica en su propia oleada\n"), "");
         // Un load publica todos los datos de la arena: los procesos que despierta y que
         // en el plan van antes de este ya pasaron, así que corren en una segunda pasada
         // de la misma oleada.

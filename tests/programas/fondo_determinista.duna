@@ -1,0 +1,76 @@
+// entorno: DUNA_BACKGROUND=wait
+// Procesos de fondo en modo determinista: cada trabajo corre al lanzarse y se
+// publica en la oleada siguiente. Con hilos, changed juntaría los pedidos.
+type Item { nombre: string, tags: []string }
+
+arena A {
+    data Vueltas:  int = 0
+    data Pedido:   int = 0
+    data Evento:   Item = Item("", [])
+    data Hechos:   []string = []
+    data Juntados: []int = []
+    data Contador: int = 0
+    data N:        int = 0
+}
+
+process emitir
+    on     tick(1ms)
+    update Vueltas
+    write  Pedido, Evento
+= {
+    Vueltas = Vueltas + 1
+    if Vueltas <= 5 {
+        Pedido = Vueltas
+        Evento = Item("ev{Vueltas}", range(Vueltas) |> map(i => "t{i}"))
+    }
+}
+
+process por_changed
+    on     changed(Pedido)
+    read   Pedido
+    update Juntados
+    background
+= Juntados + [Pedido]
+
+process por_each
+    on     each(Evento)
+    read   Evento
+    update Hechos
+    background
+= {
+    if len(Evento.nombre) > 0 { print("de fondo:", Evento.nombre) }
+    let todas = join(Evento.tags, "")
+    Hechos + ["{Evento.nombre}:{todas}"]
+}
+
+process por_when
+    on     when(Vueltas >= 3)
+    update Contador
+    background
+= Contador + 10
+
+process falla
+    on     changed(Pedido)
+    read   Pedido
+    write  N
+    background
+= if Pedido == 2 { error("falla a propósito con {Pedido}") } else { Pedido }
+
+process fin
+    on   when(Vueltas >= 8)
+    read Hechos, Juntados, Contador, N
+= {
+    print(Hechos)
+    print(Juntados, Contador, N)
+    exit()
+}
+
+init {
+    load A
+    start emitir
+    start por_changed
+    start por_each
+    start por_when
+    start falla on error continue
+    start fin
+}

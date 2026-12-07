@@ -1,0 +1,9 @@
+// espera: a background process cannot write 'Screen'
+process pinta
+    on     start
+    update Screen
+    background
+= Screen
+init {
+    start pinta
+}

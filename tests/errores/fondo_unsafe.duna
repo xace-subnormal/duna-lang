@@ -1,0 +1,14 @@
+// espera: a background process cannot use unsafe
+extern fn abs(x: i32) i32
+arena A {
+    data R: int = 0
+}
+process calc
+    on    start
+    write R
+    background
+= unsafe { int(abs(i32(-3))) }
+init {
+    load A
+    start calc
+}

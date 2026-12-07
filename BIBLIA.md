@@ -404,8 +404,8 @@ línea a una conexión, `broadcast(text)` a todos los clientes aceptados (no a l
 salientes) y `disconnect(client)` cierra una (entre oleadas). No hay TLS: para
 `https` hace falta una biblioteca de C con `extern fn`. Un programa no puede leer
 `Line` y `Key` a la vez. Mientras haya entrada por leer, un puerto o una conexión
-abierta, ticks activos, procesos con `next` o un sonido sonando, el programa sigue
-corriendo.
+abierta, ticks activos, procesos con `next`, trabajos de fondo sin publicar o un
+sonido sonando, el programa sigue corriendo.
 
 ```
 process pedir
@@ -673,6 +673,53 @@ segundas pasadas, intercalados con lo que imprime el programa:
 Un proceso trabaja sobre copias locales de los datos que escribe (y al leerlos ve
 sus propias escrituras). Al terminar, publica todos sus cambios juntos. Nadie ve un
 estado a medias, y si el proceso falla no publica nada.
+
+### Procesos de fondo
+
+Una oleada lenta frena todo: mientras corre, no se atienden teclas, líneas, red ni
+cuadros. Un proceso con `background` en la cabecera calcula **en su propio hilo**,
+y el resto del programa sigue con sus oleadas:
+
+```
+process generar_nivel
+    on     changed(PedidoNivel)
+    read   PedidoNivel
+    write  Nivel
+    background
+= generar(PedidoNivel)
+```
+
+- **Lee una copia.** Al activarse, en su oleada, copia lo que lee (y lo que
+  escribe, para `update`). Lo que publiquen los demás mientras calcula no lo ve.
+  Copiar es barato (unos 0,8 ms por cada 8 MB contiguos), pero no gratis.
+- **Publica en su propia oleada.** El resultado es un evento externo más
+  (`DUNA_TRACE` la muestra como `background generar_nivel`): se publica entero, de
+  una vez, como cualquier proceso, y despierta a los que dependen de él.
+- **Un trabajo a la vez por proceso.** Lo que llega mientras calcula lo decide
+  su trigger: con `changed`, `when` y `start`, al terminar se lanza otro con los
+  valores nuevos (los pedidos intermedios se juntan); con `each`, los eventos
+  esperan en la cola y se procesan en orden; los `tick` se saltan, como los
+  atrasados. `next` vuelve a lanzarse apenas publica.
+- **Fallos:** se informan en la oleada del resultado, con la política de `on error`.
+- **Se descarta sin error** si el proceso se detuvo o si una de sus arenas se cargó
+  o se descargó mientras calculaba.
+
+El compilador exige que un proceso de fondo sea **el único que escribe sus datos**
+(si otro los cambiara mientras calcula, esa escritura se perdería), que no escriba
+datos del sistema ni datos `soa`, y que no use `start`, `stop`, `load`, `unload`,
+`exit`, la red, el sonido, la ventana ni `unsafe`. Puede usar `print` (se muestra
+al publicar) y archivos: leerlos para cargar recursos, o escribirlos para guardar
+sin congelar el programa. Una escritura de archivo ocurre al calcular, no al
+publicar: si el proceso falla después, el archivo ya quedó escrito.
+
+**Determinismo:** qué calcula un trabajo no depende de los hilos, pero en qué
+oleada llega sí. Con `DUNA_BACKGROUND=wait` (o `DUNA_THREADS=1`), cada trabajo corre
+enseguida al lanzarse, en el mismo hilo, y se publica en la oleada siguiente,
+antes que cualquier otro evento: la salida es la misma en cualquier máquina. Las
+pruebas lo usan (`tests/programas/fondo_determinista.duna`).
+
+En la recarga en caliente, los trabajos en curso se descartan; al cargar las arenas,
+`changed` y `when` vuelven a lanzarlos.
 
 ### Fallos y supervisor
 
