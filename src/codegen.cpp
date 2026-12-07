@@ -2903,89 +2903,89 @@ std::string CG::run(const std::string& src) {
         for (size_t i = 0; i < meta.size(); i++) out += "!" + std::to_string(i) + " = " + meta[i] + "\n";
         out += "\n";
     }
-    out += R"(declare ptr @duna_alloc(i64, i64)
-declare void @duna_changed(i64)
-declare void @duna_slot_commit(ptr, ptr, ptr, ptr, i64, ptr, i64, i64)
-declare ptr @duna_bg_begin(i64, i64)
-declare void @duna_bg_launch(i64, ptr, ptr, ptr)
-declare ptr @duna_slot_reserve(ptr, ptr, i64, i64, i64)
-declare void @duna_publish(i64, ptr, i64)
-declare void @duna_fail(ptr) noreturn
-declare ptr @duna_make_err(ptr, i64, i64)
-declare i64 @duna_map_find(ptr, i64, i64, ptr, ptr)
-declare void @duna_map_sort(ptr, i64, ptr)
-declare void @duna_map_merge(ptr, ptr, i64, ptr, i64, i64, ptr)
-declare void @duna_map_merge_owned(ptr, ptr, i64, ptr, i64, i64, ptr, ptr, ptr)
-declare void @duna_map_remove(ptr, ptr, i64, i64, ptr, ptr)
-declare void @duna_map_column(ptr, ptr, i64, i64, i64, i64)
-declare ptr @duna_map_missing(ptr, ptr, i64)
-declare void @duna_bufs_swap(ptr, ptr, ptr, ptr)
-declare void @duna_print_bytes(ptr, i64)
-declare void @duna_capture_begin()
-declare void @duna_capture_end(ptr)
-declare zeroext i1 @duna_str_eq(ptr, i64, ptr, i64)
-declare i64 @duna_str_cmp(ptr, i64, ptr, i64)
-declare i64 @duna_str_chars(ptr, i64)
-declare void @duna_str_concat(ptr, ptr, i64, ptr, i64)
-declare zeroext i1 @duna_str_contains(ptr, i64, ptr, i64)
-declare zeroext i1 @duna_str_starts_with(ptr, i64, ptr, i64)
-declare zeroext i1 @duna_str_ends_with(ptr, i64, ptr, i64)
-declare void @duna_str_trim(ptr, ptr, i64)
-declare void @duna_str_upper(ptr, ptr, i64)
-declare void @duna_str_lower(ptr, ptr, i64)
-declare void @duna_str_replace(ptr, ptr, i64, ptr, i64, ptr, i64)
-declare void @duna_str_split(ptr, ptr, i64, ptr, i64)
-declare void @duna_str_join(ptr, ptr, i64, ptr, i64)
-declare void @duna_str_slice(ptr, ptr, i64, i64, i64, i1 zeroext, i64)
-declare i64 @duna_str_find(ptr, i64, ptr, i64)
-declare i64 @duna_slot_append(ptr, ptr, ptr, ptr, i64, ptr, i64, i64)
-declare void @duna_slice_concat(ptr, ptr, i64, ptr, i64, i64)
-declare void @duna_panic_slice(i64, i64, i64, i64) noreturn
-declare ptr @duna_parse_int(ptr, i64, i64, ptr)
-declare ptr @duna_parse_float(ptr, i64, i64, ptr)
+    out += R"(declare noalias ptr @duna_alloc(i64, i64) nounwind
+declare void @duna_changed(i64) nounwind
+declare void @duna_slot_commit(ptr, ptr, ptr, ptr, i64, ptr, i64, i64) nounwind
+declare ptr @duna_bg_begin(i64, i64) nounwind
+declare void @duna_bg_launch(i64, ptr, ptr, ptr) nounwind
+declare ptr @duna_slot_reserve(ptr, ptr, i64, i64, i64) nounwind
+declare void @duna_publish(i64, ptr, i64) nounwind
+declare void @duna_fail(ptr) cold noreturn nounwind
+declare ptr @duna_make_err(ptr, i64, i64) nounwind
+declare i64 @duna_map_find(ptr, i64, i64, ptr, ptr) nounwind willreturn memory(read)
+declare void @duna_map_sort(ptr, i64, ptr) nounwind
+declare void @duna_map_merge(ptr, ptr, i64, ptr, i64, i64, ptr) nounwind
+declare void @duna_map_merge_owned(ptr, ptr, i64, ptr, i64, i64, ptr, ptr, ptr) nounwind
+declare void @duna_map_remove(ptr, ptr, i64, i64, ptr, ptr) nounwind
+declare void @duna_map_column(ptr, ptr, i64, i64, i64, i64) nounwind
+declare ptr @duna_map_missing(ptr, ptr, i64) nounwind
+declare void @duna_bufs_swap(ptr, ptr, ptr, ptr) nounwind
+declare void @duna_print_bytes(ptr, i64) nounwind
+declare void @duna_capture_begin() nounwind
+declare void @duna_capture_end(ptr) nounwind
+declare zeroext i1 @duna_str_eq(ptr, i64, ptr, i64) nounwind willreturn memory(argmem: read)
+declare i64 @duna_str_cmp(ptr, i64, ptr, i64) nounwind willreturn memory(argmem: read)
+declare i64 @duna_str_chars(ptr, i64) nounwind willreturn memory(argmem: read)
+declare void @duna_str_concat(ptr, ptr, i64, ptr, i64) nounwind
+declare zeroext i1 @duna_str_contains(ptr, i64, ptr, i64) nounwind willreturn memory(argmem: read)
+declare zeroext i1 @duna_str_starts_with(ptr, i64, ptr, i64) nounwind willreturn memory(argmem: read)
+declare zeroext i1 @duna_str_ends_with(ptr, i64, ptr, i64) nounwind willreturn memory(argmem: read)
+declare void @duna_str_trim(ptr, ptr, i64) nounwind
+declare void @duna_str_upper(ptr, ptr, i64) nounwind
+declare void @duna_str_lower(ptr, ptr, i64) nounwind
+declare void @duna_str_replace(ptr, ptr, i64, ptr, i64, ptr, i64) nounwind
+declare void @duna_str_split(ptr, ptr, i64, ptr, i64) nounwind
+declare void @duna_str_join(ptr, ptr, i64, ptr, i64) nounwind
+declare void @duna_str_slice(ptr, ptr, i64, i64, i64, i1 zeroext, i64) nounwind
+declare i64 @duna_str_find(ptr, i64, ptr, i64) nounwind willreturn memory(argmem: read)
+declare i64 @duna_slot_append(ptr, ptr, ptr, ptr, i64, ptr, i64, i64) nounwind
+declare void @duna_slice_concat(ptr, ptr, i64, ptr, i64, i64) nounwind
+declare void @duna_panic_slice(i64, i64, i64, i64) cold noreturn nounwind
+declare ptr @duna_parse_int(ptr, i64, i64, ptr) nounwind
+declare ptr @duna_parse_float(ptr, i64, i64, ptr) nounwind
 declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 declare void @llvm.memmove.p0.p0.i64(ptr, ptr, i64, i1)
-declare void @duna_parallel_for(ptr, ptr, i64)
-declare void @duna_arena_load(i64)
-declare zeroext i1 @duna_vivo_tomar(i64, ptr, ptr)
-declare void @duna_vivo_escribir(ptr, ptr, i64)
-declare zeroext i1 @duna_arena_cargada(i64)
-declare void @duna_arena_unload(i64)
-declare void @duna_start(i64, i64)
-declare void @duna_stop(i64)
-declare void @duna_exit(i64)
-declare void @duna_print_quoted(ptr, i64)
-declare void @duna_file_write(ptr, i64, ptr, i64, i64)
-declare void @duna_file_open(ptr, i64, i64, ptr)
-declare zeroext i1 @duna_file_get(ptr, ptr, ptr)
-declare void @duna_file_close()
-declare void @duna_escuchar(i64, i64)
-declare void @duna_escuchar_publico(i64, i64)
-declare ptr @duna_conectar(ptr, i64, i64, i64, ptr)
-declare void @duna_desconectar(i64)
-declare ptr @duna_read_file(ptr, i64, i64, ptr)
-declare ptr @duna_read_bytes(ptr, i64, i64, ptr)
-declare ptr @duna_list_dir(ptr, i64, i64, ptr)
-declare ptr @duna_load_sound(ptr, i64, i64, ptr)
-declare void @duna_append_file(ptr, i64, ptr, i64, i64)
-declare zeroext i1 @duna_file_exists(ptr, i64)
-declare void @duna_make_dir(ptr, i64, i64)
-declare void @duna_play_sound(ptr, i64, i64)
-declare void @duna_stop_sounds()
-declare void @duna_enviar(i64, ptr, i64)
-declare void @duna_difundir(ptr, i64)
-declare double @duna_time()
-declare void @duna_print_int(i64)
-declare void @duna_print_float(double)
-declare void @duna_print_f32(float)
-declare void @duna_print_ptr(ptr)
+declare void @duna_parallel_for(ptr, ptr, i64) nounwind
+declare void @duna_arena_load(i64) nounwind
+declare zeroext i1 @duna_vivo_tomar(i64, ptr, ptr) nounwind
+declare void @duna_vivo_escribir(ptr, ptr, i64) nounwind
+declare zeroext i1 @duna_arena_cargada(i64) nounwind
+declare void @duna_arena_unload(i64) nounwind
+declare void @duna_start(i64, i64) nounwind
+declare void @duna_stop(i64) nounwind
+declare void @duna_exit(i64) nounwind
+declare void @duna_print_quoted(ptr, i64) nounwind
+declare void @duna_file_write(ptr, i64, ptr, i64, i64) nounwind
+declare void @duna_file_open(ptr, i64, i64, ptr) nounwind
+declare zeroext i1 @duna_file_get(ptr, ptr, ptr) nounwind
+declare void @duna_file_close() nounwind
+declare void @duna_escuchar(i64, i64) nounwind
+declare void @duna_escuchar_publico(i64, i64) nounwind
+declare ptr @duna_conectar(ptr, i64, i64, i64, ptr) nounwind
+declare void @duna_desconectar(i64) nounwind
+declare ptr @duna_read_file(ptr, i64, i64, ptr) nounwind
+declare ptr @duna_read_bytes(ptr, i64, i64, ptr) nounwind
+declare ptr @duna_list_dir(ptr, i64, i64, ptr) nounwind
+declare ptr @duna_load_sound(ptr, i64, i64, ptr) nounwind
+declare void @duna_append_file(ptr, i64, ptr, i64, i64) nounwind
+declare zeroext i1 @duna_file_exists(ptr, i64) nounwind
+declare void @duna_make_dir(ptr, i64, i64) nounwind
+declare void @duna_play_sound(ptr, i64, i64) nounwind
+declare void @duna_stop_sounds() nounwind
+declare void @duna_enviar(i64, ptr, i64) nounwind
+declare void @duna_difundir(ptr, i64) nounwind
+declare double @duna_time() nounwind
+declare void @duna_print_int(i64) nounwind
+declare void @duna_print_float(double) nounwind
+declare void @duna_print_f32(float) nounwind
+declare void @duna_print_ptr(ptr) nounwind
 declare i64 @llvm.fptosi.sat.i64.f64(double)
 declare i64 @llvm.fptosi.sat.i64.f32(float)
-declare void @duna_print_bool(i1 zeroext)
-declare void @duna_print_str(ptr)
-declare void @duna_panic_index(i64, i64, i64) noreturn
-declare void @duna_panic_div(i64) noreturn
-declare void @duna_panic_empty(i64, ptr) noreturn
+declare void @duna_print_bool(i1 zeroext) nounwind
+declare void @duna_print_str(ptr) nounwind
+declare void @duna_panic_index(i64, i64, i64) cold noreturn nounwind
+declare void @duna_panic_div(i64) cold noreturn nounwind
+declare void @duna_panic_empty(i64, ptr) cold noreturn nounwind
 declare double @llvm.sqrt.f64(double)
 declare double @llvm.sin.f64(double)
 declare double @llvm.cos.f64(double)
@@ -2996,8 +2996,8 @@ declare float @llvm.sin.f32(float)
 declare float @llvm.cos.f32(float)
 declare float @llvm.tan.f32(float)
 declare float @llvm.floor.f32(float)
-declare void @duna_ventana(ptr, i64, i64, i64, i64)
-declare void @duna_capturar_raton(i1 zeroext)
+declare void @duna_ventana(ptr, i64, i64, i64, i64) nounwind
+declare void @duna_capturar_raton(i1 zeroext) nounwind
 declare double @llvm.fabs.f64(double)
 declare double @llvm.minnum.f64(double, double)
 declare double @llvm.maxnum.f64(double, double)
