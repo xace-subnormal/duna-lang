@@ -863,7 +863,7 @@ bool Sema::effects(Loc l, const std::string& what) {
                              "hazlo en otro proceso que reaccione al resultado"));
                 return false;
             }
-            if (what != "print") exclusive("usa " + what);
+            if (what != "print") exclusive(std::string(M("usa ")) + what);
             return true;
         case CtxK::Init: return true;
         case CtxK::Fn:
@@ -1081,7 +1081,7 @@ Type Sema::ex_(Expr* e, const Type* want) {
                     diag.error(e->loc, M("un proceso de fondo no puede usar unsafe"),
                                M("no se puede saber qué toca el código de C desde otro hilo"));
                 C().unsafeDepth++;
-                exclusive("usa unsafe");
+                exclusive(std::string(M("usa ")) + "unsafe");
             }
             Type t = block(e, want);
             if (e->isUnsafe) C().unsafeDepth--;

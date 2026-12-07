@@ -1,0 +1,58 @@
+// Chapter 9, exercise 2. The plan now has 4 levels:
+// generate → add_up, largest, evens → report → show.
+fn heavy(i: int) int = range(i % 100) |> fold(i, (a, k) => (a * 31 + k) % 1000003)
+
+arena Stats {
+    data Samples: []int = []
+    data Sum:     int = 0
+    data Largest: int = 0
+    data Evens:   int = 0
+    data Summary: string = ""
+}
+
+process generate
+    on    tick(10ms)
+    write Samples
+= {
+    stop generate
+    range(1000000) |> map(heavy)
+}
+
+process add_up
+    on    changed(Samples)
+    read  Samples
+    write Sum
+= Samples |> sum
+
+process largest
+    on    changed(Samples)
+    read  Samples
+    write Largest
+= if len(Samples) == 0 { 0 } else { Samples |> max }
+
+process evens
+    on    changed(Samples)
+    read  Samples
+    write Evens
+= Samples |> filter(x => x % 2 == 0) |> count
+
+process report
+    on    changed(Sum), changed(Largest), changed(Evens)
+    read  Sum, Largest, Evens
+    write Summary
+= "sum {Sum}, largest {Largest}, evens {Evens}"
+
+process show
+    on   changed(Summary)
+    read Summary, Sum
+= if Sum > 0 { print(Summary) }
+
+init {
+    load Stats
+    start generate
+    start add_up
+    start largest
+    start evens
+    start report
+    start show
+}

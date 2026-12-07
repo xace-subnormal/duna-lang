@@ -1,0 +1,1 @@
+sum 500018580612, largest 1000001, smallest 0, average 500018.580612, evens 504846

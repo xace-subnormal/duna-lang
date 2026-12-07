@@ -547,6 +547,7 @@
 {"tick necesita un intervalo, pero encontré ", "tick needs an interval, but found "},
 {"por ejemplo: tick(100ms) o tick(1s)", "for example: tick(100ms) or tick(1s)"},
 {"unidad de tiempo desconocida '", "unknown time unit '"},
+{"usa ", "uses "},
 {"usa ms o s", "use ms or s"},
 {"al final de tick(...)", "at the end of tick(...)"},
 {"los triggers son changed(Dato), each(Dato), when(condición) y tick(100ms)", "the triggers are changed(Data), each(Data), when(condition) and tick(100ms)"},

@@ -1,0 +1,68 @@
+// Chapter 9, exercise 1. smallest and average end up at level 1, next to
+// add_up, largest and evens: they read Samples and each writes its own.
+fn heavy(i: int) int = range(i % 100) |> fold(i, (a, k) => (a * 31 + k) % 1000003)
+
+arena Stats {
+    data Samples:  []int = []
+    data Sum:      int = 0
+    data Largest:  int = 0
+    data Smallest: int = 0
+    data Average:  float = 0.0
+    data Evens:    int = 0
+}
+
+process generate
+    on    tick(10ms)
+    write Samples
+= {
+    stop generate
+    range(1000000) |> map(heavy)
+}
+
+process add_up
+    on    changed(Samples)
+    read  Samples
+    write Sum
+= Samples |> sum
+
+process largest
+    on    changed(Samples)
+    read  Samples
+    write Largest
+= if len(Samples) == 0 { 0 } else { Samples |> max }
+
+process smallest
+    on    changed(Samples)
+    read  Samples
+    write Smallest
+= if len(Samples) == 0 { 0 } else { Samples |> min }
+
+process average
+    on    changed(Samples)
+    read  Samples
+    write Average
+= if len(Samples) == 0 { 0.0 } else { float(Samples |> sum) / float(len(Samples)) }
+
+process evens
+    on    changed(Samples)
+    read  Samples
+    write Evens
+= Samples |> filter(x => x % 2 == 0) |> count
+
+process report
+    on   changed(Sum), changed(Largest), changed(Smallest), changed(Average), changed(Evens)
+    read Sum, Largest, Smallest, Average, Evens
+= if Sum > 0 {
+    print("sum {Sum}, largest {Largest}, smallest {Smallest}, average {Average}, evens {Evens}")
+}
+
+init {
+    load Stats
+    start generate
+    start add_up
+    start largest
+    start smallest
+    start average
+    start evens
+    start report
+}
