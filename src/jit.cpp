@@ -1,6 +1,7 @@
 #include "jit.h"
 
 #include <llvm/AsmParser/Parser.h>
+#include <llvm/Config/llvm-config.h>
 #include <llvm/ExecutionEngine/Orc/Core.h>
 #include <llvm/ExecutionEngine/Orc/ExecutionUtils.h>
 #include <llvm/ExecutionEngine/Orc/LLJIT.h>
@@ -82,7 +83,11 @@ int runJit(const std::string& ir, const std::string& file, const std::vector<std
         return 3;
     }
     mod->setDataLayout(J->getDataLayout());
+    #if LLVM_VERSION_MAJOR < 21
+    mod->setTargetTriple(J->getTargetTriple().str());  // LLVM 20 recibe texto
+#else
     mod->setTargetTriple(J->getTargetTriple());
+#endif
     if (auto e = J->addIRModule(llvm::orc::ThreadSafeModule(std::move(mod), std::move(ctx))))
         fallo(M("no pude compilar el programa"), std::move(e));
     if (auto e = J->initialize(JD)) fallo(M("no pude compilar el programa"), std::move(e));

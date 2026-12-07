@@ -1,0 +1,7 @@
+// espera: next cannot be combined with other triggers
+process p
+    on next, tick(1s)
+= print("x")
+init {
+    start p
+}

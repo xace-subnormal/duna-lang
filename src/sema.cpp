@@ -20,7 +20,11 @@ const std::set<std::string> BUILTINS = {"print", "exit", "len",   "int",   "floa
                                         "trim", "upper", "lower", "replace", "find",
                                         "listen", "send", "broadcast", "ptr", "as_slice", "is_null",
                                         "sin", "cos", "tan", "atan2", "floor", "window", "capture_mouse",
-                                        "keys", "values", "remove"};
+                                        "keys", "values", "remove",
+                                        // archivos, sonido y red (ver IO_BUILTINS)
+                                        "read_file", "read_bytes", "write_file", "write_bytes", "append_file",
+                                        "file_exists", "list_dir", "play_sound", "stop_sounds", "load_sound",
+                                        "listen_public", "connect", "disconnect"};
 const std::set<std::string> SCALARS = {"int", "i64", "float", "f64", "bool", "string", "i32", "u8", "f32"};
 const Type STR = Type::of(TK::Str);
 
@@ -155,6 +159,7 @@ private:
     // Arenas cargadas en este punto del bloque init, y en cualquier parte del programa.
     std::set<Arena*> initLoaded, loadedSomewhere;
     std::set<Slot*> reportedEarly;
+    std::set<std::string> tupleErrs;  // let (a, b) = ... ya informados
 
     Ctx& C() { return ctxs.back(); }
     void pushCtx(CtxK k, Process* pr = nullptr, FnDecl* f = nullptr) {
@@ -492,9 +497,9 @@ static bool mentions(const TypeAnn& a, const std::function<bool(const std::strin
 // La versión de una plantilla para unos tipos: Par[int, string]. Se crea una sola
 // vez, con copias de los campos (y variantes) resueltas con A → int, B → string.
 StructDecl* Sema::instStruct(StructDecl* g, const std::vector<Type>& args) {
-    std::string key = g->name + "[";
+    std::string key = g->isTuple ? "(" : g->name + "[";
     for (size_t i = 0; i < args.size(); i++) key += (i ? ", " : "") + typeName(args[i]);
-    key += "]";
+    key += g->isTuple ? ")" : "]";
     auto it = structInst.find(key);
     if (it != structInst.end()) return it->second;
     auto d = std::make_unique<StructDecl>();
@@ -504,6 +509,7 @@ StructDecl* Sema::instStruct(StructDecl* g, const std::vector<Type>& args) {
     r->loc = g->loc;
     r->isPrivate = g->isPrivate;
     r->isEnum = g->isEnum;
+    r->isTuple = g->isTuple;
     r->genericOf = g;
     r->typeArgs = args;
     for (size_t i = 0; i < args.size(); i++) r->subst[g->typeParams[i]] = args[i];
@@ -1184,6 +1190,19 @@ Type Sema::moduleName(Expr* e, const Type* want) {
 Type Sema::field(Expr* e) {
     Type b = ex(e->a[0].get());
     if (b.err()) return ERR;
+    if (e->tupleDestr && (!b.isStruct() || !b.s->isTuple || (int64_t)b.s->fields.size() != e->ival)) {
+        // let (a, b) = valor: se informa una vez por declaración, no por nombre.
+        std::string k = e->a[0]->s + "@" + std::to_string(e->a[0]->loc.file);
+        if (tupleErrs.insert(k).second) {
+            if (!b.isStruct() || !b.s->isTuple)
+                diag.error(e->loc, M("let (a, b) = ... toma los elementos de una tupla, pero esto es ") + typeName(b));
+            else
+                diag.error(e->loc, M("la tupla tiene ") + plural(b.s->fields.size(), M("elemento"), M("elementos")) +
+                                       " (" + typeName(b) + M("), pero hay ") + std::to_string(e->ival) + M(" nombres"),
+                           M("usa _ para ignorar un elemento"));
+        }
+        return ERR;
+    }
     if (!b.isStruct()) {
         if (b.k == TK::Slice && b.e1 == TK::Struct)
             diag.error(e->loc, M("esto es ") + typeName(b) + M(", no un ") + b.s->name,
@@ -1192,6 +1211,11 @@ Type Sema::field(Expr* e) {
         return ERR;
     }
     int idx = b.s->index(e->s);
+    if (idx < 0 && b.s->isTuple) {
+        diag.error(e->loc, typeName(b) + M(" no tiene un elemento ") + e->s,
+                   M("los elementos se cuentan desde 0: de .0 a .") + std::to_string(b.s->fields.size() - 1));
+        return ERR;
+    }
     if (idx < 0) {
         std::vector<std::string> c;
         for (auto& f : b.s->fields) c.push_back(f.name);
@@ -1713,7 +1737,11 @@ Type Sema::construct(Expr* e, const StructDecl* st, const std::vector<Type>* pre
         e->fieldOf.push_back(idx);
         const Type& ft = st->fields[idx].ty;
         Type t = pre && i < pre->size() && !(*pre)[i].isVoid() ? (*pre)[i] : ex(e->a[i].get(), &ft);
-        if (!assignable(t, ft)) {
+        if (!assignable(t, ft) && st->isTuple) {
+            diag.error(e->a[i]->loc, M("el elemento ") + st->fields[idx].name + M(" de ") + st->name + M(" es ") + typeName(ft) +
+                                         M(", pero recibió ") + typeName(t));
+            bad = true;
+        } else if (!assignable(t, ft)) {
             diag.error(e->a[i]->loc, M("el campo '") + st->fields[idx].name + M("' de ") + st->name + M(" es ") + typeName(ft) +
                                          M(", pero recibió ") + typeName(t));
             bad = true;
@@ -2040,6 +2068,46 @@ Type Sema::builtin(Expr* e) {
         Type c = ex(A[1].get());
         if (!c.err() && c.k != TK::Int) diag.error(A[1]->loc, M("la cantidad debe ser int, pero es ") + typeName(c));
         return Type::sliceOf(t.elem(0));
+    }
+    // Archivos, sonido y red: efectos (solo en procesos e init) con argumentos de tipo fijo.
+    struct IoSig {
+        std::vector<Type> args;
+        Type ret;
+    };
+    static const Type U8S = Type::sliceOf(Type::of(TK::U8)), F32S = Type::sliceOf(Type::of(TK::F32)),
+                      STRS = Type::sliceOf(STR);
+    static const std::map<std::string, IoSig> IO_BUILTINS = {
+        {"read_file", {{STR}, STR.orError()}},
+        {"read_bytes", {{STR}, U8S.orError()}},
+        {"write_file", {{STR, STR}, VOID}},
+        {"write_bytes", {{STR, U8S}, VOID}},
+        {"append_file", {{STR, STR}, VOID}},
+        {"file_exists", {{STR}, BOOL}},
+        {"list_dir", {{STR}, STRS.orError()}},
+        {"play_sound", {{F32S}, VOID}},
+        {"stop_sounds", {{}, VOID}},
+        {"load_sound", {{STR}, F32S.orError()}},
+        {"listen_public", {{INT}, VOID}},
+        {"connect", {{STR, INT}, INT.orError()}},
+        {"disconnect", {{INT}, VOID}},
+    };
+    if (auto io = IO_BUILTINS.find(n); io != IO_BUILTINS.end()) {
+        effects(l, n);
+        const IoSig& sig = io->second;
+        if (!arity(sig.args.size(), sig.args.size())) return ERR;
+        bool bad = false;
+        for (size_t i = 0; i < sig.args.size(); i++) {
+            Type t = valueOf(ex(A[i].get(), &sig.args[i]));
+            if (t.err()) {
+                bad = true;
+            } else if (t != sig.args[i]) {
+                diag.error(A[i]->loc, "'" + n + M("' espera ") + typeName(sig.args[i]) + M(" en el argumento ") +
+                                          std::to_string(i + 1) + M(", pero recibió ") + typeName(t),
+                           sig.args[i] == F32S ? M("las muestras son f32: xs |> map(x => f32(x))") : "");
+                bad = true;
+            }
+        }
+        return bad ? ERR : sig.ret;
     }
     if (n == "listen" || n == "send" || n == "broadcast") {
         effects(l, n);
@@ -2788,7 +2856,7 @@ void Sema::checkProcess(Process* pr) {
 
     if (pr->triggers.empty())
         diag.error(pr->loc, M("el proceso '") + pr->name + M("' no tiene trigger"),
-                   M("agrega 'on changed(Dato)', 'on each(Dato)', 'on when(condición)' o 'on tick(100ms)'"));
+                   M("agrega 'on changed(Dato)', 'on each(Dato)', 'on when(condición)', 'on tick(100ms)', 'on start' u 'on next'"));
     for (auto& t : pr->triggers) {
         switch (t.k) {
             case TrigK::Changed:
@@ -2838,6 +2906,12 @@ void Sema::checkProcess(Process* pr) {
             }
             case TrigK::Tick:
                 if (t.ms <= 0) diag.error(t.loc, M("el intervalo de tick debe ser mayor que cero"));
+                break;
+            case TrigK::Start: break;
+            case TrigK::Next:
+                if (pr->triggers.size() > 1)
+                    diag.error(t.loc, M("next no se puede combinar con otros triggers"),
+                               M("next ya corre todo el tiempo: al arrancar y apenas termina cada oleada suya"));
                 break;
         }
     }
@@ -3004,6 +3078,23 @@ static void addSystem(Program& P) {
         }
         P.structs.insert(P.structs.begin(), std::move(m));
     };
+    // Las tuplas: plantillas genéricas "(2)" a "(8)" con campos 0, 1... de tipos $0,
+    // $1... Sus nombres no se pueden escribir: se usan con (a, b) y (int, string).
+    for (int n = 8; n >= 2; n--) {
+        auto t = std::make_unique<StructDecl>();
+        t->name = "(" + std::to_string(n) + ")";
+        t->isSystem = true;
+        t->isTuple = true;
+        for (int i = 0; i < n; i++) {
+            t->typeParams.push_back("$" + std::to_string(i));
+            Field f;
+            f.name = std::to_string(i);
+            f.ann.name = "$" + std::to_string(i);
+            f.ann.present = true;
+            t->fields.push_back(f);
+        }
+        P.structs.insert(P.structs.begin(), std::move(t));
+    }
     tipo("NetMessage", {{"client", "int"}, {"text", "string"}});
     tipo("FrameInfo", {{"number", "int"}, {"dt", "float"}});
     tipo("Touch", {{"id", "int"}, {"x", "float"}, {"y", "float"}});

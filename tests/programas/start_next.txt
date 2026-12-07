@@ -1,0 +1,6 @@
+arranca 1
+pasos: 0
+pasos: 1000
+pasos: 2000
+pasos: 3000
+arranca 2

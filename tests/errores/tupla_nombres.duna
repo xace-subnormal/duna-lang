@@ -1,0 +1,5 @@
+// espera: the tuple has 3 elements ((int, int, int)), but there are 2 names
+init {
+    let (a, b) = (1, 2, 3)
+    print(a, b)
+}

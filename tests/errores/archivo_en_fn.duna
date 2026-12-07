@@ -1,0 +1,5 @@
+// espera: fn functions are pure: they cannot use read_file
+fn leer(r: string) string = read_file(r) else ""
+init {
+    print(leer("x"))
+}

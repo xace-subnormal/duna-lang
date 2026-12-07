@@ -1,0 +1,6 @@
+["uno", "dos ñ"] 10
+true false
+no está
+[0, 60, 120, 180, 240] 5
+["prueba_bytes.bin", "prueba_texto.txt"]
+["sin carpeta"]

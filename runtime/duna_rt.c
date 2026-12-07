@@ -35,6 +35,7 @@
 #include <locale.h>
 #endif
 #include <ctype.h>
+#include <dirent.h>
 #include <errno.h>
 #include <math.h>
 #include <pthread.h>
@@ -45,6 +46,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -54,6 +56,7 @@
 #ifndef _WIN32
 #include <arpa/inet.h>
 #include <fcntl.h>
+#include <netdb.h>
 #include <netinet/in.h>
 #include <poll.h>
 #include <signal.h>
@@ -114,6 +117,8 @@ typedef struct {
 } DunaStr;
 
 static char *scratch_bytes(int64_t n);
+static char *cpath(const char *p, int64_t n);
+void *duna_make_err(const char *p, int64_t n, int64_t line);
 void duna_map_sort(DunaSlice *m, int64_t esz, bool strkey);
 
 // ---- tablas generadas por el compilador
@@ -144,6 +149,8 @@ extern void duna_program_init(void);
 #endif
 
 #define FLAG_EXCLUSIVE 1
+#define FLAG_START 2  // on start: corre cada vez que arranca
+#define FLAG_NEXT 4   // on next: corre de nuevo apenas termina su oleada
 enum { ON_ERROR_STOP, ON_ERROR_CONTINUE, ON_ERROR_EXIT };
 
 // Con -DDUNA_HELGRIND la sincronización se describe a Helgrind mediante anotaciones
@@ -616,6 +623,17 @@ void duna_start(int64_t p, int64_t policy) {
     if (enabled[p]) return;
     enabled[p] = true;
     if (duna_tick_ms[p] > 0) next_tick[p] = wave_ms + duna_tick_ms[p];
+    // on start: en la misma oleada del start (en init, en la primera oleada).
+    if (duna_proc_flags[p] & FLAG_START) atomic_store(&pending[p], true);
+}
+
+static bool arenas_ok(int64_t i) { return (duna_proc_arenas[i] & loaded_mask) == duna_proc_arenas[i]; }
+
+// ¿Hay procesos con on next listos para otra oleada?
+static bool next_ready(void) {
+    for (int64_t i = 0; i < duna_nprocs; i++)
+        if ((duna_proc_flags[i] & FLAG_NEXT) && enabled[i] && arenas_ok(i)) return true;
+    return false;
 }
 
 void duna_stop(int64_t p) {
@@ -636,7 +654,6 @@ void duna_exit(int64_t code) {
     exit((int)code);
 }
 
-static bool arenas_ok(int64_t i) { return (duna_proc_arenas[i] & loaded_mask) == duna_proc_arenas[i]; }
 
 static void buf_printf(Buf *b, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
 
@@ -1295,18 +1312,34 @@ static void read_input(void) {
     }
 }
 
-// ---- red: escuchar(puerto), enviar(cliente, texto), difundir(texto)
+// ---- red: listen(puerto), listen_public(puerto), connect(host, puerto), send(id, texto),
+// broadcast(texto), disconnect(id). Los clientes aceptados y las conexiones salientes
+// van en la misma lista: cada una tiene su número, sus líneas llegan por Message y
+// Connections cuenta todas. broadcast escribe solo a los clientes aceptados.
 #define MAX_CLIENTS 64
 static sock_t listen_fd = BAD_SOCK;
 static struct {
     sock_t fd;
     int64_t id;
     Buf in;
+    bool saliente;  // abierta con connect
+    bool cerrar;    // disconnect: se cierra entre oleadas (las oleadas no cambian la lista)
 } clients[MAX_CLIENTS];
 static int nclients;
 static int64_t next_client = 1;
+static int conexiones_publicadas;  // el último valor de Connections
 
-void duna_escuchar(int64_t port, int64_t line) {
+static void publicar_conexiones(void) {
+    conexiones_publicadas = nclients;
+    publish_int(SYS_CONEXIONES, nclients, 8);
+    wave_from(SYS_CONEXIONES, NULL, 0);
+}
+
+static void escuchar(int64_t port, int64_t line, bool publico);
+void duna_escuchar(int64_t port, int64_t line) { escuchar(port, line, false); }
+void duna_escuchar_publico(int64_t port, int64_t line) { escuchar(port, line, true); }
+
+static void escuchar(int64_t port, int64_t line, bool publico) {
     char m[160];
     if (listen_fd != BAD_SOCK) return;
 #ifdef _WIN32
@@ -1323,7 +1356,7 @@ void duna_escuchar(int64_t port, int64_t line) {
     struct sockaddr_in a = {0};
     a.sin_family = AF_INET;
     a.sin_port = htons((uint16_t)port);
-    a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);  // solo esta máquina
+    a.sin_addr.s_addr = htonl(publico ? INADDR_ANY : INADDR_LOOPBACK);  // todas las interfaces, o solo esta máquina
     if (fd == BAD_SOCK || port <= 0 || port > 65535 || bind(fd, (struct sockaddr *)&a, sizeof a) != 0 || listen(fd, 16) != 0) {
 #ifdef _WIN32
         char why[40];
@@ -1369,11 +1402,104 @@ static void send_line(sock_t fd, const char *p, int64_t n) {
 
 void duna_enviar(int64_t id, const char *p, int64_t n) {
     int i = find_client(id);
-    if (i >= 0) send_line(clients[i].fd, p, n);
+    if (i >= 0 && !clients[i].cerrar) send_line(clients[i].fd, p, n);
 }
 
 void duna_difundir(const char *p, int64_t n) {
-    for (int i = 0; i < nclients; i++) send_line(clients[i].fd, p, n);
+    for (int i = 0; i < nclients; i++)
+        if (!clients[i].saliente && !clients[i].cerrar) send_line(clients[i].fd, p, n);
+}
+
+void duna_desconectar(int64_t id) {
+    int i = find_client(id);
+    if (i >= 0) clients[i].cerrar = true;
+}
+
+static void *net_error(int64_t line, const char *m) {
+    size_t k = strlen(m);
+    char *d = scratch_bytes((int64_t)k);
+    memcpy(d, m, k);
+    return duna_make_err(d, (int64_t)k, line);
+}
+
+// connect(host, puerto): abre una conexión TCP y devuelve su número (o un error).
+// Espera a que la conexión se establezca: corre en un proceso exclusivo.
+void *duna_conectar(const char *hp, int64_t hn, int64_t port, int64_t line, int64_t *id) {
+    char m[400];
+    *id = 0;
+#ifdef _WIN32
+    net_init();
+#endif
+    if (port <= 0 || port > 65535) {
+        snprintf(m, sizeof m, M("puerto inválido: %lld"), (long long)port);
+        return net_error(line, m);
+    }
+    if (nclients == MAX_CLIENTS) {
+        snprintf(m, sizeof m, M("hay demasiadas conexiones abiertas (%d)"), MAX_CLIENTS);
+        return net_error(line, m);
+    }
+    char *host = cpath(hp, hn), serv[16];
+    snprintf(serv, sizeof serv, "%lld", (long long)port);
+    struct addrinfo hints = {0}, *res = NULL;
+    hints.ai_family = AF_UNSPEC;
+    hints.ai_socktype = SOCK_STREAM;
+    int g = getaddrinfo(host, serv, &hints, &res);
+    if (g != 0) {
+        snprintf(m, sizeof m, M("no encontré '%s': %s"), host, gai_strerror(g));
+        free(host);
+        return net_error(line, m);
+    }
+    sock_t fd = BAD_SOCK;
+    int err = 0;
+    for (struct addrinfo *a = res; a; a = a->ai_next) {
+        fd = socket(a->ai_family, a->ai_socktype, a->ai_protocol);
+        if (fd == BAD_SOCK) continue;
+        if (connect(fd, a->ai_addr, (int)a->ai_addrlen) == 0) break;
+        err = errno;
+        sock_close(fd);
+        fd = BAD_SOCK;
+    }
+    freeaddrinfo(res);
+    if (fd == BAD_SOCK) {
+#ifdef _WIN32
+        snprintf(m, sizeof m, M("no pude conectarme a %s:%lld: error de Winsock %d"), host, (long long)port, WSAGetLastError());
+#else
+        snprintf(m, sizeof m, M("no pude conectarme a %s:%lld: %s"), host, (long long)port, strerror(err ? err : ECONNREFUSED));
+#endif
+        free(host);
+        return net_error(line, m);
+    }
+    free(host);
+#if !defined(MSG_NOSIGNAL) && defined(SO_NOSIGPIPE)
+    int nosig = 1;
+    setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &nosig, sizeof nosig);
+#endif
+#if !defined(_WIN32) && !defined(MSG_NOSIGNAL) && !defined(SO_NOSIGPIPE)
+    signal(SIGPIPE, SIG_IGN);
+#endif
+    // Se agrega al final: las oleadas no mueven a los demás de su lugar.
+    clients[nclients].fd = fd;
+    clients[nclients].id = next_client++;
+    clients[nclients].in = (Buf){0};
+    clients[nclients].saliente = true;
+    clients[nclients].cerrar = false;
+    *id = clients[nclients].id;
+    nclients++;
+    return NULL;
+}
+
+static void quitar_cliente(int i) {
+    sock_close(clients[i].fd);
+    free(clients[i].in.p);
+    clients[i] = clients[--nclients];
+}
+
+// Entre oleadas: cierra las conexiones pedidas con disconnect y publica Connections
+// si cambió (connect y disconnect no lo publican en medio de una oleada).
+static void net_pendientes(void) {
+    for (int i = nclients - 1; i >= 0; i--)
+        if (clients[i].cerrar) quitar_cliente(i);
+    if (nclients != conexiones_publicadas) publicar_conexiones();
 }
 
 static void accept_client(void) {
@@ -1389,10 +1515,11 @@ static void accept_client(void) {
     }
     clients[nclients].fd = fd;
     clients[nclients].id = next_client++;
-    clients[nclients].in.len = 0;
+    clients[nclients].in = (Buf){0};
+    clients[nclients].saliente = false;
+    clients[nclients].cerrar = false;
     nclients++;
-    publish_int(SYS_CONEXIONES, nclients, 8);
-    wave_from(SYS_CONEXIONES, NULL, 0);
+    publicar_conexiones();
 }
 
 static void read_client(int i) {
@@ -1400,11 +1527,17 @@ static void read_client(int i) {
     int r = (int)recv(clients[i].fd, buf, sizeof buf, 0);
     int64_t id = clients[i].id;
     if (r <= 0) {
-        sock_close(clients[i].fd);
-        free(clients[i].in.p);
-        clients[i] = clients[--nclients];
-        publish_int(SYS_CONEXIONES, nclients, 8);
-        wave_from(SYS_CONEXIONES, NULL, 0);
+        // La última línea, aunque no termine en salto de línea (una respuesta HTTP).
+        Buf *b = &clients[i].in;
+        if (b->len && !clients[i].cerrar) {
+            size_t n = b->len;
+            if (b->p[n - 1] == '\r') n--;
+            publish_message(id, b->p, n);
+            wave_from(SYS_MENSAJE, b->p, (int)n);
+        }
+        i = find_client(id);  // la oleada pudo agregar conexiones, pero no quitarlas
+        quitar_cliente(i);
+        publicar_conexiones();
         return;
     }
     Buf *b = &clients[i].in;  // las oleadas no cambian la lista de clientes
@@ -1468,6 +1601,39 @@ void duna_ventana(const char *p, int64_t n, int64_t w, int64_t h, int64_t line) 
 }
 
 void duna_capturar_raton(bool si) { vt_capturar(si); }
+
+// ---- sonido: play_sound(muestras), stop_sounds(), load_sound(ruta)
+void duna_play_sound(const float *p, int64_t n, int64_t line) {
+    if (vt_sonar(p, n)) return;
+    char m[400];
+    snprintf(m, sizeof m, M("línea %lld: %s"), (long long)line, vt_error());
+    failure(m);
+}
+
+void duna_stop_sounds(void) { vt_callar(); }
+
+void *duna_load_sound(const char *pp, int64_t pn, int64_t line, DunaSlice *o) {
+    char *path = cpath(pp, pn);
+    float *xs;
+    int64_t n;
+    o->p = NULL;
+    o->len = 0;
+    bool ok = vt_cargar_wav(path, &xs, &n);
+    free(path);
+    if (!ok) {
+        const char *m = vt_error();
+        size_t k = strlen(m);
+        char *d = scratch_bytes((int64_t)k);
+        memcpy(d, m, k);
+        return duna_make_err(d, (int64_t)k, line);
+    }
+    float *c = (float *)scratch_bytes(n * 4);
+    if (n) memcpy(c, xs, (size_t)n * 4);
+    vt_liberar(xs);
+    o->p = c;
+    o->len = n;
+    return NULL;
+}
 
 static void al_pulsar(const char *nombre) {
     if (!USED(SYS_TECLA)) return;
@@ -1666,6 +1832,7 @@ static void vivo_recargar(void) {
 static void event_loop(void) {
     start_input();
     for (;;) {
+        net_pendientes();
         double best = INFINITY;
         for (int64_t i = 0; i < duna_nprocs; i++)
             if (enabled[i] && duna_tick_ms[i] > 0 && arenas_ok(i) && (double)next_tick[i] / 1000.0 < best)
@@ -1679,13 +1846,19 @@ static void event_loop(void) {
         bool con_ventana = vt_abierta();
         if (con_ventana) mostrar_pantalla();  // lo que dibujó init o un proceso fuera de un cuadro
         if (con_ventana && proximo_cuadro < best) best = proximo_cuadro;
-        if (best == INFINITY && nfds == 0) break;  // nada más que esperar
+        // on next: no se espera, pero se atiende lo que ya llegó (teclas, líneas, red).
+        bool siguiente = next_ready();
+        // Mientras suena algo, el programa no termina (se revisa cada 50 ms).
+        double sonando = vt_sonando();
+        if (sonando > 0 && now() + (sonando < 0.05 ? sonando : 0.05) < best) best = now() + (sonando < 0.05 ? sonando : 0.05);
+        if (best == INFINITY && nfds == 0 && !siguiente) break;  // nada más que esperar
 #ifndef _WIN32
         if (vivo_dir) fds[vivo_ix = nfds++] = (pollfd_t){vivo_pipe[0], POLLIN, 0};
 #endif
         fflush(stdout);
         int timeout = -1;
-        if (best != INFINITY) {
+        if (siguiente) timeout = 0;
+        else if (best != INFINITY) {
             double d = (best - now()) * 1000.0;
             timeout = d <= 0 ? 0 : (int)ceil(d);
         }
@@ -1705,7 +1878,7 @@ static void event_loop(void) {
             for (int k = nfds - 1; k >= cl0; k--)
                 if (fds[k].revents) {
                     int i = find_client_fd(fds[k].fd);
-                    if (i >= 0) read_client(i);
+                    if (i >= 0 && !clients[i].cerrar) read_client(i);
                 }
         }
         if (con_ventana) paso_ventana();
@@ -1732,6 +1905,23 @@ static void event_loop(void) {
                 }
             }
             wave_ms = at;
+            run_waves();
+        }
+        // on next: una oleada propia, fuera de la grilla de los ticks, con todos los
+        // procesos on next activos. Así una simulación corre a toda velocidad sin
+        // romper el agrupamiento de los ticks.
+        if (next_ready()) {
+            int n = 0;
+            if (tracing) snprintf(wave_cause, sizeof wave_cause, "next");
+            for (int64_t k = 0; k < duna_nprocs; k++) {
+                if (!(duna_proc_flags[k] & FLAG_NEXT) || !enabled[k] || !arenas_ok(k)) continue;
+                atomic_store(&pending[k], true);
+                if (tracing) {
+                    size_t l = strlen(wave_cause);
+                    snprintf(wave_cause + l, sizeof wave_cause - l, "%s%s", n++ ? ", " : " ", duna_proc_names[k]);
+                }
+            }
+            wave_ms = now_ms();
             run_waves();
         }
     }
@@ -1804,6 +1994,136 @@ void duna_file_write(const char *pp, int64_t pn, const char *d, int64_t n, int64
 #define GUARDADO_VERSION 1
 
 // Un carácter de nombre (con '.', por el prefijo del módulo: geo.Punto).
+// ---- archivos propios: read_file, read_bytes, write_file, write_bytes, append_file,
+// file_exists y list_dir. Leer puede fallar como valor (!string); escribir, como un
+// fallo del proceso (igual que unload).
+
+static void *file_err(int64_t line, const char *fmt, const char *path) {
+    char m[400];
+    int k = snprintf(m, sizeof m, fmt, path, strerror(errno));
+    if (k < 0) k = 0;
+    if ((size_t)k >= sizeof m) k = sizeof m - 1;
+    char *d = scratch_bytes(k);
+    memcpy(d, m, (size_t)k);
+    return duna_make_err(d, k, line);
+}
+
+// Lee todo el archivo en la memoria temporal; devuelve el error o NULL.
+static void *read_all(const char *pp, int64_t pn, int64_t line, char **data, int64_t *len) {
+    char *path = cpath(pp, pn);
+    *data = NULL;
+    *len = 0;
+    FILE *f = fopen(path, "rb");
+    if (!f) {
+        void *e = file_err(line, M("no pude leer '%s': %s"), path);
+        free(path);
+        return e;
+    }
+    Buf b = {0};
+    char tmp[65536];
+    size_t r;
+    while ((r = fread(tmp, 1, sizeof tmp, f)) > 0) buf_add(&b, tmp, r);
+    bool bad = ferror(f);
+    fclose(f);
+    if (bad) {
+        free(b.p);
+        void *e = file_err(line, M("no pude leer '%s': %s"), path);
+        free(path);
+        return e;
+    }
+    free(path);
+    char *d = scratch_bytes((int64_t)b.len);
+    if (b.len) memcpy(d, b.p, b.len);
+    free(b.p);
+    *data = d;
+    *len = (int64_t)b.len;
+    return NULL;
+}
+
+void *duna_read_file(const char *pp, int64_t pn, int64_t line, DunaStr *o) {
+    char *d;
+    int64_t n;
+    void *e = read_all(pp, pn, line, &d, &n);
+    o->p = d;
+    o->len = n;
+    return e;
+}
+
+void *duna_read_bytes(const char *pp, int64_t pn, int64_t line, DunaSlice *o) {
+    char *d;
+    int64_t n;
+    void *e = read_all(pp, pn, line, &d, &n);
+    o->p = d;
+    o->len = n;
+    return e;
+}
+
+void duna_append_file(const char *pp, int64_t pn, const char *d, int64_t n, int64_t line) {
+    char *path = cpath(pp, pn), m[400];
+    FILE *f = fopen(path, "ab");
+    bool ok = f && fwrite(d, 1, (size_t)n, f) == (size_t)n;
+    if (f && fclose(f) != 0) ok = false;
+    if (!ok) {
+        snprintf(m, sizeof m, M("línea %lld: no pude escribir en '%s': %s"), (long long)line, path, strerror(errno));
+        free(path);
+        failure(m);
+    }
+    free(path);
+}
+
+bool duna_file_exists(const char *pp, int64_t pn) {
+    char *path = cpath(pp, pn);
+    struct stat st;
+    bool r = stat(path, &st) == 0;
+    free(path);
+    return r;
+}
+
+static int cmp_str(const void *a, const void *b) {
+    const DunaStr *x = a, *y = b;
+    int64_t n = x->len < y->len ? x->len : y->len;
+    int c = memcmp(x->p, y->p, (size_t)n);
+    return c ? c : (x->len > y->len) - (x->len < y->len);
+}
+
+// Los nombres de una carpeta (sin . ni ..), ordenados: así la salida no depende del sistema.
+void *duna_list_dir(const char *pp, int64_t pn, int64_t line, DunaSlice *o) {
+    char *path = cpath(pp, pn);
+    o->p = NULL;
+    o->len = 0;
+    DIR *dir = opendir(pn ? path : ".");
+    if (!dir) {
+        void *e = file_err(line, M("no pude leer la carpeta '%s': %s"), path);
+        free(path);
+        return e;
+    }
+    free(path);
+    int64_t n = 0, cap = 0;
+    DunaStr *xs = NULL;
+    struct dirent *de;
+    while ((de = readdir(dir))) {
+        if (!strcmp(de->d_name, ".") || !strcmp(de->d_name, "..")) continue;
+        if (n == cap) {
+            int64_t nc = cap ? cap * 2 : 16;
+            DunaStr *nx = (DunaStr *)scratch_bytes(nc * (int64_t)sizeof(DunaStr));
+            if (n) memcpy(nx, xs, (size_t)n * sizeof(DunaStr));
+            xs = nx;
+            cap = nc;
+        }
+        size_t l = strlen(de->d_name);
+        char *c = scratch_bytes((int64_t)l);
+        memcpy(c, de->d_name, l);
+        xs[n].p = c;
+        xs[n].len = (int64_t)l;
+        n++;
+    }
+    closedir(dir);
+    if (n) qsort(xs, (size_t)n, sizeof(DunaStr), cmp_str);
+    o->p = xs;
+    o->len = n;
+    return NULL;
+}
+
 static bool name_ch(unsigned char c) { return c == '_' || c == '.' || isalnum(c) || c >= 0x80; }
 
 // El nombre sin el prefijo del módulo: la parte después del último punto.
@@ -2279,7 +2599,9 @@ static void rd_value(const char *d, void *dst) {
             return;
         }
         case '(': {
-            if (rd.flex || struct_by_name()) {
+            // Una tupla, (1, "a"), se lee siempre por posición (sus campos son 0, 1...).
+            bool tupla = d[1] == '0' && d[2] == ':';
+            if (!tupla && (rd.flex || struct_by_name())) {
                 rd_struct_named(d, dst, rd.flex);
                 return;
             }

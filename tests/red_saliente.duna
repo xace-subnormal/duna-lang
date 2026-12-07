@@ -1,0 +1,32 @@
+// connect: una conexión saliente (con tests/red_servidor.py). Sus líneas llegan
+// por Message y Connections la cuenta; al cerrarse, el programa termina.
+arena Red {
+    data Id: int = 0
+}
+
+process conectar
+    on start
+    write Id
+= {
+    let c = try connect("localhost", 47125)
+    send(c, "hola")
+    c
+}
+
+process recibir
+    on each(Message)
+    read Message, Id
+= print(Message.client == Id, Message.text)
+
+process contar
+    on changed(Connections)
+    read Connections
+= print("conexiones:", Connections)
+
+init {
+    load Red
+    start conectar
+    start recibir
+    start contar
+    print(connect("127.0.0.1", 1) else -1)
+}

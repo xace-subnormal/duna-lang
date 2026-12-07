@@ -11,6 +11,7 @@
 // lo optimiza con el pipeline -O2 y emite un objeto nativo, que se enlaza con
 // el runtime (duna_rt.o) usando el compilador de C del sistema.
 #include <llvm/AsmParser/Parser.h>
+#include <llvm/Config/llvm-config.h>
 #include <llvm/IR/LLVMContext.h>
 #include <llvm/IR/LegacyPassManager.h>
 #include <llvm/IR/Module.h>
@@ -25,6 +26,13 @@
 #include <llvm/Target/TargetOptions.h>
 #include <llvm/TargetParser/Host.h>
 #include <llvm/Transforms/Instrumentation/ThreadSanitizer.h>
+
+// LLVM 21 recibe llvm::Triple donde LLVM 20 recibía texto.
+#if LLVM_VERSION_MAJOR < 21
+#define TRIPLE_ARG(t) (t).str()
+#else
+#define TRIPLE_ARG(t) (t)
+#endif
 
 #include <cstdio>
 #include <cstdlib>
@@ -183,7 +191,7 @@ static std::string backend(const std::string& ir, int optLevel, const std::strin
 
     llvm::Triple triple(targetTriple.empty() ? llvm::sys::getDefaultTargetTriple() : targetTriple);
     std::string terr;
-    const llvm::Target* target = llvm::TargetRegistry::lookupTarget(triple, terr);
+    const llvm::Target* target = llvm::TargetRegistry::lookupTarget(TRIPLE_ARG(triple), terr);
     if (!target) internal(M("no encontré el target nativo: ") + terr);
     llvm::TargetOptions opts;
     std::string cpu = "generic", features;
@@ -193,9 +201,9 @@ static std::string backend(const std::string& ir, int optLevel, const std::strin
             features += std::string(features.empty() ? "" : ",") + (f.second ? "+" : "-") + f.first().str();
     }
     std::unique_ptr<llvm::TargetMachine> TM(target->createTargetMachine(
-        triple, cpu, features, opts, llvm::Reloc::PIC_, std::nullopt,
+        TRIPLE_ARG(triple), cpu, features, opts, llvm::Reloc::PIC_, std::nullopt,
         optLevel > 0 ? llvm::CodeGenOptLevel::Default : llvm::CodeGenOptLevel::None));
-    mod->setTargetTriple(triple);
+    mod->setTargetTriple(TRIPLE_ARG(triple));
     mod->setDataLayout(TM->createDataLayout());
 
     if (tsan)
@@ -244,6 +252,8 @@ static std::string trigText(const Trigger& t) {
         case TrigK::Each: return "each(" + (t.qual.empty() ? "" : t.qual + ".") + t.name + ")";
         case TrigK::When: return "when(...)";
         case TrigK::Tick: return "tick(" + std::to_string(t.ms) + "ms)";
+        case TrigK::Start: return "start";
+        case TrigK::Next: return "next";
     }
     return "";
 }

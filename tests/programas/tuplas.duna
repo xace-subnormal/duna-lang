@@ -1,0 +1,44 @@
+// Tuplas: crear, leer .0 y .1, desarmar con let (a, b), anidar, genéricas, fold,
+// datos y archivos.
+fn divmod(a: int, b: int) (int, int) = (a / b, a % b)
+fn par[A, B](a: A, b: B) (A, B) = (a, b)
+fn mayor(xs: []int) (int, int) =
+    fold(xs, (xs[0], 0), (m, x) => if x > m.0 { (x, m.1 + 1) } else { m })
+
+arena E {
+    data Pares: [](string, int) = [("a", 1), ("b", 2)]
+    data Punto: (float, bool) = (1.5, true)
+}
+
+process cambiar
+    on start
+= {
+    var (a, b) = (1, "b")
+    a = a + 1
+    b = b + "!"
+    print(a, b)
+}
+
+init {
+    load E
+    start cambiar
+    let t = divmod(17, 5)
+    print(t, t.0, t.1)
+    let (q, r) = divmod(20, 6)
+    print(q, r)
+    let (x, _, z) = (1, "dos", 3.0)
+    print(x, z)
+    let n = ((1, 2), "x")
+    print(n.0.1, n)
+    print(par("hola", [1, 2]), mayor([3, 9, 2, 12]))
+    let s = fold([1, 2, 3, 4], (0, 0), (acc, v) => (acc.0 + v, acc.1 + 1))
+    print(s, s == (10, 4), s != (10, 5))
+    let w: (float, int) = (1, 2)
+    print(w, str(w))
+    print(Pares |> map(p => p.1) |> sum, Pares |> map(p => p.0))
+    let dic = ["k": (1, "uno")]
+    print((dic["k"] else (0, "")).1)
+    unload E to "build/prueba_tuplas.txt"
+    load E from "build/prueba_tuplas.txt"
+    print(Pares, Punto)
+}

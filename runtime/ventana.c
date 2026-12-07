@@ -33,6 +33,8 @@ static const char *const LIBS[] = {"libSDL3.so.0", "libSDL3.so", NULL};
 
 enum {
     SDL_INIT_VIDEO = 0x20,
+    SDL_INIT_AUDIO = 0x10,
+    SDL_AUDIO_F32 = 0x8120,  // reales de 32 bits (little endian, como todas las plataformas de Duna)
     SDL_WINDOW_RESIZABLE = 0x20,
     SDL_PIXELFORMAT_XRGB8888 = 0x16161804,
     SDL_TEXTUREACCESS_STREAMING = 1,
@@ -71,6 +73,11 @@ typedef struct {
     float densidad, hz;
 } ModoPantalla;
 
+// SDL_AudioSpec: formato, canales y frecuencia.
+typedef struct {
+    int formato, canales, frecuencia;
+} EspecAudio;
+
 #define FUNCIONES(F)                                                                       \
     F(bool, SDL_SetHint, (const char *, const char *))                                    \
     F(bool, SDL_Init, (uint32_t))                                                          \
@@ -104,12 +111,25 @@ typedef struct {
     F(void *, SDL_GL_GetProcAddress, (const char *))                                       \
     F(bool, SDL_GL_DestroyContext, (void *))                                               \
     F(bool, SDL_GetWindowSize, (void *, int *, int *))                                     \
-    F(bool, SDL_GetWindowSizeInPixels, (void *, int *, int *))
+    F(bool, SDL_GetWindowSizeInPixels, (void *, int *, int *))                             \
+    F(bool, SDL_InitSubSystem, (uint32_t))                                                 \
+    F(uint32_t, SDL_OpenAudioDevice, (uint32_t, const EspecAudio *))                       \
+    F(bool, SDL_ResumeAudioDevice, (uint32_t))                                             \
+    F(void *, SDL_CreateAudioStream, (const EspecAudio *, const EspecAudio *))             \
+    F(bool, SDL_BindAudioStream, (uint32_t, void *))                                       \
+    F(bool, SDL_PutAudioStreamData, (void *, const void *, int))                           \
+    F(int, SDL_GetAudioStreamQueued, (void *))                                             \
+    F(bool, SDL_ClearAudioStream, (void *))                                                \
+    F(bool, SDL_LoadWAV, (const char *, EspecAudio *, uint8_t **, uint32_t *))             \
+    F(bool, SDL_ConvertAudioSamples,                                                       \
+      (const EspecAudio *, const uint8_t *, int, const EspecAudio *, uint8_t **, int *))   \
+    F(void, SDL_free, (void *))
 
 #define DECLARAR(r, n, a) static r(*n) a;
 FUNCIONES(DECLARAR)
 
 static void *lib, *ventana, *render, *textura, *contexto_gl;
+static uint32_t dispositivo;  // el de sonido (0: cerrado)
 
 #ifdef __ANDROID__
 // El ejecutor de Android oculta su consola mientras hay una ventana (ver
@@ -241,8 +261,9 @@ void vt_cerrar(void) {
     if (ventana) SDL_SetWindowRelativeMouseMode(ventana, false);
     if (contexto_gl) SDL_GL_DestroyContext(contexto_gl);
     bool habia = ventana != NULL;
-    SDL_Quit();  // destruye la ventana, el renderizador y la textura
+    SDL_Quit();  // destruye la ventana, el renderizador y la textura (y el sonido)
     ventana = render = textura = contexto_gl = NULL;
+    dispositivo = 0;
     if (habia) avisar_ventana(0);
 }
 
@@ -452,4 +473,103 @@ void vt_gl_zona(int *x, int *y, int *w, int *h, int *total_w, int *total_h) {
 
 void vt_gl_mostrar(void) {
     if (contexto_gl) SDL_GL_SwapWindow(ventana);
+}
+
+// ---------------------------------------------------------------- sonido
+// Mono, reales de 32 bits a 44 100 Hz. Cada sonido va a uno de varios canales (un
+// SDL_AudioStream conectado al dispositivo) y SDL los mezcla. Si todos suenan, se
+// reemplaza el que tiene menos por sonar.
+
+#define CANALES 16
+static void *canales[CANALES];
+static const EspecAudio ESPEC = {SDL_AUDIO_F32, 1, VT_HZ_SONIDO};
+
+static bool abrir_audio(void) {
+    if (dispositivo) return true;
+    if (!lib && !cargar()) return false;
+    SDL_SetHint("SDL_NO_SIGNAL_HANDLERS", "1");
+    if (!SDL_InitSubSystem(SDL_INIT_AUDIO)) {
+        snprintf(error, sizeof error, M("no se pudo iniciar el sonido: %s"), SDL_GetError());
+        return false;
+    }
+    dispositivo = SDL_OpenAudioDevice(0xFFFFFFFFu, &ESPEC);  // el de salida por omisión
+    if (!dispositivo) {
+        snprintf(error, sizeof error, M("no se pudo abrir el dispositivo de sonido: %s"), SDL_GetError());
+        return false;
+    }
+    for (int i = 0; i < CANALES; i++) {
+        canales[i] = SDL_CreateAudioStream(&ESPEC, &ESPEC);
+        if (!canales[i] || !SDL_BindAudioStream(dispositivo, canales[i])) {
+            snprintf(error, sizeof error, M("no se pudo preparar el sonido: %s"), SDL_GetError());
+            dispositivo = 0;
+            return false;
+        }
+    }
+    SDL_ResumeAudioDevice(dispositivo);
+    return true;
+}
+
+bool vt_sonar(const float *muestras, int64_t n) {
+    if (!abrir_audio()) return false;
+    if (n <= 0) return true;
+    if (n > (int64_t)1 << 28) {
+        snprintf(error, sizeof error, "%s", M("el sonido es demasiado largo"));
+        return false;
+    }
+    int mejor = 0, menos = -1;
+    for (int i = 0; i < CANALES; i++) {
+        int q = SDL_GetAudioStreamQueued(canales[i]);
+        if (menos < 0 || q < menos) {
+            menos = q;
+            mejor = i;
+        }
+    }
+    if (menos > 0) SDL_ClearAudioStream(canales[mejor]);
+    if (!SDL_PutAudioStreamData(canales[mejor], muestras, (int)(n * 4))) {
+        snprintf(error, sizeof error, M("no se pudo reproducir el sonido: %s"), SDL_GetError());
+        return false;
+    }
+    return true;
+}
+
+void vt_callar(void) {
+    if (!dispositivo) return;
+    for (int i = 0; i < CANALES; i++) SDL_ClearAudioStream(canales[i]);
+}
+
+double vt_sonando(void) {
+    if (!dispositivo) return 0;
+    int mas = 0;
+    for (int i = 0; i < CANALES; i++) {
+        int q = SDL_GetAudioStreamQueued(canales[i]);
+        if (q > mas) mas = q;
+    }
+    return mas / 4.0 / VT_HZ_SONIDO;
+}
+
+bool vt_cargar_wav(const char *ruta, float **muestras, int64_t *n) {
+    *muestras = NULL;
+    *n = 0;
+    if (!lib && !cargar()) return false;
+    EspecAudio esp;
+    uint8_t *datos, *conv;
+    uint32_t largo;
+    int clargo;
+    if (!SDL_LoadWAV(ruta, &esp, &datos, &largo)) {
+        snprintf(error, sizeof error, M("no pude leer el sonido '%s': %s"), ruta, SDL_GetError());
+        return false;
+    }
+    bool ok = SDL_ConvertAudioSamples(&esp, datos, (int)largo, &ESPEC, &conv, &clargo);
+    SDL_free(datos);
+    if (!ok) {
+        snprintf(error, sizeof error, M("no pude convertir el sonido '%s': %s"), ruta, SDL_GetError());
+        return false;
+    }
+    *muestras = (float *)conv;  // se libera con vt_liberar
+    *n = clargo / 4;
+    return true;
+}
+
+void vt_liberar(void *p) {
+    if (p && SDL_free) SDL_free(p);
 }

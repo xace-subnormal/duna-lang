@@ -1,0 +1,5 @@
+-1
+conexiones: 1
+true eco: hola
+true fin sin salto de linea
+conexiones: 0

@@ -1636,7 +1636,10 @@ static bool parSafe(Expr* e, const std::function<Expr*(const std::string&)>& res
         if (f && f->k == EK::Lambda && !parSafe(f->a[0].get(), [](const std::string&) { return nullptr; })) return false;
     }
     if (e->k == EK::Call && !e->fn && !e->st) {
-        static const std::set<std::string> bad = {"print", "exit", "error", "listen", "send", "broadcast"};
+        static const std::set<std::string> bad = {
+            "print",      "exit",        "error",       "listen",     "send",          "broadcast",
+            "read_file",  "read_bytes",  "write_file",  "write_bytes", "append_file",  "file_exists",
+            "list_dir",   "play_sound",  "stop_sounds", "load_sound", "listen_public", "connect", "disconnect"};
         if (bad.count(e->s)) return false;
     }
     if (e->k == EK::Unary && e->s == "try") return false;
@@ -1936,6 +1939,15 @@ void CG::printVal(const Val& v, bool quoted) {
         }
         case TK::Struct: {
             const StructDecl* d = v.ty.s;
+            if (d->isTuple) {  // (1, "a")
+                emit("call void @duna_print_str(ptr " + str("(") + ")");
+                for (size_t i = 0; i < d->fields.size(); i++) {
+                    if (i) emit("call void @duna_print_str(ptr " + str(", ") + ")");
+                    printVal(extract(v, (int)i), true);
+                }
+                emit("call void @duna_print_str(ptr " + str(")") + ")");
+                break;
+            }
             emit("call void @duna_print_str(ptr " + str((d->shown.empty() ? d->name : d->shown) + "(") + ")");
             for (size_t i = 0; i < d->fields.size(); i++) {
                 emit("call void @duna_print_str(ptr " + str((i ? ", " : "") + d->fields[i].name + ": ") + ")");
@@ -2021,8 +2033,48 @@ Val CG::builtin(Expr* e) {
         return makeSlice(p.r, c.r, T.elem(0));
     }
     if (n == "is_null") return op("icmp eq ptr " + expr(A[0].get()).r + ", null", T_BOOL);
-    if (n == "listen") {
-        emit("call void @duna_escuchar(i64 " + expr(A[0].get()).r + ", i64 " + std::to_string(e->loc.line) + ")");
+    std::string line = std::to_string(e->loc.line);
+    // Funciones del runtime que pueden fallar: (args..., i64 línea, ptr salida) → ptr error.
+    auto fallible = [&](const std::string& fn, const std::string& args) {
+        Type bt = T.base();
+        std::string out = reservaLocal(lty(bt));
+        Val err = op("call ptr @" + fn + "(" + args + ", i64 " + line + ", ptr " + out + ")", T_PTR);
+        Val v = op("load " + lty(bt) + ", ptr " + out, bt);
+        Val r = op("insertvalue " + lty(T) + " poison, " + lty(bt) + " " + v.r + ", 0", T);
+        return op("insertvalue " + lty(T) + " " + r.r + ", ptr " + err.r + ", 1", T);
+    };
+    if (n == "read_file") return fallible("duna_read_file", strArgs(expr(A[0].get())));
+    if (n == "read_bytes") return fallible("duna_read_bytes", strArgs(expr(A[0].get())));
+    if (n == "list_dir") return fallible("duna_list_dir", strArgs(expr(A[0].get())));
+    if (n == "load_sound") return fallible("duna_load_sound", strArgs(expr(A[0].get())));
+    if (n == "connect") {
+        Val h = expr(A[0].get());
+        Val port = expr(A[1].get());
+        return fallible("duna_conectar", strArgs(h) + ", i64 " + port.r);
+    }
+    if (n == "write_file" || n == "write_bytes" || n == "append_file") {
+        Val path = expr(A[0].get());
+        Val d = expr(A[1].get());  // string o []u8: { ptr, i64 }
+        emit("call void @duna_" + std::string(n == "append_file" ? "append_file" : "file_write") + "(" + strArgs(path) +
+             ", " + strArgs(d) + ", i64 " + line + ")");
+        return none;
+    }
+    if (n == "file_exists") return op("call zeroext i1 @duna_file_exists(" + strArgs(expr(A[0].get())) + ")", T_BOOL);
+    if (n == "play_sound") {
+        emit("call void @duna_play_sound(" + strArgs(expr(A[0].get())) + ", i64 " + line + ")");
+        return none;
+    }
+    if (n == "stop_sounds") {
+        emit("call void @duna_stop_sounds()");
+        return none;
+    }
+    if (n == "disconnect") {
+        emit("call void @duna_desconectar(i64 " + expr(A[0].get()).r + ")");
+        return none;
+    }
+    if (n == "listen" || n == "listen_public") {
+        emit("call void @duna_escuchar" + std::string(n == "listen" ? "" : "_publico") + "(i64 " + expr(A[0].get()).r +
+             ", i64 " + line + ")");
         return none;
     }
     if (n == "send") {
@@ -2486,7 +2538,9 @@ void CG::genTables() {
         masks.push_back(std::to_string((int64_t)m));
         names.push_back(str(pr->name));
         levels.push_back(std::to_string(pr->level));
-        flags.push_back(pr->exclusive.empty() ? "0" : "1");
+        // 1: corre solo; 2: on start; 4: on next (como FLAG_* en el runtime)
+        flags.push_back(std::to_string((pr->exclusive.empty() ? 0 : 1) | (pr->has(TrigK::Start) ? 2 : 0) |
+                                       (pr->has(TrigK::Next) ? 4 : 0)));
     }
     globals += "@duna_nprocs = constant i64 " + std::to_string(n) + "\n";
     arr("duna_procs", "ptr", procs);
@@ -2691,6 +2745,17 @@ declare void @duna_file_open(ptr, i64, i64, ptr)
 declare zeroext i1 @duna_file_get(ptr, ptr, ptr)
 declare void @duna_file_close()
 declare void @duna_escuchar(i64, i64)
+declare void @duna_escuchar_publico(i64, i64)
+declare ptr @duna_conectar(ptr, i64, i64, i64, ptr)
+declare void @duna_desconectar(i64)
+declare ptr @duna_read_file(ptr, i64, i64, ptr)
+declare ptr @duna_read_bytes(ptr, i64, i64, ptr)
+declare ptr @duna_list_dir(ptr, i64, i64, ptr)
+declare ptr @duna_load_sound(ptr, i64, i64, ptr)
+declare void @duna_append_file(ptr, i64, ptr, i64, i64)
+declare zeroext i1 @duna_file_exists(ptr, i64)
+declare void @duna_play_sound(ptr, i64, i64)
+declare void @duna_stop_sounds()
 declare void @duna_enviar(i64, ptr, i64)
 declare void @duna_difundir(ptr, i64)
 declare double @duna_time()

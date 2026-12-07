@@ -1,0 +1,5 @@
+// espera: let (a, b) = ... takes the elements of a tuple, but this is int
+init {
+    let (a, b) = 5
+    print(a, b)
+}

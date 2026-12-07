@@ -57,3 +57,12 @@ void *vt_gl_funcion(const char *nombre);  // una función de OpenGL, o NULL
 // los costados si la ventana no tiene la misma forma), y el tamaño total.
 void vt_gl_zona(int *x, int *y, int *w, int *h, int *total_w, int *total_h);
 void vt_gl_mostrar(void);  // muestra lo dibujado (espera la sincronía vertical)
+
+// ---- sonido (también sin ventana): mono, reales de 32 bits a VT_HZ_SONIDO Hz
+#define VT_HZ_SONIDO 44100
+bool vt_sonar(const float *muestras, int64_t n);  // lo mezcla con lo que ya suena
+void vt_callar(void);                             // corta todo lo que suena
+double vt_sonando(void);                          // segundos que faltan del sonido más largo
+// Lee un .wav y lo convierte a mono 44 100 Hz; *muestras se libera con vt_liberar.
+bool vt_cargar_wav(const char *ruta, float **muestras, int64_t *n);
+void vt_liberar(void *p);
