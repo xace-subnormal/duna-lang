@@ -3647,11 +3647,10 @@ void duna_map_sort(DunaSlice *m, int64_t esz, const char *kd) {
     m->len = w;
 }
 
-// a with b: las entradas de b reemplazan o se agregan a las de a. Los dos están
-// ordenados; el resultado es nuevo.
-void duna_map_merge(DunaSlice *o, const void *ap, int64_t an, const void *bp, int64_t bn, int64_t esz, const char *kd) {
-    const unsigned char *a = ap, *b = bp;
-    unsigned char *r = duna_alloc(0, (an + bn) * esz);
+// Mezcla dos diccionarios ordenados en r (con lugar para an + bn): las entradas de b
+// reemplazan o se agregan a las de a. Devuelve cuántas entradas quedaron.
+static int64_t map_merge_into(unsigned char *r, const unsigned char *a, int64_t an, const unsigned char *b, int64_t bn,
+                              int64_t esz, const char *kd) {
     int64_t i = 0, j = 0, k = 0;
     // Pocas entradas nuevas en un diccionario grande (m with [k: v]): cada una se ubica
     // con búsqueda binaria y lo de a que queda antes se copia de una vez. Comparar todo a
@@ -3668,9 +3667,7 @@ void duna_map_merge(DunaSlice *o, const void *ap, int64_t an, const void *bp, in
             memcpy(r + k++ * esz, b + j * esz, (size_t)esz);
         }
         memcpy(r + k * esz, a + i * esz, (size_t)((an - i) * esz));
-        o->p = r;
-        o->len = k + an - i;
-        return;
+        return k + an - i;
     }
     while (i < an || j < bn) {
         int c = i == an ? 1 : j == bn ? -1 : map_cmp(a + i * esz, b + j * esz, kd);
@@ -3681,11 +3678,63 @@ void duna_map_merge(DunaSlice *o, const void *ap, int64_t an, const void *bp, in
         }
         k++;
     }
-    o->p = r;
-    o->len = k;
+    return k;
 }
 
-// remove(m, k): sin esa clave. Si no está, el mismo diccionario.
+// a with b: las entradas de b reemplazan o se agregan a las de a. Los dos están
+// ordenados; el resultado es nuevo.
+void duna_map_merge(DunaSlice *o, const void *ap, int64_t an, const void *bp, int64_t bn, int64_t esz, const char *kd) {
+    unsigned char *r = duna_alloc(0, (an + bn) * esz);
+    o->len = map_merge_into(r, ap, an, bp, bn, esz, kd);
+    o->p = r;
+}
+
+// m with b dentro de un fold cuyo acumulador es m (el compilador comprobó que la
+// función del fold no deja escapar m). *own es el buffer que este fold reservó y *cap
+// su capacidad: solo ese buffer se modifica en su lugar, porque nadie más lo ve. Si m
+// es otro (el valor inicial, que puede estar compartido, u otro diccionario que la
+// función devolvió), se copia a un buffer nuevo con lugar de sobra, que pasa a ser el
+// del fold. Así una clave que ya está se actualiza sin copiar nada y una nueva mueve
+// solo la cola; antes cada vuelta copiaba el diccionario entero.
+void duna_map_merge_owned(DunaSlice *o, void *ap, int64_t an, const void *bp, int64_t bn, int64_t esz, const char *kd,
+                          void **own, int64_t *cap) {
+    unsigned char *a = ap;
+    const unsigned char *b = bp;
+    int64_t lg = 1;
+    while ((1ll << lg) <= an) lg++;
+    if (a && a == *own && (bn <= 8 || bn * lg < an)) {
+        if (an + bn > *cap) {  // puede que todas sean nuevas: se agranda al doble
+            int64_t nc = an + bn > 2 * *cap ? an + bn : 2 * *cap;
+            unsigned char *r = duna_alloc(0, nc * esz);
+            memcpy(r, a, (size_t)(an * esz));
+            a = r;
+            *own = r;
+            *cap = nc;
+        }
+        int64_t n = an;
+        for (int64_t j = 0; j < bn; j++) {
+            int64_t s = map_search(a, n, esz, kd, b + j * esz);
+            if (s >= 0) {
+                memcpy(a + s * esz, b + j * esz, (size_t)esz);
+                continue;
+            }
+            int64_t pos = -s - 1;
+            memmove(a + (pos + 1) * esz, a + pos * esz, (size_t)((n - pos) * esz));
+            memcpy(a + pos * esz, b + j * esz, (size_t)esz);
+            n++;
+        }
+        o->p = a;
+        o->len = n;
+        return;
+    }
+    int64_t nc = 2 * (an + bn) > 8 ? 2 * (an + bn) : 8;
+    unsigned char *r = duna_alloc(0, nc * esz);
+    o->len = map_merge_into(r, a, an, b, bn, esz, kd);
+    o->p = r;
+    *own = r;
+    *cap = nc;
+}
+
 void duna_map_remove(DunaSlice *o, void *p, int64_t n, int64_t esz, const char *kd, const void *key) {
     int64_t i = map_search(p, n, esz, kd, key);
     o->p = p;

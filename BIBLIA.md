@@ -320,7 +320,12 @@ comparar con `==` dan lo mismo en cada corrida. Si una clave se repite en un
 literal, gana la última. Por dentro, un diccionario es un slice ordenado de
 entradas `{ key, value }`: buscar una clave es una búsqueda binaria, recorrerlo
 con `map`/`filter` recorre las entradas (`e.key`, `e.value`), y `with` y `remove`
-arman uno nuevo (costo lineal, como `Filas + [x]`). Pueden ser datos de una arena,
+arman uno nuevo (costo lineal, como `Filas + [x]`). Excepción: en un `fold` que arma
+un diccionario (`fold(vacio, (m, w) => m with [w: (m[w] else 0) + 1])`), si la función
+solo lee `m` con `m[k]`, `len(m)` o `contains(m, k)` y lo devuelve (solo o con
+`with`), el compilador sabe que nadie más lo ve y lo modifica en su lugar: actualizar
+una clave cuesta una búsqueda binaria y agregar una mueve solo las que van después.
+El resultado es el mismo; el valor inicial nunca se toca. Pueden ser datos de una arena,
 campos de un struct, ir por `each` y guardarse en archivos, y las funciones
 genéricas los aceptan (`fn tamano[K, V](m: [K: V]) int`). No hay `+` entre
 diccionarios ni cortes `m[a:b]`; las claves no pueden ser `float` ni structs (sí tuplas de `int` y `string`).

@@ -1,0 +1,60 @@
+// fold que arma un diccionario: el acumulador se modifica en su lugar solo si nadie
+// más lo ve. Ninguno de estos casos puede cambiar un valor que otro todavía tiene.
+type Nodo { m: [string: int], n: int }
+
+fn contar(ws: []string, base: [string: int]) [string: int] =
+    ws |> fold(base, (m, w) => m with [w: (m[w] else 0) + 1])
+
+init {
+    let ws = split("b a c a b a d e a f", " ")
+    // El valor inicial no se toca, aunque no esté vacío.
+    let base = ["a": 100, "z": 1]
+    let r = contar(ws, base)
+    print(base, r)
+    print(contar(ws, base), base)
+
+    // La función devuelve otro diccionario en algunas vueltas: ese tampoco se toca.
+    let reset = ["x": 0]
+    let r2 = ws |> fold(base, (m, w) => if w == "c" { reset } else { m with [w: len(m)] })
+    print(r2, reset, base)
+
+    // m sin cambios en algunas ramas, y match.
+    let r3 = ws |> fold(base, (m, w) => if contains(m, w) { m } else { m with [w: 7] })
+    let r4 = ws |> fold(base, (m, w) => match w {
+            "a" => m,
+            "b" => m with [w: 2],
+            else => m with [w: 3, "q": 9]
+    })
+    print(r3, r4, base)
+
+    // m escapa (a un struct, a otra variable, a una función): se copia como antes.
+    let vacio: [string: Nodo] = [:]
+    let r5 = ws |> fold(vacio, (m, w) => m with [w: Nodo([:], len(m))])
+    print(len(r5), r5["f"] else Nodo([:], -1))
+    let vi: [int: int] = [:]
+    let r6 = range(6) |> fold(vi, (m, i) => {
+            let antes = m
+            let nuevo = m with [i: i * i]
+            if len(antes) == len(nuevo) { antes } else { nuevo }
+    })
+    print(r6)
+    let r7 = range(6) |> fold(vi, (m, i) => {
+            let m = vi with [i: 1]
+            m with [i + 10: 2]
+    })
+    print(r7, vi)
+
+    // Diccionarios dentro del cuerpo: un fold adentro de otro.
+    let r8 = range(4) |> fold(vi, (m, i) => m with [i: range(i + 1) |> fold(vi, (k, j) => k with [j: j]) |> len])
+    print(r8)
+
+    // Muchas claves al azar, y después de vuelta con with fuera del fold.
+    let grande = range(3000) |> fold(vi, (m, i) => m with [(i * 7919) % 3001: i])
+    let mas = grande with [5000: 1]
+    print(len(grande), len(mas), keys(grande) |> sum, values(grande) |> sum, grande[7919 % 3001] else -1)
+    print(keys(grande)[0:5], keys(mas)[len(mas) - 2:], grande == (grande with [5000: 1]), mas == (grande with [5000: 1]))
+
+    // Varias claves nuevas por vuelta, algunas repetidas.
+    let par = range(50) |> fold(vi, (m, i) => m with [i % 7: i, i % 11 + 100: i, i: -i])
+    print(len(par), keys(par) |> sum, values(par) |> sum)
+}

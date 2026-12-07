@@ -306,6 +306,10 @@ private:
     // su lugar (un fold con acc + [x] queda lineal). La copia lo saca de la pila.
     bool literalEnPila = false;
 
+    // m with [...] que un fold puede hacer en su lugar (ver foldEnLugar): para cada
+    // uno, las variables con el buffer del fold y su capacidad.
+    std::map<const Expr*, std::pair<std::string, std::string>> withEnLugar;
+
     std::string reservaLocal(const std::string& ty) {
         std::string r = "%v" + std::to_string(tmpN++);
         allocas += "  " + r + " = alloca " + ty + "\n";
@@ -451,6 +455,7 @@ private:
     Val callFn(FnDecl* f, const std::vector<Val>& args);
     Val collect(Expr* e);
     Val reduce(Expr* src, const Val& init, const std::function<Val(const Val& acc, std::vector<Val>& el)>& step);
+    bool foldEnLugar(Expr* f, std::set<const Expr*>& withs);
     void stream(Expr* s, const Bound& onBound, const Body& body);
     void loop(const Val& lo, const Val& hi, const std::function<std::vector<Val>(const Val&)>& gen, const Body& b);
     void stmt(Stmt* s) {
@@ -1189,6 +1194,13 @@ Val CG::expr0(Expr* e) {
                 Val c = expr(e->a[1].get());
                 Val cp = extract(c, 0), cn = extract(c, 1);
                 Val vp = extract(v, 0), vn = extract(v, 1);
+                auto en = withEnLugar.find(e);
+                if (en != withEnLugar.end())
+                    return outCall("duna_map_merge_owned",
+                                   "ptr " + vp.r + ", i64 " + vn.r + ", ptr " + cp.r + ", i64 " + cn.r + ", i64 " +
+                                       std::to_string(sizeOf(v.ty.elem(0))) + ", " + keyDesc(v.ty.s) + ", ptr " +
+                                       en->second.first + ", ptr " + en->second.second,
+                                   v.ty);
                 return outCall("duna_map_merge",
                                "ptr " + vp.r + ", i64 " + vn.r + ", ptr " + cp.r + ", i64 " + cn.r + ", i64 " +
                                    std::to_string(sizeOf(v.ty.elem(0))) + ", " + keyDesc(v.ty.s),
@@ -1885,6 +1897,64 @@ Val CG::collectInto(Expr* e, Slot* s) {
     return makeSlice(buf, n.r, et);
 }
 
+// ¿Puede un fold modificar su acumulador (un diccionario) en su lugar? Sí si la
+// función es anónima y, en su cuerpo, el acumulador m solo aparece:
+// - como resultado (en posición final: el valor del bloque, las ramas de if y match),
+//   solo o como m with [...];
+// - leído sin escapar: m[k], len(m) o contains(m, k).
+// Así, cuando m with [...] corre, nadie más tiene el buffer de m ni lo va a leer
+// después: ni una variable, ni un struct, ni otro diccionario. Si algo redeclara m
+// (let, var, un parámetro o un patrón), no se arriesga. En withs quedan los m with [...]
+// finales.
+bool CG::foldEnLugar(Expr* f, std::set<const Expr*>& withs) {
+    if (f->k != EK::Lambda || f->params.empty()) return false;
+    const std::string m = f->params[0];
+    auto esM = [&](const Expr* x) { return x && x->k == EK::Name && x->s == m && !x->slot && !x->st && !x->fn; };
+    std::set<const Expr*> finales;  // m o m with [...] en posición final
+    std::function<void(Expr*)> cola = [&](Expr* x) {
+        if (!x) return;
+        if (esM(x)) finales.insert(x);
+        else if (x->k == EK::With && x->isMap && esM(x->a[0].get())) {
+            finales.insert(x);
+            withs.insert(x);
+        } else if (x->k == EK::Block && x->hasValue && !x->stmts.empty() && x->stmts.back()->k == SK::Expr)
+            cola(x->stmts.back()->e.get());
+        else if (x->k == EK::If) {
+            if (x->a.size() > 1) cola(x->a[1].get());
+            if (x->a.size() > 2) cola(x->a[2].get());
+        } else if (x->k == EK::Match)
+            for (size_t i = 1; i < x->a.size(); i++) cola(x->a[i].get());
+    };
+    cola(f->a[0].get());
+    bool ok = true;
+    std::function<void(const Expr*)> revisar = [&](const Expr* x) {
+        if (!x || !ok) return;
+        if (esM(x)) {
+            if (!finales.count(x)) ok = false;
+            return;
+        }
+        size_t desde = 0;
+        if (x->k == EK::Index && !x->range && esM(x->a[0].get())) desde = 1;                       // m[k]
+        if (x->k == EK::Call && (x->s == "len" || x->s == "contains") && !x->fn && !x->a.empty() &&
+            esM(x->a[0].get()))
+            desde = 1;                                                                              // len(m)
+        if (x->k == EK::With && withs.count(x)) desde = 1;                                          // m with
+        if (x->k == EK::Lambda && std::count(x->params.begin(), x->params.end(), m)) ok = false;
+        for (const Pattern& p : x->pats)
+            if (std::count(p.binds.begin(), p.binds.end(), m)) ok = false;
+        for (const StmtP& s : x->stmts) {
+            if ((s->k == SK::Let || s->k == SK::Var) && s->name == m) ok = false;
+            revisar(s->e.get());
+            revisar(s->target.get());
+        }
+        for (size_t i = desde; i < x->a.size(); i++) revisar(x->a[i].get());
+        for (const Pattern& p : x->pats) revisar(p.lit.get());
+    };
+    revisar(f->a[0].get());
+    if (!ok) withs.clear();
+    return ok && !withs.empty();
+}
+
 Val CG::reduce(Expr* src, const Val& init, const std::function<Val(const Val&, std::vector<Val>&)>& step) {
     std::string ty = lty(init.ty);
     std::string acc = reservaLocal(ty);
@@ -2179,11 +2249,22 @@ Val CG::builtin(Expr* e) {
     if (n == "fold") {
         Val init = expr(A[1].get());
         Expr* f = A[2].get();
-        return reduce(A[0].get(), init, [&](const Val& acc, std::vector<Val>& el) {
+        // Un diccionario que se va armando (m with [...]): si la función no deja escapar
+        // el acumulador, el fold lo modifica en su lugar (duna_map_merge_owned).
+        std::set<const Expr*> enLugar;
+        if (isMap(init.ty) && foldEnLugar(f, enLugar)) {
+            std::string own = reservaLocal("ptr"), cap = reservaLocal("i64");
+            emit("store ptr null, ptr " + own);
+            emit("store i64 0, ptr " + cap);
+            for (const Expr* w : enLugar) withEnLugar[w] = {own, cap};
+        }
+        Val r = reduce(A[0].get(), init, [&](const Val& acc, std::vector<Val>& el) {
             std::vector<Val> args{acc};
             args.insert(args.end(), el.begin(), el.end());
             return apply(f, args);
         });
+        for (const Expr* w : enLugar) withEnLugar.erase(w);
+        return r;
     }
     return none;  // map/filter/zip/range se manejan como flujos
 }
@@ -2834,6 +2915,7 @@ declare ptr @duna_make_err(ptr, i64, i64)
 declare i64 @duna_map_find(ptr, i64, i64, ptr, ptr)
 declare void @duna_map_sort(ptr, i64, ptr)
 declare void @duna_map_merge(ptr, ptr, i64, ptr, i64, i64, ptr)
+declare void @duna_map_merge_owned(ptr, ptr, i64, ptr, i64, i64, ptr, ptr, ptr)
 declare void @duna_map_remove(ptr, ptr, i64, i64, ptr, ptr)
 declare void @duna_map_column(ptr, ptr, i64, i64, i64, i64)
 declare ptr @duna_map_missing(ptr, ptr, i64)
