@@ -10,9 +10,12 @@ a cada evento.
 | `changed(Dato)` | cuando el dato cambia de valor |
 | `each(Dato)` | una vez por cada valor publicado, en orden, aunque se repita |
 | `when(condición)` | cuando la condición pasa de falsa a verdadera |
+| `start` | una vez, cada vez que el proceso arranca |
+| `next` | todo el tiempo: de nuevo apenas termina su oleada |
 
-`changed` y `tick` se pueden combinar separados por comas: `on changed(A),
-changed(B)` se activa cuando cambia cualquiera de los dos.
+`changed`, `tick` y `start` se pueden combinar separados por comas: `on
+changed(A), changed(B)` se activa cuando cambia cualquiera de los dos. `each`,
+`when` y `next` van solos.
 
 ## changed o each
 
@@ -193,6 +196,68 @@ La tercera compra deja el saldo en -20, y `multar` le resta 5 más. `multar` se
 activa con `changed(Saldo)`, el dato que él mismo escribe; como también lo
 escribe `cobrar`, el compilador hace que `multar` corra después de él, para ver
 lo que escribió.
+
+## start y next
+
+Los dos últimos no esperan nada de afuera. `start` corre **una vez cada vez que
+el proceso arranca**, en la misma oleada que el `start` que lo arrancó: sirve
+para preparar el estado inicial. `next` corre **todo el tiempo**: apenas termina
+su oleada, se activa de nuevo en una oleada propia, sin esperar al reloj. Es
+para simulaciones que deben ir lo más rápido posible:
+
+```duna
+// Una pelota que cae, simulada a toda velocidad: un paso de 10 ms de física por
+// oleada, sin esperar al reloj.
+arena Mundo {
+    data Altura: float = 0.0
+    data Vel:    float = 0.0
+    data Pasos:  int = 0
+}
+
+process soltar
+    on    start
+    write Altura, Vel, Pasos
+= {
+    print("se suelta desde 20 m")
+    Altura = 20.0
+    Vel = 0.0
+    Pasos = 0
+}
+
+process caer
+    on     next
+    update Altura, Vel, Pasos
+= {
+    Vel = Vel - 9.8 * 0.01
+    Altura = Altura + Vel * 0.01
+    Pasos = Pasos + 1
+    if Altura <= 0.0 {
+        print("llega al suelo en {Pasos} pasos ({float(Pasos) * 0.01} s simulados)")
+        stop caer
+    }
+}
+
+init {
+    load Mundo
+    start soltar
+    start caer
+}
+```
+
+```salida
+se suelta desde 20 m
+llega al suelo en 202 pasos (2.02 s simulados)
+```
+
+Con `tick(10ms)` la caída tardaría 2 segundos de verdad; con `next`, lo que
+tarde la computadora en hacer 202 pasos. Entre una oleada y la siguiente el
+runtime atiende lo que llegó (teclas, líneas, red), así que una simulación con
+`next` no traba la entrada; eso sí, usa un núcleo entero mientras corre. Se
+detiene, como cualquier proceso, con `stop`.
+
+Si `soltar` vuelve a arrancar (`stop soltar` y después `start soltar`), su
+`start` corre otra vez y la pelota vuelve a los 20 m: así se reinicia una
+simulación sin volver a cargar la arena.
 
 ## Ejercicios
 

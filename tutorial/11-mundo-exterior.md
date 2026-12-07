@@ -217,6 +217,45 @@ Los nombres se escriben sin el prefijo del módulo: un archivo de una arena de
 `geo.duna` tiene `Puntos = ...`, no `geo.Puntos = ...`, así que sigue sirviendo si
 usas el módulo con otro nombre.
 
+### Archivos propios
+
+Guardar una arena es para el estado del programa. Para cualquier otro archivo (un
+nivel hecho en otro programa, un informe, una imagen) están las funciones de
+archivos:
+
+```duna
+init {
+    make_dir("notas")
+    write_file("notas/compras.txt", "pan\n")
+    append_file("notas/compras.txt", "leche\n")
+    let texto = read_file("notas/compras.txt") else ""
+    print(split(trim(texto), "\n"))
+    print(list_dir("notas") else [], file_exists("notas/otra.txt"))
+    print(read_file("notas/otra.txt") else "(no está)")
+}
+```
+
+```salida
+["pan", "leche"]
+["compras.txt"] false
+(no está)
+```
+
+| Función | Hace |
+|---|---|
+| `read_file(ruta)` | lee todo el archivo como texto (`!string`) |
+| `read_bytes(ruta)` | lo lee byte por byte (`![]u8`), para formatos que no son texto |
+| `write_file(ruta, texto)`, `write_bytes(ruta, bytes)` | lo reemplaza, sin dejarlo nunca a medias |
+| `append_file(ruta, texto)` | agrega al final |
+| `file_exists(ruta)` | `true` si existe |
+| `list_dir(ruta)` | los nombres de una carpeta, ordenados (`![]string`) |
+| `make_dir(ruta)` | crea la carpeta (y las de arriba que falten) |
+
+Leer puede fallar como cualquier error del capítulo 6: con `else` das un valor
+alternativo. Escribir en una carpeta que no existe hace fallar al proceso, por
+eso el ejemplo la crea antes con `make_dir`. Como `print`, son efectos: van en
+`init` o en procesos, no en una `fn`.
+
 ## Por qué las arenas
 
 Ahora se ve para qué sirve agrupar datos en arenas: cada arena es un **tiempo de
@@ -254,6 +293,78 @@ init {
 Pruébalo con `nc 127.0.0.1 9000` desde otra terminal. `examples/chat.duna` es un
 chat completo.
 
+`listen` solo acepta conexiones de esta misma máquina. Para que otros equipos se
+conecten, `listen_public(puerto)`; conviene revisar lo que llega, porque cualquiera
+en la red puede escribir. Y para conectarse a otro, `connect(host, puerto)`: devuelve
+el número de la conexión (o un error, si no hay nadie), y sus líneas llegan por el
+mismo `Message`. Un cliente que le pide algo a un servidor web:
+
+```duna
+process pedir
+    on start
+= {
+    let c = connect("example.com", 80) else -1
+    if c < 0 {
+        print("no hay red")
+        exit(1)
+    }
+    send(c, "HEAD / HTTP/1.0\nHost: example.com\n")
+}
+
+process respuesta
+    on   each(Message)
+    read Message
+= print(Message.text)
+
+process fin
+    on   changed(Connections)
+    read Connections
+= if Connections == 0 { exit() }
+
+init {
+    start pedir
+    start respuesta
+    start fin
+}
+```
+
+`disconnect(n)` cierra una conexión, y `Connections` cuenta las que hay abiertas.
+No hay `https`: para eso hace falta una biblioteca de C, como en el capítulo 13.
+
+## Sonido
+
+`play_sound(muestras)` reproduce un sonido: un `[]f32` de muestras entre -1 y 1, a
+44 100 por segundo. Un tono es una onda senoidal, que se calcula con una tubería:
+
+```duna
+const hz = 44100
+
+// Una onda senoidal: f vueltas por segundo, durante 'segundos'.
+fn tono(f: float, segundos: float) []f32 =
+    range(int(segundos * float(hz))) |> map(i => f32(0.3 * sin(6.2831853 * f * float(i) / float(hz))))
+
+process tocar
+    on   each(Key)
+    read Key
+= match Key {
+    "a" => play_sound(tono(440.0, 0.3)),
+    "s" => play_sound(tono(494.0, 0.3)),
+    "d" => play_sound(tono(523.0, 0.3)),
+    "esc" => exit(),
+    else => {}
+}
+
+init {
+    print("toca a, s o d (esc para salir)")
+    start tocar
+}
+```
+
+Se pueden mezclar hasta 16 sonidos a la vez. `stop_sounds()` los corta, y
+`load_sound("ruido.wav")` lee un `.wav` y lo convierte a muestras (`![]f32`), listo
+para `play_sound`. El sonido usa SDL3, como la ventana del capítulo 14, pero no
+necesita una ventana. Mientras algo suena, el programa no termina.
+
 ## Ejercicios
 
 1. Lee números de la entrada, uno por línea, y al final muestra cuántos hubo, su
@@ -263,4 +374,4 @@ chat completo.
    empezar carga la arena desde el archivo, suma 1 y la vuelve a guardar.
    ([solución](soluciones/11-veces.duna))
 
-Siguiente: [Módulos y biblioteca estándar](12-modulos.md).
+Siguiente: [Módulos, biblioteca estándar y paquetes](12-modulos.md).

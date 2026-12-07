@@ -35,20 +35,20 @@ Al final de cada capítulo hay ejercicios. Sus soluciones están en
 2. [Valores y tipos](02-valores-y-tipos.md): `let`, números, texto y conversiones
 3. [Funciones](03-funciones.md): `fn`, recursión, `match` y funciones como parámetros
 4. [Slices y tuberías](04-slices-y-tuberias.md): listas de valores y `|>`
-5. [Structs y enums](05-structs-y-enums.md): tus propios tipos
+5. [Structs y enums](05-structs-y-enums.md): tus propios tipos, genéricos y tuplas
 6. [Errores como valores](06-errores.md): `!T`, `try` y `else`
 
 **Parte 2: programas que reaccionan.** Datos que cambian y procesos que responden.
 
 7. [Arenas, datos y procesos](07-arenas-y-procesos.md): la forma de un programa en Duna
-8. [Eventos](08-eventos.md): `changed`, `each`, `when` y varios escritores
+8. [Eventos](08-eventos.md): `changed`, `each`, `when`, `start`, `next` y varios escritores
 9. [Orden y paralelismo](09-orden-y-paralelismo.md): cómo decide el compilador qué corre a la vez
 10. [Fallos y supervisor](10-fallos.md): qué pasa cuando un proceso falla
 
 **Parte 3: programas de verdad.**
 
-11. [El mundo exterior](11-mundo-exterior.md): argumentos, entrada, teclado, archivos y red
-12. [Módulos y biblioteca estándar](12-modulos.md): `use`
+11. [El mundo exterior](11-mundo-exterior.md): argumentos, entrada, teclado, archivos, red y sonido
+12. [Módulos, biblioteca estándar y paquetes](12-modulos.md): `use`, `private` y `dunac pkg`
 13. [unsafe y C](13-unsafe.md): la salida de emergencia
 14. [Gráficos](14-graficos.md): una ventana, teclado y ratón, 2D y 3D, y la tarjeta gráfica
 15. [Proyecto final: el juego de la vida](15-proyecto-final.md): todo junto

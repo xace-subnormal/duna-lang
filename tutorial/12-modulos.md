@@ -1,4 +1,4 @@
-# 12. Módulos y biblioteca estándar
+# 12. Módulos, biblioteca estándar y paquetes
 
 Cuando un programa crece, conviene repartirlo en archivos. Cada archivo es un
 **módulo**, y con `use` un archivo puede usar lo que declara otro, siempre con el
@@ -161,6 +161,63 @@ solo dependen de lo público. Un valor de un tipo privado sí puede salir del
 módulo (si una función pública lo devuelve), pero desde afuera no se puede
 nombrar su tipo ni crear uno. Y como los módulos no tienen `init`, un proceso
 privado lo tiene que iniciar con `start` otro proceso de su propio módulo.
+
+## Paquetes: módulos de otros
+
+Un módulo que escribió otra persona, publicado en un repositorio git, es un
+**paquete**. Se nombra por la dirección del repositorio, sin `https://`, y se
+usa igual que un módulo, con su nombre delante:
+
+```text
+use "github.com/ana/json"
+
+init {
+    print(json.parse("[1, 2]"))
+}
+```
+
+Las versiones de un paquete son los tags de su repositorio: `v1.0.0`,
+`v1.2.3`... Lo que usa un proyecto se anota en un archivo **`duna.toml`**, en
+la carpeta del proyecto, y lo maneja `dunac pkg`:
+
+```sh
+dunac pkg init                        # crea duna.toml
+dunac pkg add github.com/ana/json     # agrega la última versión
+dunac run programa.duna
+```
+
+```text
+[package]
+name = "mi_juego"
+version = "v0.1.0"
+
+[deps]
+"github.com/ana/json" = "v1.2.0"
+```
+
+`dunac pkg add` baja el paquete una sola vez a una carpeta compartida por todos
+tus proyectos, y anota en **`duna.lock`** la versión exacta y una huella de sus
+archivos. Si alguien cambiara esa versión después (moviendo el tag, por
+ejemplo), la huella ya no coincidiría y `dunac` no la usaría. Compilar no
+descarga nada: si a otra computadora le falta un paquete, `dunac pkg sync` lo
+baja.
+
+| Comando | Hace |
+|---|---|
+| `dunac pkg add ruta@v1.2.3` | agrega una versión dada |
+| `dunac pkg update` | sube los paquetes a su última versión, sin saltar de `v1` a `v2` |
+| `dunac pkg remove ruta` | lo quita |
+| `dunac pkg list` | muestra los paquetes, también los que piden tus paquetes |
+| `dunac pkg vendor` | copia los paquetes en `vendor/`, dentro del proyecto |
+
+Un paquete también puede usar otros paquetes. Si dos piden versiones distintas
+del mismo, se usa la mayor: una versión nueva de la misma serie (`v1.x`) tiene
+que seguir sirviendo a quien pedía una más vieja.
+
+Para publicar tu propio paquete: un repositorio con un `duna.toml` cuyo `name`
+diga el nombre del módulo, un archivo `<name>.duna` con lo que se usa, y un tag
+`v1.0.0`. En el IDE de Android, los paquetes se agregan desde el menú ⋯ del
+proyecto, en **Paquetes…**.
 
 ## Ejercicios
 

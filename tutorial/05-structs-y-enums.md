@@ -203,6 +203,46 @@ Hay(valor: 2) Nada
 - Como con las funciones, cada combinación de tipos es una versión aparte, sin
   costo extra. Un `Par[string, int]` y un `Par[int, string]` son tipos distintos.
 
+## Tuplas
+
+A veces un struct es demasiado: una función quiere devolver dos números y nada
+más. Para eso están las **tuplas**: varios valores juntos, entre paréntesis, sin
+declarar un tipo. Su tipo se escribe igual, `(int, int)`, y sus elementos se leen
+por posición, desde 0:
+
+```duna
+fn divmod(a: int, b: int) (int, int) = (a / b, a % b)
+
+fn extremos(xs: []int) (int, int) = fold(xs, (xs[0], xs[0]), (acc, x) => (min(acc.0, x), max(acc.1, x)))
+
+init {
+    let t = divmod(17, 5)
+    print(t, t.0, t.1)
+    let (cociente, resto) = divmod(20, 6)
+    print("20 = 6 * {cociente} + {resto}")
+    let (menor, _) = extremos([4, 9, 1, 7])
+    print(menor, extremos([4, 9, 1, 7]))
+    let notas: [](string, int) = [("Ana", 8), ("Luis", 6)]
+    print(notas |> map(n => n.0) |> join(", "), (1, "a") == (1, "a"))
+}
+```
+
+```salida
+(3, 2) 3 2
+20 = 6 * 3 + 2
+1 (1, 9)
+Ana, Luis true
+```
+
+- `let (a, b) = t` toma todos los elementos de una vez; `_` ignora uno.
+- Llevan de 2 a 8 elementos, de cualquier tipo. `(1,)` no es una tupla.
+- Son valores como los structs: se comparan con `==`, van en slices y datos, y
+  sirven de clave de diccionario si sus elementos son `int` o `string`
+  (`[(int, int): string]`, una grilla por coordenadas).
+- Cuándo usar cada uno: si los valores tienen nombres que importan (`nombre`,
+  `nota`), un struct se lee mejor. La tupla es para lo pasajero: el resultado de
+  una función, el acumulador de un `fold`.
+
 ## Ejercicios
 
 1. Define `type Alumno { nombre: string, nota: int }` y un slice con cinco
