@@ -133,6 +133,10 @@ int("42") else 0, try float(s)            // leer números: devuelven !int y !fl
 | `trim(s)` | sin espacios ni saltos de línea al principio y al final |
 | `upper(s)`, `lower(s)` | también con tildes, diéresis y ñ |
 | `replace(s, viejo, nuevo)` | reemplaza todas las apariciones |
+| `bytes(s)` | los bytes UTF-8 del texto, como `[]u8` (una copia) |
+| `from_bytes(b)` | `!string`: el texto de esos bytes; falla si no son UTF-8 válido, con la posición del primer byte malo |
+| `code(s)` | `int`: el código Unicode del primer carácter (`code("ñ")` es 241); un texto vacío es un error en ejecución, y un byte que no es UTF-8 válido da 65533 (U+FFFD) |
+| `char(n)` | el texto de un carácter desde su código (`char(65)` es `"A"`); un código que no es un carácter (negativo, más allá de U+10FFFF o un sustituto U+D800–U+DFFF) da el carácter de reemplazo `"�"` (U+FFFD) |
 
 Los strings pueden ir en datos, variables, parámetros, campos de structs y slices.
 `print` los muestra tal cual, y entre comillas dentro de structs y slices. Ver

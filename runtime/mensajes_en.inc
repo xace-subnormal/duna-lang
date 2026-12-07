@@ -131,3 +131,5 @@
 {"no pude ejecutar '%s': exec todavía no está en Windows%.0s", "could not run '%s': exec is not available on Windows yet%.0s"},
 {"línea %lld: no pude borrar '%s': %s", "line %lld: could not remove '%s': %s"},
 {"línea %lld: no pude mover '%s' a '%s': %s", "line %lld: could not move '%s' to '%s': %s"},
+{"los bytes no son UTF-8 válido (byte %lld)", "the bytes are not valid UTF-8 (byte %lld)"},
+{"línea %lld: code de un texto vacío", "line %lld: code of an empty string"},

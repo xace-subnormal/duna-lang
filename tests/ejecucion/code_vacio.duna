@@ -1,0 +1,10 @@
+// espera: line 6: code of an empty string
+process main
+    on start
+    read Args
+= {
+    print(code(if len(Args) > 5 { "x" } else { "" }))
+}
+init {
+    start main
+}
