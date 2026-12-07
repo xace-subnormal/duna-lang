@@ -1,0 +1,41 @@
+// lib/csv: leer (comillas, "" y saltos de línea dentro de campos, \r\n) y escribir.
+use csv
+
+// Los caracteres de control, a la vista
+fn visible(r: csv.Row) string = r.fields |> map(f => replace(replace(f, "\r", "<CR>"), "\e", "<ESC>")) |> join("|")
+
+process datos
+    on start
+= {
+    print(try csv.parse("a,b,c\n1,2,3\n"))
+    print(try csv.parse("nombre,nota\r\n\"Pérez, Ana\",7\r\n\"dice \"\"hola\"\"\",\"\"\r\n\"dos\r\nlíneas\",x") |> map(r => visible(r)))
+    print(try csv.parse(",,\n\"\",x,\n"), try csv.parse(""), try csv.parse("\n"), try csv.parse("solo"))
+    print(try csv.parse_sep("a;b\t;c\n1;\"2;3\";4", ";"), try csv.parse_sep("a\tb\n1\t2", "\t"))
+    print(try csv.parse("x,\"a\eb\"\ny\e,z") |> map(r => visible(r)))
+    let t = try csv.parse_table("id,nombre,edad\n1,Ana,30\n2,\"Luis, el\",12\n3,Eva\n")
+    print(t.header, len(t.rows), csv.index(t, "edad"), csv.index(t, "nada"))
+    print(try csv.column(t, "nombre"), try csv.column(t, "edad"))
+    print(try csv.field(t, t.rows[1], "nombre"), csv.field(t, t.rows[2], "edad") else "?", csv.field(t, t.rows[0], "x") else "?")
+    print(csv.to_map(t, t.rows[1]), csv.to_map(t, t.rows[2]))
+    let filas = [csv.Row(["a", "b,c", "d\"e"]), csv.Row(["", "línea\nnueva", "\r"]), csv.Row(["normal"])]
+    let texto = csv.format(filas)
+    print(replace(texto, "\r", "<CR>"))
+    print((try csv.parse(texto)) == filas, csv.format_sep([csv.Row(["1;2", "3"])], ";"), csv.format_table(t) == "id,nombre,edad\n1,Ana,30\n2,\"Luis, el\",12\n3,Eva\n")
+    print(csv.quote("sin nada"), csv.quote("con \"comillas\""))
+}
+
+// Los textos malos de la entrada (una línea por caso, con \n escrito como /) dan error
+process malos
+    on each(Line)
+    read Line
+= print(try csv.parse(replace(Line, "/", "\n")))
+
+process separador
+    on start
+= print(try csv.parse_sep("a", "\""))
+
+init {
+    start datos
+    start malos on error continue
+    start separador on error continue
+}

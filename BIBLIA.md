@@ -284,6 +284,7 @@ Descarga con `git` (`https://<ruta>`; `DUNA_REPOS` cambia la base, por ejemplo
 | `lists` | para slices de cualquier tipo (genéricas): `all`, `any`, `count_if`, `position`, `index_of`, `has`, `reverse`, `take`, `skip`, `step_range` |
 | `text` | `repeat`, `pad_left`, `pad_right`, `capitalize`, `count_of`, `reverse_text`, `words` |
 | `base64`, `hex` | codificar y decodificar bytes y textos: ver [Biblioteca estándar](#biblioteca-estándar) |
+| `csv` | leer y escribir CSV: ver [Biblioteca estándar](#biblioteca-estándar) |
 | `hash` | `crc32`, FNV-1a y SHA-256: ver [Biblioteca estándar](#biblioteca-estándar) |
 | `random` | números al azar con semilla (PCG32): ver [Biblioteca estándar](#biblioteca-estándar) |
 | `time` | fechas y calendario en UTC: ver [Biblioteca estándar](#biblioteca-estándar) |
@@ -559,6 +560,38 @@ hex.format_fixed(255, 4)                   // "00ff"
 Todo es lineal: cada carácter de salida se calcula por su posición con `map`, y el
 texto se arma de una vez desde sus bytes (10 MB ida y vuelta en base64 y hex, en
 unos 0,3 s).
+
+### csv
+
+CSV según el RFC 4180: campos entre comillas (con `""` para una comilla y saltos de
+línea adentro), filas separadas por `\n` o `\r\n`, y comillas al escribir solo donde
+hacen falta. Una fila es `csv.Row { fields: []string }`, y una tabla con
+encabezado, `csv.Table { header: []string, rows: []Row }`.
+
+```
+use csv
+let t = try csv.parse_table(read_file("notas.csv") else "")
+let nombres = try csv.column(t, "nombre")
+let nota = try csv.field(t, t.rows[0], "nota")
+write_file("salida.csv", csv.format(filas))
+```
+
+| Función | Resultado |
+|---|---|
+| `parse(texto)`, `parse_sep(texto, ";")` | `![]Row`; falla si una comilla no se cierra (con la línea) o si el separador no sirve. Un salto de línea al final no agrega una fila |
+| `parse_table(texto)`, `parse_table_sep(texto, sep)` | `!Table`: la primera fila es el encabezado |
+| `index(t, columna)` | la posición de la columna, o -1 |
+| `column(t, columna)` | `![]string`: toda la columna (en las filas cortas, `""`) |
+| `field(t, fila, columna)` | `!string`: un campo por el nombre de su columna |
+| `to_map(t, fila)` | la fila como `[string: string]` |
+| `format(filas)`, `format_sep(filas, sep)`, `format_table(t)` | el texto CSV, cada fila terminada en `\n` |
+| `quote(campo)`, `quote_sep(campo, sep)` | el campo entre comillas si tiene el separador, comillas o saltos de línea |
+
+Lee sin recorrer el texto carácter por carácter: lo parte por las comillas (los
+trozos impares quedan dentro de comillas), marca separadores y saltos de línea en
+los trozos de afuera y parte por las marcas, todo con `split`, `replace` y `join`,
+que son lineales: 15 MB leídos y vueltos a escribir en ~0,6 s. Da las mismas filas que
+el módulo `csv` de Python.
 
 ### hash
 
