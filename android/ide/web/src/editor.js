@@ -464,7 +464,9 @@ function menu(opciones) {
     for (const [texto, accion] of opciones) {
         const b = document.createElement("button");
         b.textContent = texto;
-        b.onclick = () => { fondo.hidden = true; accion(); };
+        // La acción, después de que el menú se esconda: un confirm() o prompt() se abre
+        // antes de que la pantalla se vuelva a dibujar, y dejaba el menú detrás.
+        b.onclick = () => { fondo.hidden = true; setTimeout(accion, 30); };
         caja.appendChild(b);
     }
     fondo.hidden = false;
