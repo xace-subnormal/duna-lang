@@ -3,7 +3,7 @@
 fn suma(xs: []int) int = xs |> map(x => x * x) |> map(x => x - 3) |> filter(x => x % 2 == 0) |> sum
 fn media(xs: []float) float = (xs |> sum) / float(len(xs))
 fn chicos(xs: []i32, tope: i32) int = xs |> filter(x => x < tope) |> count
-fn bytes(xs: []u8) u8 = xs |> max
+fn mayor_byte(xs: []u8) u8 = xs |> max
 fn hash(xs: []int) int = xs |> fold(7, (a, x) => (a * 31 + x) % 1000003)
 fn menor(xs: []float) float = xs |> map(x => x * x - 2.0 * x) |> min
 fn vacia(xs: []int) int = xs |> sum
@@ -11,6 +11,6 @@ fn rangos(xs: []int, n: int) int = range(n) |> map(i => xs |> filter(x => x < i 
 init {
     let a = [5, -3, 12, 8, 0, 41, -17, 6, 23, 9]
     let f = [1.5, -2.25, 3.0, 0.125, 9.75]
-    print(suma(a), media(f), chicos([i32(4), i32(-9), i32(30), i32(2)], i32(5)), bytes([u8(3), u8(250), u8(7)]))
+    print(suma(a), media(f), chicos([i32(4), i32(-9), i32(30), i32(2)], i32(5)), mayor_byte([u8(3), u8(250), u8(7)]))
     print(hash(a), menor(f), vacia([]), rangos(a, 100000))
 }

@@ -1692,7 +1692,7 @@ static bool parSafe(Expr* e, const std::function<Expr*(const std::string&)>& res
         static const std::set<std::string> bad = {
             "print",      "exit",        "error",       "listen",     "send",          "broadcast",
             "read_file",  "read_bytes",  "write_file",  "write_bytes", "append_file",  "file_exists",
-            "list_dir",   "make_dir",    "play_sound",  "stop_sounds", "load_sound", "listen_public", "connect", "disconnect",
+            "list_dir",   "make_dir",    "play_sound",  "stop_sounds", "load_sound", "listen_public", "connect", "connect_tls", "disconnect",
             "exec",       "remove_file", "rename",      "file_info"};
         if (bad.count(e->s)) return false;
     }
@@ -2414,10 +2414,38 @@ Val CG::builtin(Expr* e) {
     if (n == "read_bytes") return fallible("duna_read_bytes", strArgs(expr(A[0].get())));
     if (n == "list_dir") return fallible("duna_list_dir", strArgs(expr(A[0].get())));
     if (n == "load_sound") return fallible("duna_load_sound", strArgs(expr(A[0].get())));
-    if (n == "connect") {
+    // Funciones puras del runtime: strings y slices van como (ptr, i64), int como i64 y
+    // float como double. out: dejan el resultado en *out; fallible: (..., línea, out) →
+    // error; line: reciben la línea (para sus fallos) y devuelven el valor.
+    enum RtK { RtOut, RtFallible, RtLine, RtDirect };
+    static const std::map<std::string, std::pair<std::string, RtK>> RT_PURE = {
+        {"bytes", {"duna_str_bytes", RtOut}},
+        {"from_bytes", {"duna_from_bytes", RtFallible}},
+        {"code", {"duna_code", RtLine}},
+        {"char", {"duna_char", RtOut}},
+    };
+    if (auto rp = RT_PURE.find(n); rp != RT_PURE.end()) {
+        std::string args;
+        for (auto& a : A) {
+            Val v = expr(a.get());
+            std::string s = v.ty.isStr() || v.ty.k == TK::Slice ? strArgs(v)
+                            : v.ty.isFloat()                    ? "double " + convert(v, T_FLOAT).r
+                                                                : "i64 " + convert(v, T_INT).r;
+            args += (args.empty() ? "" : ", ") + s;
+        }
+        const std::string& fn = rp->second.first;
+        switch (rp->second.second) {
+            case RtOut: return outCall(fn, args, T);
+            case RtFallible: return fallible(fn, args);
+            case RtLine:
+                return op("call " + lty(T) + " @" + fn + "(" + args + (args.empty() ? "" : ", ") + "i64 " + line + ")", T);
+            case RtDirect: return op("call " + lty(T) + " @" + fn + "(" + args + ")", T);
+        }
+    }
+    if (n == "connect" || n == "connect_tls") {
         Val h = expr(A[0].get());
         Val port = expr(A[1].get());
-        return fallible("duna_conectar", strArgs(h) + ", i64 " + port.r);
+        return fallible(n == "connect" ? "duna_conectar" : "duna_conectar_tls", strArgs(h) + ", i64 " + port.r);
     }
     if (n == "write_file" || n == "write_bytes" || n == "append_file") {
         Val path = expr(A[0].get());
@@ -2485,6 +2513,21 @@ Val CG::builtin(Expr* e) {
         return extract(v, 1);
     }
     if (Val r = stringBuiltin(e); !r.ty.isVoid() || n == "str") return r;
+    if (n == "band" || n == "bor" || n == "bxor" || n == "bnot" || n == "shl" || n == "shr" || n == "ushr") {
+        Val a = expr(A[0].get());
+        std::string t = lty(T);
+        if (n == "bnot") return op("xor " + t + " " + a.r + ", -1", T);
+        Val b = expr(A[1].get());
+        if (n == "band" || n == "bor" || n == "bxor")
+            return op(std::string(n == "band" ? "and " : n == "bor" ? "or " : "xor ") + t + " " + a.r + ", " + b.r, T);
+        // El desplazamiento se toma módulo el ancho (n & 63 en int): nunca es poison.
+        b = convert(b, T);
+        int bits = T.k == TK::Int ? 64 : T.k == TK::I32 ? 32 : 8;
+        Val m = op("and " + t + " " + b.r + ", " + std::to_string(bits - 1), T);
+        // u8 no tiene signo: su shr también es lógico.
+        std::string ins = n == "shl" ? "shl " : (n == "ushr" || T.k == TK::U8) ? "lshr " : "ashr ";
+        return op(ins + t + " " + a.r + ", " + m.r, T);
+    }
     if (n == "atan2") {
         Val y = convert(expr(A[0].get()), T_FLOAT), x = convert(expr(A[1].get()), T_FLOAT);
         return op("call double @llvm.atan2.f64(double " + y.r + ", double " + x.r + ")", T_FLOAT);
@@ -3286,6 +3329,10 @@ declare void @duna_slice_concat(ptr, ptr, i64, ptr, i64, i64) nounwind
 declare void @duna_panic_slice(i64, i64, i64, i64) cold noreturn nounwind
 declare ptr @duna_parse_int(ptr, i64, i64, ptr) nounwind
 declare ptr @duna_parse_float(ptr, i64, i64, ptr) nounwind
+declare void @duna_str_bytes(ptr, ptr, i64) nounwind
+declare ptr @duna_from_bytes(ptr, i64, i64, ptr) nounwind
+declare i64 @duna_code(ptr, i64, i64) nounwind
+declare void @duna_char(ptr, i64) nounwind
 declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 declare void @llvm.memmove.p0.p0.i64(ptr, ptr, i64, i1)
 declare void @duna_parallel_for(ptr, ptr, i64) nounwind
@@ -3307,6 +3354,7 @@ declare void @duna_file_close() nounwind
 declare void @duna_escuchar(i64, i64) nounwind
 declare void @duna_escuchar_publico(i64, i64) nounwind
 declare ptr @duna_conectar(ptr, i64, i64, i64, ptr) nounwind
+declare ptr @duna_conectar_tls(ptr, i64, i64, i64, ptr) nounwind
 declare void @duna_desconectar(i64) nounwind
 declare ptr @duna_read_file(ptr, i64, i64, ptr) nounwind
 declare ptr @duna_read_bytes(ptr, i64, i64, ptr) nounwind

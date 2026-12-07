@@ -1,0 +1,2 @@
+// espera: 'shl' needs integers, but got float
+fn f(a: float) float = shl(a, 2)

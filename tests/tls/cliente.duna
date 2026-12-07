@@ -1,0 +1,28 @@
+// connect_tls contra tests/tls/servidor.py (lo corre tests/run.sh).
+arena Estado {
+    data Conexion: int = 0
+}
+
+process abrir
+    on start
+    write Conexion
+= {
+    let c = try connect_tls("localhost", 18443)
+    send(c, "hola por tls")
+    send(c, "ñandú")
+    send(c, "fin")
+    Conexion = c
+}
+
+process respuesta
+    on each(Message)
+    read Message
+= {
+    if len(Message.text) > 100 { print("larga:", len(Message.text)) } else { print(Message.text) }
+}
+
+init {
+    load Estado
+    start abrir
+    start respuesta
+}

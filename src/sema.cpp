@@ -21,10 +21,12 @@ const std::set<std::string> BUILTINS = {"print", "exit", "len",   "int",   "floa
                                         "listen", "send", "broadcast", "ptr", "as_slice", "is_null",
                                         "sin", "cos", "tan", "atan2", "floor", "window", "capture_mouse",
                                         "keys", "values", "remove",
+                                        "band", "bor", "bxor", "bnot", "shl", "shr", "ushr",
+                                        "bytes", "from_bytes", "code", "char",
                                         // archivos, sonido y red (ver IO_BUILTINS)
                                         "read_file", "read_bytes", "write_file", "write_bytes", "append_file",
                                         "file_exists", "list_dir", "make_dir", "play_sound", "stop_sounds", "load_sound",
-                                        "listen_public", "connect", "disconnect",
+                                        "listen_public", "connect", "connect_tls", "disconnect",
                                         // sistema
                                         "exec", "remove_file", "rename", "file_info"};
 const std::set<std::string> SCALARS = {"int", "i64", "float", "f64", "bool", "string", "i32", "u8", "f32"};
@@ -2124,6 +2126,7 @@ Type Sema::builtin(Expr* e) {
         {"load_sound", {{STR}, F32S.orError()}},
         {"listen_public", {{INT}, VOID}},
         {"connect", {{STR, INT}, INT.orError()}},
+        {"connect_tls", {{STR, INT}, INT.orError()}},
         {"disconnect", {{INT}, VOID}},
         {"exec", {{STR, STRS}, VOID, "ExecOutput"}},
         {"remove_file", {{STR}, VOID}},
@@ -2148,6 +2151,29 @@ Type Sema::builtin(Expr* e) {
         }
         if (bad) return ERR;
         return sig.sysRet ? Type::structOf(structs[sig.sysRet]).orError() : sig.ret;
+    }
+    // Funciones puras con argumentos de tipo fijo (las implementa el runtime).
+    static const std::map<std::string, IoSig> PURE_BUILTINS = {
+        {"bytes", {{STR}, U8S}},
+        {"from_bytes", {{U8S}, STR.orError()}},
+        {"code", {{STR}, INT}},
+        {"char", {{INT}, STR}},
+    };
+    if (auto pb = PURE_BUILTINS.find(n); pb != PURE_BUILTINS.end()) {
+        const IoSig& sig = pb->second;
+        if (!arity(sig.args.size(), sig.args.size())) return ERR;
+        bool bad = false;
+        for (size_t i = 0; i < sig.args.size(); i++) {
+            Type t = valueOf(ex(A[i].get(), &sig.args[i]));
+            if (t.err()) {
+                bad = true;
+            } else if (t != sig.args[i]) {
+                diag.error(A[i]->loc, "'" + n + M("' espera ") + typeName(sig.args[i]) + M(" en el argumento ") +
+                                          std::to_string(i + 1) + M(", pero recibió ") + typeName(t));
+                bad = true;
+            }
+        }
+        return bad ? ERR : sig.ret;
     }
     if (n == "listen" || n == "send" || n == "broadcast") {
         effects(l, n);
@@ -2334,6 +2360,29 @@ Type Sema::builtin(Expr* e) {
         if (a.err() || b.err()) return ERR;
         if (!a.numeric() || a != b) {
             diag.error(l, "'" + n + M("' necesita dos números del mismo tipo, pero recibió ") + typeName(a) + M(" y ") +
+                              typeName(b));
+            return ERR;
+        }
+        return a;
+    }
+    // Bits de enteros: band, bor, bxor, bnot y los desplazamientos shl, shr (aritmético)
+    // y ushr (lógico). Sin operadores & | ^: son funciones, como min y max.
+    if (n == "band" || n == "bor" || n == "bxor" || n == "bnot" || n == "shl" || n == "shr" || n == "ushr") {
+        bool one = n == "bnot";
+        if (!arity(one ? 1 : 2, one ? 1 : 2)) return ERR;
+        Type a = ex(A[0].get());
+        if (a.err()) return ERR;
+        if (!a.isInt()) {
+            diag.error(A[0]->loc, "'" + n + M("' necesita enteros, pero recibió ") + typeName(a));
+            return ERR;
+        }
+        if (one) return a;
+        bool shift = n == "shl" || n == "shr" || n == "ushr";
+        Type b = ex(A[1].get(), &a);
+        if (b.isInt() && a != b && !shift && retypeLiteral(A[0].get(), b)) a = b;
+        if (b.err()) return ERR;
+        if (!b.isInt() || (!shift && a != b)) {
+            diag.error(l, "'" + n + M("' necesita dos enteros del mismo tipo, pero recibió ") + typeName(a) + M(" y ") +
                               typeName(b));
             return ERR;
         }

@@ -1,0 +1,25 @@
+// bytes, from_bytes, code y char: textos como bytes UTF-8 y caracteres como códigos.
+process main
+    on start
+= {
+    let b = bytes("ñandú!")
+    print(b, len(b))
+    print(from_bytes(b) else "mal")
+    print(from_bytes([u8(104), u8(255), u8(105)]) else "mal")
+    let r = from_bytes([u8(104), u8(195)]) else "cortado"
+    print(r)
+    print(code("A"), code("ñu"), code("😀"), code("é"))
+    print(char(65), char(241), char(128512), char(-1), char(55296), char(1114112))
+    print(range(5) |> map(i => char(97 + i)) |> join(""))
+    print(code(char(1114111)) == 1114111)
+}
+process falla
+    on start
+= {
+    let x = try from_bytes([u8(192), u8(128)])
+    print(x)
+}
+init {
+    start main
+    start falla
+}

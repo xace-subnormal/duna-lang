@@ -13,6 +13,7 @@ Este documento está en español, con los mensajes en español.
 
 - [Comandos](#comandos)
 - [El lenguaje en una página](#el-lenguaje-en-una-página)
+- [Biblioteca estándar](#biblioteca-estándar)
 - [Gráficos](#gráficos)
 - [GPU: sandstorm](#gpu-sandstorm)
 - [Recarga en caliente (experimental)](#recarga-en-caliente-experimental)
@@ -132,6 +133,10 @@ int("42") else 0, try float(s)            // leer números: devuelven !int y !fl
 | `trim(s)` | sin espacios ni saltos de línea al principio y al final |
 | `upper(s)`, `lower(s)` | también con tildes, diéresis y ñ |
 | `replace(s, viejo, nuevo)` | reemplaza todas las apariciones |
+| `bytes(s)` | los bytes UTF-8 del texto, como `[]u8` (una copia) |
+| `from_bytes(b)` | `!string`: el texto de esos bytes; falla si no son UTF-8 válido, con la posición del primer byte malo |
+| `code(s)` | `int`: el código Unicode del primer carácter (`code("ñ")` es 241); un texto vacío es un error en ejecución, y un byte que no es UTF-8 válido da 65533 (U+FFFD) |
+| `char(n)` | el texto de un carácter desde su código (`char(65)` es `"A"`); un código que no es un carácter (negativo, más allá de U+10FFFF o un sustituto U+D800–U+DFFF) da el carácter de reemplazo `"�"` (U+FFFD) |
 
 Los strings pueden ir en datos, variables, parámetros, campos de structs y slices.
 `print` los muestra tal cual, y entre comillas dentro de structs y slices. Ver
@@ -265,6 +270,7 @@ Descarga con `git` (`https://<ruta>`; `DUNA_REPOS` cambia la base, por ejemplo
 | `math` | `pi`, `tau`, `clamp`, `clamp_int`, `lerp`, `sign`, `radians`, `degrees`, `pow`, `pow_int`, `gcd`, `lcm`, `factorial`, `is_prime`, `mean` |
 | `lists` | para slices de cualquier tipo (genéricas): `all`, `any`, `count_if`, `position`, `index_of`, `has`, `reverse`, `take`, `skip`, `step_range` |
 | `text` | `repeat`, `pad_left`, `pad_right`, `capitalize`, `count_of`, `reverse_text`, `words` |
+| `time` | fechas y calendario en UTC: ver [Biblioteca estándar](#biblioteca-estándar) |
 
 **Constantes:** `const nombre = valor` o `const nombre: tipo = valor`, fuera de
 las funciones. Se usan sin paréntesis en funciones, procesos, `init` y valores
@@ -453,8 +459,18 @@ Las conexiones salientes son como los clientes: sus líneas llegan por `Message`
 con ese número, `send` les escribe y `Connections` las cuenta; la última línea
 llega aunque no termine en salto de línea. `send(client, text)` le escribe una
 línea a una conexión, `broadcast(text)` a todos los clientes aceptados (no a las
-salientes) y `disconnect(client)` cierra una (entre oleadas). No hay TLS: para
-`https` hace falta una biblioteca de C con `extern fn`. Un programa no puede leer
+salientes) y `disconnect(client)` cierra una (entre oleadas).
+
+`connect_tls(host, puerto)` es igual que `connect`, pero la conexión va cifrada
+con TLS (para `https`, el puerto 443): sus líneas llegan por `Message` y se usa
+con `send` y `disconnect`, como las demás. Verifica el certificado del servidor
+con los certificados del sistema y su nombre contra `host`; si no es válido,
+falla como un `connect` que no encuentra el host (`!int`), con el motivo. Las
+variables `SSL_CERT_FILE` y `SSL_CERT_DIR` permiten confiar en otros certificados
+(por ejemplo, uno propio para pruebas). Usa OpenSSL 3, que se carga la primera vez
+que se llama: el programa no depende de él, y donde no está instalado,
+`connect_tls` falla con un mensaje que lo dice. Los servidores TLS (`listen` con
+certificado) todavía no existen. Un programa no puede leer
 `Line` y `Key` a la vez. Mientras haya entrada por leer, un puerto o una conexión
 abierta, ticks activos, procesos con `next`, trabajos de fondo sin publicar o un
 sonido sonando, el programa sigue corriendo.
@@ -477,9 +493,65 @@ física por ticks y dibujo con códigos ANSI, cada uno en su proceso).
 
 Otras funciones: `print(...)`, `exit(código?)`, `error("...")`, `len`, `abs`, `sqrt`,
 `sin`, `cos`, `tan`, `atan2(y, x)`, `floor`, `min(a, b)`, `max(a, b)`, `int`, `float`,
-`i32`, `u8`, `f32`, `listen`, `listen_public`, `connect`, `send`, `broadcast`,
+`i32`, `u8`, `f32`, `listen`, `listen_public`, `connect`, `connect_tls`, `send`, `broadcast`,
 `disconnect`, `window`, `capture_mouse`, `exec`, las de [archivos](#archivos) y las de
 [sonido](#sonido).
+
+**Bits:** en enteros (`int`, `i32` y `u8`) hay funciones en lugar de operadores
+(`&`, `|` y `^` no existen). Cada una es una sola instrucción de la máquina.
+
+| Función | Resultado |
+|---|---|
+| `band(a, b)`, `bor(a, b)`, `bxor(a, b)` | y, o, o exclusivo, bit a bit (los dos del mismo tipo) |
+| `bnot(a)` | invierte todos los bits: `bnot(0)` es `-1` |
+| `shl(a, n)` | desplaza a la izquierda: `shl(1, 10)` es `1024` |
+| `shr(a, n)` | a la derecha, aritmético (conserva el signo): `shr(-16, 2)` es `-4` |
+| `ushr(a, n)` | a la derecha, lógico (entra con ceros): `ushr(-1, 60)` es `15` |
+
+El desplazamiento se toma módulo el ancho del tipo: `n & 63` en `int`, `n & 31` en
+`i32` y `n & 7` en `u8` (así `shl(1, 64)` es `1`, como en x86 y en Java). Con `u8`,
+que no tiene signo, `shr` y `ushr` son iguales. Un hash FNV-1a de 32 bits:
+`fold(bytes, 2166136261, (h, b) => band(bxor(h, int(b)) * 16777619, 4294967295))`.
+
+## Biblioteca estándar
+
+Módulos escritos en Duna (en `lib/`), puros y portables. Se usan con `use nombre`;
+las funciones que pueden fallar devuelven `!T`, con un mensaje que dice qué falló.
+
+### time
+
+Fechas y calendario en UTC a partir de segundos desde la época Unix
+(1970-01-01T00:00:00Z), con el calendario gregoriano proléptico y sin segundos
+intercalares. Una fecha es `time.Date { year, month, day, hour, minute, second }`.
+
+```
+use time
+let d = time.from_unix(1796638530)        // 2026-12-07T10:15:30Z
+time.format_iso(d)                         // "2026-12-07T10:15:30Z"
+time.weekday_name(d)                       // "Monday"
+time.add_months(time.date(2024, 1, 31), 1) // 2024-02-29: el día se ajusta al mes
+let f = try time.parse_iso("2026-12-07T10:05:30+02:00")   // queda en UTC: 08:05:30
+```
+
+| Función | Resultado |
+|---|---|
+| `from_unix(segundos)`, `from_seconds(x: float)` | la `Date`; la segunda descarta la fracción |
+| `to_unix(d)` | segundos desde la época; acepta campos fuera de rango y los normaliza |
+| `date(a, m, d)`, `normalize(d)`, `is_valid(d)` | fecha a medianoche; `date(2026, 1, 32)` normalizada es el 1 de febrero |
+| `add_seconds`, `add_minutes`, `add_hours`, `add_days` | `(d, n)`, con `n` negativo para restar |
+| `add_months(d, n)`, `add_years(d, n)` | si el día no existe en el mes de llegada, queda el último |
+| `diff_seconds(a, b)`, `diff_days(a, b)` | `a - b`; los días, completos (hacia abajo) |
+| `before(a, b)`, `after(a, b)` | comparación |
+| `weekday(d)`, `weekday_name(d)` | 1 es lunes y 7 domingo (ISO 8601); `"Monday"`... |
+| `month_name(m)`, `day_of_year(d)`, `start_of_day(d)` | `"January"`...; 1 el 1 de enero; medianoche |
+| `is_leap(año)`, `days_in_month(año, mes)` | |
+| `days_from_civil(a, m, d)`, `civil_from_days(n)` | días desde 1970-01-01, y al revés |
+| `format_iso(d)`, `format_date(d)`, `format_time(d)` | `"2026-12-07T10:15:30Z"`, `"2026-12-07"`, `"10:15:30"` |
+| `format_iso_offset(d, minutos)` | la hora local con un desfase fijo: `-180` da `"...T07:15:30-03:00"` |
+| `parse_iso(s)` | `!Date` en UTC. Acepta `2026-12-07`, `2026-12-07T10:05`, segundos con fracción (se descarta), `T` o espacio, y `Z`, `+02:00`, `+0200` o `-03` al final (sin zona, UTC) |
+
+Las zonas horarias con nombre (`America/Santiago`) y la hora del reloj (`Now`)
+no son parte del módulo.
 
 ## Gráficos
 
