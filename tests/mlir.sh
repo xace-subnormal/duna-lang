@@ -8,6 +8,15 @@ OPT=mlir/duna-opt
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 fail=0
+# Los motivos de lo que el dialecto no representa salen en el idioma de los mensajes.
+for l in es en; do
+    m=tests/mlir/motivos/motivos
+    if DUNA_LANG=$l ./build/dunac mlir $m.duna | grep "^ *//" | diff -u $m.$l - >"$tmp/motivos.diff"; then
+        echo "  ok motivos ($l)"
+    else
+        echo "FALLA: motivos ($l):"; cat "$tmp/motivos.diff"; fail=1
+    fi
+done
 for f in tests/mlir/*.duna; do
     n=$(basename "$f" .duna)
     want=$(timeout 60 ./build/dunac run "$f") || { echo "FALLA: dunac run $f"; fail=1; continue; }
