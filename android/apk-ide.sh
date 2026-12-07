@@ -19,7 +19,7 @@ if ! cmp -s "$d/ide/web/package-lock.json" "$npm/package-lock.json" 2>/dev/null;
     "$E" sh -c "cd '$npm' && npm ci --no-audit --no-fund --loglevel=error"
 fi
 
-rm -rf "$o" && mkdir -p "$o/clases" "$o/assets/ide" "$o/assets/ejemplos" "$o/assets/tutorial"
+rm -rf "$o" && mkdir -p "$o/clases" "$o/assets/ide" "$o/assets/ejemplos" "$o/assets/tutorial" "$o/assets/tutorial-en"
 "$E" node "$d/ide/web/construir.mjs" "$npm/node_modules" "$o/assets/ide/editor.js"
 cp "$d/ide/web/index.html" "$d/ide/web/estilo.css" "$o/assets/ide/"
 
@@ -27,8 +27,10 @@ cp "$d/ide/web/index.html" "$d/ide/web/estilo.css" "$o/assets/ide/"
 for f in "$r"/examples/*.duna "$r"/examples/sandstorm/*.duna; do cp "$f" "$o/assets/ejemplos/"; done
 for ej in bastion bastion_gpu; do mkdir -p "$o/assets/ejemplos/$ej" && cp "$r"/examples/$ej/*.duna "$o/assets/ejemplos/$ej/"; done
 
-# El tutorial (los capítulos; sus programas se prueban desde el IDE).
+# El tutorial (los capítulos; sus programas se prueban desde el IDE), en español y en
+# inglés: el IDE muestra el del idioma del teléfono.
 cp "$r"/tutorial/*.md "$o/assets/tutorial/"
+cp "$r"/tutorial/en/*.md "$o/assets/tutorial-en/"
 "$d/licencias.sh" ide "$o/assets/licencias.txt"
 
 find "$d/ide/java" -name '*.java' > "$o/fuentes.txt"

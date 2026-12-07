@@ -100,7 +100,9 @@ function mostrarCapitulo(c, y) {
     const programas = [];
     const r = new marked.Renderer();
     r.code = ({ text, lang }) => {
-        const tipo = (lang || "").trim();
+        // El tutorial en inglés nombra los bloques en inglés.
+        const nombres = { "output": "salida", "input": "entrada", "duna-fragment": "duna-fragmento" };
+        const tipo = nombres[(lang || "").trim()] || (lang || "").trim();
         if (tipo === "duna" || tipo === "duna-error" || tipo === "duna-fragmento") {
             const n = programas.length;
             if (tipo !== "duna-fragmento") programas.push(text);

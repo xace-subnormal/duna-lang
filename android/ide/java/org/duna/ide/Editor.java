@@ -541,11 +541,14 @@ public class Editor extends Activity {
             });
         }
 
-        // El tutorial, en assets/tutorial: los capítulos (y su README como índice).
+        // El tutorial, en assets/tutorial (o assets/tutorial-en si el teléfono no está en
+        // español): los capítulos (y su README como índice).
+        private String carpetaTutorial() { return espanol() ? "tutorial" : "tutorial-en"; }
+
         @JavascriptInterface public String tutorial() {
             try {
                 List<String> xs = new ArrayList<>();
-                for (String n : getAssets().list("tutorial")) if (n.endsWith(".md")) xs.add(n);
+                for (String n : getAssets().list(carpetaTutorial())) if (n.endsWith(".md")) xs.add(n);
                 Collections.sort(xs);
                 return json(xs);
             } catch (IOException e) { return "[]"; }
@@ -556,7 +559,7 @@ public class Editor extends Activity {
         }
 
         @JavascriptInterface public String leerTutorial(String c) {
-            try { return leerTodo(getAssets().open("tutorial/" + c)); } catch (IOException e) { return ""; }
+            try { return leerTodo(getAssets().open(carpetaTutorial() + "/" + c)); } catch (IOException e) { return ""; }
         }
 
         // Un programa del tutorial al proyecto «tutorial», como archivo principal.
