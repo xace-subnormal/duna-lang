@@ -200,7 +200,8 @@ public:
         }
         if ((n == "min" || n == "max") && e->a.size() == 2) {
             V a = expr(e->a[0].get(), ind), b = expr(e->a[1].get(), ind);
-            std::string o = isF(a.ty) ? (n == "min" ? "minimumf" : "maximumf") : (n == "min" ? "minsi" : "maxsi");
+            // Como CG::minmax: en float, llvm.minnum/maxnum (un NaN da el otro operando); u8 compara sin signo.
+            std::string o = isF(a.ty) ? n + "numf" : n + (a.ty == "i8" ? "ui" : "si");
             return op("arith." + o + " " + a.r + ", " + b.r + " : " + a.ty, a.ty, ind);
         }
         if (n == "abs") {

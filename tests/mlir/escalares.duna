@@ -1,0 +1,11 @@
+// min y max escalares con la misma semántica que dunac run: en float, si un
+// operando es NaN da el otro (llvm.minnum); en u8, la comparación es sin signo.
+fn menor_f(a: float, b: float) float = min(a, b)
+fn mayor_f(a: float, b: float) float = max(a, b)
+fn menor_u(a: u8, b: u8) u8 = min(a, b)
+fn mayor_u(a: u8, b: u8) u8 = max(a, b)
+fn menor_i(a: int, b: int) int = min(a, b)
+init {
+    let nan = sqrt(-1.0)
+    print(menor_f(nan, 2.0), mayor_f(3.0, nan), menor_f(1.5, -2.5), menor_u(u8(200), u8(100)), mayor_u(u8(200), u8(100)), menor_i(-7, 3))
+}

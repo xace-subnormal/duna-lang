@@ -23,7 +23,10 @@ for f in tests/mlir/*.duna; do
     ./build/dunac mlir "$f" > "$tmp/$n.mlir" || { fail=1; continue; }
     antes=$(grep -c "duna.map" "$tmp/$n.mlir")
     despues=$($OPT "$tmp/$n.mlir" --duna-fuse | grep -c "duna.map")
-    if [ "$despues" -lt "$antes" ]; then echo "  ok $n (duna-fuse: $antes map → $despues)"; else echo "FALLA: $n: duna-fuse no fusionó"; fail=1; fi
+    # La fusión se comprueba en los programas que tienen map tras map.
+    if [ "$antes" -ge 2 ]; then
+        if [ "$despues" -lt "$antes" ]; then echo "  ok $n (duna-fuse: $antes map → $despues)"; else echo "FALLA: $n: duna-fuse no fusionó"; fail=1; fi
+    fi
     for modo in secuencial openmp; do
         if [ $modo = secuencial ]; then
             pases="--duna-fuse --duna-lower --convert-scf-to-cf --convert-to-llvm --reconcile-unrealized-casts"
