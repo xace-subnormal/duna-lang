@@ -6,7 +6,8 @@
 // renombrar(p, f, nuevo), borrar(p, f), borrarProyecto(p), carpetas(p),
 // crearCarpeta(p, c), borrarCarpeta(p, c), ejemplos(),
 // copiarEjemplo(n), correr(p, optimizar), compartir(p), idioma(), revisar(p, id),
-// tutorial(), leerTutorial(capitulo), probar(archivo, codigo), licencias().
+// tutorial(), leerTutorial(capitulo), probar(archivo, codigo), licencias(),
+// dependencias(p) y paquetes(p, acción, arg) (la respuesta llega a recibirPaquetes).
 // Las listas llegan como JSON. revisar le pide al ejecutor los errores del proyecto,
 // que vuelven a window.recibirErrores(id, lista).
 
@@ -128,7 +129,8 @@ function cambiarLetra(d) {
 // explorador pero no se abre: guardarlo como texto lo arruinaría.
 const TEXTO = /\.(duna|txt|md|json|csv|tsv|glsl|vert|frag|ini|toml|cfg|xml|html|css|js)$/i;
 function esTexto(f) { const b = f.slice(f.lastIndexOf("/") + 1); return TEXTO.test(b) || !b.includes("."); }
-const textos = () => json(D.archivos(proyecto)).filter(esTexto);
+// Los de vendor/ (los paquetes) no van en las pestañas: se ven en el explorador.
+const textos = () => json(D.archivos(proyecto)).filter((f) => esTexto(f) && !f.startsWith("vendor/"));
 
 function abrirArchivo(f, linea) {
     if (f && !esTexto(f)) return alert(tr(`${f} no es un archivo de texto: no se puede editar aquí.`, `${f} is not a text file: it cannot be edited here.`));
@@ -498,6 +500,7 @@ function cerrarPanel() { $("panel").classList.remove("abierto"); }
 
 function menuProyecto(p) {
     menu([
+        [tr("Paquetes…", "Packages…"), () => menuPaquetes(p)],
         [tr("Compartir como .zip", "Share as .zip"), () => D.compartir(p)],
         [tr("Borrar el proyecto", "Delete the project"), () => {
             if (!confirm(tr(`¿Borrar el proyecto ${p} y todos sus archivos?`, `Delete project ${p} and all its files?`))) return;
@@ -512,6 +515,58 @@ function menuProyecto(p) {
         }],
     ]);
 }
+
+// ------------------------------------------------------------------ paquetes
+
+// Los paquetes (use "github.com/ana/json"): Java los baja a vendor/ y escribe
+// duna.toml y duna.lock, como dunac pkg. Mientras tanto, el aviso de abajo lo dice.
+let paquetesDe = null;   // el proyecto cuyos paquetes se están bajando
+
+function menuPaquetes(p) {
+    const deps = json(D.dependencias(p));
+    const ops = [[tr("+ Agregar un paquete…", "+ Add a package…"), () => {
+        const r = prompt(tr("Ruta del paquete (y @v1.2.3 para una versión; si no, la última):",
+            "Package path (and @v1.2.3 for a version; otherwise, the latest):"), "github.com/");
+        if (r && r.trim() !== "github.com/") pedirPaquetes(p, "add", r.trim());
+    }]];
+    if (deps.length) {
+        ops.push([tr("Actualizar los paquetes", "Update the packages"), () => pedirPaquetes(p, "update", "")]);
+        ops.push([tr("Descargar de nuevo", "Download again"), () => pedirPaquetes(p, "sync", "")]);
+        for (const d of deps) ops.push([tr(`Quitar ${d}`, `Remove ${d}`), () => {
+            if (confirm(tr(`¿Quitar ${d.split(" ")[0]}?`, `Remove ${d.split(" ")[0]}?`))) pedirPaquetes(p, "remove", d.split(" ")[0]);
+        }]);
+    }
+    menu(ops);
+}
+
+function pedirPaquetes(p, accion, arg) {
+    if (paquetesDe) return alert(tr("Ya se están bajando paquetes.", "Packages are already being downloaded."));
+    guardar();
+    paquetesDe = p;
+    const caja = $("aviso");
+    caja.hidden = false;
+    caja.className = "aviso";
+    caja.textContent = tr("Bajando paquetes…", "Downloading packages…");
+    D.paquetes(p, accion, arg);
+}
+
+window.recibirPaquetes = ([estado, texto]) => {
+    const p = paquetesDe;
+    paquetesDe = null;
+    if (p === proyecto) {
+        // duna.toml (o un archivo de vendor/) abierto: se vuelve a leer sin guardarlo.
+        if (archivo === "duna.toml" || (archivo || "").startsWith("vendor/")) {
+            const f = archivo;
+            archivo = null;
+            abrirArchivo(json(D.archivos(p)).includes(f) ? f : D.principal(p));
+        }
+        pintarPestanas();
+        if ($("explorador").classList.contains("abierto")) pintarExplorador();
+        revisarAhora();
+    }
+    pintarAviso();
+    alert((estado === "ok" ? "" : tr("No se pudo: ", "Failed: ")) + texto);
+};
 
 function nuevoProyecto() {
     const n = prompt(tr("Nombre del proyecto nuevo:", "New project name:"), tr("mi_juego", "my_game"));

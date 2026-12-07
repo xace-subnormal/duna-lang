@@ -1,0 +1,8 @@
+de fondo: ev1
+de fondo: ev2
+runtime error (process 'falla'): line 57: falla a propósito con 2; the process keeps running
+de fondo: ev3
+de fondo: ev4
+de fondo: ev5
+[":", "ev1:t0", "ev2:t0t1", "ev3:t0t1t2", "ev4:t0t1t2t3", "ev5:t0t1t2t3t4"]
+[0, 1, 2, 3, 4, 5] 10 5

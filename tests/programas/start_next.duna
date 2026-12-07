@@ -1,0 +1,43 @@
+// on start: una vez cada vez que el proceso arranca. on next: de nuevo apenas termina
+// su oleada, en una oleada propia (una simulación a toda velocidad).
+arena A {
+    data Pasos: int = 0
+    data Vueltas: int = 0
+}
+
+process arrancar
+    on start
+    update Vueltas
+= {
+    print("arranca", Vueltas + 1)
+    Vueltas + 1
+}
+
+process simular
+    on next
+    update Pasos
+= {
+    if Pasos == 2999 { stop simular }
+    Pasos + 1
+}
+
+process mirar
+    on changed(Pasos)
+    read Pasos
+= if Pasos % 1000 == 0 { print("pasos:", Pasos) }
+
+process reiniciar
+    on changed(Pasos)
+    read Pasos, Vueltas
+= if Pasos == 3000 and Vueltas < 2 {
+    stop arrancar
+    start arrancar
+}
+
+init {
+    load A
+    start arrancar
+    start simular
+    start mirar
+    start reiniciar
+}

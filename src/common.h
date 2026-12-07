@@ -122,6 +122,9 @@ struct StructDecl {
     // Un diccionario [K: V] es un slice de entradas { key: K, value: V } ordenadas
     // por clave y sin claves repetidas: este struct es el de sus entradas.
     bool mapEntry = false;
+    // Una tupla (int, string) es una versión de una plantilla del sistema "(2)" con
+    // campos 0, 1...: se escribe y se imprime entre paréntesis.
+    bool isTuple = false;
     const StructDecl* variant(const std::string& n) const {
         for (auto& v : variants)
             if (v->name == n) return v.get();

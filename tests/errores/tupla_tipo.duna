@@ -1,0 +1,5 @@
+// espera: element 1 of (int, string) is string, but got int
+init {
+    let t: (int, string) = (1, 2)
+    print(t)
+}

@@ -20,9 +20,24 @@ const std::set<std::string> BUILTINS = {"print", "exit", "len",   "int",   "floa
                                         "trim", "upper", "lower", "replace", "find",
                                         "listen", "send", "broadcast", "ptr", "as_slice", "is_null",
                                         "sin", "cos", "tan", "atan2", "floor", "window", "capture_mouse",
-                                        "keys", "values", "remove"};
+                                        "keys", "values", "remove",
+                                        // archivos, sonido y red (ver IO_BUILTINS)
+                                        "read_file", "read_bytes", "write_file", "write_bytes", "append_file",
+                                        "file_exists", "list_dir", "make_dir", "play_sound", "stop_sounds", "load_sound",
+                                        "listen_public", "connect", "disconnect"};
 const std::set<std::string> SCALARS = {"int", "i64", "float", "f64", "bool", "string", "i32", "u8", "f32"};
 const Type STR = Type::of(TK::Str);
+
+// ¿Puede ser la clave de un diccionario? int, string o una tupla de claves, como
+// (x, y) en una grilla: el runtime sabe compararlas (ver duna_map_* en el runtime).
+bool keyType(const Type& t) {
+    if (t.fallible) return false;
+    if (t.k == TK::Int || t.k == TK::Str) return true;
+    if (t.k != TK::Struct || !t.s->isTuple) return false;
+    for (auto& f : t.s->fields)
+        if (!keyType(f.ty)) return false;
+    return true;
+}
 
 // Un flujo de un solo valor se guarda como slice (se "recolecta").
 Type valueOf(const Type& t) {
@@ -155,6 +170,7 @@ private:
     // Arenas cargadas en este punto del bloque init, y en cualquier parte del programa.
     std::set<Arena*> initLoaded, loadedSomewhere;
     std::set<Slot*> reportedEarly;
+    std::set<std::string> tupleErrs;  // let (a, b) = ... ya informados
 
     Ctx& C() { return ctxs.back(); }
     void pushCtx(CtxK k, Process* pr = nullptr, FnDecl* f = nullptr) {
@@ -307,6 +323,7 @@ private:
     const std::map<std::string, Type>* subst = nullptr;  // T → tipo, al revisar una versión
     void stmt(Stmt* s);
     void checkProcess(Process* pr);
+    void checkBackground();
     void graph();
 };
 
@@ -337,8 +354,8 @@ Type Sema::resolve(const TypeAnn& a) {
     if (a.map) {  // [K: V]
         Type k = resolve(a.args[0]), v = resolve(a.args[1]);
         if (k.err() || v.err()) return ERR;
-        if (k != INT && k != STR) {
-            diag.error(a.args[0].loc, M("las claves de un diccionario son int o string, pero esta es ") + typeName(k));
+        if (!keyType(k)) {
+            diag.error(a.args[0].loc, M("las claves de un diccionario son int, string o tuplas de ellos, pero esta es ") + typeName(k));
             return ERR;
         }
         if (v.fallible || v.k == TK::RawPtr) {
@@ -492,9 +509,9 @@ static bool mentions(const TypeAnn& a, const std::function<bool(const std::strin
 // La versión de una plantilla para unos tipos: Par[int, string]. Se crea una sola
 // vez, con copias de los campos (y variantes) resueltas con A → int, B → string.
 StructDecl* Sema::instStruct(StructDecl* g, const std::vector<Type>& args) {
-    std::string key = g->name + "[";
+    std::string key = g->isTuple ? "(" : g->name + "[";
     for (size_t i = 0; i < args.size(); i++) key += (i ? ", " : "") + typeName(args[i]);
-    key += "]";
+    key += g->isTuple ? ")" : "]";
     auto it = structInst.find(key);
     if (it != structInst.end()) return it->second;
     auto d = std::make_unique<StructDecl>();
@@ -504,6 +521,7 @@ StructDecl* Sema::instStruct(StructDecl* g, const std::vector<Type>& args) {
     r->loc = g->loc;
     r->isPrivate = g->isPrivate;
     r->isEnum = g->isEnum;
+    r->isTuple = g->isTuple;
     r->genericOf = g;
     r->typeArgs = args;
     for (size_t i = 0; i < args.size(); i++) r->subst[g->typeParams[i]] = args[i];
@@ -696,8 +714,8 @@ Type Sema::mapLit(Expr* e, const Type* want) {
     }
     if (bad) return ERR;
     Type kt = known ? kw : ks[0], vt = known ? vw : (anyFloat && vs[0].k == TK::Int ? FLOAT : vs[0]);
-    if (kt != INT && kt != STR) {
-        diag.error(e->a[0]->loc, M("las claves de un diccionario son int o string, pero esta es ") + typeName(kt));
+    if (!keyType(kt)) {
+        diag.error(e->a[0]->loc, M("las claves de un diccionario son int, string o tuplas de ellos, pero esta es ") + typeName(kt));
         return ERR;
     }
     if (vt.isVoid() || vt.k == TK::Stream || vt.k == TK::RawPtr) {
@@ -827,9 +845,24 @@ Slot* Sema::findSlot(const std::string& name, const std::string& qual, Loc l, bo
     return nullptr;
 }
 
+// Lo que puede hacer un proceso de fondo: imprimir (se muestra al publicar) y usar
+// archivos. Lo demás cambia el plan, las arenas o el estado global del runtime, y
+// tiene que correr en el hilo principal.
+static bool backgroundAllows(const std::string& what) {
+    static const std::set<std::string> ok = {"print",     "read_file",   "read_bytes", "list_dir",  "file_exists",
+                                             "write_file", "append_file", "make_dir",   "load_sound"};
+    return ok.count(what) > 0;
+}
+
 bool Sema::effects(Loc l, const std::string& what) {
     switch (C().k) {
         case CtxK::Proc:
+            if (C().proc->background && !backgroundAllows(what)) {
+                diag.error(l, M("un proceso de fondo no puede usar ") + what,
+                           M("start, stop, load, unload, exit, la red, el sonido y la ventana corren en el hilo principal; "
+                             "hazlo en otro proceso que reaccione al resultado"));
+                return false;
+            }
             if (what != "print") exclusive("usa " + what);
             return true;
         case CtxK::Init: return true;
@@ -1044,6 +1077,9 @@ Type Sema::ex_(Expr* e, const Type* want) {
             return ERR;
         case EK::Block: {
             if (e->isUnsafe) {
+                if (C().k == CtxK::Proc && C().proc->background)
+                    diag.error(e->loc, M("un proceso de fondo no puede usar unsafe"),
+                               M("no se puede saber qué toca el código de C desde otro hilo"));
                 C().unsafeDepth++;
                 exclusive("usa unsafe");
             }
@@ -1184,6 +1220,19 @@ Type Sema::moduleName(Expr* e, const Type* want) {
 Type Sema::field(Expr* e) {
     Type b = ex(e->a[0].get());
     if (b.err()) return ERR;
+    if (e->tupleDestr && (!b.isStruct() || !b.s->isTuple || (int64_t)b.s->fields.size() != e->ival)) {
+        // let (a, b) = valor: se informa una vez por declaración, no por nombre.
+        std::string k = e->a[0]->s + "@" + std::to_string(e->a[0]->loc.file);
+        if (tupleErrs.insert(k).second) {
+            if (!b.isStruct() || !b.s->isTuple)
+                diag.error(e->loc, M("let (a, b) = ... toma los elementos de una tupla, pero esto es ") + typeName(b));
+            else
+                diag.error(e->loc, M("la tupla tiene ") + plural(b.s->fields.size(), M("elemento"), M("elementos")) +
+                                       " (" + typeName(b) + M("), pero hay ") + std::to_string(e->ival) + M(" nombres"),
+                           M("usa _ para ignorar un elemento"));
+        }
+        return ERR;
+    }
     if (!b.isStruct()) {
         if (b.k == TK::Slice && b.e1 == TK::Struct)
             diag.error(e->loc, M("esto es ") + typeName(b) + M(", no un ") + b.s->name,
@@ -1192,6 +1241,11 @@ Type Sema::field(Expr* e) {
         return ERR;
     }
     int idx = b.s->index(e->s);
+    if (idx < 0 && b.s->isTuple) {
+        diag.error(e->loc, typeName(b) + M(" no tiene un elemento ") + e->s,
+                   M("los elementos se cuentan desde 0: de .0 a .") + std::to_string(b.s->fields.size() - 1));
+        return ERR;
+    }
     if (idx < 0) {
         std::vector<std::string> c;
         for (auto& f : b.s->fields) c.push_back(f.name);
@@ -1713,7 +1767,11 @@ Type Sema::construct(Expr* e, const StructDecl* st, const std::vector<Type>* pre
         e->fieldOf.push_back(idx);
         const Type& ft = st->fields[idx].ty;
         Type t = pre && i < pre->size() && !(*pre)[i].isVoid() ? (*pre)[i] : ex(e->a[i].get(), &ft);
-        if (!assignable(t, ft)) {
+        if (!assignable(t, ft) && st->isTuple) {
+            diag.error(e->a[i]->loc, M("el elemento ") + st->fields[idx].name + M(" de ") + st->name + M(" es ") + typeName(ft) +
+                                         M(", pero recibió ") + typeName(t));
+            bad = true;
+        } else if (!assignable(t, ft)) {
             diag.error(e->a[i]->loc, M("el campo '") + st->fields[idx].name + M("' de ") + st->name + M(" es ") + typeName(ft) +
                                          M(", pero recibió ") + typeName(t));
             bad = true;
@@ -2040,6 +2098,47 @@ Type Sema::builtin(Expr* e) {
         Type c = ex(A[1].get());
         if (!c.err() && c.k != TK::Int) diag.error(A[1]->loc, M("la cantidad debe ser int, pero es ") + typeName(c));
         return Type::sliceOf(t.elem(0));
+    }
+    // Archivos, sonido y red: efectos (solo en procesos e init) con argumentos de tipo fijo.
+    struct IoSig {
+        std::vector<Type> args;
+        Type ret;
+    };
+    static const Type U8S = Type::sliceOf(Type::of(TK::U8)), F32S = Type::sliceOf(Type::of(TK::F32)),
+                      STRS = Type::sliceOf(STR);
+    static const std::map<std::string, IoSig> IO_BUILTINS = {
+        {"read_file", {{STR}, STR.orError()}},
+        {"read_bytes", {{STR}, U8S.orError()}},
+        {"write_file", {{STR, STR}, VOID}},
+        {"write_bytes", {{STR, U8S}, VOID}},
+        {"append_file", {{STR, STR}, VOID}},
+        {"file_exists", {{STR}, BOOL}},
+        {"list_dir", {{STR}, STRS.orError()}},
+        {"make_dir", {{STR}, VOID}},
+        {"play_sound", {{F32S}, VOID}},
+        {"stop_sounds", {{}, VOID}},
+        {"load_sound", {{STR}, F32S.orError()}},
+        {"listen_public", {{INT}, VOID}},
+        {"connect", {{STR, INT}, INT.orError()}},
+        {"disconnect", {{INT}, VOID}},
+    };
+    if (auto io = IO_BUILTINS.find(n); io != IO_BUILTINS.end()) {
+        effects(l, n);
+        const IoSig& sig = io->second;
+        if (!arity(sig.args.size(), sig.args.size())) return ERR;
+        bool bad = false;
+        for (size_t i = 0; i < sig.args.size(); i++) {
+            Type t = valueOf(ex(A[i].get(), &sig.args[i]));
+            if (t.err()) {
+                bad = true;
+            } else if (t != sig.args[i]) {
+                diag.error(A[i]->loc, "'" + n + M("' espera ") + typeName(sig.args[i]) + M(" en el argumento ") +
+                                          std::to_string(i + 1) + M(", pero recibió ") + typeName(t),
+                           sig.args[i] == F32S ? M("las muestras son f32: xs |> map(x => f32(x))") : "");
+                bad = true;
+            }
+        }
+        return bad ? ERR : sig.ret;
     }
     if (n == "listen" || n == "send" || n == "broadcast") {
         effects(l, n);
@@ -2748,6 +2847,9 @@ void Sema::constCycles() {
 
 void Sema::checkProcess(Process* pr) {
     if (pr->isUnsafe) pr->exclusive = M("es unsafe");
+    if (pr->isUnsafe && pr->background)
+        diag.error(pr->bgLoc, M("un proceso de fondo no puede ser unsafe"),
+                   M("no se puede saber qué toca el código de C desde otro hilo"));
     std::map<Slot*, std::string> seen;
     auto list = [&](std::vector<NameRef>& L, const char* kind) {
         for (auto& r : L) {
@@ -2788,7 +2890,7 @@ void Sema::checkProcess(Process* pr) {
 
     if (pr->triggers.empty())
         diag.error(pr->loc, M("el proceso '") + pr->name + M("' no tiene trigger"),
-                   M("agrega 'on changed(Dato)', 'on each(Dato)', 'on when(condición)' o 'on tick(100ms)'"));
+                   M("agrega 'on changed(Dato)', 'on each(Dato)', 'on when(condición)', 'on tick(100ms)', 'on start' u 'on next'"));
     for (auto& t : pr->triggers) {
         switch (t.k) {
             case TrigK::Changed:
@@ -2838,6 +2940,12 @@ void Sema::checkProcess(Process* pr) {
             }
             case TrigK::Tick:
                 if (t.ms <= 0) diag.error(t.loc, M("el intervalo de tick debe ser mayor que cero"));
+                break;
+            case TrigK::Start: break;
+            case TrigK::Next:
+                if (pr->triggers.size() > 1)
+                    diag.error(t.loc, M("next no se puede combinar con otros triggers"),
+                               M("next ya corre todo el tiempo: al arrancar y apenas termina cada oleada suya"));
                 break;
         }
     }
@@ -3004,6 +3112,23 @@ static void addSystem(Program& P) {
         }
         P.structs.insert(P.structs.begin(), std::move(m));
     };
+    // Las tuplas: plantillas genéricas "(2)" a "(8)" con campos 0, 1... de tipos $0,
+    // $1... Sus nombres no se pueden escribir: se usan con (a, b) y (int, string).
+    for (int n = 8; n >= 2; n--) {
+        auto t = std::make_unique<StructDecl>();
+        t->name = "(" + std::to_string(n) + ")";
+        t->isSystem = true;
+        t->isTuple = true;
+        for (int i = 0; i < n; i++) {
+            t->typeParams.push_back("$" + std::to_string(i));
+            Field f;
+            f.name = std::to_string(i);
+            f.ann.name = "$" + std::to_string(i);
+            f.ann.present = true;
+            t->fields.push_back(f);
+        }
+        P.structs.insert(P.structs.begin(), std::move(t));
+    }
     tipo("NetMessage", {{"client", "int"}, {"text", "string"}});
     tipo("FrameInfo", {{"number", "int"}, {"dt", "float"}});
     tipo("Touch", {{"id", "int"}, {"x", "float"}, {"y", "float"}});
@@ -3045,6 +3170,34 @@ static void addSystem(Program& P) {
         a->slots.push_back(std::move(s));
     }
     P.arenas.push_back(std::move(a));
+}
+
+// Un proceso de fondo publica en otra oleada lo que calculó con los valores de cuando
+// se lanzó. Si otro proceso escribiera los mismos datos en el medio, esa escritura se
+// perdería: por eso tiene que ser el único que los escribe.
+void Sema::checkBackground() {
+    for (auto& pr : P.procs) {
+        if (!pr->background) continue;
+        for (auto* L : {&pr->reads, &pr->writes, &pr->updates})
+            for (auto& r : *L)
+                if (r.slot && r.slot->soa)
+                    diag.error(r.loc, M("un proceso de fondo todavía no admite datos soa"),
+                               M("lee o escribe una copia que no sea soa"));
+        for (auto* L : {&pr->writes, &pr->updates})
+            for (auto& r : *L) {
+                if (!r.slot) continue;
+                if (r.slot->arena->isSystem) {
+                    diag.error(r.loc, M("un proceso de fondo no puede escribir '") + r.name + "'",
+                               M("los datos del sistema los publica el hilo principal; escribe un dato propio y "
+                                 "dibújalo desde otro proceso"));
+                    continue;
+                }
+                for (auto& q : P.procs)
+                    if (q.get() != pr.get() && q->writable.count(r.slot))
+                        diag.error(r.loc, "'" + r.name + M("' también lo escribe el proceso '") + q->name + "'",
+                                   M("un proceso de fondo tiene que ser el único que escribe sus datos"));
+            }
+    }
 }
 
 void Sema::run() {
@@ -3182,6 +3335,7 @@ void Sema::run() {
 
     for (auto& F : P.fns) checkFn(F.get());
     for (auto& pr : P.procs) checkProcess(pr.get());
+    checkBackground();
 
     if (P.init) {
         pushCtx(CtxK::Init);

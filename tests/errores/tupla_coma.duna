@@ -1,0 +1,5 @@
+// espera: a tuple has at least 2 elements
+init {
+    let t = (1,)
+    print(t)
+}

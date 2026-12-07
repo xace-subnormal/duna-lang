@@ -183,17 +183,31 @@ done
 out=$(sh tests/vivo.sh 2>&1)
 if [ "$out" = "ok" ]; then pass; else bad "vivo (tests/vivo.sh)" "$out"; fi
 
+# Paquetes (dunac pkg): repositorios git locales y una caché propia.
+out=$(sh tests/paquetes.sh 2>&1)
+if [ "$out" = "ok" ]; then pass; else bad "paquetes (tests/paquetes.sh)" "$out"; fi
+
 # Red: un servidor de chat y dos clientes (si hay python3).
 if command -v python3 > /dev/null; then
-    $DUNAC run examples/chat.duna > /tmp/duna_chat.$$ 2>&1 &
+    tmp=${TMPDIR:-/tmp}
+    $DUNAC run examples/chat.duna > "$tmp/duna_chat.$$" 2>&1 &
     srv=$!
     sleep 1.5
     cli=$(python3 -I tests/red_cliente.py 2>&1)
     wait $srv
-    out="$(cat /tmp/duna_chat.$$)
+    out="$(cat "$tmp/duna_chat.$$")
 $cli"
-    rm -f /tmp/duna_chat.$$
+    rm -f "$tmp/duna_chat.$$"
     if [ "$out" = "$(cat tests/salidas/chat_red.txt)" ]; then pass; else bad "red (examples/chat.duna)" "$out"; fi
+
+    # Una conexión saliente (connect) a un servidor en Python.
+    python3 -I tests/red_servidor.py > "$tmp/duna_srv.$$" 2>&1 &
+    py=$!
+    for i in 1 2 3 4 5 6 7 8 9 10; do grep -q listo "$tmp/duna_srv.$$" 2>/dev/null && break; sleep 0.3; done
+    out=$($DUNAC run tests/red_saliente.duna 2>&1 < /dev/null)
+    wait $py
+    rm -f "$tmp/duna_srv.$$"
+    if [ "$out" = "$(cat tests/salidas/red_saliente.txt)" ]; then pass; else bad "red saliente (tests/red_saliente.duna)" "$out"; fi
 fi
 
 echo "$ok bien, $fail mal"

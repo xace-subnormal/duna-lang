@@ -92,7 +92,7 @@ init {                               // configuración inicial, no es un main
 init load unload start stop let var if else and or not true false try unsafe with match`.
 
 **Tipos:** `int` (i64), `float` (f64), `bool`, `string`, structs declarados con
-`type`, y slices de todos ellos: `[]int`, `[]string`, `[]Vec2`... También se aceptan `i64` y `f64`.
+`type`, tuplas (`(int, string)`) y slices de todos ellos: `[]int`, `[]string`, `[]Vec2`... También se aceptan `i64` y `f64`.
 Para ahorrar memoria hay `i32`, `u8` (de 0 a 255) y `f32`: un `[]u8` ocupa un
 byte por elemento. Un número literal toma el tipo que hace falta (`x * 2` con
 `x: float`, `b + 1` con `b: u8`), y es un error si no cabe (`let b: u8 = 300`).
@@ -215,6 +215,48 @@ módulo puede declarar tipos, constantes, arenas, `fn` y procesos, pero no `init
 Por dentro, cada declaración se renombra con su prefijo (`graphics.rgb`), y así
 aparece en los mensajes y en `dunac plan`.
 
+**Paquetes, también al estilo de Go:** un paquete es un repositorio git que se
+nombra por su ruta, y sus versiones son sus tags `v1.2.3`. `use
+"github.com/ana/json"` usa el archivo de entrada del paquete (`<name>.duna`, con
+el `name` del `duna.toml` del paquete), y `use "github.com/ana/json/extra"`, su
+archivo `extra.duna`. El nombre del módulo es ese `name` o el del archivo. Las
+dependencias de un proyecto van en su `duna.toml` (se busca subiendo desde la
+carpeta del programa):
+
+```toml
+[package]
+name = "juego"
+version = "v0.1.0"
+
+[deps]
+"github.com/ana/json" = "v1.2.0"
+
+[replace]                               # opcional: una copia local
+"github.com/ana/json" = "../json"
+```
+
+Cada versión de `[deps]` es la **mínima** que se pide: de cada paquete (también
+de los que piden los paquetes) se elige la mayor de las versiones pedidas, como
+en Go. Lo elegido queda en `duna.lock`, con el hash de los archivos de cada
+paquete: si una versión cambia (un tag movido o un archivo tocado en la caché),
+`dunac` lo detecta y no la usa. Los paquetes se descargan una sola vez en la
+caché (`DUNA_CACHE`, o `~/.cache/duna/pkg`), compartida entre proyectos; compilar
+no descarga nada.
+
+| Comando | Qué hace |
+|---|---|
+| `dunac pkg init [nombre]` | crea `duna.toml` en la carpeta actual |
+| `dunac pkg add <ruta>[@v1.2.3]` | agrega un paquete (sin versión, la última) |
+| `dunac pkg remove <ruta>` | lo quita |
+| `dunac pkg update [ruta...]` | sube a la última versión de la misma mayor (`v1.x`, no `v2`) |
+| `dunac pkg sync` | descarga lo que falta y rehace `duna.lock` (tras editar `duna.toml` a mano) |
+| `dunac pkg list` | los paquetes elegidos, con los indirectos marcados |
+| `dunac pkg verify` | compara los archivos de la caché con `duna.lock` |
+| `dunac pkg vendor` | copia los paquetes en `vendor/`, dentro del proyecto: se compila con ellos, sin la caché ni la red (así viajan en un zip, como al IDE de Android) |
+
+Descarga con `git` (`https://<ruta>`; `DUNA_REPOS` cambia la base, por ejemplo
+`file:///home/ana/repos` para probar sin red).
+
 | Módulo | Contenido |
 |---|---|
 | `math` | `pi`, `tau`, `clamp`, `clamp_int`, `lerp`, `sign`, `radians`, `degrees`, `pow`, `pow_int`, `gcd`, `lcm`, `factorial`, `is_prime`, `mean` |
@@ -254,7 +296,8 @@ fn par[A, B](a: A, b: B) string = "{a} y {b}"
 ultimo(["sol", "luna"])                   // T = string
 ```
 
-**Diccionarios:** `[K: V]` asocia claves `int` o `string` con valores de
+**Diccionarios:** `[K: V]` asocia claves `int`, `string` o tuplas de ellas
+(`[(int, int): Celda]`, para una grilla o un mapa de juego) con valores de
 cualquier tipo. Se escriben `["pan": 3, "leche": 2]`, y vacío `[:]` (con el tipo
 anotado o esperado). Leer una clave puede fallar, así que `m[k]` es `!V` y se
 maneja como cualquier error: `m["pan"] else 0` o `try m["pan"]`; si la clave no
@@ -272,7 +315,7 @@ mas |> filter(e => e.value > 1) |> map(e => e.key)   // ["leche", "pan"]
 ```
 
 Las claves están siempre **ordenadas** (números de menor a mayor, textos por
-bytes), sin importar en qué orden se agregaron, así que imprimir, recorrer y
+bytes, tuplas elemento por elemento: `(0, 5)` va antes que `(1, 0)`), sin importar en qué orden se agregaron, así que imprimir, recorrer y
 comparar con `==` dan lo mismo en cada corrida. Si una clave se repite en un
 literal, gana la última. Por dentro, un diccionario es un slice ordenado de
 entradas `{ key, value }`: buscar una clave es una búsqueda binaria, recorrerlo
@@ -280,7 +323,29 @@ con `map`/`filter` recorre las entradas (`e.key`, `e.value`), y `with` y `remove
 arman uno nuevo (costo lineal, como `Filas + [x]`). Pueden ser datos de una arena,
 campos de un struct, ir por `each` y guardarse en archivos, y las funciones
 genéricas los aceptan (`fn tamano[K, V](m: [K: V]) int`). No hay `+` entre
-diccionarios ni cortes `m[a:b]`; las claves no pueden ser `float` ni structs.
+diccionarios ni cortes `m[a:b]`; las claves no pueden ser `float` ni structs (sí tuplas de `int` y `string`).
+
+**Tuplas:** varios valores juntos sin declarar un struct. Se escriben entre
+paréntesis, `(1, "uno")`, y su tipo igual, `(int, string)`; llevan de 2 a 8
+elementos de cualquier tipo (también slices, diccionarios y otras tuplas). Los
+elementos se leen por posición, desde 0, y `let (a, b) = t` (o `var`, en un
+proceso) los toma de una vez, con `_` para ignorar uno.
+
+```
+fn divmod(a: int, b: int) (int, int) = (a / b, a % b)
+let (q, r) = divmod(17, 5)                // 3 y 2
+let t = divmod(20, 6)
+t.0, t.1                                  // 3 y 2
+let s = fold(xs, (0, 0), (acc, x) => (acc.0 + x, acc.1 + 1))   // suma y cantidad
+data Pares: [](string, int) = [("a", 1), ("b", 2)]
+```
+
+Son valores como los structs: se comparan con `==`, van en slices, datos,
+diccionarios (también como clave, si sus elementos son `int` o `string`: `[(x, y):
+Celda]`), `each` y archivos, y `print` los muestra como se escriben, `(3, "x")`.
+`(1,)` no es una tupla: llevan al menos 2 elementos. Los literales toman el tipo esperado (`let w: (float, int) = (1, 2)`).
+Por dentro, una tupla es un struct genérico del sistema con campos `0`, `1`...
+(monomorfización, como `Par[A, B]`), así que no cuesta más que un struct.
 
 **Funciones que reciben funciones:** un parámetro puede tener tipo función,
 `fn(tipos) resultado`. Se le pasa una función anónima o el nombre de una `fn`:
@@ -317,9 +382,13 @@ fn hasta(listo: fn(int) bool, paso: fn(int) int, x: int) int =
 | `each(Dato)` | una vez por cada valor publicado, en orden, aunque se repita. Al leer `Dato`, el proceso ve ese valor. |
 | `when(condición)` | cuando la condición pasa de falsa a verdadera. Se revisa cuando cambia un dato que lee; sin datos (`when(true)`) nunca se activa, y el compilador lo avisa. |
 | `tick(100ms)`, `tick(1s)` | periódicamente. |
+| `start` | una vez cada vez que el proceso arranca (`start p`), en la misma oleada. Para preparar algo al empezar, como el arranque de un paquete. |
+| `next` | todo el tiempo: al arrancar y de nuevo apenas termina cada oleada suya, en una oleada propia, fuera de la grilla de los ticks. Para simulaciones a toda velocidad; se detiene con `stop`. |
 
-`changed` y `tick` se pueden combinar separándolos con comas; `each` y `when` van
-solos. `each` admite cualquier tipo: los valores se copian a la cola como registros
+`changed`, `tick` y `start` se pueden combinar separándolos con comas; `each`,
+`when` y `next` van solos. Entre una oleada de `next` y la siguiente, el runtime
+atiende lo que haya llegado (teclas, líneas, red, ticks vencidos), sin esperar: una
+simulación con `next` no traba la entrada, pero usa un núcleo entero mientras corre. `each` admite cualquier tipo: los valores se copian a la cola como registros
 autocontenidos (con sus strings y elementos). Ver `examples/eventos.duna`.
 
 **Errores como valores** (el mensaje de `error` puede usar interpolación:
@@ -365,17 +434,42 @@ sin slices intermedios; LLVM además suele vectorizarla. Puedes verlo con
 | `Message: NetMessage` | cada línea recibida por red: `{ client: int, text: string }` | `on each(Message)` |
 | `Connections: int` | clientes conectados | `on changed(Connections)` |
 
-`listen(puerto)` abre un puerto TCP (solo en esta máquina, 127.0.0.1);
-`send(client, text)` le escribe una línea a un cliente y `broadcast(text)`, a
-todos. Un programa no puede leer `Line` y `Key` a la vez. Mientras haya
-entrada por leer, un puerto abierto o ticks activos, el programa sigue corriendo.
+`listen(puerto)` abre un puerto TCP (solo en esta máquina, 127.0.0.1), y
+`listen_public(puerto)` uno abierto a la red (todas las interfaces: otros equipos
+pueden conectarse, así que conviene revisar lo que llega). `connect(host, puerto)`
+abre una conexión saliente y devuelve su número (`!int`: falla si no encuentra el
+host o nadie escucha); espera a que se establezca, así que el proceso corre solo.
+Las conexiones salientes son como los clientes: sus líneas llegan por `Message`
+con ese número, `send` les escribe y `Connections` las cuenta; la última línea
+llega aunque no termine en salto de línea. `send(client, text)` le escribe una
+línea a una conexión, `broadcast(text)` a todos los clientes aceptados (no a las
+salientes) y `disconnect(client)` cierra una (entre oleadas). No hay TLS: para
+`https` hace falta una biblioteca de C con `extern fn`. Un programa no puede leer
+`Line` y `Key` a la vez. Mientras haya entrada por leer, un puerto o una conexión
+abierta, ticks activos, procesos con `next`, trabajos de fondo sin publicar o un
+sonido sonando, el programa sigue corriendo.
+
+```
+process pedir
+    on start
+= {
+    let c = try connect("example.com", 80)
+    send(c, "GET / HTTP/1.0\nHost: example.com\n")   // send agrega el último salto
+}
+process respuesta
+    on each(Message)
+    read Message
+= print(Message.text)
+```
 Con `Key`, la terminal pasa a modo raw y se restaura al terminar. Ver
 `examples/chat.duna` y `examples/pong.duna` (un pong en la terminal: teclado,
 física por ticks y dibujo con códigos ANSI, cada uno en su proceso).
 
 Otras funciones: `print(...)`, `exit(código?)`, `error("...")`, `len`, `abs`, `sqrt`,
 `sin`, `cos`, `tan`, `atan2(y, x)`, `floor`, `min(a, b)`, `max(a, b)`, `int`, `float`,
-`i32`, `u8`, `f32`, `listen`, `send`, `broadcast`, `window` y `capture_mouse`.
+`i32`, `u8`, `f32`, `listen`, `listen_public`, `connect`, `send`, `broadcast`,
+`disconnect`, `window`, `capture_mouse`, las de [archivos](#archivos) y las de
+[sonido](#sonido).
 
 ## Gráficos
 
@@ -434,6 +528,27 @@ programa sin ventana tampoco. Si no está, `window` falla con un mensaje claro. 
 Void: `xbps-install SDL3`; en Debian y Ubuntu: `libsdl3-0`; en MSYS2:
 `mingw-w64-ucrt-x86_64-sdl3`. Las pruebas usan `SDL_VIDEODRIVER=dummy`, que no
 necesita pantalla.
+
+## Sonido
+
+`play_sound(muestras)` reproduce un `[]f32` de muestras mono a 44 100 Hz (de -1 a
+1), mezclado con lo que ya suena (hasta 16 sonidos a la vez; si suenan todos, el
+nuevo reemplaza al que menos le falta). `stop_sounds()` corta todo, y
+`load_sound(ruta)` lee un `.wav` y lo convierte a ese formato (`![]f32`). No hace
+falta una ventana: el sonido usa SDL3, como la ventana, y se carga al primer uso.
+Son efectos, así que van en procesos o en `init`, y el proceso corre solo (en el
+hilo principal). Mientras algo suena, el programa no termina.
+
+```
+const hz = 44100
+fn tono(f: float, segundos: float) []f32 =
+    range(int(segundos * float(hz))) |> map(i => f32(0.3 * sin(6.2831853 * f * float(i) / float(hz))))
+
+process pitar
+    on each(Key)
+    read Key
+= if Key == "space" { play_sound(tono(440.0, 0.2)) }
+```
 
 ## GPU: sandstorm
 
@@ -553,7 +668,8 @@ que se escriban, así que el runtime los ejecuta a la vez en un pool de hilos
 
 El runtime corre los procesos en **oleadas**. Cada una la empieza un solo evento
 de afuera (el fin de `init`, una línea, el fin de la entrada, una tecla, un
-mensaje, una conexión, un cuadro o un instante de los ticks) y recorre el plan
+mensaje, una conexión, un cuadro, un instante de los ticks o el fin de una oleada
+de procesos con `next`) y recorre el plan
 nivel por nivel, corriendo los procesos activados. El evento siguiente espera a
 que termine. Los ticks van en una grilla de milisegundos exactos, contada desde la
 oleada en que arrancó cada proceso: los que arrancan juntos vencen en los mismos
@@ -599,6 +715,53 @@ segundas pasadas, intercalados con lo que imprime el programa:
 Un proceso trabaja sobre copias locales de los datos que escribe (y al leerlos ve
 sus propias escrituras). Al terminar, publica todos sus cambios juntos. Nadie ve un
 estado a medias, y si el proceso falla no publica nada.
+
+### Procesos de fondo
+
+Una oleada lenta frena todo: mientras corre, no se atienden teclas, líneas, red ni
+cuadros. Un proceso con `background` en la cabecera calcula **en su propio hilo**,
+y el resto del programa sigue con sus oleadas:
+
+```
+process generar_nivel
+    on     changed(PedidoNivel)
+    read   PedidoNivel
+    write  Nivel
+    background
+= generar(PedidoNivel)
+```
+
+- **Lee una copia.** Al activarse, en su oleada, copia lo que lee (y lo que
+  escribe, para `update`). Lo que publiquen los demás mientras calcula no lo ve.
+  Copiar es barato (unos 0,8 ms por cada 8 MB contiguos), pero no gratis.
+- **Publica en su propia oleada.** El resultado es un evento externo más
+  (`DUNA_TRACE` la muestra como `background generar_nivel`): se publica entero, de
+  una vez, como cualquier proceso, y despierta a los que dependen de él.
+- **Un trabajo a la vez por proceso.** Lo que llega mientras calcula lo decide
+  su trigger: con `changed`, `when` y `start`, al terminar se lanza otro con los
+  valores nuevos (los pedidos intermedios se juntan); con `each`, los eventos
+  esperan en la cola y se procesan en orden; los `tick` se saltan, como los
+  atrasados. `next` vuelve a lanzarse apenas publica.
+- **Fallos:** se informan en la oleada del resultado, con la política de `on error`.
+- **Se descarta sin error** si el proceso se detuvo o si una de sus arenas se cargó
+  o se descargó mientras calculaba.
+
+El compilador exige que un proceso de fondo sea **el único que escribe sus datos**
+(si otro los cambiara mientras calcula, esa escritura se perdería), que no escriba
+datos del sistema ni datos `soa`, y que no use `start`, `stop`, `load`, `unload`,
+`exit`, la red, el sonido, la ventana ni `unsafe`. Puede usar `print` (se muestra
+al publicar) y archivos: leerlos para cargar recursos, o escribirlos para guardar
+sin congelar el programa. Una escritura de archivo ocurre al calcular, no al
+publicar: si el proceso falla después, el archivo ya quedó escrito.
+
+**Determinismo:** qué calcula un trabajo no depende de los hilos, pero en qué
+oleada llega sí. Con `DUNA_BACKGROUND=wait` (o `DUNA_THREADS=1`), cada trabajo corre
+enseguida al lanzarse, en el mismo hilo, y se publica en la oleada siguiente,
+antes que cualquier otro evento: la salida es la misma en cualquier máquina. Las
+pruebas lo usan (`tests/programas/fondo_determinista.duna`).
+
+En la recarga en caliente, los trabajos en curso se descartan; al cargar las arenas,
+`changed` y `when` vuelven a lanzarlos.
 
 ### Fallos y supervisor
 
@@ -735,6 +898,32 @@ cambia:
 El archivo se escribe en uno temporal que luego se renombra, así que nunca queda a
 medias. Dentro de un proceso, para guardar una arena hay que leer todos sus
 datos. `from` y `to` no son palabras clave.
+
+### Archivos propios
+
+Para cualquier otro archivo (imágenes, informes, niveles hechos en otro programa):
+
+| Función | Resultado |
+|---|---|
+| `read_file(ruta)` | `!string`: todo el archivo como texto |
+| `read_bytes(ruta)` | `![]u8`: todo el archivo, byte por byte (para PNG, WAV o formatos propios) |
+| `write_file(ruta, texto)`, `write_bytes(ruta, bytes)` | reemplaza el archivo (con un temporal que se renombra: nunca queda a medias) |
+| `append_file(ruta, texto)` | agrega al final (lo crea si no existe) |
+| `file_exists(ruta)` | `bool` |
+| `list_dir(ruta)` | `![]string`: los nombres de una carpeta, ordenados (`""` es la carpeta actual) |
+| `make_dir(ruta)` | crea la carpeta y las que falten en el camino (como `mkdir -p`); si ya existe, no hace nada |
+
+Las rutas son relativas a la carpeta donde corre el programa. Leer puede fallar
+como valor (`read_file("x") else ""`, `try read_bytes(r)`); si escribir o crear
+una carpeta falla (también si la carpeta del archivo no existe: créala antes con
+`make_dir`), el proceso falla, como `unload`. Son efectos: van en procesos o en `init`, no en `fn`,
+y el proceso que los usa corre solo.
+
+```
+let ppm = "P3\n{ancho} {alto}\n255\n" + join(Pixeles |> map(p => "{p.0} {p.1} {p.2}"), "\n")
+write_file("arena.ppm", ppm)
+let nivel = split(read_file("nivel1.txt") else "", "\n")
+```
 
 ## Memoria
 

@@ -1,0 +1,15 @@
+// read_file, write_file, append_file, read_bytes, write_bytes, file_exists y list_dir.
+init {
+    write_file("build/prueba_texto.txt", "uno\n")
+    append_file("build/prueba_texto.txt", "dos ñ\n")
+    let t = read_file("build/prueba_texto.txt") else "?"
+    print(split(trim(t), "\n"), len(t))
+    print(file_exists("build/prueba_texto.txt"), file_exists("build/no_existe.txt"))
+    print(read_file("build/no_existe.txt") else "no está")
+    write_bytes("build/prueba_bytes.bin", range(5) |> map(i => u8(i * 60)))
+    let bs = read_bytes("build/prueba_bytes.bin") else []
+    print(bs, len(bs))
+    let todo = list_dir("build") else []
+    print(todo |> filter(n => starts_with(n, "prueba_texto") or starts_with(n, "prueba_bytes")))
+    print(list_dir("build/no_existe") else ["sin carpeta"])
+}

@@ -112,6 +112,8 @@ Val zeroOf(const Type& t) {
 using Body = std::function<void(std::vector<Val>&, const std::string& cont)>;
 using Bound = std::function<void(const Val& n)>;
 
+static std::string desc(const Type& t);
+
 class CG {
 public:
     CG(Program& p) : P(p) {}
@@ -223,6 +225,8 @@ private:
         std::string appendFrom;   // slice: desde dónde se agregó en el lugar (-1: no se agregó así)
     };
     std::map<Slot*, Work> work;
+    // Proceso de fondo: los datos que lee están en el registro copiado al lanzarlo.
+    std::map<Slot*, std::string> bgSnap;
 
     std::string t() { return "%t" + std::to_string(tmpN++); }
     std::string blk(const char* hint) { return std::string(hint) + std::to_string(blkN++); }
@@ -312,6 +316,7 @@ private:
         curFn = nullptr;
         curProc = nullptr;
         work.clear();
+        bgSnap.clear();
         dbgSP = -1;
         dbgLoc = Loc{};
     }
@@ -347,9 +352,12 @@ private:
     // Diccionarios: los argumentos comunes de duna_map_* y la clave en memoria.
     std::string mapArgs(const Val& m) {
         Val p = extract(m, 0), n = extract(m, 1);
-        return "ptr " + p.r + ", i64 " + n.r + ", i64 " + std::to_string(sizeOf(m.ty.elem(0))) + ", i1 " +
-               (m.ty.s->fields[0].ty.isStr() ? "true" : "false");
+        return "ptr " + p.r + ", i64 " + n.r + ", i64 " + std::to_string(sizeOf(m.ty.elem(0))) + ", " +
+               keyDesc(m.ty.s);
     }
+    // La descripción de la clave de las entradas de un diccionario (i, s o una tupla),
+    // con la que el runtime las compara.
+    std::string keyDesc(const StructDecl* entry) { return "ptr " + str(desc(entry->fields[0].ty)); }
     std::string keyPtr(const Val& k) {
         std::string o = reservaLocal(lty(k.ty));
         emit("store " + lty(k.ty) + " " + k.r + ", ptr " + o);
@@ -641,6 +649,7 @@ private:
 
     void genFn(FnDecl* f);
     void genProcess(Process* pr);
+    void genBackground(Process* pr);
     void genLoad(Arena* a);
     void genTables();
 };
@@ -678,6 +687,8 @@ Val CG::loadSlotRaw(Slot* s) {
     if (curProc) {
         auto w = work.find(s);
         if (w != work.end()) return op("load " + lty(s->ty) + ", ptr " + w->second.val, s->ty);
+        auto b = bgSnap.find(s);
+        if (b != bgSnap.end()) return op("load " + lty(s->ty) + ", ptr " + b->second, s->ty);
         if (curProc->eachSlot == s)  // ya corregido en el prólogo del proceso
             return op("load " + lty(s->ty) + ", ptr " + g("each." + curProc->name + ".", s->name), s->ty);
     }
@@ -1089,8 +1100,7 @@ Val CG::expr0(Expr* e) {
                 emit("store " + lty(e->ty) + " " + ok.r + ", ptr " + out);
                 br(end);
                 label(no);
-                Val err = op("call ptr @duna_map_missing(ptr " + kp + ", i1 " + (k.ty.isStr() ? "true" : "false") +
-                                 ", i64 " + line + ")",
+                Val err = op("call ptr @duna_map_missing(ptr " + kp + ", " + keyDesc(s.ty.s) + ", i64 " + line + ")",
                              T_PTR);
                 Val bad = op("insertvalue " + lty(e->ty) + " zeroinitializer, ptr " + err.r + ", 1", e->ty);
                 emit("store " + lty(e->ty) + " " + bad.r + ", ptr " + out);
@@ -1153,8 +1163,8 @@ Val CG::expr0(Expr* e) {
             // Un diccionario: ordenado por clave, sin repetidas (gana la última).
             std::string o = reservaLocal(lty(s.ty));
             emit("store " + lty(s.ty) + " " + s.r + ", ptr " + o);
-            emit("call void @duna_map_sort(ptr " + o + ", i64 " + std::to_string(sizeOf(el)) + ", i1 " +
-                 (el.s->fields[0].ty.isStr() ? "true" : "false") + ")");
+            emit("call void @duna_map_sort(ptr " + o + ", i64 " + std::to_string(sizeOf(el)) + ", " + keyDesc(el.s) +
+                 ")");
             return op("load " + lty(s.ty) + ", ptr " + o, s.ty);
         }
         case EK::Block: {
@@ -1173,8 +1183,7 @@ Val CG::expr0(Expr* e) {
                 Val vp = extract(v, 0), vn = extract(v, 1);
                 return outCall("duna_map_merge",
                                "ptr " + vp.r + ", i64 " + vn.r + ", ptr " + cp.r + ", i64 " + cn.r + ", i64 " +
-                                   std::to_string(sizeOf(v.ty.elem(0))) + ", i1 " +
-                                   (v.ty.s->fields[0].ty.isStr() ? "true" : "false"),
+                                   std::to_string(sizeOf(v.ty.elem(0))) + ", " + keyDesc(v.ty.s),
                                v.ty);
             }
             for (size_t k = 1; k < e->a.size(); k++) v = insert(v, expr(e->a[k].get()), e->fieldOf[k - 1]);
@@ -1636,7 +1645,10 @@ static bool parSafe(Expr* e, const std::function<Expr*(const std::string&)>& res
         if (f && f->k == EK::Lambda && !parSafe(f->a[0].get(), [](const std::string&) { return nullptr; })) return false;
     }
     if (e->k == EK::Call && !e->fn && !e->st) {
-        static const std::set<std::string> bad = {"print", "exit", "error", "listen", "send", "broadcast"};
+        static const std::set<std::string> bad = {
+            "print",      "exit",        "error",       "listen",     "send",          "broadcast",
+            "read_file",  "read_bytes",  "write_file",  "write_bytes", "append_file",  "file_exists",
+            "list_dir",   "make_dir",    "play_sound",  "stop_sounds", "load_sound", "listen_public", "connect", "disconnect"};
         if (bad.count(e->s)) return false;
     }
     if (e->k == EK::Unary && e->s == "try") return false;
@@ -1936,6 +1948,15 @@ void CG::printVal(const Val& v, bool quoted) {
         }
         case TK::Struct: {
             const StructDecl* d = v.ty.s;
+            if (d->isTuple) {  // (1, "a")
+                emit("call void @duna_print_str(ptr " + str("(") + ")");
+                for (size_t i = 0; i < d->fields.size(); i++) {
+                    if (i) emit("call void @duna_print_str(ptr " + str(", ") + ")");
+                    printVal(extract(v, (int)i), true);
+                }
+                emit("call void @duna_print_str(ptr " + str(")") + ")");
+                break;
+            }
             emit("call void @duna_print_str(ptr " + str((d->shown.empty() ? d->name : d->shown) + "(") + ")");
             for (size_t i = 0; i < d->fields.size(); i++) {
                 emit("call void @duna_print_str(ptr " + str((i ? ", " : "") + d->fields[i].name + ": ") + ")");
@@ -2021,8 +2042,52 @@ Val CG::builtin(Expr* e) {
         return makeSlice(p.r, c.r, T.elem(0));
     }
     if (n == "is_null") return op("icmp eq ptr " + expr(A[0].get()).r + ", null", T_BOOL);
-    if (n == "listen") {
-        emit("call void @duna_escuchar(i64 " + expr(A[0].get()).r + ", i64 " + std::to_string(e->loc.line) + ")");
+    std::string line = std::to_string(e->loc.line);
+    // Funciones del runtime que pueden fallar: (args..., i64 línea, ptr salida) → ptr error.
+    auto fallible = [&](const std::string& fn, const std::string& args) {
+        Type bt = T.base();
+        std::string out = reservaLocal(lty(bt));
+        Val err = op("call ptr @" + fn + "(" + args + ", i64 " + line + ", ptr " + out + ")", T_PTR);
+        Val v = op("load " + lty(bt) + ", ptr " + out, bt);
+        Val r = op("insertvalue " + lty(T) + " poison, " + lty(bt) + " " + v.r + ", 0", T);
+        return op("insertvalue " + lty(T) + " " + r.r + ", ptr " + err.r + ", 1", T);
+    };
+    if (n == "read_file") return fallible("duna_read_file", strArgs(expr(A[0].get())));
+    if (n == "read_bytes") return fallible("duna_read_bytes", strArgs(expr(A[0].get())));
+    if (n == "list_dir") return fallible("duna_list_dir", strArgs(expr(A[0].get())));
+    if (n == "load_sound") return fallible("duna_load_sound", strArgs(expr(A[0].get())));
+    if (n == "connect") {
+        Val h = expr(A[0].get());
+        Val port = expr(A[1].get());
+        return fallible("duna_conectar", strArgs(h) + ", i64 " + port.r);
+    }
+    if (n == "write_file" || n == "write_bytes" || n == "append_file") {
+        Val path = expr(A[0].get());
+        Val d = expr(A[1].get());  // string o []u8: { ptr, i64 }
+        emit("call void @duna_" + std::string(n == "append_file" ? "append_file" : "file_write") + "(" + strArgs(path) +
+             ", " + strArgs(d) + ", i64 " + line + ")");
+        return none;
+    }
+    if (n == "make_dir") {
+        emit("call void @duna_make_dir(" + strArgs(expr(A[0].get())) + ", i64 " + line + ")");
+        return none;
+    }
+    if (n == "file_exists") return op("call zeroext i1 @duna_file_exists(" + strArgs(expr(A[0].get())) + ")", T_BOOL);
+    if (n == "play_sound") {
+        emit("call void @duna_play_sound(" + strArgs(expr(A[0].get())) + ", i64 " + line + ")");
+        return none;
+    }
+    if (n == "stop_sounds") {
+        emit("call void @duna_stop_sounds()");
+        return none;
+    }
+    if (n == "disconnect") {
+        emit("call void @duna_desconectar(i64 " + expr(A[0].get()).r + ")");
+        return none;
+    }
+    if (n == "listen" || n == "listen_public") {
+        emit("call void @duna_escuchar" + std::string(n == "listen" ? "" : "_publico") + "(i64 " + expr(A[0].get()).r +
+             ", i64 " + line + ")");
         return none;
     }
     if (n == "send") {
@@ -2319,41 +2384,45 @@ void CG::genProcess(Process* pr) {
         Val v = op("load " + lty(es->ty) + ", ptr " + gl, es->ty);
         emit("store " + lty(es->ty) + " " + fixup(v, base.r).r + ", ptr " + gl);
     }
-    for (Slot* s : P.slots) {
-        if (!pr->writable.count(s)) continue;
-        Work w;
-        w.val = reservaLocal(lty(s->ty));
-        w.dirty = reservaLocal("i1");
-        w.direct = s->ty.k == TK::Slice && nAssign[s] == 1;
-        Val cur = op("load " + lty(s->ty) + ", ptr " + g("slot.", s->name), s->ty);
-        emit("store " + lty(s->ty) + " " + cur.r + ", ptr " + w.val);
-        emit("store i1 false, ptr " + w.dirty);
-        if (s->ty.k == TK::Slice && !s->soa) {
-            w.appendFrom = reservaLocal("i64");
-            emit("store i64 -1, ptr " + w.appendFrom);
-        }
-        work[s] = w;
-    }
-    if (pr->implicitTarget) {
-        assignSlot(pr->implicitTarget, pr->body.get());
+    if (pr->background) {
+        genBackground(pr);
     } else {
-        expr(pr->body.get());
+        for (Slot* s : P.slots) {
+            if (!pr->writable.count(s)) continue;
+            Work w;
+            w.val = reservaLocal(lty(s->ty));
+            w.dirty = reservaLocal("i1");
+            w.direct = s->ty.k == TK::Slice && nAssign[s] == 1;
+            Val cur = op("load " + lty(s->ty) + ", ptr " + g("slot.", s->name), s->ty);
+            emit("store " + lty(s->ty) + " " + cur.r + ", ptr " + w.val);
+            emit("store i1 false, ptr " + w.dirty);
+            if (s->ty.k == TK::Slice && !s->soa) {
+                w.appendFrom = reservaLocal("i64");
+                emit("store i64 -1, ptr " + w.appendFrom);
+            }
+            work[s] = w;
+        }
+        if (pr->implicitTarget) {
+            assignSlot(pr->implicitTarget, pr->body.get());
+        } else {
+            expr(pr->body.get());
+        }
+        // Publicación: todo lo que el proceso escribió, junto, al terminar.
+        for (Slot* s : P.slots) {
+            auto it = work.find(s);
+            if (it == work.end()) continue;
+            Val d = op("load i1, ptr " + it->second.dirty, T_BOOL);
+            std::string yes = blk("publica"), no = blk("sigue");
+            condBr(d.r, yes, no);
+            label(yes);
+            Val v = op("load " + lty(s->ty) + ", ptr " + it->second.val, s->ty);
+            publish(s, v, false, it->second.appendFrom);
+            br(no);
+            label(no);
+        }
+        emit("ret void");
+        endFn("define internal void " + g("proc.", pr->name) + "()");
     }
-    // Publicación: todo lo que el proceso escribió, junto, al terminar.
-    for (Slot* s : P.slots) {
-        auto it = work.find(s);
-        if (it == work.end()) continue;
-        Val d = op("load i1, ptr " + it->second.dirty, T_BOOL);
-        std::string yes = blk("publica"), no = blk("sigue");
-        condBr(d.r, yes, no);
-        label(yes);
-        Val v = op("load " + lty(s->ty) + ", ptr " + it->second.val, s->ty);
-        publish(s, v, false, it->second.appendFrom);
-        br(no);
-        label(no);
-    }
-    emit("ret void");
-    endFn("define internal void " + g("proc.", pr->name) + "()");
 
     if (Trigger* w = pr->whenTrigger()) {
         beginFn();
@@ -2361,6 +2430,108 @@ void CG::genProcess(Process* pr) {
         emit("ret i1 " + c.r);
         endFn("define internal zeroext i1 " + g("guard.", pr->name) + "()");
     }
+}
+
+// Un proceso de fondo se genera en tres funciones:
+//   proc.X      (hilo principal, en su oleada) copia en un registro los datos que lee
+//               y los que escribe, y le entrega el trabajo al runtime;
+//   bgcalc.X    (otro hilo) corre el cuerpo leyendo del registro, y deja ahí lo que
+//               escribió;
+//   bgcommit.X  (hilo principal, en la oleada del resultado) lo publica.
+// Las copias viven en la memoria del trabajo, que el runtime libera al publicar.
+void CG::genBackground(Process* pr) {
+    std::vector<Slot*> snap, res;
+    for (Slot* s : P.slots) {
+        if (pr->readable.count(s) || pr->writable.count(s)) snap.push_back(s);
+        if (pr->writable.count(s)) res.push_back(s);
+    }
+    std::string T = "{ ";
+    bool first = true;
+    auto add = [&](const std::string& t) {
+        T += (first ? "" : ", ") + t;
+        first = false;
+    };
+    for (Slot* s : snap) add(lty(s->ty));
+    for (Slot* s : res) add(lty(s->ty));
+    for (size_t j = 0; j < res.size(); j++) add("i1");
+    if (first) add("i8");
+    T += " }";
+    auto field = [&](const std::string& rec, size_t i) {
+        return op("getelementptr inbounds " + T + ", ptr " + rec + ", i32 0, i32 " + std::to_string(i), T_PTR).r;
+    };
+    auto snapIx = [&](Slot* s) { return (size_t)(std::find(snap.begin(), snap.end(), s) - snap.begin()); };
+    std::string idx = std::to_string(pr->order);
+
+    // Lanzar: el runtime devuelve null si el proceso ya tiene un trabajo en curso.
+    Val sz = op("ptrtoint ptr getelementptr (" + T + ", ptr null, i32 1) to i64", T_INT);
+    Val rec = op("call ptr @duna_bg_begin(i64 " + idx + ", i64 " + sz.r + ")", T_PTR);
+    Val busy = op("icmp eq ptr " + rec.r + ", null", T_BOOL);
+    std::string go = blk("lanza"), done = blk("listo");
+    condBr(busy.r, done, go);
+    label(go);
+    std::vector<Val> vals;
+    Val extra = intV(0);
+    for (Slot* s : snap) {
+        Val v = loadSlotRaw(s);  // el valor publicado (o el evento de each)
+        vals.push_back(v);
+        if (outOfLine(s->ty)) extra = op("add i64 " + extra.r + ", " + extraBytes(v).r, T_INT);
+    }
+    Val buf = op("call ptr @duna_alloc(i64 0, i64 " + extra.r + ")", T_PTR);
+    std::string cursor = reservaLocal("ptr");
+    emit("store ptr " + buf.r + ", ptr " + cursor);
+    for (size_t i = 0; i < snap.size(); i++) {
+        Val v = outOfLine(snap[i]->ty) ? relocate(vals[i], cursor) : vals[i];
+        emit("store " + lty(snap[i]->ty) + " " + v.r + ", ptr " + field(rec.r, i));
+    }
+    emit("call void @duna_bg_launch(i64 " + idx + ", ptr " + rec.r + ", ptr " + g("bgcalc.", pr->name) + ", ptr " +
+         g("bgcommit.", pr->name) + ")");
+    br(done);
+    label(done);
+    emit("ret void");
+    endFn("define internal void " + g("proc.", pr->name) + "()");
+
+    // Calcular: como un proceso normal, pero lee del registro y no publica.
+    beginFn();
+    curProc = pr;
+    std::vector<std::string> ptrs;
+    for (size_t i = 0; i < snap.size() + 2 * res.size(); i++) ptrs.push_back(field("%rec", i));
+    for (size_t i = 0; i < snap.size(); i++)
+        if (!pr->writable.count(snap[i])) bgSnap[snap[i]] = ptrs[i];
+    for (Slot* s : res) {
+        Work w;
+        w.val = reservaLocal(lty(s->ty));
+        w.dirty = reservaLocal("i1");
+        Val cur = op("load " + lty(s->ty) + ", ptr " + ptrs[snapIx(s)], s->ty);
+        emit("store " + lty(s->ty) + " " + cur.r + ", ptr " + w.val);
+        emit("store i1 false, ptr " + w.dirty);
+        work[s] = w;
+    }
+    if (pr->implicitTarget) assignSlot(pr->implicitTarget, pr->body.get());
+    else expr(pr->body.get());
+    for (size_t j = 0; j < res.size(); j++) {
+        Work& w = work.at(res[j]);
+        Val v = op("load " + lty(res[j]->ty) + ", ptr " + w.val, res[j]->ty);
+        emit("store " + lty(res[j]->ty) + " " + v.r + ", ptr " + ptrs[snap.size() + j]);
+        Val d = op("load i1, ptr " + w.dirty, T_BOOL);
+        emit("store i1 " + d.r + ", ptr " + ptrs[snap.size() + res.size() + j]);
+    }
+    emit("ret void");
+    endFn("define internal void " + g("bgcalc.", pr->name) + "(ptr %rec)");
+
+    // Publicar: en el hilo principal, todo junto, como al final de un proceso normal.
+    beginFn();
+    for (size_t j = 0; j < res.size(); j++) {
+        Val d = op("load i1, ptr " + field("%rec", snap.size() + res.size() + j), T_BOOL);
+        std::string yes = blk("publica"), no = blk("sigue");
+        condBr(d.r, yes, no);
+        label(yes);
+        Val v = op("load " + lty(res[j]->ty) + ", ptr " + field("%rec", snap.size() + j), res[j]->ty);
+        publish(res[j], v, false);
+        br(no);
+        label(no);
+    }
+    emit("ret void");
+    endFn("define internal void " + g("bgcommit.", pr->name) + "(ptr %rec)");
 }
 
 // Descripción de un tipo para el lector de archivos del runtime:
@@ -2486,7 +2657,11 @@ void CG::genTables() {
         masks.push_back(std::to_string((int64_t)m));
         names.push_back(str(pr->name));
         levels.push_back(std::to_string(pr->level));
-        flags.push_back(pr->exclusive.empty() ? "0" : "1");
+        // 1: corre solo; 2: on start; 4: on next; 8: de fondo; 16: changed, when o start
+        // (un pedido que llega mientras calcula de fondo se repite al terminar). Como FLAG_* en el runtime.
+        bool repeat = pr->has(TrigK::Changed) || pr->has(TrigK::When) || pr->has(TrigK::Start);
+        flags.push_back(std::to_string((pr->exclusive.empty() ? 0 : 1) | (pr->has(TrigK::Start) ? 2 : 0) |
+                                       (pr->has(TrigK::Next) ? 4 : 0) | (pr->background ? 8 : 0) | (repeat ? 16 : 0)));
     }
     globals += "@duna_nprocs = constant i64 " + std::to_string(n) + "\n";
     arr("duna_procs", "ptr", procs);
@@ -2640,16 +2815,18 @@ std::string CG::run(const std::string& src) {
     out += R"(declare ptr @duna_alloc(i64, i64)
 declare void @duna_changed(i64)
 declare void @duna_slot_commit(ptr, ptr, ptr, ptr, i64, ptr, i64, i64)
+declare ptr @duna_bg_begin(i64, i64)
+declare void @duna_bg_launch(i64, ptr, ptr, ptr)
 declare ptr @duna_slot_reserve(ptr, ptr, i64, i64, i64)
 declare void @duna_publish(i64, ptr, i64)
 declare void @duna_fail(ptr) noreturn
 declare ptr @duna_make_err(ptr, i64, i64)
-declare i64 @duna_map_find(ptr, i64, i64, i1 zeroext, ptr)
-declare void @duna_map_sort(ptr, i64, i1 zeroext)
-declare void @duna_map_merge(ptr, ptr, i64, ptr, i64, i64, i1 zeroext)
-declare void @duna_map_remove(ptr, ptr, i64, i64, i1 zeroext, ptr)
+declare i64 @duna_map_find(ptr, i64, i64, ptr, ptr)
+declare void @duna_map_sort(ptr, i64, ptr)
+declare void @duna_map_merge(ptr, ptr, i64, ptr, i64, i64, ptr)
+declare void @duna_map_remove(ptr, ptr, i64, i64, ptr, ptr)
 declare void @duna_map_column(ptr, ptr, i64, i64, i64, i64)
-declare ptr @duna_map_missing(ptr, i1 zeroext, i64)
+declare ptr @duna_map_missing(ptr, ptr, i64)
 declare void @duna_bufs_swap(ptr, ptr, ptr, ptr)
 declare void @duna_print_bytes(ptr, i64)
 declare void @duna_capture_begin()
@@ -2691,6 +2868,18 @@ declare void @duna_file_open(ptr, i64, i64, ptr)
 declare zeroext i1 @duna_file_get(ptr, ptr, ptr)
 declare void @duna_file_close()
 declare void @duna_escuchar(i64, i64)
+declare void @duna_escuchar_publico(i64, i64)
+declare ptr @duna_conectar(ptr, i64, i64, i64, ptr)
+declare void @duna_desconectar(i64)
+declare ptr @duna_read_file(ptr, i64, i64, ptr)
+declare ptr @duna_read_bytes(ptr, i64, i64, ptr)
+declare ptr @duna_list_dir(ptr, i64, i64, ptr)
+declare ptr @duna_load_sound(ptr, i64, i64, ptr)
+declare void @duna_append_file(ptr, i64, ptr, i64, i64)
+declare zeroext i1 @duna_file_exists(ptr, i64)
+declare void @duna_make_dir(ptr, i64, i64)
+declare void @duna_play_sound(ptr, i64, i64)
+declare void @duna_stop_sounds()
 declare void @duna_enviar(i64, ptr, i64)
 declare void @duna_difundir(ptr, i64)
 declare double @duna_time()

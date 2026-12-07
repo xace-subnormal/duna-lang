@@ -1,0 +1,5 @@
+// espera: a tuple has from 2 to 8 elements
+init {
+    let t: (int) = 1
+    print(t)
+}

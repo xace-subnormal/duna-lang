@@ -1,0 +1,22 @@
+// Cada línea se procesa de fondo, en orden, y el programa espera a que terminen.
+fn lento(n: int, acc: int) int = if n == 0 { acc } else { lento(n - 1, (acc * 31 + n) % 1000003) }
+arena A {
+    data Salida: string = ""
+}
+process procesar
+    on    each(Line)
+    read  Line
+    write Salida
+    background
+= if lento(3000000, len(Line)) >= 0 { upper(Line) } else { "" }
+
+process mostrar
+    on   each(Salida)
+    read Salida
+= if len(Salida) > 0 { print(Salida) }
+
+init {
+    load A
+    start procesar
+    start mostrar
+}

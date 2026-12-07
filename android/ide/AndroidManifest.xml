@@ -8,6 +8,8 @@
     <queries>
         <package android:name="io.github.xace_subnormal.duna.ejecutor" />
     </queries>
+    <!-- Para bajar paquetes (use "github.com/ana/json"). -->
+    <uses-permission android:name="android.permission.INTERNET" />
     <!-- Para usar el servicio Revisor del ejecutor (errores mientras se escribe). -->
     <permission android:name="io.github.xace_subnormal.duna.permiso.REVISAR" android:protectionLevel="signature" />
     <uses-permission android:name="io.github.xace_subnormal.duna.permiso.REVISAR" />

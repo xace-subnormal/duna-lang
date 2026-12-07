@@ -1,0 +1,15 @@
+// espera: runtime error (process 'falla'): line 10: se rompió; the program ends
+arena A {
+    data R: int = 0
+}
+process falla
+    on    start
+    write R
+    background
+= {
+    error("se rompió")
+}
+init {
+    load A
+    start falla on error exit
+}

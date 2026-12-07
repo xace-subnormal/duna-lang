@@ -1,0 +1,5 @@
+// espera: (int, string) has no element 2
+init {
+    let t = (1, "x")
+    print(t.2)
+}

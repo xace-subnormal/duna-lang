@@ -6,11 +6,13 @@
 //   dunac check programa.duna          solo revisa errores
 //   dunac ir    programa.duna [--opt]  muestra el LLVM IR (sin o con optimizar)
 //   dunac plan  programa.duna          muestra el orden y el paralelismo de los procesos
+//   dunac pkg   <comando>              paquetes (ver paquetes.h)
 //
 // El frontend genera LLVM IR textual; aquí LLVM (como biblioteca) lo verifica,
 // lo optimiza con el pipeline -O2 y emite un objeto nativo, que se enlaza con
 // el runtime (duna_rt.o) usando el compilador de C del sistema.
 #include <llvm/AsmParser/Parser.h>
+#include <llvm/Config/llvm-config.h>
 #include <llvm/IR/LLVMContext.h>
 #include <llvm/IR/LegacyPassManager.h>
 #include <llvm/IR/Module.h>
@@ -26,6 +28,13 @@
 #include <llvm/TargetParser/Host.h>
 #include <llvm/Transforms/Instrumentation/ThreadSanitizer.h>
 
+// LLVM 21 recibe llvm::Triple donde LLVM 20 recibía texto.
+#if LLVM_VERSION_MAJOR < 21
+#define TRIPLE_ARG(t) (t).str()
+#else
+#define TRIPLE_ARG(t) (t)
+#endif
+
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
@@ -38,6 +47,7 @@
 #include "fmt.h"
 #include "lsp.h"
 #include "lexer.h"
+#include "paquetes.h"
 #include "parser.h"
 #include "sema.h"
 #include "sistema.h"
@@ -80,6 +90,7 @@ static int usage() {
                 "  mlir    emite las fn numéricas en el dialecto MLIR duna (ver mlir/)\n"
                 "  fmt     formatea el código (-w para reescribir el archivo)\n"
                 "  lsp     servidor LSP por stdin/stdout (dunac lsp, sin archivo): errores y formato\n"
+                "  pkg     paquetes: dunac pkg add github.com/ana/json (dunac pkg, para ver más)\n"
                 "\n"
                 "opciones:\n"
                 "  -o <archivo>   nombre del ejecutable\n"
@@ -114,6 +125,7 @@ static int usage() {
                 "  mlir    emits the numeric fns in the duna MLIR dialect (see mlir/)\n"
                 "  fmt     formats the code (-w to rewrite the file)\n"
                 "  lsp     LSP server over stdin/stdout (dunac lsp, no file): errors and formatting\n"
+                "  pkg     packages: dunac pkg add github.com/ana/json (dunac pkg, to see more)\n"
                 "\n"
                 "options:\n"
                 "  -o <file>      name of the executable\n"
@@ -183,7 +195,7 @@ static std::string backend(const std::string& ir, int optLevel, const std::strin
 
     llvm::Triple triple(targetTriple.empty() ? llvm::sys::getDefaultTargetTriple() : targetTriple);
     std::string terr;
-    const llvm::Target* target = llvm::TargetRegistry::lookupTarget(triple, terr);
+    const llvm::Target* target = llvm::TargetRegistry::lookupTarget(TRIPLE_ARG(triple), terr);
     if (!target) internal(M("no encontré el target nativo: ") + terr);
     llvm::TargetOptions opts;
     std::string cpu = "generic", features;
@@ -193,9 +205,9 @@ static std::string backend(const std::string& ir, int optLevel, const std::strin
             features += std::string(features.empty() ? "" : ",") + (f.second ? "+" : "-") + f.first().str();
     }
     std::unique_ptr<llvm::TargetMachine> TM(target->createTargetMachine(
-        triple, cpu, features, opts, llvm::Reloc::PIC_, std::nullopt,
+        TRIPLE_ARG(triple), cpu, features, opts, llvm::Reloc::PIC_, std::nullopt,
         optLevel > 0 ? llvm::CodeGenOptLevel::Default : llvm::CodeGenOptLevel::None));
-    mod->setTargetTriple(triple);
+    mod->setTargetTriple(TRIPLE_ARG(triple));
     mod->setDataLayout(TM->createDataLayout());
 
     if (tsan)
@@ -244,6 +256,8 @@ static std::string trigText(const Trigger& t) {
         case TrigK::Each: return "each(" + (t.qual.empty() ? "" : t.qual + ".") + t.name + ")";
         case TrigK::When: return "when(...)";
         case TrigK::Tick: return "tick(" + std::to_string(t.ms) + "ms)";
+        case TrigK::Start: return "start";
+        case TrigK::Next: return "next";
     }
     return "";
 }
@@ -268,6 +282,8 @@ static void plan(Program& P) {
         names("update", pr->updates);
         printf("  %-16s on %-22s %s\n", pr->name.c_str(), on.c_str(), rw.c_str());
         if (!pr->exclusive.empty()) printf(M("  %-16s ↳ corre solo: %s\n"), "", pr->exclusive.c_str());
+        if (pr->background)
+            printf(M("  %-16s ↳ de fondo: calcula en otro hilo y publica en su propia oleada\n"), "");
         // Un load publica todos los datos de la arena: los procesos que despierta y que
         // en el plan van antes de este ya pasaron, así que corren en una segunda pasada
         // de la misma oleada.
@@ -310,7 +326,20 @@ static Program frontend(const std::string& file, const std::string& src) {
             std::string from = diag.files[u.loc.file];
             size_t sl = sys::lastSlash(from);
             std::string dir = sl == std::string::npos ? "." : from.substr(0, sl);
-            std::string path = u.isStd ? libDir() + "/" + u.path + ".duna" : (sys::isAbsolute(u.path) ? u.path : dir + "/" + u.path);
+            std::string path, pkgName;
+            if (u.isStd) {
+                path = libDir() + "/" + u.path + ".duna";
+            } else if (pkg::isPackagePath(u.path)) {  // use "github.com/ana/json"
+                pkg::Resolved R = pkg::resolve(file, u.path);  // con el proyecto del programa, también dentro de un paquete
+                if (!R.error.empty()) {
+                    diag.error(u.loc, R.error, R.hint);
+                    continue;
+                }
+                path = R.file;
+                pkgName = R.name;
+            } else {
+                path = sys::isAbsolute(u.path) ? u.path : dir + "/" + u.path;
+            }
             std::string r = sys::fullPath(path);
             std::ifstream mi(path, std::ios::binary);
             if (r.empty() || !mi) {
@@ -320,7 +349,9 @@ static Program frontend(const std::string& file, const std::string& src) {
             }
             // El nombre del módulo: el de la biblioteca o el del archivo sin carpeta ni .duna.
             std::string name = u.path;
-            if (!u.isStd) {
+            if (!pkgName.empty()) {
+                name = pkgName;
+            } else if (!u.isStd) {
                 size_t s2 = sys::lastSlash(name);
                 if (s2 != std::string::npos) name = name.substr(s2 + 1);
                 if (name.size() > 5 && name.compare(name.size() - 5, 5, ".duna") == 0) name.resize(name.size() - 5);
@@ -407,6 +438,8 @@ std::string dunacRevisar(const std::string& path) {
 static int realMain(int argc, char** argv) {
     if (argc == 2 && std::string(argv[1]) == "lsp")
         return lspMain(soloRevisar);
+    if (argc >= 2 && std::string(argv[1]) == "pkg")
+        return pkg::command(std::vector<std::string>(argv + 2, argv + argc));
     if (argc < 3) return usage();
     std::string cmd = argv[1], file, out;
     std::vector<std::string> libs, progArgs;

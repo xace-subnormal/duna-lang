@@ -97,13 +97,16 @@ static std::vector<Token> lexRaw(const std::string& src, int line0, int col0) {
                 }
             };
             digits();
-            if (i + 1 < n && src[i] == '.' && isdigit((unsigned char)src[i + 1])) {
+            // t.0.1 (campos de tuplas): después de un punto, solo dígitos.
+            bool afterDot = !raw.empty() && raw.back().t == Tk::Punct && raw.back().s == ".";
+            if (afterDot) {
+            } else if (i + 1 < n && src[i] == '.' && isdigit((unsigned char)src[i + 1])) {
                 isFloat = true;
                 num += '.';
                 adv();
                 digits();
             }
-            if (i < n && (src[i] == 'e' || src[i] == 'E')) {
+            if (!afterDot && i < n && (src[i] == 'e' || src[i] == 'E')) {
                 size_t j = i + 1;
                 if (j < n && (src[j] == '+' || src[j] == '-')) j++;
                 if (j < n && isdigit((unsigned char)src[j])) {

@@ -58,6 +58,7 @@ struct Expr {
     std::vector<int> fieldOf;           // para cada argumento, el índice del campo
     int field = -1;                     // acceso a campo: índice
     bool isTime = false;
+    bool tupleDestr = false;            // let (a, b) = t: el acceso a t.0 que arma el parser
     Expr(EK k, Loc l) : k(k), loc(l) {}
 };
 
@@ -160,7 +161,7 @@ struct FnDecl {
     int state = 0;          // 0 sin revisar, 1 revisando, 2 lista
 };
 
-enum class TrigK { Changed, Each, When, Tick };
+enum class TrigK { Changed, Each, When, Tick, Start, Next };
 
 struct Trigger {
     TrigK k;
@@ -186,6 +187,8 @@ struct Process {
     std::vector<NameRef> reads, writes, updates;
     ExprP body;
     bool isUnsafe = false;
+    bool background = false;  // calcula en su propio hilo, sobre una copia de lo que lee
+    Loc bgLoc;
 
     // Rellenado por sema
     std::set<Slot*> readable, writable, trigSlots, usedRead, usedWrite;
@@ -201,6 +204,11 @@ struct Process {
         for (auto& t : triggers)
             if (t.k == TrigK::When) return &t;
         return nullptr;
+    }
+    bool has(TrigK k) const {
+        for (auto& t : triggers)
+            if (t.k == k) return true;
+        return false;
     }
     int64_t tickMs() const {
         for (auto& t : triggers)

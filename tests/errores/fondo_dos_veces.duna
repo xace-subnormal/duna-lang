@@ -1,0 +1,9 @@
+// espera: 'background' appears twice
+process calc
+    on start
+    background
+    background
+= print("x")
+init {
+    start calc
+}

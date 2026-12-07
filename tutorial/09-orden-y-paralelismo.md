@@ -324,6 +324,75 @@ init {
 A veces un ciclo es justo lo que se quiere, como en un método que se aproxima
 paso a paso a una solución. Para eso existe `unsafe process` (capítulo 13).
 
+## Trabajo de fondo
+
+Todo lo de arriba ocurre dentro de una oleada, y la oleada siguiente espera a que
+termine. Si un proceso tarda mucho (generar un nivel, contar millones de cosas,
+cargar un archivo grande), mientras tanto no se atienden teclas, líneas ni ticks.
+
+Con `background` en la cabecera, el proceso calcula en su propio hilo y el resto del
+programa sigue. Lee una copia de sus datos, tomada al activarse, y lo que calcula
+se publica después, en una oleada propia, de una sola vez:
+
+```duna
+// Cuenta los primos hasta cada número de la entrada, de fondo.
+fn divisible(n: int, d: int) bool = if d * d > n { false } else if n % d == 0 { true } else { divisible(n, d + 1) }
+fn es_primo(n: int) bool = n > 1 and not divisible(n, 2)
+fn primos_hasta(n: int) int = range(n + 1) |> filter(es_primo) |> count
+
+arena Cuentas {
+    data Resultado: string = ""
+}
+
+process contar
+    on    each(Line)
+    read  Line
+    write Resultado
+    background
+= {
+    let n = int(trim(Line)) else 0
+    "{n}: {primos_hasta(n)} primos"
+}
+
+process mostrar
+    on   each(Resultado)
+    read Resultado
+= if len(Resultado) > 0 { print(Resultado) }
+
+init {
+    load Cuentas
+    start contar
+    start mostrar
+}
+```
+
+```entrada
+10
+1000
+100000
+```
+
+```salida
+10: 4 primos
+1000: 168 primos
+100000: 9592 primos
+```
+
+Con `each`, cada línea es un trabajo, y los que llegan mientras calcula esperan su
+turno en la cola: los resultados salen en orden. Con `changed`, en cambio, los
+pedidos que llegan mientras calcula se juntan y al terminar se calcula solo el
+último, que es lo que se quiere para, por ejemplo, un nivel pedido varias veces.
+
+Un proceso de fondo tiene que ser el único que escribe sus datos, y no puede usar
+`start`, `stop`, `load`, `unload`, `exit`, la red ni la ventana: eso queda para el
+proceso que reacciona a su resultado, como `mostrar`. `dunac plan` lo marca, y
+`DUNA_TRACE=1` muestra cuándo se lanza y cuándo publica.
+
+En qué oleada llega el resultado depende de la máquina. Con
+`DUNA_BACKGROUND=wait` (o `DUNA_THREADS=1`) cada trabajo corre al lanzarse y se
+publica en la oleada siguiente: así el programa vuelve a ser determinista, que es
+lo que conviene para las pruebas.
+
 ## Ejercicios
 
 1. Agrega al programa de este capítulo un proceso `minimo` y otro `promedio`.

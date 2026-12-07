@@ -1,0 +1,57 @@
+// Procesos de fondo: las copias de lo que leen no se rompen aunque el hilo
+// principal reescriba esos datos (con strings, slices, tuplas y diccionarios) en
+// cada oleada. make hilos lo corre con ThreadSanitizer.
+type Ficha { nombre: string, puntos: []int, par: (int, string) }
+
+arena A {
+    data N:       int = 0
+    data Fichas:  []Ficha = []
+    data Mapa:    [(int, int): string] = [:]
+    data Revisados: int = 0
+    data Malos:   int = 0
+}
+
+fn fichas(n: int) []Ficha = range(50) |> map(i => Ficha("f{n}-{i}", range(i % 7) |> map(k => n), (n, "p{n}")))
+
+process reescribir
+    on     next
+    update N, Mapa
+    write  Fichas
+= {
+    N = N + 1
+    Fichas = fichas(N)
+    Mapa = range(20) |> fold(Mapa, (m, i) => m with [(i, N % 3): "v{N}"])
+}
+
+fn coherente(fs: []Ficha) bool = {
+    let n = fs[0].par.0
+    fs |> filter(f => f.par.0 != n or f.par.1 != "p{n}" or (f.puntos |> filter(p => p != n) |> count) > 0) |> count == 0
+        and fs |> map(f => f.nombre) |> filter(x => not starts_with(x, "f{n}-")) |> count == 0
+}
+
+process revisar
+    on     next
+    read   Fichas, Mapa
+    update Revisados, Malos
+    background
+= {
+    Revisados = Revisados + 1
+    if len(Fichas) > 0 and not coherente(Fichas) { Malos = Malos + 1 }
+    let vs = values(Mapa)
+    if len(vs) > 0 and (vs |> filter(v => len(v) < 2) |> count) > 0 { Malos = Malos + 1 }
+}
+
+process fin
+    on   when(Revisados >= 3000)
+    read Revisados, Malos
+= {
+    print("revisados", Revisados, "malos", Malos)
+    exit()
+}
+
+init {
+    load A
+    start reescribir
+    start revisar
+    start fin
+}

@@ -25,6 +25,9 @@ public:
 private:
     std::vector<Token> T;
     size_t p = 0;
+    static constexpr size_t kMaxTupla = 8;
+    int tuplas = 0;                 // nombres temporales de let (a, b) = ...
+    std::vector<StmtP> extra;       // instrucciones que agrega let (a, b) = ...
 
     const Token& cur() const { return T[p]; }
     const Token& at(size_t k) const { return T[std::min(p + k, T.size() - 1)]; }
@@ -211,7 +214,7 @@ TypeAnn Parser::type() {
             if (!accept(",")) break;
         }
         expect(")", M("para cerrar los parámetros del tipo función"));
-        if (cur().t != Tk::Ident && !is("[") && !is("!") && !is("fn"))
+        if (cur().t != Tk::Ident && !is("[") && !is("!") && !is("fn") && !is("("))
             fail(cur().loc, M("falta el tipo de resultado de la función"), M("por ejemplo: f: fn(int) int"));
         t.fn->ret = type();
         return t;
@@ -240,6 +243,18 @@ TypeAnn Parser::type() {
             return t;
         }
         t.slice = true;
+    }
+    if (is("(")) {  // (int, string): una tupla
+        Loc l = cur().loc;
+        p++;
+        do t.args.push_back(type());
+        while (accept(","));
+        expect(")", M("al final del tipo tupla"), M("por ejemplo: (int, string)"));
+        if (t.args.size() < 2 || t.args.size() > kMaxTupla)
+            fail(l, M("una tupla tiene de 2 a ") + std::to_string(kMaxTupla) + M(" elementos"),
+                 M("para un solo valor no hacen falta paréntesis; para más, declara un type"));
+        t.name = "(" + std::to_string(t.args.size()) + ")";
+        return t;
     }
     t.name = ident(M("un tipo (int, float, bool o []int...)"));
     if (accept(".")) {  // modulo.Tipo
@@ -420,7 +435,11 @@ void Parser::nameList(std::vector<NameRef>& out) {
 Trigger Parser::trigger() {
     Trigger t;
     t.loc = cur().loc;
-    std::string k = ident(M("un trigger (changed, each, when o tick)"));
+    if (accept("start")) {  // on start: una vez cada vez que el proceso arranca
+        t.k = TrigK::Start;
+        return t;
+    }
+    std::string k = ident(M("un trigger (changed, each, when, tick, start o next)"));
     if (k == "changed") {
         t.k = TrigK::Changed;
         expect("(", M("después de changed"));
@@ -442,6 +461,8 @@ Trigger Parser::trigger() {
         expect("(", M("después de when"));
         t.cond = expr();
         expect(")", M("al final de when(...)"));
+    } else if (k == "next") {  // on next: de nuevo apenas termina su oleada
+        t.k = TrigK::Next;
     } else if (k == "tick") {
         t.k = TrigK::Tick;
         expect("(", M("después de tick"));
@@ -458,7 +479,7 @@ Trigger Parser::trigger() {
         expect(")", M("al final de tick(...)"));
     } else {
         fail(t.loc, M("trigger desconocido '") + k + "'",
-             M("los triggers son changed(Dato), each(Dato), when(condición) y tick(100ms)"));
+             M("los triggers son changed(Dato), each(Dato), when(condición), tick(100ms), start y next"));
     }
     return t;
 }
@@ -477,9 +498,14 @@ void Parser::process(Program& P, bool isUnsafe) {
         } else if (accept("read")) nameList(Pr->reads);
         else if (accept("write")) nameList(Pr->writes);
         else if (accept("update")) nameList(Pr->updates);
-        else if (is("=")) break;
+        else if (cur().t == Tk::Ident && cur().s == "background") {  // no es palabra reservada
+            if (Pr->background) fail(cur().loc, M("'background' aparece dos veces"));
+            Pr->background = true;
+            Pr->bgLoc = cur().loc;
+            p++;
+        } else if (is("=")) break;
         else
-            fail(cur().loc, M("se esperaba on, read, write, update o '=', pero encontré ") + describe(cur()),
+            fail(cur().loc, M("se esperaba on, read, write, update, background o '=', pero encontré ") + describe(cur()),
                  M("la cabecera de un proceso declara su trigger y sus datos, y '=' inicia el cuerpo"));
     }
     p++;  // '='
@@ -714,7 +740,9 @@ ExprP Parser::postfix() {
         } else if (is(".")) {
             Loc l = cur().loc;
             p++;
-            std::string f = ident(M("un nombre después de '.'"));
+            std::string f;
+            if (cur().t == Tk::Int) f = T[p++].s;  // t.0: un elemento de una tupla
+            else f = ident(M("un nombre después de '.'"));
             if (e->k == EK::Name && e->qual.empty()) {
                 // Arena.Dato o variable.campo: lo decide el análisis semántico.
                 e->qual = e->s;
@@ -799,8 +827,29 @@ ExprP Parser::primary() {
     }
     if (is("(")) {
         if (lambdaAhead()) return lambda();
+        Loc l = cur().loc;
         p++;
         ExprP e = expr();
+        if (accept(",")) {  // (a, b): una tupla
+            ExprP c = mk(EK::Call, l);
+            c->a.push_back(std::move(e));
+            skipNL();
+            do {
+                skipNL();
+                if (is(")")) break;  // coma final
+                c->a.push_back(expr());
+                skipNL();
+            } while (accept(","));
+            expect(")", M("al final de la tupla"));
+            if (c->a.size() < 2)  // (1,)
+                fail(l, M("una tupla lleva al menos 2 elementos"),
+                     M("para un solo valor no hacen falta paréntesis ni coma: escribe solo el valor"));
+            if (c->a.size() > kMaxTupla)
+                fail(l, M("una tupla tiene de 2 a ") + std::to_string(kMaxTupla) + M(" elementos"),
+                     M("para más valores, declara un type"));
+            c->s = "(" + std::to_string(c->a.size()) + ")";
+            return c;
+        }
         expect(")", M("para cerrar el paréntesis"));
         return e;
     }
@@ -854,11 +903,14 @@ ExprP Parser::block() {
         if (atEnd()) fail(b->loc, M("falta '}' para cerrar este bloque"));
         try {
             b->stmts.push_back(stmt());
+            for (auto& x : extra) b->stmts.push_back(std::move(x));
+            extra.clear();
             if (is("}")) break;
             if (!isSep())
                 fail(cur().loc, M("se esperaba un salto de línea o '}' después de la instrucción, pero encontré ") +
                                     describe(cur()));
         } catch (CompileError&) {
+            extra.clear();
             // Recuperación: se descarta la instrucción hasta el fin de la línea (o del
             // bloque) y se sigue, para informar varios errores de una vez.
             if (diag.errors >= 20) throw;
@@ -949,6 +1001,40 @@ StmtP Parser::stmt() {
         bool isVar = is("var");
         p++;
         StmtP s = std::make_unique<Stmt>(isVar ? SK::Var : SK::Let, l);
+        if (is("(")) {  // let (a, b) = t: toma los elementos de una tupla
+            p++;
+            std::vector<std::pair<std::string, Loc>> names;
+            do {
+                Loc nl = cur().loc;
+                names.push_back({ident(M("un nombre (o _)")), nl});
+            } while (accept(","));
+            expect(")", M("al final de los nombres"), M("por ejemplo: let (a, b) = par"));
+            if (names.size() < 2)
+                fail(l, M("para tomar los elementos de una tupla hacen falta al menos dos nombres"),
+                     M("por ejemplo: let (a, b) = par"));
+            if (accept(":")) fail(cur().loc, M("aquí no va un tipo"), M("anota el tipo en la tupla: let (a, b) = (1, 2.0)"));
+            expect("=", M("en la declaración"), M("por ejemplo: let (a, b) = par"));
+            // let $tN = valor; let a = $tN.0; let b = $tN.1 ($ no puede estar en un nombre)
+            std::string tmp = "$t" + std::to_string(++tuplas);
+            s->k = SK::Let;
+            s->name = tmp;
+            s->e = expr();
+            for (size_t i = 0; i < names.size(); i++) {
+                if (names[i].first == "_") continue;
+                StmtP d = std::make_unique<Stmt>(isVar ? SK::Var : SK::Let, names[i].second);
+                d->name = names[i].first;
+                ExprP base = mk(EK::Name, names[i].second);
+                base->s = tmp;
+                ExprP fe = mk(EK::Field, names[i].second);
+                fe->s = std::to_string(i);
+                fe->ival = (int64_t)names.size();  // cuántos nombres hay (para el mensaje de error)
+                fe->tupleDestr = true;
+                fe->a.push_back(std::move(base));
+                d->e = std::move(fe);
+                extra.push_back(std::move(d));
+            }
+            return s;
+        }
         s->name = ident(M("el nombre de la variable"));
         if (accept(":")) s->ann = type();
         expect("=", isVar ? M("en la declaración var") : M("en la declaración let"),
