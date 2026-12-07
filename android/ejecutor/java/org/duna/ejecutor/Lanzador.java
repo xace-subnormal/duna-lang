@@ -87,6 +87,13 @@ public class Lanzador extends Activity {
         modo.setChecked(optimizar());
         modo.setTextColor(Color.WHITE);
         modo.setPadding(0, 8, 0, 8);
+        // Colores propios: los del tema del sistema pueden ser oscuros sobre el fondo
+        // oscuro de la lista (en algunos teléfonos el interruptor no se veía).
+        int[][] estados = {{android.R.attr.state_checked}, {}};
+        modo.setThumbTintList(new android.content.res.ColorStateList(estados,
+                new int[] {Color.rgb(255, 204, 0), Color.rgb(200, 200, 210)}));
+        modo.setTrackTintList(new android.content.res.ColorStateList(estados,
+                new int[] {Color.argb(140, 255, 204, 0), Color.rgb(85, 85, 102)}));
         modo.setText(espanol()
                 ? "Optimizar (arranca más lento, corre más rápido)"
                 : "Optimize (slower to start, runs faster)");
