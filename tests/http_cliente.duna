@@ -1,0 +1,45 @@
+// El cliente HTTP contra tests/http_servidor.py: Content-Length, chunked,
+// redirecciones, fin por cierre, POST, cabeceras propias, HEAD y errores.
+// En un proceso de fondo, como conviene (http_get espera la respuesta). El primer
+// argumento es la base: con https://localhost:puerto prueba también la TLS.
+arena A {
+    data Base: string = ""
+    data Hecho: bool = false
+}
+
+fn ver(r: HttpResponse) string = "{r.status} {len(r.body)} [{r.body}]"
+
+process pedir
+    on changed(Base)
+    read Base
+    write Hecho
+    background
+= {
+    let b = Base
+    print(ver(try http_get(b + "/texto")))
+    let t = try http_get(b + "/texto")
+    print(t.headers["content-type"] else "?", t.headers["set-cookie"] else "?")
+    let c = try http_get(b + "/trozos")
+    print(c.status, len(c.body), c.body[:12])
+    print(ver(try http_get(b + "/redir")), ver(try http_get(b + "/redir/relativa")))
+    print(ver(try http_get(b + "/cierre")))
+    print(ver(try http_get(b + "/consulta?a=1&b=dos#fragmento")))
+    print(ver(try http_post(b + "/eco", "text/plain", "datos ñ")))
+    print(ver(try http_post(b + "/ver", "text/plain", "x")))
+    print(ver(try http_request("put", b + "/eco", ["content-type": "application/json"], "[1]")))
+    print(ver(try http_request("GET", b + "/cabeceras", ["x-uno": "1", "accept": "text/html"], "")))
+    let h = try http_request("HEAD", b + "/texto", [:], "")
+    print(h.status, h.headers["content-length"] else "?", len(h.body))
+    print(ver(try http_get(b + "/no")))
+    print(http_get(b + "/bucle") else HttpResponse(status: -1, headers: [:], body: "error"))
+    print(http_get("ftp://x") else HttpResponse(status: -2, headers: [:], body: ""))
+    print(http_get("http://127.0.0.1:1/") else HttpResponse(status: -3, headers: [:], body: ""))
+    print((try http_get(b + "/fin")).body)
+    true
+}
+
+init {
+    load A
+    start pedir
+    Base = if len(Args) > 0 { Args[0] } else { "http://127.0.0.1:47131" }
+}

@@ -1,0 +1,31 @@
+GET /hola mundo [a=1&b=%C3%B1] [] -
+POST /eco [] [cuerpo ñ] si
+GET /json [] [] -
+GET /tarde [] [] -
+GET /dos [] [] -
+GET /uno [] [] -
+GET /dos-veces [] [] -
+GET /tres [] [] -
+HEAD /cabeza [] [] -
+POST /trozos [] [abcdefg] -
+GET /p1 [] [] -
+GET /p2 [] [] -
+POST /continuar [] [hola!] -
+línea: por tcp
+GET /fin [] [] -
+(200, 'eco GET /hola mundo 0')
+(200, 'eco POST /eco 8')
+201 application/json 1 12 {"ok": true}
+(202, 'más tarde')
+(200, 'primera')
+misma conexión 200 eco GET /uno 0
+misma conexión 200 eco GET /dos-veces 0
+misma conexión 200 eco GET /tres 0
+HEAD 200 18 b''
+chunked 200 eco POST /trozos 7
+HTTP/1.1 200 OK|content-type: text/plain; charset=utf-8|content-length: 13||eco GET /p1 0HTTP/1.1 200 OK|content-type: text/plain; charset=utf-8|content-length: 13|connection: close||eco GET /p2 0
+HTTP/1.1 100 Continue
+HTTP/1.1 200 OK
+HTTP/1.1 400 Bad Request|content-type: text/plain; charset=utf-8|content-length: 11|connection: close||Bad Request
+HTTP/1.1 413 Content Too Large|content-type: text/plain; charset=utf-8|content-length: 17|connection: close||Content Too Large
+(200, 'fin')

@@ -28,7 +28,9 @@ const std::set<std::string> BUILTINS = {"print", "exit", "len",   "int",   "floa
                                         "file_exists", "list_dir", "make_dir", "play_sound", "stop_sounds", "load_sound",
                                         "listen_public", "connect", "connect_tls", "disconnect",
                                         // sistema
-                                        "exec", "remove_file", "rename", "file_info"};
+                                        "exec", "remove_file", "rename", "file_info",
+                                        // HTTP
+                                        "http_listen", "http_listen_public", "respond", "http_get", "http_post", "http_request"};
 const std::set<std::string> SCALARS = {"int", "i64", "float", "f64", "bool", "string", "i32", "u8", "f32"};
 const Type STR = Type::of(TK::Str);
 
@@ -855,7 +857,8 @@ Slot* Sema::findSlot(const std::string& name, const std::string& qual, Loc l, bo
 static bool backgroundAllows(const std::string& what) {
     static const std::set<std::string> ok = {"print",     "read_file",   "read_bytes", "list_dir",  "file_exists",
                                              "write_file", "append_file", "make_dir",   "load_sound",
-                                             "exec",       "remove_file", "rename",     "file_info"};
+                                             "exec",       "remove_file", "rename",     "file_info",
+                                             "http_get",   "http_post",   "http_request"};
     return ok.count(what) > 0;
 }
 
@@ -2108,7 +2111,8 @@ Type Sema::builtin(Expr* e) {
     struct IoSig {
         std::vector<Type> args;
         Type ret;
-        const char* sysRet = nullptr;  // devuelve !struct del sistema: exec y file_info
+        const char* sysRet = nullptr;  // devuelve !struct del sistema: exec, file_info, http_*
+        int dict = -1;                 // el argumento que es un [string: string] (cabeceras)
     };
     static const Type U8S = Type::sliceOf(Type::of(TK::U8)), F32S = Type::sliceOf(Type::of(TK::F32)),
                       STRS = Type::sliceOf(STR);
@@ -2132,10 +2136,17 @@ Type Sema::builtin(Expr* e) {
         {"remove_file", {{STR}, VOID}},
         {"rename", {{STR, STR}, VOID}},
         {"file_info", {{STR}, VOID, "FileInfo"}},
+        {"http_listen", {{INT}, VOID}},
+        {"http_listen_public", {{INT}, VOID}},
+        {"respond", {{INT, INT, VOID, STR}, VOID, nullptr, 2}},
+        {"http_get", {{STR}, VOID, "HttpResponse"}},
+        {"http_post", {{STR, STR, STR}, VOID, "HttpResponse"}},
+        {"http_request", {{STR, STR, VOID, STR}, VOID, "HttpResponse", 2}},
     };
     if (auto io = IO_BUILTINS.find(n); io != IO_BUILTINS.end()) {
         effects(l, n);
-        const IoSig& sig = io->second;
+        IoSig sig = io->second;
+        if (sig.dict >= 0) sig.args[sig.dict] = mapOf(STR, STR);
         if (!arity(sig.args.size(), sig.args.size())) return ERR;
         bool bad = false;
         for (size_t i = 0; i < sig.args.size(); i++) {
@@ -3163,6 +3174,16 @@ static void addSystem(Program& P) {
             Field f;
             f.name = n;
             std::string ts = t;
+            if (ts == "[string:string]") {  // las cabeceras de HTTP
+                TypeAnn k;
+                k.name = "string";
+                k.present = true;
+                f.ann.map = true;
+                f.ann.args = {k, k};
+                f.ann.present = true;
+                m->fields.push_back(f);
+                continue;
+            }
             f.ann.slice = ts.rfind("[]", 0) == 0;
             f.ann.name = f.ann.slice ? ts.substr(2) : ts;
             f.ann.present = true;
@@ -3190,6 +3211,13 @@ static void addSystem(Program& P) {
     tipo("NetMessage", {{"client", "int"}, {"text", "string"}});
     tipo("ExecOutput", {{"code", "int"}, {"stdout", "string"}, {"stderr", "string"}});
     tipo("FileInfo", {{"size", "int"}, {"modified", "float"}, {"is_dir", "bool"}});
+    tipo("HttpRequest", {{"id", "int"},
+                         {"method", "string"},
+                         {"path", "string"},
+                         {"query", "string"},
+                         {"headers", "[string:string]"},
+                         {"body", "string"}});
+    tipo("HttpResponse", {{"status", "int"}, {"headers", "[string:string]"}, {"body", "string"}});
     tipo("FrameInfo", {{"number", "int"}, {"dt", "float"}});
     tipo("Touch", {{"id", "int"}, {"x", "float"}, {"y", "float"}});
     tipo("MouseState", {{"x", "float"},

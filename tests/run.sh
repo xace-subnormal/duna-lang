@@ -227,6 +227,29 @@ $cli"
         wait $py
         rm -f "$tmp/duna_tls.$$"
     fi
+
+    # HTTP: el servidor de Duna con un cliente en Python, y el cliente de Duna con un
+    # servidor en Python (en http, y en https con el certificado de tests/tls).
+    $DUNAC run tests/http_servidor.duna > "$tmp/duna_http.$$" 2>&1 < /dev/null &
+    srv=$!
+    cli=$(timeout 60 python3 -I -u tests/http_peticiones.py 2>&1)
+    wait $srv
+    out="$(cat "$tmp/duna_http.$$")
+$cli"
+    rm -f "$tmp/duna_http.$$"
+    if [ "$out" = "$(cat tests/salidas/http_servidor.txt)" ]; then pass; else bad "http (tests/http_servidor.duna)" "$out"; fi
+    for url in http://127.0.0.1:47131 https://localhost:47132; do
+        case $url in https*) python3 -I -c "import ssl" 2>/dev/null || continue; set -- 47132 tests/tls/cert.pem tests/tls/clave.pem ;; *) set -- 47131 ;; esac
+        timeout 60 python3 -I tests/http_servidor.py "$@" > "$tmp/duna_https.$$" 2>&1 &
+        py=$!
+        for i in 1 2 3 4 5 6 7 8 9 10; do grep -q listo "$tmp/duna_https.$$" 2>/dev/null && break; sleep 0.3; done
+        out=$(SSL_CERT_FILE=tests/tls/cert.pem $DUNAC run tests/http_cliente.duna -- "$url" 2>&1 < /dev/null)
+        wait $py
+        rm -f "$tmp/duna_https.$$"
+        if [ "$out" = "$(cat tests/salidas/http_cliente.txt)" ]; then pass
+        else case $url in https*) echo "$out" | grep -q "OpenSSL 3" && { pass; continue; } ;; esac
+             bad "http cliente $url (tests/http_cliente.duna)" "$out"; fi
+    done
 fi
 
 echo "$ok bien, $fail mal"

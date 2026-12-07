@@ -1,0 +1,48 @@
+// Servidor y cliente HTTP en el mismo programa: el cliente, en un proceso de fondo.
+use http
+
+arena A {
+    data Pedido: string = ""
+    data Respuesta: string = ""
+}
+
+process api
+    on each(Request)
+    read Request
+= {
+    let r = Request
+    let u = http.route("/usuarios/:id", r.path) else [:]
+    if contains(u, "id") {
+        respond(r.id, 200, ["content-type": "application/json"], "{{\"id\": {u["id"] else "0"}}}")
+    } else {
+        respond(r.id, 404, [:], http.status_text(404))
+    }
+}
+
+process consultar
+    on changed(Pedido)
+    read Pedido
+    write Respuesta
+    background
+= {
+    let r = try http_get("http://127.0.0.1:47140/usuarios/{http.url_encode(Pedido)}")
+    if r.status != 200 { error("la API respondió {r.status}") }
+    r.body
+}
+
+process mostrar
+    on when(Respuesta != "")
+    read Respuesta
+= {
+    print(Respuesta)
+    exit(0)
+}
+
+init {
+    load A
+    http_listen(47140)
+    start api
+    start consultar
+    start mostrar
+    Pedido = "42"
+}

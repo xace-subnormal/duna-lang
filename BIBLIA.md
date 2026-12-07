@@ -271,6 +271,7 @@ Descarga con `git` (`https://<ruta>`; `DUNA_REPOS` cambia la base, por ejemplo
 | `lists` | para slices de cualquier tipo (genéricas): `all`, `any`, `count_if`, `position`, `index_of`, `has`, `reverse`, `take`, `skip`, `step_range` |
 | `text` | `repeat`, `pad_left`, `pad_right`, `capitalize`, `count_of`, `reverse_text`, `words` |
 | `time` | fechas y calendario en UTC: ver [Biblioteca estándar](#biblioteca-estándar) |
+| `http` | lo puro de HTTP: `url_encode`, `url_decode`, `form_decode` (con `+` como espacio), `query` (`"a=1&b=2"` a `["a": "1", "b": "2"]`), `status_text(404)` y `route("/usuarios/:id", ruta)` (`!["id": "7"]`, o un error si no coincide). Ver [HTTP](#http) |
 | `path` | rutas, sin tocar el disco: `join` (`path.join("datos", "a.txt")` es `"datos/a.txt"`; si la segunda es absoluta, gana), `join_all`, `base` (`"a.txt"`), `dir` (`"datos"`, o `"."` si no hay carpeta), `ext` (`".txt"`, con el punto; `".bashrc"` no tiene), `stem` (`"a"`), `is_abs`. Une con `/` y acepta `\` al leer |
 
 **Constantes:** `const nombre = valor` o `const nombre: tipo = valor`, fuera de
@@ -450,6 +451,7 @@ sin slices intermedios; LLVM además suele vectorizarla. Puedes verlo con
 | `Key: string` | cada tecla, sin esperar Enter: `"a"`, `"ñ"`, `"enter"`, `"space"`, `"tab"`, `"backspace"`, `"esc"`, `"up"`, `"down"`, `"left"`, `"right"`... | `on each(Key)` |
 | `Message: NetMessage` | cada línea recibida por red: `{ client: int, text: string }` | `on each(Message)` |
 | `Connections: int` | clientes conectados | `on changed(Connections)` |
+| `Request: HttpRequest` | cada petición a un puerto de `http_listen` (ver [HTTP](#http)) | `on each(Request)` |
 
 `listen(puerto)` abre un puerto TCP (solo en esta máquina, 127.0.0.1), y
 `listen_public(puerto)` uno abierto a la red (todas las interfaces: otros equipos
@@ -495,7 +497,7 @@ física por ticks y dibujo con códigos ANSI, cada uno en su proceso).
 Otras funciones: `print(...)`, `exit(código?)`, `error("...")`, `len`, `abs`, `sqrt`,
 `sin`, `cos`, `tan`, `atan2(y, x)`, `floor`, `min(a, b)`, `max(a, b)`, `int`, `float`,
 `i32`, `u8`, `f32`, `listen`, `listen_public`, `connect`, `connect_tls`, `send`, `broadcast`,
-`disconnect`, `window`, `capture_mouse`, `exec`, las de [archivos](#archivos) y las de
+`disconnect`, `window`, `capture_mouse`, `exec`, las de [HTTP](#http), las de [archivos](#archivos) y las de
 [sonido](#sonido).
 
 **Bits:** en enteros (`int`, `i32` y `u8`) hay funciones en lugar de operadores
@@ -1048,6 +1050,85 @@ print(r.stdout)
   resultado cuando termina (`tests/programas/exec_fondo.duna`).
 - En Windows, por ahora, `exec` siempre falla con el error «exec todavía no está
   en Windows».
+
+## HTTP
+
+HTTP/1.1 sobre el TCP del runtime, sin TLS en el servidor; el cliente también habla
+`https://`. Lo puro (URLs, consultas, rutas con parámetros) está en `use http`.
+
+**Servidor.** `http_listen(puerto)` abre un puerto en esta máquina y
+`http_listen_public(puerto)` en todas las interfaces (hasta 8 puertos, y conviven con
+`listen`). Cada petición completa llega por el dato del sistema `Request`, un
+`HttpRequest { id: int, method: string, path: string, query: string, headers: [string: string], body: string }`:
+
+- `path` viene decodificado (`/hola%20mundo` es `/hola mundo`) y `query` crudo, lo
+  que va después de `?` (léelo con `http.query`).
+- Los nombres de las cabeceras van en minúsculas; una cabecera repetida se une con
+  `", "`. El cuerpo puede venir con `content-length` o `chunked`; a `Expect:
+  100-continue` se le contesta solo.
+
+`respond(id, estado, cabeceras, cuerpo)` contesta. Puede ir en la misma oleada o
+después, desde otro proceso (el `id` dice a qué petición): por ejemplo, después de
+un trabajo de fondo. El runtime agrega `content-length` y `date`, y
+`content-type: text/plain; charset=utf-8` si no pones otro; a una petición `HEAD`
+le manda solo la cabecera. Responder dos veces, o a un cliente que ya se fue, no
+hace nada. Las conexiones siguen abiertas para la próxima petición (keep-alive),
+salvo que el cliente pida cerrar, y las peticiones seguidas se atienden en orden.
+Son aparte de las de `listen`: no llegan por `Message` ni cuentan en `Connections`.
+Límites: 64 KB de cabecera (si no, 431), 16 MB de cuerpo (413) y 64 conexiones a la
+vez (503).
+
+```
+use http
+
+process api
+    on each(Request)
+    read Request
+= {
+    let r = Request
+    let u = http.route("/usuarios/:id", r.path) else [:]
+    if contains(u, "id") {
+        respond(r.id, 200, ["content-type": "application/json"], "{{\"id\": {u["id"] else "0"}}}")
+    } else {
+        respond(r.id, 404, [:], http.status_text(404))
+    }
+}
+
+init {
+    http_listen(8080)
+    start api
+}
+```
+
+**Cliente.** `http_get(url)`, `http_post(url, tipo, cuerpo)` y
+`http_request(método, url, cabeceras, cuerpo)` devuelven `!HttpResponse { status: int,
+headers: [string: string], body: string }`:
+
+- El error es de red, de URL o de protocolo; un 404 no es un error: queda en
+  `status`.
+- Entiende `content-length`, `chunked` y el fin por cierre. Sigue hasta 5
+  redirecciones en `GET` y `HEAD` (y la 303, que pasa a `GET`).
+- Con `https://`, usa la TLS de `connect_tls`: verifica el
+  certificado y el nombre (con `SSL_CERT_FILE` se usa otro certificado, como en las
+  pruebas).
+- Espera la respuesta hasta 30 segundos; `DUNA_HTTP_TIMEOUT` (en segundos) cambia
+  el plazo.
+- Es bloqueante, como `connect` y `exec`: el proceso corre solo y la oleada espera.
+  Va mejor en un [proceso de fondo](#procesos-de-fondo), donde se permite y no frena
+  nada (`tests/http_cliente.duna`).
+
+```
+process consultar
+    on changed(Pedido)
+    read Pedido
+    write Respuesta
+    background
+= {
+    let r = try http_get("https://example.com/api?q={http.url_encode(Pedido)}")
+    if r.status != 200 { error("la API respondió {r.status}") }
+    r.body
+}
+```
 
 ## Memoria
 
