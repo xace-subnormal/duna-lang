@@ -323,9 +323,11 @@ con `map`/`filter` recorre las entradas (`e.key`, `e.value`), y `with` y `remove
 arman uno nuevo (costo lineal, como `Filas + [x]`). Excepción: en un `fold` que arma
 un diccionario (`fold(vacio, (m, w) => m with [w: (m[w] else 0) + 1])`), si la función
 solo lee `m` con `m[k]`, `len(m)` o `contains(m, k)` y lo devuelve (solo o con
-`with`), el compilador sabe que nadie más lo ve y lo modifica en su lugar: actualizar
-una clave cuesta una búsqueda binaria y agregar una mueve solo las que van después.
-El resultado es el mismo; el valor inicial nunca se toca. Pueden ser datos de una arena,
+`with`), el compilador sabe que nadie más lo ve y lo modifica en su lugar: mientras
+dura el `fold`, las entradas se guardan en el orden en que llegan, con un índice hash,
+así que agregar o actualizar una clave cuesta lo mismo con 10 que con un millón de
+claves, y al terminar se ordenan una vez. El resultado es el mismo; el valor inicial
+nunca se toca. Pueden ser datos de una arena,
 campos de un struct, ir por `each` y guardarse en archivos, y las funciones
 genéricas los aceptan (`fn tamano[K, V](m: [K: V]) int`). No hay `+` entre
 diccionarios ni cortes `m[a:b]`; las claves no pueden ser `float` ni structs (sí tuplas de `int` y `string`).

@@ -308,7 +308,8 @@ private:
 
     // m with [...] que un fold puede hacer en su lugar (ver foldEnLugar): para cada
     // uno, las variables con el buffer del fold y su capacidad.
-    std::map<const Expr*, std::pair<std::string, std::string>> withEnLugar;
+    std::map<const Expr*, std::string> withEnLugar;    // m with [...] en un fold en su lugar → su estado
+    std::map<const Expr*, std::string> lecturaEnLugar;  // m[k] y contains(m, k) ahí mismo → su estado
 
     std::string reservaLocal(const std::string& ty) {
         std::string r = "%v" + std::to_string(tmpN++);
@@ -455,7 +456,7 @@ private:
     Val callFn(FnDecl* f, const std::vector<Val>& args);
     Val collect(Expr* e);
     Val reduce(Expr* src, const Val& init, const std::function<Val(const Val& acc, std::vector<Val>& el)>& step);
-    bool foldEnLugar(Expr* f, std::set<const Expr*>& withs);
+    bool foldEnLugar(Expr* f, std::set<const Expr*>& withs, std::set<const Expr*>* lecturas = nullptr);
     void stream(Expr* s, const Bound& onBound, const Body& body);
     void loop(const Val& lo, const Val& hi, const std::function<std::vector<Val>(const Val&)>& gen, const Body& b);
     void stmt(Stmt* s) {
@@ -1099,7 +1100,10 @@ Val CG::expr0(Expr* e) {
             if (isMap(s.ty)) {  // m[k]: !V
                 Val k = expr(e->a[1].get());
                 std::string kp = keyPtr(k);
-                Val i = op("call i64 @duna_map_find(" + mapArgs(s) + ", ptr " + kp + ")", T_INT);
+                auto en = lecturaEnLugar.find(e);
+                Val i = en != lecturaEnLugar.end()
+                            ? op("call i64 @duna_map_owned_find(ptr " + en->second + ", " + mapArgs(s) + ", ptr " + kp + ")", T_INT)
+                            : op("call i64 @duna_map_find(" + mapArgs(s) + ", ptr " + kp + ")", T_INT);
                 Type vt = e->ty.base(), et = s.ty.elem(0);
                 std::string out = reservaLocal(lty(e->ty));
                 std::string yes = blk("hay"), no = blk("no_hay"), end = blk("fin_clave");
@@ -1202,7 +1206,7 @@ Val CG::expr0(Expr* e) {
                     return outCall("duna_map_merge_owned",
                                    "ptr " + vp.r + ", i64 " + vn.r + ", ptr " + cp.r + ", i64 " + cn.r + ", i64 " +
                                        std::to_string(sizeOf(v.ty.elem(0))) + ", " + keyDesc(v.ty.s) + ", ptr " +
-                                       en->second.first + ", ptr " + en->second.second,
+                                       en->second,
                                    v.ty);
                 return outCall("duna_map_merge",
                                "ptr " + vp.r + ", i64 " + vn.r + ", ptr " + cp.r + ", i64 " + cn.r + ", i64 " +
@@ -2142,7 +2146,7 @@ Val CG::collectInto(Expr* e, Slot* s) {
 // después: ni una variable, ni un struct, ni otro diccionario. Si algo redeclara m
 // (let, var, un parámetro o un patrón), no se arriesga. En withs quedan los m with [...]
 // finales.
-bool CG::foldEnLugar(Expr* f, std::set<const Expr*>& withs) {
+bool CG::foldEnLugar(Expr* f, std::set<const Expr*>& withs, std::set<const Expr*>* lecturas) {
     if (f->k != EK::Lambda || f->params.empty()) return false;
     const std::string m = f->params[0];
     auto esM = [&](const Expr* x) { return x && x->k == EK::Name && x->s == m && !x->slot && !x->st && !x->fn; };
@@ -2170,12 +2174,31 @@ bool CG::foldEnLugar(Expr* f, std::set<const Expr*>& withs) {
             return;
         }
         size_t desde = 0;
-        if (x->k == EK::Index && !x->range && esM(x->a[0].get())) desde = 1;                       // m[k]
+        if (x->k == EK::Index && !x->range && esM(x->a[0].get())) {                                // m[k]
+            desde = 1;
+            if (lecturas) lecturas->insert(x);
+        }
         if (x->k == EK::Call && (x->s == "len" || x->s == "contains") && !x->fn && !x->a.empty() &&
-            esM(x->a[0].get()))
-            desde = 1;                                                                              // len(m)
+            esM(x->a[0].get())) {                                                                   // len(m)
+            desde = 1;
+            if (lecturas && x->s == "contains") lecturas->insert(x);
+        }
         if (x->k == EK::With && withs.count(x)) desde = 1;                                          // m with
         if (x->k == EK::Lambda && std::count(x->params.begin(), x->params.end(), m)) ok = false;
+        // Una lambda de adentro que lee m puede compilarse aparte (un map en paralelo),
+        // donde el estado del fold no se ve: entonces no se arriesga.
+        if (x->k == EK::Lambda) {
+            std::function<bool(const Expr*)> usa = [&](const Expr* y) {
+                if (!y) return false;
+                if (esM(y)) return true;
+                for (auto& a : y->a)
+                    if (usa(a.get())) return true;
+                for (auto& s : y->stmts)
+                    if (usa(s->e.get()) || usa(s->target.get())) return true;
+                return false;
+            };
+            if (usa(x)) ok = false;
+        }
         for (const Pattern& p : x->pats)
             if (std::count(p.binds.begin(), p.binds.end(), m)) ok = false;
         for (const StmtP& s : x->stmts) {
@@ -2187,7 +2210,10 @@ bool CG::foldEnLugar(Expr* f, std::set<const Expr*>& withs) {
         for (const Pattern& p : x->pats) revisar(p.lit.get());
     };
     revisar(f->a[0].get());
-    if (!ok) withs.clear();
+    if (!ok) {
+        withs.clear();
+        if (lecturas) lecturas->clear();
+    }
     return ok && !withs.empty();
 }
 
@@ -2491,12 +2517,13 @@ Val CG::builtin(Expr* e) {
         Expr* f = A[2].get();
         // Un diccionario que se va armando (m with [...]): si la función no deja escapar
         // el acumulador, el fold lo modifica en su lugar (duna_map_merge_owned).
-        std::set<const Expr*> enLugar;
-        if (isMap(init.ty) && foldEnLugar(f, enLugar)) {
-            std::string own = reservaLocal("ptr"), cap = reservaLocal("i64");
-            emit("store ptr null, ptr " + own);
-            emit("store i64 0, ptr " + cap);
-            for (const Expr* w : enLugar) withEnLugar[w] = {own, cap};
+        std::set<const Expr*> enLugar, lecturas;
+        std::string estado;  // MapPropio del runtime: 6 palabras, en cero
+        if (isMap(init.ty) && foldEnLugar(f, enLugar, &lecturas)) {
+            estado = reservaLocal("[6 x i64]");
+            emit("store [6 x i64] zeroinitializer, ptr " + estado);
+            for (const Expr* w : enLugar) withEnLugar[w] = estado;
+            for (const Expr* l : lecturas) lecturaEnLugar[l] = estado;
         }
         Val r = reduce(A[0].get(), init, [&](const Val& acc, std::vector<Val>& el) {
             std::vector<Val> args{acc};
@@ -2504,6 +2531,8 @@ Val CG::builtin(Expr* e) {
             return apply(f, args);
         });
         for (const Expr* w : enLugar) withEnLugar.erase(w);
+        for (const Expr* l : lecturas) lecturaEnLugar.erase(l);
+        if (!estado.empty()) r = outCall("duna_map_owned_end", mapArgs(r) + ", ptr " + estado, r.ty);
         return r;
     }
     return none;  // map/filter/zip/range se manejan como flujos
@@ -2516,6 +2545,7 @@ Val CG::stringBuiltin(Expr* e) {
     if (n == "str") {
         Val v = expr(A[0].get());
         if (v.ty.isStr()) return v;
+        if (v.ty.isInt()) return outCall("duna_str_int", "i64 " + convert(v, T_INT).r, T_STR);
         // Lo mismo que imprimiría print, capturado en un string.
         emit("call void @duna_capture_begin()");
         printVal(v);
@@ -2526,7 +2556,10 @@ Val CG::stringBuiltin(Expr* e) {
         if (n == "contains" || n == "remove") {
             std::string kp = keyPtr(expr(A[1].get()));
             if (n == "remove") return outCall("duna_map_remove", mapArgs(m) + ", ptr " + kp, e->ty);
-            Val i = op("call i64 @duna_map_find(" + mapArgs(m) + ", ptr " + kp + ")", T_INT);
+            auto en = lecturaEnLugar.find(e);
+            Val i = en != lecturaEnLugar.end()
+                        ? op("call i64 @duna_map_owned_find(ptr " + en->second + ", " + mapArgs(m) + ", ptr " + kp + ")", T_INT)
+                        : op("call i64 @duna_map_find(" + mapArgs(m) + ", ptr " + kp + ")", T_INT);
             return op("icmp sge i64 " + i.r + ", 0", T_BOOL);
         }
         Type et = m.ty.elem(0);
@@ -3155,13 +3188,16 @@ declare ptr @duna_make_err(ptr, i64, i64) nounwind
 declare i64 @duna_map_find(ptr, i64, i64, ptr, ptr) nounwind willreturn memory(read)
 declare void @duna_map_sort(ptr, i64, ptr) nounwind
 declare void @duna_map_merge(ptr, ptr, i64, ptr, i64, i64, ptr) nounwind
-declare void @duna_map_merge_owned(ptr, ptr, i64, ptr, i64, i64, ptr, ptr, ptr) nounwind
+declare void @duna_map_merge_owned(ptr, ptr, i64, ptr, i64, i64, ptr, ptr) nounwind
+declare i64 @duna_map_owned_find(ptr, ptr, i64, i64, ptr, ptr) nounwind willreturn memory(read)
+declare void @duna_map_owned_end(ptr, ptr, i64, i64, ptr, ptr) nounwind
 declare void @duna_map_remove(ptr, ptr, i64, i64, ptr, ptr) nounwind
 declare void @duna_map_column(ptr, ptr, i64, i64, i64, i64) nounwind
 declare ptr @duna_map_missing(ptr, ptr, i64) nounwind
 declare void @duna_bufs_swap(ptr, ptr, ptr, ptr) nounwind
 declare void @duna_print_bytes(ptr, i64) nounwind
 declare void @duna_capture_begin() nounwind
+declare void @duna_str_int(ptr, i64) nounwind
 declare void @duna_capture_end(ptr) nounwind
 declare zeroext i1 @duna_str_eq(ptr, i64, ptr, i64) nounwind willreturn memory(argmem: read)
 declare i64 @duna_str_cmp(ptr, i64, ptr, i64) nounwind willreturn memory(argmem: read)

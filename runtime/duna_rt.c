@@ -3125,10 +3125,47 @@ static void buf_printf(Buf *b, const char *fmt, ...) {
     tl_out = saved;
 }
 
+// Los dígitos de v en buf (al menos 21 bytes), sin snprintf: de a dos dígitos por
+// tabla. Devuelve cuántos escribió.
+static int fmt_int(char *buf, int64_t v) {
+    static const char pares[] =
+        "00010203040506070809101112131415161718192021222324252627282930313233343536373839"
+        "40414243444546474849505152535455565758596061626364656667686970717273747576777879"
+        "8081828384858687888990919293949596979899";
+    char tmp[24];
+    int i = 24;
+    uint64_t u = v < 0 ? 0 - (uint64_t)v : (uint64_t)v;  // también INT64_MIN
+    while (u >= 100) {
+        unsigned d = (unsigned)(u % 100) * 2;
+        u /= 100;
+        tmp[--i] = pares[d + 1];
+        tmp[--i] = pares[d];
+    }
+    if (u >= 10) {
+        tmp[--i] = pares[u * 2 + 1];
+        tmp[--i] = pares[u * 2];
+    } else {
+        tmp[--i] = (char)('0' + u);
+    }
+    if (v < 0) tmp[--i] = '-';
+    int k = 24 - i;
+    memcpy(buf, tmp + i, (size_t)k);
+    return k;
+}
+
 void duna_print_int(int64_t v) {
-    char buf[32];
-    int k = snprintf(buf, sizeof buf, "%lld", (long long)v);
-    out(buf, (size_t)k);
+    char buf[24];
+    out(buf, (size_t)fmt_int(buf, v));
+}
+
+// str(v) de un entero: lo mismo que imprimiría print, directo en la memoria temporal.
+void duna_str_int(DunaStr *o, int64_t v) {
+    char buf[24];
+    int k = fmt_int(buf, v);
+    char *d = scratch_bytes(k);
+    memcpy(d, buf, (size_t)k);
+    o->p = d;
+    o->len = k;
 }
 
 // Imprime el float más corto que, al volver a leerse, da exactamente el mismo valor.
@@ -3715,43 +3752,143 @@ void duna_map_merge(DunaSlice *o, const void *ap, int64_t an, const void *bp, in
 // función devolvió), se copia a un buffer nuevo con lugar de sobra, que pasa a ser el
 // del fold. Así una clave que ya está se actualiza sin copiar nada y una nueva mueve
 // solo la cola; antes cada vuelta copiaba el diccionario entero.
+// Un fold que arma un diccionario sin dejarlo escapar (CG::foldEnLugar) lo modifica en
+// su lugar. Mientras dura el fold, el buffer propio guarda las entradas en el orden en
+// que llegan, con un índice hash al lado: agregar o actualizar una clave cuesta O(1). La
+// función del fold solo lee el acumulador con m[k], contains(m, k) y len(m), que pasan
+// por duna_map_owned_find, y al terminar duna_map_owned_end lo ordena por clave: lo que
+// se ve afuera es el diccionario ordenado de siempre.
+typedef struct {
+    unsigned char *own;  // el buffer del fold (o NULL)
+    int64_t cap;         // entradas que caben en own
+    int64_t *idx;        // índice hash: posición + 1 de cada entrada (0: libre)
+    int64_t icap;        // tamaño del índice (potencia de 2), o 0 sin índice
+    int64_t n;           // entradas en el índice
+    int64_t desordenado; // own ya no está ordenado por clave
+} MapPropio;
+
+static uint64_t map_hash(const void *k, const char *kd) {
+    if (*kd == 's') {
+        const DunaStr *s = k;
+        uint64_t h = 1469598103934665603ull;
+        for (int64_t i = 0; i < s->len; i++) h = (h ^ (unsigned char)s->p[i]) * 1099511628211ull;
+        return h ^ (h >> 29);
+    }
+    if (*kd == '(') {
+        uint64_t h = 0x9e3779b97f4a7c15ull;
+        size_t off = 0;
+        const char *f = kd + 1;
+        while (*f != ')') {
+            const char *fd = strchr(f, ':') + 1;
+            size_t fs, fa;
+            desc_layout(fd, &fs, &fa);
+            off = (off + fa - 1) / fa * fa;
+            h = (h ^ map_hash((const unsigned char *)k + off, fd)) * 0xbf58476d1ce4e5b9ull;
+            off += fs;
+            f = desc_skip(fd);
+            if (*f == ',') f++;
+        }
+        return h ^ (h >> 31);
+    }
+    uint64_t x = (uint64_t) * (const int64_t *)k;
+    x = (x ^ (x >> 30)) * 0xbf58476d1ce4e5b9ull;
+    x = (x ^ (x >> 27)) * 0x94d049bb133111ebull;
+    return x ^ (x >> 31);
+}
+
+// La ranura del índice donde está la clave, o la libre donde iría.
+static int64_t propio_ranura(const MapPropio *st, int64_t esz, const char *kd, const void *key) {
+    uint64_t m = (uint64_t)st->icap - 1, h = map_hash(key, kd) & m;
+    while (st->idx[h] && map_cmp(st->own + (st->idx[h] - 1) * esz, key, kd) != 0) h = (h + 1) & m;
+    return (int64_t)h;
+}
+
+// Arma (o agranda) el índice para que entren n entradas con carga de a lo sumo 1/2.
+static void propio_indice(MapPropio *st, int64_t n, int64_t esz, const char *kd) {
+    if (st->icap && 2 * n <= st->icap) return;
+    int64_t c = 16;
+    while (c < 2 * n) c *= 2;
+    st->idx = duna_alloc(0, c * (int64_t)sizeof(int64_t));
+    memset(st->idx, 0, (size_t)c * sizeof(int64_t));
+    st->icap = c;
+    for (int64_t i = 0; i < st->n; i++) st->idx[propio_ranura(st, esz, kd, st->own + i * esz)] = i + 1;
+}
+
 void duna_map_merge_owned(DunaSlice *o, void *ap, int64_t an, const void *bp, int64_t bn, int64_t esz, const char *kd,
-                          void **own, int64_t *cap) {
+                          MapPropio *st) {
     unsigned char *a = ap;
     const unsigned char *b = bp;
-    int64_t lg = 1;
-    while ((1ll << lg) <= an) lg++;
-    if (a && a == *own && (bn <= 8 || bn * lg < an)) {
-        if (an + bn > *cap) {  // puede que todas sean nuevas: se agranda al doble
-            int64_t nc = an + bn > 2 * *cap ? an + bn : 2 * *cap;
+    if (a && a == st->own) {
+        if (an + bn > st->cap) {  // puede que todas sean nuevas: se agranda al doble
+            int64_t nc = an + bn > 2 * st->cap ? an + bn : 2 * st->cap;
             unsigned char *r = duna_alloc(0, nc * esz);
             memcpy(r, a, (size_t)(an * esz));
-            a = r;
-            *own = r;
-            *cap = nc;
+            st->own = a = r;
+            st->cap = nc;
         }
+        st->n = an;
+        propio_indice(st, an + bn, esz, kd);
         int64_t n = an;
         for (int64_t j = 0; j < bn; j++) {
-            int64_t s = map_search(a, n, esz, kd, b + j * esz);
-            if (s >= 0) {
-                memcpy(a + s * esz, b + j * esz, (size_t)esz);
+            const unsigned char *e = b + j * esz;
+            int64_t h = propio_ranura(st, esz, kd, e);
+            if (st->idx[h]) {
+                memcpy(a + (st->idx[h] - 1) * esz, e, (size_t)esz);
                 continue;
             }
-            int64_t pos = -s - 1;
-            memmove(a + (pos + 1) * esz, a + pos * esz, (size_t)((n - pos) * esz));
-            memcpy(a + pos * esz, b + j * esz, (size_t)esz);
-            n++;
+            memcpy(a + n * esz, e, (size_t)esz);
+            st->idx[h] = ++n;
+            st->desordenado = 1;
         }
+        st->n = n;
         o->p = a;
         o->len = n;
         return;
     }
+    // Lo primero (o un diccionario que vino de otro lado): uno nuevo, ordenado, propio.
     int64_t nc = 2 * (an + bn) > 8 ? 2 * (an + bn) : 8;
     unsigned char *r = duna_alloc(0, nc * esz);
     o->len = map_merge_into(r, a, an, b, bn, esz, kd);
     o->p = r;
-    *own = r;
-    *cap = nc;
+    st->own = r;
+    st->cap = nc;
+    st->idx = NULL;
+    st->icap = 0;
+    st->n = o->len;
+    st->desordenado = 0;
+}
+
+// m[k] y contains(m, k) dentro del fold: con el índice si m es el buffer desordenado.
+int64_t duna_map_owned_find(const MapPropio *st, const void *p, int64_t n, int64_t esz, const char *kd,
+                            const void *key) {
+    if (p && p == st->own && st->desordenado) {
+        int64_t h = propio_ranura(st, esz, kd, key);
+        return st->idx[h] ? st->idx[h] - 1 : -1;
+    }
+    return duna_map_find(p, n, esz, kd, key);
+}
+
+// Al terminar el fold: si el resultado es el buffer desordenado, se ordena por clave
+// (las claves no se repiten: el índice lo asegura).
+void duna_map_owned_end(DunaSlice *o, void *p, int64_t n, int64_t esz, const char *kd, const MapPropio *st) {
+    o->p = p;
+    o->len = n;
+    if (!p || p != st->own || !st->desordenado || n < 2) return;
+    unsigned char *x = p, *tmp = duna_alloc(0, n * esz);
+    for (int64_t w = 1; w < n; w *= 2) {  // mergesort de abajo arriba
+        for (int64_t lo = 0; lo < n - w; lo += 2 * w) {
+            int64_t mid = lo + w, hi = lo + 2 * w < n ? lo + 2 * w : n, i = lo, j = mid, k = lo;
+            if (map_cmp(x + (mid - 1) * esz, x + mid * esz, kd) <= 0) continue;  // ya en orden
+            while (i < mid && j < hi) {
+                const unsigned char *s = map_cmp(x + i * esz, x + j * esz, kd) <= 0 ? x + i++ * esz : x + j++ * esz;
+                memcpy(tmp + k++ * esz, s, (size_t)esz);
+            }
+            memcpy(tmp + k * esz, x + i * esz, (size_t)((mid - i) * esz));
+            k += mid - i;
+            memcpy(tmp + k * esz, x + j * esz, (size_t)((hi - j) * esz));
+            memcpy(x + lo * esz, tmp + lo * esz, (size_t)((hi - lo) * esz));
+        }
+    }
 }
 
 void duna_map_remove(DunaSlice *o, void *p, int64_t n, int64_t esz, const char *kd, const void *key) {

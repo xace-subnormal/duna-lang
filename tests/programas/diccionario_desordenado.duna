@@ -1,0 +1,34 @@
+// Un fold que arma un diccionario con muchas claves que llegan desordenadas: mientras
+// dura, el acumulador se guarda en el orden de llegada con un índice hash, y al
+// terminar se ordena. Lo que se lee adentro (m[k], contains, len) y lo que sale tiene
+// que ser lo mismo que con un diccionario ordenado.
+fn siguiente(x: int) int = x * 48271 % 2147483647
+
+init {
+    let xs = range(20_000) |> fold([7], (xs, i) => xs + [siguiente(xs[len(xs) - 1])])
+    let vi: [int: int] = [:]
+    let vs: [string: int] = [:]
+    // Claves int y string, actualizar y agregar, leyendo el acumulador en cada vuelta.
+    let c1 = xs |> fold(vi, (m, x) => m with [x % 3001: (m[x % 3001] else 0) + 1])
+    let c2 = xs |> fold(vs, (m, x) => m with ["k{x % 997}": (m["k{x % 997}"] else 0) + len(m)])
+    print(len(c1), keys(c1)[0:5], keys(c1)[len(c1) - 3:], values(c1) |> sum, c1[17] else -1)
+    print(len(c2), keys(c2)[0:4], c2["k5"] else -1, values(c2) |> sum)
+    // contains decide; varias claves por vuelta, algunas repetidas en el mismo literal.
+    let c3 = xs |> fold(vi, (m, x) => if contains(m, x % 101) { m with [x % 101 + 1000: x % 7] } else { m with [x % 101: 1, x % 13: 2] })
+    print(len(c3), c3 |> map(e => e.key * 3 + e.value) |> sum, keys(c3)[0:6])
+    // Tuplas como clave.
+    let vt: [(int, string): int] = [:]
+    let c4 = xs[0:5000] |> fold(vt, (m, x) => m with [(x % 17, "t{x % 5}"): (m[(x % 17, "t{x % 5}")] else 0) + 1])
+    print(len(c4), keys(c4)[0:3], values(c4) |> sum)
+    // A mitad de camino la función devuelve otro diccionario: desde ahí sigue con ese.
+    let otro = [5: 5, 1: 1]
+    let c5 = range(3000) |> fold(vi, (m, i) => if i == 1500 { otro } else { m with [(i * 7919) % 4001: i] })
+    print(len(c5), keys(c5)[0:5], values(c5) |> sum, otro)
+    // Devuelve m sin cambios en algunas vueltas; el resultado se usa después con with y ==.
+    let c6 = xs |> fold(vi, (m, x) => if x % 3 == 0 { m } else { m with [x % 500: x % 9] })
+    let d6 = c6 with [-1: 0]
+    print(len(c6), len(d6), keys(d6)[0:3], c6 == (d6 |> filter(e => e.key >= 0) |> fold(vi, (m, e) => m with [e.key: e.value])))
+    // Una lambda de adentro que lee m: no se arriesga (va como antes).
+    let c7 = range(200) |> fold(vi, (m, i) => m with [(i * 37) % 211: range(3) |> map(j => m[j] else 0) |> sum])
+    print(len(c7), values(c7) |> sum)
+}
