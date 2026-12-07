@@ -13,15 +13,23 @@ libs=$($LLVM_CONFIG --link-static --libs core irreader asmparser passes target n
 # Las bibliotecas del sistema que pide LLVM, en su versión estática si existe.
 # libxml2 es de partes de LLVM que dunac no usa.
 sys=""
+# Se reconocen escritas como -lzstd, -lzstd.dll (MSYS2) o una ruta a libzstd.dll.a.
 for l in $($LLVM_CONFIG --link-static --system-libs); do
     case "$l" in
-        -lxml2) ;;
-        -lz|-lzstd|-lz3|-lffi|-ledit|-ltinfo|-lncurses)
-            a="lib${l#-l}.a"
-            if [ "$($CXX -print-file-name="$a")" != "$a" ]; then sys="$sys -l:$a"; else sys="$sys $l"; fi ;;
+        -l*) b=${l#-l} ;;
+        */lib*.a) b=$(basename "$l"); b=${b#lib}; b=${b%.a} ;;
+        *) sys="$sys $l"; continue ;;
+    esac
+    b=${b%.dll}
+    case "$b" in
+        xml2) ;;
+        z|zstd|z3|ffi|edit|tinfo|ncurses|ncursesw)
+            a="lib$b.a"
+            if [ "$($CXX -print-file-name="$a")" != "$a" ]; then sys="$sys -l:$a"; else sys="$sys -l$b"; fi ;;
         *) sys="$sys $l" ;;
     esac
 done
+echo "bibliotecas del sistema:$sys"
 case "$(uname -s)" in
     MINGW*|MSYS*) ld="-static" ;;
     *) ld="-static-libstdc++ -static-libgcc" ;;
