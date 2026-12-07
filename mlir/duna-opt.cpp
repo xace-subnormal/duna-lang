@@ -4,7 +4,8 @@
 //   --duna-lower   baja sum/count de una tubería a scf.parallel con reducción:
 //                  cada elemento se calcula por separado (los filter son scf.if),
 //                  así que el bucle se puede repartir entre hilos (scf-to-openmp)
-//                  o volver secuencial (scf-to-cf).
+//                  o volver secuencial (scf-to-cf). fold baja a scf.for: su función
+//                  no tiene por qué ser asociativa, así que va en orden.
 #include "mlir/Dialect/Arith/IR/Arith.h"
 #include "mlir/Dialect/Func/IR/FuncOps.h"
 #include "mlir/Dialect/SCF/IR/SCF.h"
@@ -47,12 +48,12 @@ void duna::DunaDialect::initialize() {
         >();
 }
 
-// Copia el cuerpo de una región de un argumento en el lugar actual del builder, con
-// el argumento reemplazado por `arg`; devuelve el valor que entrega su yield.
-static Value inlineBody(OpBuilder& b, Region& r, Value arg) {
+// Copia el cuerpo de una región en el lugar actual del builder, con sus argumentos
+// reemplazados por `args`; devuelve el valor que entrega su yield.
+static Value inlineBody(OpBuilder& b, Region& r, ValueRange args) {
     IRMapping m;
     Block& blk = r.front();
-    m.map(blk.getArgument(0), arg);
+    for (auto [a, v] : llvm::zip_equal(blk.getArguments(), args)) m.map(a, v);
     for (Operation& op : blk.without_terminator()) b.clone(op, m);
     return m.lookupOrDefault(cast<duna::YieldOp>(blk.getTerminator()).getValue());
 }
@@ -89,7 +90,7 @@ struct FusePass : PassWrapper<FusePass, OperationPass<>> {
     }
 };
 
-// sum/count(range |> etapas) → scf.parallel con reducción.
+// sum/count(range |> etapas) → scf.parallel con reducción; fold(...) → scf.for.
 struct LowerPass : PassWrapper<LowerPass, OperationPass<>> {
     MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(LowerPass)
     StringRef getArgument() const override { return "duna-lower"; }
@@ -107,9 +108,10 @@ struct LowerPass : PassWrapper<LowerPass, OperationPass<>> {
         return b.create<arith::AddIOp>(l, x, y);
     }
 
-    // Lo que aporta el elemento v a la suma, desde la etapa k (los filter son scf.if).
+    // El valor del elemento v desde la etapa k (los filter son scf.if): `leaf` lo da
+    // cuando pasa todas las etapas y `skip` cuando un filter lo descarta.
     static Value contribution(OpBuilder& b, Location l, ArrayRef<Operation*> stages, size_t k, Value v, Type acc,
-                              bool count) {
+                              function_ref<Value(OpBuilder&, Value)> leaf, function_ref<Value(OpBuilder&)> skip) {
         for (; k < stages.size(); k++) {
             if (auto m = dyn_cast<duna::MapOp>(stages[k])) {
                 v = inlineBody(b, m.getBody(), v);
@@ -121,21 +123,20 @@ struct LowerPass : PassWrapper<LowerPass, OperationPass<>> {
             {
                 OpBuilder::InsertionGuard g(b);
                 b.setInsertionPointToStart(ifOp.thenBlock());
-                Value r = contribution(b, l, stages, k + 1, v, acc, count);
+                Value r = contribution(b, l, stages, k + 1, v, acc, leaf, skip);
                 b.create<scf::YieldOp>(l, r);
                 b.setInsertionPointToStart(ifOp.elseBlock());
-                b.create<scf::YieldOp>(l, zero(b, l, acc));
+                b.create<scf::YieldOp>(l, skip(b));
             }
             return ifOp.getResult(0);
         }
-        if (count) return b.create<arith::ConstantOp>(l, b.getI64IntegerAttr(1));
-        return v;
+        return leaf(b, v);
     }
 
     void runOnOperation() override {
         SmallVector<Operation*> terminals;
         getOperation()->walk([&](Operation* op) {
-            if (isa<duna::SumOp, duna::CountOp>(op)) terminals.push_back(op);
+            if (isa<duna::SumOp, duna::CountOp, duna::FoldOp>(op)) terminals.push_back(op);
         });
         for (Operation* t : terminals) {
             // Recorre la tubería hacia atrás hasta el range.
@@ -166,18 +167,43 @@ struct LowerPass : PassWrapper<LowerPass, OperationPass<>> {
             Value hi = b.create<arith::IndexCastOp>(l, idx, range.getHi());
             Value hiOk = b.create<arith::MaxSIOp>(l, hi, lo);  // range vacío si hi < lo
             Value one = b.create<arith::ConstantIndexOp>(l, 1);
-            Value init = zero(b, l, acc);
-            auto par = b.create<scf::ParallelOp>(
-                l, ValueRange{lo}, ValueRange{hiOk}, ValueRange{one}, ValueRange{init},
-                [&](OpBuilder& nb, Location loc, ValueRange ivs, ValueRange) {
-                    Value i = nb.create<arith::IndexCastOp>(loc, nb.getI64Type(), ivs[0]);
-                    Value v = contribution(nb, loc, stages, 0, i, acc, count);
-                    auto red = nb.create<scf::ReduceOp>(loc, ValueRange{v});
-                    Block& rb = red.getReductions()[0].front();
-                    OpBuilder rbld = OpBuilder::atBlockEnd(&rb);
-                    rbld.create<scf::ReduceReturnOp>(loc, add(rbld, loc, rb.getArgument(0), rb.getArgument(1)));
-                });
-            t->getResult(0).replaceAllUsesWith(par.getResult(0));
+            Value result;
+            if (auto fold = dyn_cast<duna::FoldOp>(t)) {
+                auto loop = b.create<scf::ForOp>(
+                    l, lo, hiOk, one, ValueRange{fold.getInit()},
+                    [&](OpBuilder& nb, Location loc, Value iv, ValueRange iter) {
+                        Value i = nb.create<arith::IndexCastOp>(loc, nb.getI64Type(), iv);
+                        Value a = iter[0];
+                        Value r = contribution(
+                            nb, loc, stages, 0, i, acc,
+                            [&](OpBuilder& ib, Value v) {
+                                return inlineBody(ib, fold.getBody(), SmallVector<Value, 2>{a, v});
+                            },
+                            [&](OpBuilder&) { return a; });
+                        nb.create<scf::YieldOp>(loc, r);
+                    });
+                result = loop.getResult(0);
+            } else {
+                Value init = zero(b, l, acc);
+                auto par = b.create<scf::ParallelOp>(
+                    l, ValueRange{lo}, ValueRange{hiOk}, ValueRange{one}, ValueRange{init},
+                    [&](OpBuilder& nb, Location loc, ValueRange ivs, ValueRange) {
+                        Value i = nb.create<arith::IndexCastOp>(loc, nb.getI64Type(), ivs[0]);
+                        Value v = contribution(
+                            nb, loc, stages, 0, i, acc,
+                            [&](OpBuilder& ib, Value x) -> Value {
+                                if (count) return ib.create<arith::ConstantOp>(loc, ib.getI64IntegerAttr(1));
+                                return x;
+                            },
+                            [&](OpBuilder& ib) { return zero(ib, loc, acc); });
+                        auto red = nb.create<scf::ReduceOp>(loc, ValueRange{v});
+                        Block& rb = red.getReductions()[0].front();
+                        OpBuilder rbld = OpBuilder::atBlockEnd(&rb);
+                        rbld.create<scf::ReduceReturnOp>(loc, add(rbld, loc, rb.getArgument(0), rb.getArgument(1)));
+                    });
+                result = par.getResult(0);
+            }
+            t->getResult(0).replaceAllUsesWith(result);
             t->erase();
             // Las etapas quedaron sin uso.
             for (auto it = stages.rbegin(); it != stages.rend(); ++it)

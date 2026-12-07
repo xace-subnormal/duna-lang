@@ -65,3 +65,12 @@ def Duna_CountOp : Duna_Op<"count", [Pure]> {
   let results = (outs I64:$out);
   let assemblyFormat = "$in attr-dict `:` type($in)";
 }
+
+// fold(s, init, (acc, x) => ...): la región recibe el acumulador y el elemento. No
+// se supone asociativa, así que --duna-lower la baja a un bucle secuencial (scf.for).
+def Duna_FoldOp : Duna_Op<"fold", [Pure, SingleBlock]> {
+  let arguments = (ins Duna_StreamType:$in, AnyType:$init);
+  let results = (outs AnyType:$out);
+  let regions = (region SizedRegion<1>:$body);
+  let assemblyFormat = "$in `,` $init attr-dict `:` type($in) `,` type($init) `->` type($out) $body";
+}

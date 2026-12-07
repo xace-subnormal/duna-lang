@@ -1071,18 +1071,21 @@ Desde 2 hilos el límite es la memoria: cada cuadro lee y escribe todos los cubo
 
 `mlir/` define el dialecto `duna` (con ODS, `mlir/DunaOps.td`): el tipo
 `!duna.stream<T>` y las operaciones `duna.range`, `duna.map`, `duna.filter`,
-`duna.sum`, `duna.count` y `duna.yield`. `make mlir` compila `mlir/duna-opt`
+`duna.sum`, `duna.count`, `duna.fold` y `duna.yield`. `make mlir` compila `mlir/duna-opt`
 (todo MLIR más dos pases propios) y prueba el camino completo:
 
 - `--duna-fuse` funde `map` consecutivos en uno (una sola pasada por elemento).
 - `--duna-lower` baja `sum`/`count` de una tubería a `scf.parallel` con reducción;
   los `filter` quedan como `scf.if` dentro del cuerpo, así que cada elemento se
   calcula solo y el bucle se puede repartir entre hilos (`--convert-scf-to-openmp`)
-  o volver secuencial (`--convert-scf-to-cf`).
+  o volver secuencial (`--convert-scf-to-cf`). `fold` baja a `scf.for` con el
+  acumulador como `iter_args`: su función no tiene por qué ser asociativa, así que
+  va en orden (dentro de un `map` paralelo, cada elemento hace su propio `fold`).
 
 `dunac mlir programa.duna` emite en el dialecto las `fn` numéricas (tuberías sobre
-`range`, aritmética, `if`, `let` y llamadas); las demás quedan como un comentario
-que dice por qué. `tests/mlir.sh` compila `tests/mlir/*.duna` por este camino, en
+`range` con `sum`, `count` y `fold`, aritmética, `if`, `let`, `min`/`max` con la
+misma semántica que `dunac run` y llamadas); las demás quedan como un comentario
+que dice por qué, en el idioma de los mensajes. `tests/mlir.sh` compila `tests/mlir/*.duna` por este camino, en
 secuencial y con OpenMP, y compara con `dunac run`. El compilador principal sigue
 generando LLVM IR directamente; el dialecto cubre por ahora las tuberías puras.
 

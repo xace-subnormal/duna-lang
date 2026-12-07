@@ -60,18 +60,25 @@ public:
         return op("arith.constant " + std::to_string(e->ival) + " : " + t, t, ind);
     }
 
-    // Una función (lambda o fn con nombre) como región de un argumento.
-    void region(Expr* f, const std::string& argTy, int ind) {
-        out += "{\n" + std::string(ind + 2, ' ') + "^bb0(%a" + std::to_string(n) + ": " + argTy + "):\n";
-        std::string a = "%a" + std::to_string(n++);
+    // Una función (lambda o fn con nombre) como región, con un argumento por tipo.
+    void region(Expr* f, const std::vector<std::string>& argTys, int ind) {
+        std::vector<std::string> as;
+        std::string head, args, tys;
+        for (size_t i = 0; i < argTys.size(); i++) {
+            as.push_back("%a" + std::to_string(n++));
+            head += (i ? ", " : "") + as[i] + ": " + argTys[i];
+            args += (i ? ", " : "") + as[i];
+            tys += (i ? ", " : "") + argTys[i];
+        }
+        out += "{\n" + std::string(ind + 2, ' ') + "^bb0(" + head + "):\n";
         V r;
-        if (f->k == EK::Lambda) {
+        if (f->k == EK::Lambda && f->params.size() == argTys.size()) {
             env.emplace_back();
-            env.back()[f->params[0]] = {a, argTy};
+            for (size_t i = 0; i < as.size(); i++) env.back()[f->params[i]] = {as[i], argTys[i]};
             r = expr(f->a[0].get(), ind + 2);
             env.pop_back();
         } else if (f->k == EK::Name && f->fn && !f->fn->isInline) {
-            r = op("func.call " + sym(f->fn->name) + "(" + a + ") : (" + argTy + ") -> " + ty(f->fn->ret), ty(f->fn->ret),
+            r = op("func.call " + sym(f->fn->name) + "(" + args + ") : (" + tys + ") -> " + ty(f->fn->ret), ty(f->fn->ret),
                    ind + 2);
         } else {
             throw Unsupported{M("pasa una función que no es anónima ni una fn con nombre")};
@@ -93,7 +100,7 @@ public:
             std::string outT = e->s == "map" ? "!duna.stream<" + ty(e->ty.elem(0)) + ">" : s.ty;
             std::string r = fresh();
             out += std::string(ind, ' ') + r + " = duna." + e->s + " " + s.r + " : " + s.ty + " -> " + outT + " ";
-            region(e->a[1].get(), in, ind);
+            region(e->a[1].get(), {in}, ind);
             return {r, outT};
         }
         throw Unsupported{M("usa ") + ("'" + e->s) + M("' en una tubería")};
@@ -190,6 +197,14 @@ public:
             if (n == "count") return op("duna.count " + s.r + " : " + s.ty, "i64", ind);
             std::string t = ty(e->ty);
             return op("duna.sum " + s.r + " : " + s.ty + " -> " + t, t, ind);
+        }
+        if (n == "fold") {
+            V s = stream(e->a[0].get(), ind);
+            V init = expr(e->a[1].get(), ind);
+            std::string t = ty(e->ty), r = fresh();
+            out += std::string(ind, ' ') + r + " = duna.fold " + s.r + ", " + init.r + " : " + s.ty + ", " + init.ty + " -> " + t + " ";
+            region(e->a[2].get(), {t, s.ty.substr(13, s.ty.size() - 14)}, ind);
+            return {r, t};
         }
         if ((n == "float" || n == "int") && !e->ty.fallible) {
             V v = expr(e->a[0].get(), ind);

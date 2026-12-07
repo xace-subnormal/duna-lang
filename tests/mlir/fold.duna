@@ -1,0 +1,12 @@
+// fold sobre range: la función no es asociativa, así que --duna-lower la baja a un
+// bucle en orden (scf.for); dentro de una tubería paralela, cada elemento hace el suyo.
+fn paso(a: int, k: int) int = (a * 31 + k) % 1000003
+fn hash(n: int) int = range(n) |> fold(7, (a, k) => (a * 31 + k) % 1000003)
+fn con_nombre(n: int) int = range(n) |> fold(7, paso)
+fn etapas(n: int) int = range(1, n) |> map(i => i * i) |> map(x => x + 1) |> filter(x => x % 3 != 0) |> fold(0, (a, x) => a * 2 % 1000003 + x)
+fn resta(n: int) float = range(n) |> map(i => float(i)) |> fold(1000.0, (a, x) => a - x / 3.0)
+fn vacio(n: int) int = range(n, 0) |> fold(42, (a, x) => a + x)
+fn anidado(n: int) int = range(n) |> map(i => range(i % 100) |> fold(i, (a, k) => (a * 31 + k) % 1000003)) |> sum
+init {
+    print(hash(100000), con_nombre(100000), etapas(50000), resta(1000), vacio(5), anidado(20000))
+}
