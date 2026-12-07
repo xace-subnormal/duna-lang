@@ -6,6 +6,7 @@
 //   dunac check programa.duna          solo revisa errores
 //   dunac ir    programa.duna [--opt]  muestra el LLVM IR (sin o con optimizar)
 //   dunac plan  programa.duna          muestra el orden y el paralelismo de los procesos
+//   dunac pkg   <comando>              paquetes (ver paquetes.h)
 //
 // El frontend genera LLVM IR textual; aquí LLVM (como biblioteca) lo verifica,
 // lo optimiza con el pipeline -O2 y emite un objeto nativo, que se enlaza con
@@ -46,6 +47,7 @@
 #include "fmt.h"
 #include "lsp.h"
 #include "lexer.h"
+#include "paquetes.h"
 #include "parser.h"
 #include "sema.h"
 #include "sistema.h"
@@ -88,6 +90,7 @@ static int usage() {
                 "  mlir    emite las fn numéricas en el dialecto MLIR duna (ver mlir/)\n"
                 "  fmt     formatea el código (-w para reescribir el archivo)\n"
                 "  lsp     servidor LSP por stdin/stdout (dunac lsp, sin archivo): errores y formato\n"
+                "  pkg     paquetes: dunac pkg add github.com/ana/json (dunac pkg, para ver más)\n"
                 "\n"
                 "opciones:\n"
                 "  -o <archivo>   nombre del ejecutable\n"
@@ -122,6 +125,7 @@ static int usage() {
                 "  mlir    emits the numeric fns in the duna MLIR dialect (see mlir/)\n"
                 "  fmt     formats the code (-w to rewrite the file)\n"
                 "  lsp     LSP server over stdin/stdout (dunac lsp, no file): errors and formatting\n"
+                "  pkg     packages: dunac pkg add github.com/ana/json (dunac pkg, to see more)\n"
                 "\n"
                 "options:\n"
                 "  -o <file>      name of the executable\n"
@@ -322,7 +326,20 @@ static Program frontend(const std::string& file, const std::string& src) {
             std::string from = diag.files[u.loc.file];
             size_t sl = sys::lastSlash(from);
             std::string dir = sl == std::string::npos ? "." : from.substr(0, sl);
-            std::string path = u.isStd ? libDir() + "/" + u.path + ".duna" : (sys::isAbsolute(u.path) ? u.path : dir + "/" + u.path);
+            std::string path, pkgName;
+            if (u.isStd) {
+                path = libDir() + "/" + u.path + ".duna";
+            } else if (pkg::isPackagePath(u.path)) {  // use "github.com/ana/json"
+                pkg::Resolved R = pkg::resolve(file, u.path);  // con el proyecto del programa, también dentro de un paquete
+                if (!R.error.empty()) {
+                    diag.error(u.loc, R.error, R.hint);
+                    continue;
+                }
+                path = R.file;
+                pkgName = R.name;
+            } else {
+                path = sys::isAbsolute(u.path) ? u.path : dir + "/" + u.path;
+            }
             std::string r = sys::fullPath(path);
             std::ifstream mi(path, std::ios::binary);
             if (r.empty() || !mi) {
@@ -332,7 +349,9 @@ static Program frontend(const std::string& file, const std::string& src) {
             }
             // El nombre del módulo: el de la biblioteca o el del archivo sin carpeta ni .duna.
             std::string name = u.path;
-            if (!u.isStd) {
+            if (!pkgName.empty()) {
+                name = pkgName;
+            } else if (!u.isStd) {
                 size_t s2 = sys::lastSlash(name);
                 if (s2 != std::string::npos) name = name.substr(s2 + 1);
                 if (name.size() > 5 && name.compare(name.size() - 5, 5, ".duna") == 0) name.resize(name.size() - 5);
@@ -419,6 +438,8 @@ std::string dunacRevisar(const std::string& path) {
 static int realMain(int argc, char** argv) {
     if (argc == 2 && std::string(argv[1]) == "lsp")
         return lspMain(soloRevisar);
+    if (argc >= 2 && std::string(argv[1]) == "pkg")
+        return pkg::command(std::vector<std::string>(argv + 2, argv + argc));
     if (argc < 3) return usage();
     std::string cmd = argv[1], file, out;
     std::vector<std::string> libs, progArgs;

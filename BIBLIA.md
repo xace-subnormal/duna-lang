@@ -215,6 +215,48 @@ módulo puede declarar tipos, constantes, arenas, `fn` y procesos, pero no `init
 Por dentro, cada declaración se renombra con su prefijo (`graphics.rgb`), y así
 aparece en los mensajes y en `dunac plan`.
 
+**Paquetes, también al estilo de Go:** un paquete es un repositorio git que se
+nombra por su ruta, y sus versiones son sus tags `v1.2.3`. `use
+"github.com/ana/json"` usa el archivo de entrada del paquete (`<name>.duna`, con
+el `name` del `duna.toml` del paquete), y `use "github.com/ana/json/extra"`, su
+archivo `extra.duna`. El nombre del módulo es ese `name` o el del archivo. Las
+dependencias de un proyecto van en su `duna.toml` (se busca subiendo desde la
+carpeta del programa):
+
+```toml
+[package]
+name = "juego"
+version = "v0.1.0"
+
+[deps]
+"github.com/ana/json" = "v1.2.0"
+
+[replace]                               # opcional: una copia local
+"github.com/ana/json" = "../json"
+```
+
+Cada versión de `[deps]` es la **mínima** que se pide: de cada paquete (también
+de los que piden los paquetes) se elige la mayor de las versiones pedidas, como
+en Go. Lo elegido queda en `duna.lock`, con el hash de los archivos de cada
+paquete: si una versión cambia (un tag movido o un archivo tocado en la caché),
+`dunac` lo detecta y no la usa. Los paquetes se descargan una sola vez en la
+caché (`DUNA_CACHE`, o `~/.cache/duna/pkg`), compartida entre proyectos; compilar
+no descarga nada.
+
+| Comando | Qué hace |
+|---|---|
+| `dunac pkg init [nombre]` | crea `duna.toml` en la carpeta actual |
+| `dunac pkg add <ruta>[@v1.2.3]` | agrega un paquete (sin versión, la última) |
+| `dunac pkg remove <ruta>` | lo quita |
+| `dunac pkg update [ruta...]` | sube a la última versión de la misma mayor (`v1.x`, no `v2`) |
+| `dunac pkg sync` | descarga lo que falta y rehace `duna.lock` (tras editar `duna.toml` a mano) |
+| `dunac pkg list` | los paquetes elegidos, con los indirectos marcados |
+| `dunac pkg verify` | compara los archivos de la caché con `duna.lock` |
+| `dunac pkg vendor` | copia los paquetes en `vendor/`, dentro del proyecto: se compila con ellos, sin la caché ni la red (así viajan en un zip, como al IDE de Android) |
+
+Descarga con `git` (`https://<ruta>`; `DUNA_REPOS` cambia la base, por ejemplo
+`file:///home/ana/repos` para probar sin red).
+
 | Módulo | Contenido |
 |---|---|
 | `math` | `pi`, `tau`, `clamp`, `clamp_int`, `lerp`, `sign`, `radians`, `degrees`, `pow`, `pow_int`, `gcd`, `lcm`, `factorial`, `is_prime`, `mean` |

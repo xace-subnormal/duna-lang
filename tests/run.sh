@@ -183,6 +183,10 @@ done
 out=$(sh tests/vivo.sh 2>&1)
 if [ "$out" = "ok" ]; then pass; else bad "vivo (tests/vivo.sh)" "$out"; fi
 
+# Paquetes (dunac pkg): repositorios git locales y una caché propia.
+out=$(sh tests/paquetes.sh 2>&1)
+if [ "$out" = "ok" ]; then pass; else bad "paquetes (tests/paquetes.sh)" "$out"; fi
+
 # Red: un servidor de chat y dos clientes (si hay python3).
 if command -v python3 > /dev/null; then
     tmp=${TMPDIR:-/tmp}
