@@ -1,0 +1,39 @@
+// lib/base64 y lib/hex: codificar y decodificar, con []u8 y con texto. Los valores
+// esperados son los de Python (base64.b64encode, urlsafe_b64encode, bytes.hex).
+use base64
+use hex
+
+fn todos() []u8 = range(256) |> map(i => u8(i))
+
+process probar
+    on start
+= {
+    let textos = ["", "f", "fo", "foo", "foob", "fooba", "foobar", "ñandú 🦩"]
+    print(textos |> map(t => base64.encode_str(t)))
+    print(textos |> map(t => base64.encode_url_str(t)))
+    print(textos |> map(t => (base64.decode_str(base64.encode_str(t)) else "?") == t) |> filter(b => not b) |> count)
+    print(textos |> map(t => (base64.decode_url_str(base64.encode_url_str(t)) else "?") == t) |> filter(b => not b) |> count)
+    print(base64.encode(todos())[:40], base64.encode_url(todos())[300:])
+    print((try base64.decode(base64.encode(todos()))) == todos(), (try base64.decode_url(base64.encode_url(todos()))) == todos())
+    print(try base64.decode_str("Zm9v\nYmFy"), try base64.decode_str(" Zm9vYg== "), try base64.decode_str("Zm9vYg"), try base64.decode("AA=="))
+    print(hex.encode(todos())[500:], hex.encode_upper([u8(171), u8(205)]), hex.encode_str("ñ"))
+    print((try hex.decode(hex.encode(todos()))) == todos(), try hex.decode_str("686f6c61"), try hex.decode("aBcD"))
+    print(hex.format_int(255), hex.format_int(0), hex.format_int(-1), hex.format_fixed(255, 4), hex.format_fixed(4096, 2))
+    print(try hex.parse_int("ff"), try hex.parse_int("0x7FFFFFFFFFFFFFFF"), try hex.parse_int("ffffffffffffffff"))
+}
+
+// Cada línea de la entrada: "b64 texto" o "hex texto"; las inválidas muestran su error
+process malos
+    on each(Line)
+    read Line
+= {
+    let (tipo, resto) = (Line[:3], Line[4:])
+    if tipo == "b64" { print(try base64.decode(resto)) } else if tipo == "url" { print(try base64.decode_url(resto)) } else if tipo == "hxi" {
+        print(try hex.parse_int(resto))
+    } else { print(try hex.decode(resto)) }
+}
+
+init {
+    start probar
+    start malos on error continue
+}

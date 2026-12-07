@@ -20,7 +20,7 @@ fn parejo(xs: []int) bool = range(1, 7) |> map(v => xs |> filter(x => x == v) |>
 
 // Los 6 órdenes de [0, 1, 2], en 6000 mezclas: ¿cada uno sale entre 850 y 1150 veces?
 fn orden_parejo(r: random.Rng) bool = {
-    let codigos = range(6000) |> map(i => codigo(random.shuffle(random.fork(r, i), [0, 1, 2]).0))
+    let codigos = range(6000) |> map(i => codigo(random.shuffle(random.split(r, i), [0, 1, 2]).0))
     range(6) |> map(c => codigos |> filter(x => x == c) |> count) |> filter(n => n < 850 or n > 1150) |> count == 0
 }
 fn codigo(p: []int) int = match p[0] * 10 + p[1] {
@@ -50,10 +50,10 @@ process probar
     print(grande |> min >= 0, grande |> max <= 1000000000000, grande |> max > 900000000000)
     let (todo, _) = random.ints(random.seed(5), 100, -9223372036854775807 - 1, 9223372036854775807)
     print(todo |> filter(x => x < 0) |> count > 20, todo |> filter(x => x > 0) |> count > 20)
-    let (uno, _) = random.integer(r, 5, 5)
-    let (inv, _) = random.integer(r, 10, 1)
+    let (uno, _) = random.int(r, 5, 5)
+    let (inv, _) = random.int(r, 10, 1)
     print(uno, inv >= 1 and inv <= 10)
-    let (x, r3) = random.real_in(r, -2.0, -1.0)
+    let (x, r3) = random.float_in(r, -2.0, -1.0)
     let (p, r4) = random.pick(r3, ["sol", "luna", "mar"])
     let (sí, r5) = random.chance(r4, 1.0)
     let (no, r6) = random.chance(r5, 0.0)
@@ -65,7 +65,7 @@ process probar
     let orden: []int = range(10) |> map(i => i)
     print(m, m |> sum, m == orden, m2, vacio)
     print(orden_parejo(r))
-    print(random.fork(r, 0) == random.fork(r, 0), random.fork(r, 0) == random.fork(r, 1), random.fork(r, 0) == r)
+    print(random.split(r, 0) == random.split(r, 0), random.split(r, 0) == random.split(r, 1), random.split(r, 0) == r)
 }
 
 init {

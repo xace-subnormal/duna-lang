@@ -3,15 +3,17 @@
 // función recibe el generador y devuelve el valor y el generador siguiente.
 //
 //     let r = random.seed(42)
-//     let (x, r2) = random.integer(r, 1, 6)
-//     let (y, r3) = random.real(r2)
+//     let (x, r2) = random.int(r, 1, 6)
+//     let (y, r3) = random.float(r2)
 //
 // La misma semilla da siempre la misma secuencia. No sirve para criptografía.
+// Dentro de este módulo, int, float y split son las funciones incluidas: las propias
+// se llaman entero, real01 y derivar.
 
 type Rng { state: int, inc: int }
 
 private const mult = 6364136223846793005
-private const mask32 = 4294967295
+private const mask32 = 0xffffffff
 
 private fn paso(r: Rng) Rng = r with { state: r.state * mult + r.inc }
 
@@ -40,13 +42,14 @@ fn next64(r: Rng) (int, Rng) = {
 }
 
 // Un entero de a a b, los dos incluidos, sin sesgo
-fn integer(r: Rng, a: int, b: int) (int, Rng) = {
-    if b < a { integer(r, b, a) } else {
+fn int(r: Rng, a: int, b: int) (int, Rng) = entero(r, a, b)
+private fn entero(r: Rng, a: int, b: int) (int, Rng) = {
+    if b < a { entero(r, b, a) } else {
         let n = b - a + 1
         if n <= 0 {
             // El rango cubre todos los int (o casi): cualquier valor de 64 bits sirve si cae dentro
             let (x, r2) = next64(r)
-            if x >= a and x <= b { (x, r2) } else { integer(r2, a, b) }
+            if x >= a and x <= b { (x, r2) } else { entero(r2, a, b) }
         } else if n <= mask32 + 1 {
             // Como pcg32_boundedrand: se descartan los valores bajos que darían sesgo
             let (x, r2) = menor_que(r, n, (mask32 + 1 - n) % n)
@@ -73,20 +76,21 @@ private fn con_mascara(r: Rng, m: int, k: int) (int, Rng) = {
 }
 
 // Un real en [0, 1), con 53 bits de azar
-fn real(r: Rng) (float, Rng) = {
+fn float(r: Rng) (float, Rng) = real01(r)
+private fn real01(r: Rng) (float, Rng) = {
     let (x, r2) = next64(r)
     (float(ushr(x, 11)) * (1.0 / 9007199254740992.0), r2)
 }
 
 // Un real en [a, b)
-fn real_in(r: Rng, a: float, b: float) (float, Rng) = {
-    let (x, r2) = real(r)
+fn float_in(r: Rng, a: float, b: float) (float, Rng) = {
+    let (x, r2) = real01(r)
     (a + (b - a) * x, r2)
 }
 
 // true con probabilidad p
 fn chance(r: Rng, p: float) (bool, Rng) = {
-    let (x, r2) = real(r)
+    let (x, r2) = real01(r)
     (x < p, r2)
 }
 
@@ -97,7 +101,7 @@ fn bool(r: Rng) (bool, Rng) = {
 
 // Un elemento al azar (xs no puede estar vacío)
 fn pick[T](r: Rng, xs: []T) (T, Rng) = {
-    let (i, r2) = integer(r, 0, len(xs) - 1)
+    let (i, r2) = entero(r, 0, len(xs) - 1)
     (xs[i], r2)
 }
 
@@ -109,10 +113,10 @@ fn shuffle[T](r: Rng, xs: []T) ([]T, Rng) = (mezclar_slice(r, xs), advance(r, 1)
 
 private fn mezclar_slice[T](r: Rng, xs: []T) []T = {
     if len(xs) <= 1 { xs } else {
-        let bits = range(len(xs)) |> map(j => band(next(fork(r, j)).0, 1))
+        let bits = range(len(xs)) |> map(j => band(next(derivar(r, j)).0, 1))
         let ceros = range(len(xs)) |> filter(j => bits[j] == 0) |> map(j => xs[j])
         let unos = range(len(xs)) |> filter(j => bits[j] == 1) |> map(j => xs[j])
-        mezclar_slice(fork(r, -1), ceros) + mezclar_slice(fork(r, -2), unos)
+        mezclar_slice(derivar(r, -1), ceros) + mezclar_slice(derivar(r, -2), unos)
     }
 }
 
@@ -128,8 +132,9 @@ private fn saltar(m: int, c: int, k: int, am: int, ac: int) (int, int) = {
 }
 
 // Un generador independiente para la posición i, sin avanzar r: sirve para llenar
-// slices con map (y en paralelo), donde cada elemento usa fork(r, i)
-fn fork(r: Rng, i: int) Rng = {
+// slices con map (y en paralelo), donde cada elemento usa split(r, i)
+fn split(r: Rng, i: int) Rng = derivar(r, i)
+private fn derivar(r: Rng, i: int) Rng = {
     let a = mezclar(bxor(r.state, mezclar(i)))
     let b = mezclar(a + r.inc)
     seed_stream(a, b)
@@ -145,8 +150,8 @@ private fn mezclar(z0: int) int = {
 
 // n enteros de a a b, y el generador siguiente
 fn ints(r: Rng, n: int, a: int, b: int) ([]int, Rng) =
-    (range(n) |> map(i => integer(fork(r, i), a, b).0), advance(r, 1))
+    (range(n) |> map(i => entero(derivar(r, i), a, b).0), advance(r, 1))
 
 // n reales en [0, 1)
 fn floats(r: Rng, n: int) ([]float, Rng) =
-    (range(n) |> map(i => real(fork(r, i)).0), advance(r, 1))
+    (range(n) |> map(i => real01(derivar(r, i)).0), advance(r, 1))

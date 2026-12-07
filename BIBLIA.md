@@ -283,6 +283,7 @@ Descarga con `git` (`https://<ruta>`; `DUNA_REPOS` cambia la base, por ejemplo
 | `math` | `pi`, `tau`, `clamp`, `clamp_int`, `lerp`, `sign`, `radians`, `degrees`, `pow`, `pow_int`, `gcd`, `lcm`, `factorial`, `is_prime`, `mean` |
 | `lists` | para slices de cualquier tipo (genéricas): `all`, `any`, `count_if`, `position`, `index_of`, `has`, `reverse`, `take`, `skip`, `step_range` |
 | `text` | `repeat`, `pad_left`, `pad_right`, `capitalize`, `count_of`, `reverse_text`, `words` |
+| `base64`, `hex` | codificar y decodificar bytes y textos: ver [Biblioteca estándar](#biblioteca-estándar) |
 | `random` | números al azar con semilla (PCG32): ver [Biblioteca estándar](#biblioteca-estándar) |
 | `time` | fechas y calendario en UTC: ver [Biblioteca estándar](#biblioteca-estándar) |
 | `path` | rutas, sin tocar el disco: `join` (`path.join("datos", "a.txt")` es `"datos/a.txt"`; si la segunda es absoluta, gana), `join_all`, `base` (`"a.txt"`), `dir` (`"datos"`, o `"."` si no hay carpeta), `ext` (`".txt"`, con el punto; `".bashrc"` no tiene), `stem` (`"a"`), `is_abs`. Une con `/` y acepta `\` al leer |
@@ -533,6 +534,31 @@ que no tiene signo, `shr` y `ushr` son iguales. Un hash FNV-1a de 32 bits:
 Módulos escritos en Duna (en `lib/`), puros y portables. Se usan con `use nombre`;
 las funciones que pueden fallar devuelven `!T`, con un mensaje que dice qué falló.
 
+### base64 y hex
+
+```
+use base64
+use hex
+base64.encode_str("hola")                  // "aG9sYQ=="
+let b = try base64.decode("aG9sYQ==")      // []u8
+hex.encode(b)                              // "686f6c61"
+hex.format_fixed(255, 4)                   // "00ff"
+```
+
+| Función | Resultado |
+|---|---|
+| `base64.encode(b)`, `base64.encode_str(s)` | `[]u8` o texto (sus bytes UTF-8) a base64, con relleno `=` |
+| `base64.decode(s)`, `base64.decode_str(s)` | `![]u8` o `!string`; acepta texto con o sin relleno y con saltos de línea o espacios en el medio. El error dice qué carácter y en qué byte, o que el largo no sirve |
+| `base64.encode_url`, `decode_url` (y `_str`) | el alfabeto para URLs y nombres de archivo (`-` y `_` en lugar de `+` y `/`), sin relleno |
+| `hex.encode(b)`, `hex.encode_upper(b)`, `hex.encode_str(s)` | dos dígitos por byte |
+| `hex.decode(s)`, `hex.decode_str(s)` | `![]u8` o `!string`; minúsculas o mayúsculas |
+| `hex.format_int(n)`, `hex.format_fixed(n, dígitos)` | un `int` en hexadecimal (sin signo: `-1` es `ffffffffffffffff`), o sus últimos dígitos con ceros a la izquierda |
+| `hex.parse_int(s)` | `!int`, con o sin `0x`, hasta 16 dígitos |
+
+Todo es lineal: cada carácter de salida se calcula por su posición con `map`, y el
+texto se arma de una vez desde sus bytes (10 MB ida y vuelta en base64 y hex, en
+unos 0,3 s).
+
 ### random
 
 Números al azar con semilla: PCG32 (XSH-RR, de M. O'Neill), con 64 bits de estado.
@@ -543,8 +569,8 @@ para repeticiones, pruebas y mundos generados). No sirve para criptografía.
 ```
 use random
 let r = random.seed(42)
-let (dado, r2) = random.integer(r, 1, 6)
-let (x, r3) = random.real(r2)                      // en [0, 1)
+let (dado, r2) = random.int(r, 1, 6)
+let (x, r3) = random.float(r2)                     // en [0, 1)
 let (carta, r4) = random.pick(r3, ["oro", "copa", "espada", "basto"])
 let (mazo, r5) = random.shuffle(r4, cartas)
 let (tiradas, r6) = random.ints(r5, 1000, 1, 6)    // 1000 dados, en paralelo
@@ -555,17 +581,16 @@ let (tiradas, r6) = random.ints(r5, 1000, 1, 6)    // 1000 dados, en paralelo
 | `seed(n)`, `seed_stream(n, secuencia)` | un generador; dos secuencias con la misma semilla son independientes |
 | `next(r)` | `(int, Rng)`: 32 bits sin signo, de 0 a 4294967295 (los de la implementación de referencia) |
 | `next64(r)` | 64 bits: cualquier `int` |
-| `integer(r, a, b)` | de `a` a `b`, los dos incluidos, sin sesgo (también rangos de más de 32 bits) |
-| `real(r)`, `real_in(r, a, b)` | real en `[0, 1)` con 53 bits de azar, o en `[a, b)` |
+| `int(r, a, b)` | de `a` a `b`, los dos incluidos, sin sesgo (también rangos de más de 32 bits) |
+| `float(r)`, `float_in(r, a, b)` | real en `[0, 1)` con 53 bits de azar, o en `[a, b)` |
 | `bool(r)`, `chance(r, p)` | `true` con probabilidad 1/2, o `p` |
 | `pick(r, xs)` | un elemento (genérica; `xs` no puede estar vacío) |
 | `shuffle(r, xs)` | los elementos en un orden al azar, todos con la misma probabilidad, en O(n log n) (genérica) |
 | `ints(r, n, a, b)`, `floats(r, n)` | n valores; cada posición usa su propio generador, así que se arman con `map` y en paralelo |
-| `fork(r, i)` | un generador independiente para la posición `i`, sin avanzar `r`: para llenar slices con `map` |
+| `split(r, i)` | un generador independiente para la posición `i`, sin avanzar `r`: para llenar slices con `map` |
 | `advance(r, k)` | salta `k` pasos en O(log k) |
 
-Los nombres son `integer` y `real` porque `int` y `float` son funciones incluidas. La
-semilla del sistema (distinta en cada corrida) será un dato del sistema, `Random`.
+La semilla del sistema (distinta en cada corrida) será un dato del sistema, `Random`.
 
 ### time
 
