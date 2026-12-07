@@ -43,6 +43,32 @@ init {
 - [docs/diseno.md](docs/diseno.md): el documento de diseño original. [docs/playtest.md](docs/playtest.md):
   la guía para probar Duna y contar qué falló.
 
+## Rendimiento
+
+Nueve pruebas con el mismo algoritmo en cada lenguaje, escrito como es normal en él,
+y la misma salida byte a byte (también las de `float`). Tiempo total del proceso en
+segundos, el mejor de 3, en un i7-1165G7 (4 núcleos, 8 hilos):
+
+| prueba | Duna | Duna, 1 hilo | C (clang -O2) | Rust | Go | LuaJIT | Python 3 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| fib (llamadas) | 0,082 | 0,082 | 0,083 | 0,079 | 0,159 | 0,243 | 3,45 |
+| primos (enteros) | 0,060 | 0,211 | 0,211 | 0,212 | 0,348 | 0,216 | 8,13 |
+| collatz (ramas) | 0,023 | 0,125 | 0,123 | 0,119 | 0,182 | 0,566 | 7,06 |
+| mandelbrot (float) | 0,016 | 0,095 | 0,094 | 0,094 | 0,095 | 0,095 | 3,90 |
+| nbody (structs) | 0,042 | 0,042 | 0,026 | 0,023 | 0,042 | 0,204 | 2,63 |
+| palabras (diccionarios) | 0,465 | 0,457 | 0,376 | 0,278 | 0,147 | 0,277 | 0,75 |
+| matriz (slices) | 0,005 | 0,024 | 0,021 | 0,021 | 0,025 | 0,056 | 5,32 |
+| texto (armar texto) | 0,282 | 0,282 | 0,484 | 0,334 | 0,101 | 1,91 | 0,37 |
+| reduccion (suma) | 0,027 | 0,068 | 0,067 | 0,073 | 0,092 | 0,101 | 7,82 |
+
+Con un hilo, Duna va a la par de C y Rust en cálculo; sin cambiar el programa,
+reparte los `map` y las reducciones entre los hilos (la primera columna). Los otros
+programas son de un hilo, como se escriben normalmente. Donde Duna queda atrás:
+`nbody` (structs de `float`) y los diccionarios, que son ordenados y no tablas hash;
+`palabras` y `texto` también usan más memoria que C. Las tablas completas, con
+memoria, compilación y Lua 5.4, y el script para repetirlas están en
+[bench/lenguajes](bench/lenguajes/).
+
 ## Instalación
 
 Hace falta LLVM 21 o 23 con sus archivos de desarrollo (`llvm-config` en el PATH), un
