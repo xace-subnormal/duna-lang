@@ -1,0 +1,20 @@
+// Chapter 5, exercise 2. The rates are made up.
+type Currency {
+    Peso
+    Dollar
+    Euro
+}
+
+type Amount { currency: Currency, quantity: float }
+
+fn to_pesos(a: Amount) float = match a.currency {
+    Peso => a.quantity
+    Dollar => a.quantity * 950.0
+    Euro => a.quantity * 1030.0
+}
+
+init {
+    let amounts = [Amount(Peso, 5000.0), Amount(Dollar, 10.0), Amount(Euro, 2.0)]
+    print(amounts |> map(to_pesos))
+    print("total in pesos:", amounts |> map(to_pesos) |> sum)
+}

@@ -1,0 +1,9 @@
+// Chapter 6, exercise 2.
+init {
+    let parts = split("10, 20, x, 40, , 60", ",") |> map(p => trim(p))
+    let total = parts |> map(p => int(p) else 0) |> sum
+    // -1 marks those that couldn't be read: there is no real -1 in this text.
+    let invalid = parts |> filter(p => (int(p) else -1) == -1) |> count
+    print("sum:", total)
+    print("couldn't be read:", invalid)
+}

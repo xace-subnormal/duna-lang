@@ -1,0 +1,8 @@
+// Chapter 6, exercise 1.
+fn divide(a: int, b: int) !int =
+    if b == 0 { error("cannot divide {a} by 0") } else { a / b }
+
+init {
+    print(divide(10, 2) else 0)
+    print(divide(1, 0) else -1)
+}

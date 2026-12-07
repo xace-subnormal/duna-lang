@@ -1,0 +1,2 @@
+with 70.0 kg and 1.75 m, the BMI is 22.857142857142858
+between 18.5 and 25? true

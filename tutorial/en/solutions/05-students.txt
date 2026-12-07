@@ -1,0 +1,3 @@
+passed: ["Ana", "Marta", "Sofía"]
+average: 7.0
+best grade: Student(name: "Sofía", grade: 10)

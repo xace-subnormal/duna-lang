@@ -1,0 +1,8 @@
+// Chapter 3, exercise 1: Euclid's algorithm.
+// Yes, it is tail recursion: the call to gcd is the last thing it does,
+// so it uses no stack even with huge numbers.
+fn gcd(a: int, b: int) int = if b == 0 { a } else { gcd(b, a % b) }
+
+init {
+    print(gcd(84, 36), gcd(17, 5), gcd(1071, 462))
+}

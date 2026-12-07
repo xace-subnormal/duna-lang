@@ -1,0 +1,4 @@
+highest: 25.0
+lowest: 17.0
+average: 20.642857142857142
+days above 20 degrees: 3

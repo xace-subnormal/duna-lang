@@ -1,0 +1,15 @@
+// Counts how many times each word of a text appears, with a dictionary.
+fn word_count(text: string) [string: int] = {
+    let empty: [string: int] = [:]
+    split(lower(text), " ")
+        |> map(w => trim(w))
+        |> filter(w => len(w) > 0)
+        |> fold(empty, (m, w) => m with [w: (m[w] else 0) + 1])
+}
+
+init {
+    let times = word_count("the dune and the sand  and the wind of the dune")
+    print(times)
+    let most = times |> fold("", (best, e) => if best == "" or e.value > (times[best] else 0) { e.key } else { best })
+    print("the most repeated: {most}, {times[most] else 0} times")
+}

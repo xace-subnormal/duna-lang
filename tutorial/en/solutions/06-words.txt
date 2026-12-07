@@ -1,0 +1,2 @@
+["and": 2, "dune": 2, "of": 1, "sand": 1, "the": 4, "wind": 1]
+the most repeated: the, 4 times

@@ -1,0 +1,13 @@
+// Chapter 4, exercise 2: two versions of is_prime.
+
+// With a pipeline: no d from 2 to n-1 divides n.
+fn is_prime(n: int) bool = n > 1 and (range(2, n) |> filter(d => n % d == 0) |> count) == 0
+
+// With tail recursion: tries divisors d while d * d <= n.
+fn is_prime_fast(n: int, d: int) bool =
+    if n < 2 { false } else if d * d > n { true } else if n % d == 0 { false } else { is_prime_fast(n, d + 1) }
+
+init {
+    print(range(50) |> filter(is_prime))
+    print(range(50) |> filter(n => is_prime_fast(n, 2)))
+}

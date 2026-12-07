@@ -1,0 +1,8 @@
+// Chapter 2, exercise 1: body mass index.
+init {
+    let weight = 70.0
+    let height = 1.75
+    let bmi = weight / (height * height)
+    print("with {weight} kg and {height} m, the BMI is {bmi}")
+    print("between 18.5 and 25?", bmi >= 18.5 and bmi <= 25.0)
+}

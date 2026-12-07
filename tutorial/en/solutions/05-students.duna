@@ -1,0 +1,18 @@
+// Chapter 5, exercise 1.
+type Student { name: string, grade: int }
+
+init {
+    let course = [
+        Student("Ana", 9),
+        Student("Luis", 5),
+        Student("Marta", 7),
+        Student("Pedro", 4),
+        Student("Sofía", 10),
+    ]
+    let passed = course |> filter(s => s.grade >= 6) |> map(s => s.name)
+    let average = float(course |> map(s => s.grade) |> sum) / float(len(course))
+    let best = course |> fold(course[0], (b, s) => if s.grade > b.grade { s } else { b })
+    print("passed:", passed)
+    print("average:", average)
+    print("best grade:", best)
+}
