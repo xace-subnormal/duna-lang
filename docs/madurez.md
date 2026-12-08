@@ -132,7 +132,7 @@ sesiones de trabajo como las de este proyecto.
 ## Pendientes del lenguaje que salieron al hacer la biblioteca
 
 - **Slices anidados (`[][]T`):** hoy se usa un struct con un campo slice
-  (`csv.Row { fields }`). Con ellos llegarían `chunks`, `csv.rows() ![][]string` y
+  (`csv.Row { fields }`). Con ellos llegarían `chunks(xs, n)`, `csv.rows() ![][]string` y
   otras funciones naturales.
 - **Tipos recursivos a través de slices y diccionarios**
   (`enum Json { ..., Arr(items: []Json) }`): hoy `json` usa una representación

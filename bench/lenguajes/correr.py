@@ -25,7 +25,7 @@ import time
 
 AQUI = os.path.dirname(os.path.abspath(__file__))
 RAIZ = os.path.dirname(os.path.dirname(AQUI))
-PRUEBAS = ["fib", "primos", "collatz", "mandelbrot", "nbody", "palabras", "matriz", "texto", "reduccion"]
+PRUEBAS = ["fib", "primos", "collatz", "mandelbrot", "nbody", "palabras", "matriz", "texto", "reduccion", "ordenar"]
 LIMITE = 300  # segundos por corrida
 
 

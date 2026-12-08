@@ -59,6 +59,7 @@ struct Expr {
     int field = -1;                     // acceso a campo: índice
     bool isTime = false;
     bool tupleDestr = false;            // let (a, b) = t: el acceso a t.0 que arma el parser
+    Type keyTy;                         // sort_by, group_by, min_by...: el tipo de la clave
     Expr(EK k, Loc l) : k(k), loc(l) {}
 };
 

@@ -29,6 +29,7 @@ proceso chico para medir su memoria máxima.
 | `matriz` | slices de `float` e índices: el producto de dos matrices de 300 × 300 |
 | `texto` | armar un texto grande: los números de 0 a 3 millones unidos con comas |
 | `reduccion` | una suma de enteros sobre 100 millones de elementos |
+| `ordenar` | `sort` de 10 millones de `int` y un millón de strings (sin Lua; el `qsort` de C es el de musl, muy lento) |
 
 ## Cómo leer los resultados
 

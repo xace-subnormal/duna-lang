@@ -133,3 +133,4 @@
 {"línea %lld: no pude mover '%s' a '%s': %s", "line %lld: could not move '%s' to '%s': %s"},
 {"los bytes no son UTF-8 válido (byte %lld)", "the bytes are not valid UTF-8 (byte %lld)"},
 {"línea %lld: code de un texto vacío", "line %lld: code of an empty string"},
+{"sin memoria para ordenar", "out of memory while sorting"},

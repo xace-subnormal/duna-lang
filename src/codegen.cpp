@@ -2582,6 +2582,43 @@ Val CG::builtin(Expr* e) {
         panicIf(empty.r, "call void @duna_panic_empty(i64 " + std::to_string(e->loc.line) + ", ptr " + str(n) + ")");
         return r;
     }
+    if (n == "sort" || n == "sort_by" || n == "sort_desc" || n == "unique" || n == "group_by" || n == "min_by" ||
+        n == "max_by") {
+        Val xs = expr(A[0].get());
+        Type et = xs.ty.elem(0), kt = e->keyTy;
+        Val p = extract(xs, 0), len = extract(xs, 1);
+        std::string kp = p.r;
+        if (A.size() == 2) {  // las claves: f(x) de cada elemento, en un buffer temporal
+            Val bytes = op("mul i64 " + len.r + ", " + std::to_string(sizeOf(kt)), T_INT);
+            kp = op("call ptr @duna_alloc(i64 0, i64 " + bytes.r + ")", T_PTR).r;
+            Expr* f = A[1].get();
+            loop(intV(0), len,
+                 [&](const Val& i) {
+                     Val ep = elemPtr(et, p.r, i.r);
+                     return std::vector<Val>{op("load " + lty(et) + ", ptr " + ep.r, et), i};
+                 },
+                 [&](std::vector<Val>& el, const std::string&) {
+                     Val k = coerce(apply(f, {el[0]}), kt);
+                     emit("store " + lty(kt) + " " + k.r + ", ptr " + elemPtr(kt, kp, el[1].r).r);
+                 });
+        }
+        std::string ks = "ptr " + kp + ", i64 " + std::to_string(sizeOf(kt)) + ", ptr " + str(desc(kt));
+        std::string elems = "ptr " + p.r + ", i64 " + len.r + ", i64 " + std::to_string(sizeOf(et));
+        if (n == "unique") return outCall("duna_unique", elems + ", ptr " + str(desc(kt)), T);
+        if (n == "min_by" || n == "max_by") {
+            Val i = op("call i64 @duna_arg_extremo(ptr " + kp + ", i64 " + len.r + ", i64 " + std::to_string(sizeOf(kt)) +
+                           ", ptr " + str(desc(kt)) + ", i1 " + (n == "max_by" ? "true" : "false") + ", i64 " + line +
+                           ", ptr " + str(n) + ")",
+                       T_INT);
+            return op("load " + lty(et) + ", ptr " + elemPtr(et, p.r, i.r).r, et);
+        }
+        if (n == "group_by") {
+            Type ent = T.elem(0);
+            Val off = op("ptrtoint ptr getelementptr (" + lty(ent) + ", ptr null, i32 0, i32 1) to i64", T_INT);
+            return outCall("duna_group_by", elems + ", " + ks + ", i64 " + std::to_string(sizeOf(ent)) + ", i64 " + off.r, T);
+        }
+        return outCall("duna_sort", elems + ", " + ks + ", i1 " + (n == "sort_desc" ? "true" : "false"), T);
+    }
     if (n == "sum" || n == "count")
         if (Val v = parallelReduce(e, n, T); !v.ty.isVoid()) return v;
     if (n == "sum")
@@ -3336,6 +3373,10 @@ declare void @duna_panic_slice(i64, i64, i64, i64) cold noreturn nounwind
 declare ptr @duna_parse_int(ptr, i64, i64, ptr) nounwind
 declare ptr @duna_parse_float(ptr, i64, i64, ptr) nounwind
 declare void @duna_str_bytes(ptr, ptr, i64) nounwind
+declare void @duna_sort(ptr, ptr, i64, i64, ptr, i64, ptr, i1 zeroext) nounwind
+declare void @duna_unique(ptr, ptr, i64, i64, ptr) nounwind
+declare void @duna_group_by(ptr, ptr, i64, i64, ptr, i64, ptr, i64, i64) nounwind
+declare i64 @duna_arg_extremo(ptr, i64, i64, ptr, i1 zeroext, i64, ptr) nounwind
 declare ptr @duna_from_bytes(ptr, i64, i64, ptr) nounwind
 declare i64 @duna_code(ptr, i64, i64) nounwind
 declare void @duna_char(ptr, i64) nounwind
