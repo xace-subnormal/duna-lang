@@ -1,0 +1,4 @@
+ok    doble (0 ms)
+ok    textos (0 ms)
+ok    ordenar (0 ms)
+3 passed, 0 failed

@@ -44,6 +44,7 @@ los quita. `DUNA_RT` y `DUNA_LIB` permiten usar otros.
 | `dunac check --json prog.duna`   | lo mismo, como datos para un editor (archivo, línea, columnas, mensaje) |
 | `dunac ir prog.duna [--opt]`     | muestra el LLVM IR, sin o con optimizar     |
 | `dunac plan prog.duna`           | muestra el orden de los procesos y cuáles corren en paralelo |
+| `dunac test [archivo o carpeta]` | corre los bloques `test "..."` (ver [Pruebas](#pruebas-dunac-test)) |
 | `-O0`                            | desactiva las optimizaciones                |
 | `-march=native`                  | usa todas las instrucciones de este procesador (AVX2, AVX-512...) |
 | `-lfoo`                          | enlaza una biblioteca de C (para `extern fn`) |
@@ -1329,6 +1330,40 @@ En un i7-1165G7 (4 núcleos, 8 hilos), con 3 millones de cubos:
 Desde 2 hilos el límite es la memoria: cada cuadro lee y escribe todos los cubos
 (288 MB con `float`, unos 38 GB/s a 133 FPS), por eso `f32` casi duplica. Con
 `-march=native` da lo mismo (±5 %): ya con un hilo se mueven unos 27 GB/s.
+
+## Pruebas: dunac test
+
+```
+fn doble(x: int) int = x * 2
+
+test "doble" {
+    assert(doble(21) == 42)
+    assert(doble(-1) < 0, "negativos")       // con un mensaje
+}
+```
+
+- **`test "nombre" { ... }`** es una declaración, en cualquier archivo, también en
+  un módulo. El cuerpo es como el de `init` (`let`, llamadas a `fn`, `print`,
+  archivos, `Now`, `Env`), pero sin `load` ni `start`: un test prueba las `fn` y los
+  valores; los procesos se prueban con un programa y su salida esperada.
+- **`assert(cond)`** y **`assert(cond, "mensaje")`** solo existen dentro de un test.
+  Si falla, el test termina y el informe muestra la línea, la condición como está
+  escrita, el mensaje y, si es una comparación (`==`, `!=`, `<`, `<=`, `>`, `>=`),
+  los dos valores: `assert(1 + 1 == 3): esperaba 3, fue 2`. Para mostrarlos se
+  vuelven a calcular los dos lados (solo cuando falla).
+- **`dunac test archivo.duna`** compila los tests una vez y corre cada uno en su
+  propio proceso, varios a la vez: un fallo en ejecución (un índice fuera de rango)
+  hace fallar solo ese test. El informe dice `ok` o `FALLA` con el tiempo y, de los
+  que fallan, lo que escribieron. El código de salida es 1 si alguno falló o un
+  archivo no compiló.
+- **`dunac test carpeta`** (por omisión, la actual) busca en ella y en sus
+  subcarpetas los `*_test.duna` y los `.duna` con bloques `test` (sin entrar en
+  `vendor/`, `build/` ni carpetas ocultas). Un `*_test.duna` no necesita `init`.
+- Opciones: `--filtro texto` (o `--filter`) corre solo los tests cuyo nombre lo
+  contiene; `-j N` limita los procesos a la vez (por omisión, los núcleos);
+  `--json` da una lista de `{file, name, ok, ms, output}` para un editor.
+- `dunac run`, `build` y `jit` no generan los tests (sí los revisa `check`), y los
+  tests de un módulo que se usa con `use` no se compilan en el programa.
 
 ## Herramientas
 

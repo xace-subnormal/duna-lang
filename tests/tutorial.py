@@ -12,7 +12,9 @@
                    tutorial/ejemplos/ o examples/sandstorm/: debe aparecer tal
                    cual en uno de ellos.
 
-Una línea "// args: ..." en un bloque duna da los argumentos del programa.
+Una línea "// args: ..." en un bloque duna da los argumentos del programa. Un
+bloque con tests (test "...") y sin init se corre con dunac test; los tiempos del
+informe se comparan como "(0 ms)".
 Cada programa corre en una carpeta temporal propia, así que puede escribir archivos.
 
 El tutorial en inglés (tutorial/en/) usa los mismos bloques con nombres en inglés:
@@ -149,7 +151,13 @@ def revisar(dunac, idioma, carpeta):
                     continue
                 m = re.search(r"^// args: (.*)$", texto, re.M)
                 args = shlex.split(m.group(1)) if m else []
-                rc, out = correr([dunac, "run", prog, "--"] + args, entrada, cwd=tmp, idioma=idioma)
+                if re.search(r'^test "', texto, re.M) and not re.search(r"^init\b", texto, re.M):
+                    # Un archivo de tests: lo corre dunac test, con un hilo (el orden del
+                    # informe no depende de eso) y los tiempos como "(0 ms)".
+                    rc, out = correr([dunac, "test", prog, "-j", "1"], cwd=tmp, idioma=idioma)
+                    out = re.sub(r"\(\d+ ms\)", "(0 ms)", out)
+                else:
+                    rc, out = correr([dunac, "run", prog, "--"] + args, entrada, cwd=tmp, idioma=idioma)
                 if out.rstrip("\n") == salida.rstrip("\n"):
                     ok += 1
                 else:

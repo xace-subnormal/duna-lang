@@ -1,0 +1,7 @@
+// espera: a test does not load arenas or start processes
+arena A {
+    data N: int = 0
+}
+test "carga" {
+    load A
+}

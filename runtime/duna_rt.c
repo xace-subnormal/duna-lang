@@ -821,6 +821,20 @@ void duna_stop(int64_t p) {
 
 static void trace_run(int64_t i);
 
+// ---- dunac test
+static int64_t test_numero = -1;
+
+int64_t duna_test_numero(void) { return test_numero; }
+
+// Un assert que falló: el informe va a stderr y el test termina con código 1 (un
+// error en ejecución, como un índice fuera de rango, termina con 101).
+void duna_assert_fail(const char *p, int64_t n) {
+    fflush(stdout);
+    fprintf(stderr, "%s%.*s\n", M("assert falló: "), (int)n, p);
+    fflush(stderr);
+    exit(1);
+}
+
 void duna_exit(int64_t code) {
     if (tracing && current >= 0) {  // exit() dentro de un proceso: su línea y su salida
         trace_run(current);
@@ -3679,6 +3693,13 @@ int main(int argc, char **argv) {
     if (wargv) argv = wargv;
 #endif
     clock_start();
+    // dunac test: --duna-test=N corre el test N (y no es un argumento del programa).
+    if (argc > 1 && strncmp(argv[1], "--duna-test=", 12) == 0) {
+        test_numero = atoll(argv[1] + 12);
+        argv[1] = argv[0];
+        argv++;
+        argc--;
+    }
     for (int a = 0; a < MAX_ARENAS; a++) pthread_mutex_init(&arena_mu[a], NULL);
     size_t n = duna_nprocs > 0 ? (size_t)duna_nprocs : 1;
     enabled = calloc(n, sizeof(bool));

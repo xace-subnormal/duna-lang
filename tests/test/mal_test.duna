@@ -1,0 +1,21 @@
+// dunac test: tests que fallan de distintas formas; cada uno en su proceso.
+test "comparación" {
+    assert(1 + 1 == 3, "aritmética")
+}
+
+test "menor" {
+    assert("b" < "a")
+}
+
+test "sin comparación" {
+    assert(contains("hola", "x"))
+}
+
+test "índice" {
+    let xs = [1]
+    assert(xs[len(xs) + 2] == 1)
+}
+
+test "bien" {
+    assert(true)
+}

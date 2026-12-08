@@ -218,6 +218,42 @@ To publish your own package: a repository with a `duna.toml` whose `name` says t
 name of the module, a file `<name>.duna` with what is used, and a tag `v1.0.0`. In
 the Android IDE, packages are added from the project's ⋯ menu, in **Packages…**.
 
+## Tests: dunac test
+
+A `test "name" { ... }` block checks that your code does what it should. Inside, you
+write as in `init` (you can use `let`, call your `fn` and print), plus
+`assert(condition)` or `assert(condition, "message")`. A test does not load arenas or
+start processes: it tests the `fn` and the values.
+
+```duna
+fn average(xs: []float) float = sum(xs) / float(len(xs))
+
+test "average of three" {
+    assert(average([1.0, 2.0, 6.0]) == 3.0)
+}
+
+test "average of one" {
+    assert(average([5.0]) == 4.0, "a single number")
+}
+```
+
+`dunac test file.duna` runs them, each in its own process and several at a time, and
+shows a report. When an `assert` on a comparison fails, it shows both values:
+
+```output
+ok    average of three (0 ms)
+FAIL  average of one (0 ms)
+      assert failed: line 8: assert(average([5.0]) == 4.0): expected 4.0, got 5.0 (a single number)
+1 passed, 1 failed
+```
+
+`dunac run` and `dunac build` do not compile the tests, so they can live next to the
+code, also inside a module (`dunac test mymodule.duna`). If you prefer to keep them
+apart, put them in a file ending in `_test.duna`, which uses the module and does not
+need `init`. `dunac test folder` looks in the folder (and its subfolders) for every
+file with tests. With `--filter text` it runs only the tests whose name contains it,
+and `-j 2` limits how many run at a time.
+
 ## Exercises
 
 1. Write a module `temperatures.duna` with functions to convert between Celsius and

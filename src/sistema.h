@@ -31,6 +31,10 @@ std::string tempFile(const char* suffix);
 // su código de salida; 128 + señal si lo mató una señal; 127 si no se pudo ejecutar.
 int run(const std::vector<std::string>& argv);
 
+// Como run, pero sin mostrar nada: la salida y los errores del programa (juntos)
+// quedan en out. Se puede llamar desde varios hilos a la vez.
+int runCapture(const std::vector<std::string>& argv, std::string& out);
+
 // Corre f en un hilo con una pila de 'bytes' bytes; si no se puede, en este hilo.
 int withBigStack(size_t bytes, int (*f)(void*), void* arg);
 

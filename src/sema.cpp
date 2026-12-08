@@ -24,7 +24,7 @@ const std::set<std::string> BUILTINS = {"print", "exit", "len",   "int",   "floa
                                         "band", "bor", "bxor", "bnot", "shl", "shr", "ushr",
                                         "bytes", "from_bytes", "code", "char", "chars", "lines", "parse_int", "fixed",
                                         "exp", "log", "log10", "round", "ceil", "pow", "hypot",
-                                        "sort", "sort_by", "sort_desc", "unique", "group_by", "min_by", "max_by", "sum_by",
+                                        "assert", "sort", "sort_by", "sort_desc", "unique", "group_by", "min_by", "max_by", "sum_by",
                                         // archivos, sonido y red (ver IO_BUILTINS)
                                         "read_file", "read_bytes", "write_file", "write_bytes", "append_file",
                                         "file_exists", "list_dir", "make_dir", "play_sound", "stop_sounds", "load_sound",
@@ -43,6 +43,38 @@ bool keyType(const Type& t) {
     for (auto& f : t.s->fields)
         if (!keyType(f.ty)) return false;
     return true;
+}
+
+// El texto de la condición de un assert, tal como está escrita: desde el paréntesis
+// de "assert(" hasta la coma o el paréntesis que la cierra (en la misma línea).
+std::string assertText(Loc l) {
+    if (l.file < 0 || l.file >= (int)diag.fileLines.size() || l.line < 1 || l.line > (int)diag.fileLines[l.file].size()) return "";
+    const std::string& ln = diag.fileLines[l.file][l.line - 1];
+    size_t a = ln.find("assert", l.col > 0 ? (size_t)(l.col - 1) : 0);
+    if (a == std::string::npos) a = ln.find("assert");
+    if (a == std::string::npos) return "";
+    size_t i = ln.find('(', a);
+    if (i == std::string::npos) return "";
+    int depth = 0;
+    bool str = false;
+    size_t j = i + 1;
+    for (; j < ln.size(); j++) {
+        char c = ln[j];
+        if (str) {
+            if (c == '\\') j++;
+            else if (c == '"') str = false;
+            continue;
+        }
+        if (c == '"') str = true;
+        else if (c == '(' || c == '[' || c == '{') depth++;
+        else if (c == ')' || c == ']' || c == '}') {
+            if (depth == 0) break;
+            depth--;
+        } else if (c == ',' && depth == 0) break;
+    }
+    std::string t = ln.substr(i + 1, j - i - 1);
+    size_t b = t.find_first_not_of(" \t"), e = t.find_last_not_of(" \t");
+    return b == std::string::npos ? "" : t.substr(b, e - b + 1);
 }
 
 // ¿Se puede ordenar? Números, bool, string y tuplas de ellos (en orden lexicográfico).
@@ -191,6 +223,7 @@ private:
     // !T solo puede aparecer donde se maneja: como resultado de una función que
     // devuelve !T, o como operando de try / else.
     bool pendingAllow = false, allowHere = false;
+    bool inTest = false;  // dentro de un bloque test (assert sí; load y start no)
     // Arenas cargadas en este punto del bloque init, y en cualquier parte del programa.
     std::set<Arena*> initLoaded, loadedSomewhere;
     std::set<Slot*> reportedEarly;
@@ -2449,6 +2482,19 @@ Type Sema::builtin(Expr* e) {
         }
         return Type::streamOf2(a.elem(0), b.elem(0));
     }
+    // assert(condición) y assert(condición, "mensaje"): solo en un bloque test.
+    if (n == "assert") {
+        if (!inTest) diag.error(l, M("assert solo se usa dentro de un bloque test"), M("test \"nombre\" { assert(...) }"));
+        if (!arity(1, 2)) return ERR;
+        Type c = ex(A[0].get());
+        if (!c.err() && c.k != TK::Bool) diag.error(A[0]->loc, M("assert necesita una condición bool, pero recibió ") + typeName(c));
+        if (A.size() == 2) {
+            Type m = ex(A[1].get());
+            if (!m.err() && !m.isStr()) diag.error(A[1]->loc, M("el mensaje de assert debe ser string, pero es ") + typeName(m));
+        }
+        e->srcText = assertText(e->loc);
+        return VOID;
+    }
     // Ordenar y agrupar: sort(xs), sort(xs, f), sort_by(xs, f), sort_desc(xs[, f]),
     // unique(xs), group_by(xs, f), min_by(xs, f), max_by(xs, f) y sum_by(xs, f).
     if (n == "sort" || n == "sort_by" || n == "sort_desc" || n == "unique" || n == "group_by" || n == "min_by" ||
@@ -2636,6 +2682,9 @@ void Sema::stmt(Stmt* s) {
         }
         case SK::Load:
         case SK::Unload: {
+            if (inTest)
+                diag.error(s->loc, M("un test no carga arenas ni arranca procesos"),
+                           M("prueba las fn y los valores; los procesos, con un programa y su salida esperada"));
             effects(s->loc, s->k == SK::Load ? "load" : "unload");
             std::string ak = key(s->name, s->qual, s->loc);
             if (!s->qual.empty() && ak.empty()) {
@@ -2686,6 +2735,9 @@ void Sema::stmt(Stmt* s) {
         }
         case SK::Start:
         case SK::Stop: {
+            if (inTest)
+                diag.error(s->loc, M("un test no carga arenas ni arranca procesos"),
+                           M("prueba las fn y los valores; los procesos, con un programa y su salida esperada"));
             effects(s->loc, s->k == SK::Start ? "start" : "stop");
             std::string pk = key(s->name, s->qual, s->loc);
             if (!s->qual.empty() && pk.empty()) {
@@ -3497,9 +3549,19 @@ void Sema::run() {
         pushCtx(CtxK::Init);
         ex(P.init.get());
         ctxs.pop_back();
-    } else {
+    } else if (!P.testMode && P.tests.empty()) {
         diag.warning(Loc{}, M("no hay bloque init: el programa no hará nada"),
                      M("agrega init { load MiArena  start miProceso }"));
+    }
+    // Los tests: como init, pero sin procesos y con assert.
+    std::set<std::string> testNames;
+    for (auto& t : P.tests) {
+        if (!testNames.insert(t.name).second) diag.error(t.loc, M("ya hay un test llamado \"") + t.name + "\"");
+        pushCtx(CtxK::Init);
+        inTest = true;
+        ex(t.body.get());
+        inTest = false;
+        ctxs.pop_back();
     }
 
     // Las versiones de las fn genéricas se generan como cualquier otra fn.
@@ -3525,7 +3587,7 @@ void Sema::run() {
                        M("Line lee la entrada línea por línea; Key, tecla por tecla ('") + usaL->name + M("' usa Line)"));
     }
 
-    if (P.init)
+    if (P.init && !P.testMode)
         for (auto& pr : P.procs) {
             if (!pr->started) {
                 diag.warning(pr->loc, M("el proceso '") + pr->name + M("' nunca se inicia"),

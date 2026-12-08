@@ -60,6 +60,7 @@ struct Expr {
     bool isTime = false;
     bool tupleDestr = false;            // let (a, b) = t: el acceso a t.0 que arma el parser
     Type keyTy;                         // sort_by, group_by, min_by...: el tipo de la clave
+    std::string srcText;                // assert: el texto de la condición, para el informe
     Expr(EK k, Loc l) : k(k), loc(l) {}
 };
 
@@ -234,8 +235,17 @@ struct ModInfo {
     std::map<std::string, int> imports;  // nombre con que este archivo usa otro módulo → índice
 };
 
+// test "nombre" { ... }: lo corre dunac test (run y build no lo compilan).
+struct TestDecl {
+    std::string name;
+    Loc loc;
+    ExprP body;
+};
+
 struct Program {
     std::vector<Use> uses;
+    std::vector<TestDecl> tests;    // solo los del archivo principal
+    bool testMode = false;          // dunac test: se generan los tests en vez de init
     std::vector<std::unique_ptr<StructDecl>> structs;
     std::vector<std::unique_ptr<Arena>> arenas;
     std::vector<std::unique_ptr<FnDecl>> fns;

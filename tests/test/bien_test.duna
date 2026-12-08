@@ -1,0 +1,20 @@
+// dunac test: tests que pasan, con un módulo de la biblioteca y funciones propias.
+use text
+
+fn doble(x: int) int = x * 2
+
+test "doble" {
+    assert(doble(21) == 42)
+    assert(doble(-1) < 0, "negativos")
+}
+
+test "textos" {
+    assert(text.pad_left("7", 3, "0") == "007")
+    assert(lines("a\nb\n") == ["a", "b"])
+}
+
+test "ordenar" {
+    let xs = sort([3, 1, 2])
+    assert(xs == [1, 2, 3])
+    print("se ve en el informe solo si falla")
+}
