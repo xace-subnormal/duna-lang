@@ -8,6 +8,7 @@
 #include <llvm/ExecutionEngine/Orc/ThreadSafeModule.h>
 #include <llvm/IR/LLVMContext.h>
 #include <llvm/IR/Module.h>
+#include <llvm/Support/DynamicLibrary.h>
 #include <llvm/Support/Error.h>
 #include <llvm/Support/SourceMgr.h>
 #include <llvm/Support/TargetSelect.h>
@@ -52,7 +53,8 @@ void* buscar(const char* nombre) {
 
 }  // namespace
 
-int runJit(const std::string& ir, const std::string& file, const std::vector<std::string>& args, int optLevel) {
+int runJit(const std::string& ir, const std::string& file, const std::vector<std::string>& args, int optLevel,
+           const std::vector<std::string>& libs) {
     llvm::InitializeNativeTarget();
     llvm::InitializeNativeTargetAsmPrinter();
     llvm::InitializeNativeTargetAsmParser();
@@ -65,6 +67,34 @@ int runJit(const std::string& ir, const std::string& file, const std::vector<std
     std::unique_ptr<llvm::orc::LLJIT> J = std::move(*creado);
     jit = J.get();
     llvm::orc::JITDylib& JD = J->getMainJITDylib();
+
+    // Las bibliotecas de C (-lfoo): se cargan en el proceso, donde se buscan los
+    // símbolos que el runtime no tiene.
+    for (const std::string& l : libs) {
+        std::string nombre = l.substr(2), err;
+#if defined(_WIN32)
+        std::vector<std::string> archivos{nombre + ".dll", "lib" + nombre + ".dll"};
+#elif defined(__APPLE__)
+        std::vector<std::string> archivos{"lib" + nombre + ".dylib"};
+#else
+        std::vector<std::string> archivos{"lib" + nombre + ".so"};
+#endif
+        bool cargada = false;
+        for (auto& a : archivos)
+            if (!llvm::sys::DynamicLibrary::LoadLibraryPermanently(a.c_str(), &err)) {
+                cargada = true;
+                break;
+            }
+        // Sin el .so de desarrollo (libfoo.so), la versión instalada (libfoo.so.N).
+#if !defined(_WIN32) && !defined(__APPLE__)
+        for (int v = 0; !cargada && v < 100; v++)
+            cargada = !llvm::sys::DynamicLibrary::LoadLibraryPermanently(("lib" + nombre + ".so." + std::to_string(v)).c_str(), &err);
+#endif
+        if (!cargada) {
+            fprintf(stderr, M("dunac jit: no encontré la biblioteca de C '%s'\n"), nombre.c_str());
+            return 1;
+        }
+    }
 
     // Primero el runtime de dunac; lo demás (libc, libm) se busca en el proceso.
     llvm::orc::SymbolMap rt;

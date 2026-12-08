@@ -1,0 +1,173 @@
+// Biblioteca estándar de Duna: hashes.  Uso: use hash
+// crc32 (el de zip, gzip y PNG), FNV-1a de 32 y 64 bits y SHA-256. Reciben []u8; las
+// variantes _str, un texto (sus bytes UTF-8). crc32 y fnv1a no sirven para seguridad.
+
+use hex
+
+private const mask32 = 0xffffffff
+
+// ---- CRC-32 (polinomio 0xEDB88320, reflejado) ----
+
+fn crc32(b: []u8) int = bxor(crc32_update(mask32, b), mask32)
+fn crc32_str(s: string) int = crc32(bytes(s))
+
+// Para calcularlo por partes: empieza con 4294967295 (todos los bits en 1) y al final
+// se hace bxor con 4294967295, como hace crc32
+fn crc32_update(c: int, b: []u8) int = {
+    if len(b) < 128 { fold(b, c, (acc, x) => crc_bits(bxor(acc, int(x)), 8)) } else {
+        let tabla = range(256) |> map(i => crc_bits(i, 8))
+        fold(b, c, (acc, x) => bxor(tabla[band(bxor(acc, int(x)), 255)], ushr(acc, 8)))
+    }
+}
+
+private fn crc_bits(c: int, k: int) int =
+    if k == 0 { c } else if band(c, 1) == 1 { crc_bits(bxor(ushr(c, 1), 0xedb88320), k - 1) } else { crc_bits(ushr(c, 1), k - 1) }
+
+// ---- FNV-1a ----
+
+fn fnv1a32(b: []u8) int = fold(b, 0x811c9dc5, (h, x) => band(bxor(h, int(x)) * 16777619, mask32))
+fn fnv1a64(b: []u8) int = fold(b, 0xcbf29ce484222325, (h, x) => bxor(h, int(x)) * 1099511628211)
+fn fnv1a32_str(s: string) int = fnv1a32(bytes(s))
+fn fnv1a64_str(s: string) int = fnv1a64(bytes(s))
+
+// ---- SHA-256 (FIPS 180-4) ----
+
+// Las 8 palabras de estado
+private type Estado { a: int, b: int, c: int, d: int, e: int, f: int, g: int, h: int }
+// Las próximas 16 palabras del mensaje: w0 se usa en esta ronda
+private type Ventana {
+    w0: int, w1: int, w2: int, w3: int, w4: int, w5: int, w6: int, w7: int
+    w8: int, w9: int, w10: int, w11: int, w12: int, w13: int, w14: int, w15: int
+}
+
+// Los 32 bytes del hash
+fn sha256(b: []u8) []u8 = {
+    let h = sha256_estado(b)
+    range(32) |> map(j => u8(band(ushr(palabra_de(h, j / 4), 24 - 8 * (j % 4)), 255)))
+}
+fn sha256_str(s: string) []u8 = sha256(bytes(s))
+// En hexadecimal, como sha256sum
+fn sha256_hex(b: []u8) string = hex.encode(sha256(b))
+fn sha256_hex_str(s: string) string = sha256_hex(bytes(s))
+
+private fn sha256_estado(b: []u8) Estado = {
+    let n = len(b)
+    // El mensaje, un 1, ceros hasta 56 mod 64 y el largo en bits (64 bits, big-endian)
+    let ceros = (55 - n % 64 + 64) % 64
+    let largo = range(8) |> map(i => u8(band(ushr(n * 8, 56 - 8 * i), 255)))
+    let m = b + [u8(128)] + (range(ceros) |> map(i => u8(0))) + largo
+    let inicial = Estado(1779033703, 3144134277, 1013904242, 2773480762, 1359893119, 2600822924, 528734635, 1541459225)
+    fold(range(len(m) / 64), inicial, (h, k) => sumar(h, rondas(h, ventana(m, k * 64), 0)))
+}
+
+private fn sumar(x: Estado, y: Estado) Estado = {
+    let a = Estado(band(x.a + y.a, mask32), band(x.b + y.b, mask32), band(x.c + y.c, mask32), band(x.d + y.d, mask32), 0, 0, 0, 0)
+    a with { e: band(x.e + y.e, mask32), f: band(x.f + y.f, mask32), g: band(x.g + y.g, mask32), h: band(x.h + y.h, mask32) }
+}
+
+private fn be32(m: []u8, i: int) int =
+    bor(bor(shl(int(m[i]), 24), shl(int(m[i + 1]), 16)), bor(shl(int(m[i + 2]), 8), int(m[i + 3])))
+
+private fn ventana(m: []u8, p: int) Ventana = {
+    let w = Ventana(w0: be32(m, p), w1: be32(m, p + 4), w2: be32(m, p + 8), w3: be32(m, p + 12), w4: be32(m, p + 16), w5: be32(m, p + 20))
+    let w2 = w with { w6: be32(m, p + 24), w7: be32(m, p + 28), w8: be32(m, p + 32), w9: be32(m, p + 36), w10: be32(m, p + 40) }
+    w2 with { w11: be32(m, p + 44), w12: be32(m, p + 48), w13: be32(m, p + 52), w14: be32(m, p + 56), w15: be32(m, p + 60) }
+}
+
+private fn rotr(x: int, n: int) int = band(bor(ushr(x, n), shl(x, 32 - n)), mask32)
+
+// La ronda t usa w.w0; la ventana avanza una palabra y entra la palabra t + 16
+private fn rondas(s: Estado, w: Ventana, t: int) Estado = {
+    if t == 64 { s } else {
+        let s1 = bxor(bxor(rotr(s.e, 6), rotr(s.e, 11)), rotr(s.e, 25))
+        let ch = bxor(band(s.e, s.f), band(bnot(s.e), s.g))
+        let t1 = band(s.h + s1 + ch + k(t) + w.w0, mask32)
+        let s0 = bxor(bxor(rotr(s.a, 2), rotr(s.a, 13)), rotr(s.a, 22))
+        let maj = bxor(bxor(band(s.a, s.b), band(s.a, s.c)), band(s.b, s.c))
+        let t2 = band(s0 + maj, mask32)
+        let sig0 = bxor(bxor(rotr(w.w1, 7), rotr(w.w1, 18)), ushr(w.w1, 3))
+        let sig1 = bxor(bxor(rotr(w.w14, 17), rotr(w.w14, 19)), ushr(w.w14, 10))
+        let nueva = band(sig1 + w.w9 + sig0 + w.w0, mask32)
+        let w2 = Ventana(w.w1, w.w2, w.w3, w.w4, w.w5, w.w6, w.w7, w.w8, w.w9, w.w10, w.w11, w.w12, w.w13, w.w14, w.w15, nueva)
+        rondas(Estado(band(t1 + t2, mask32), s.a, s.b, s.c, band(s.d + t1, mask32), s.e, s.f, s.g), w2, t + 1)
+    }
+}
+
+private fn palabra_de(h: Estado, i: int) int = match i {
+    0 => h.a
+    1 => h.b
+    2 => h.c
+    3 => h.d
+    4 => h.e
+    5 => h.f
+    6 => h.g
+    else => h.h
+}
+
+private fn k(t: int) int = match t {
+    0 => 1116352408
+    1 => 1899447441
+    2 => 3049323471
+    3 => 3921009573
+    4 => 961987163
+    5 => 1508970993
+    6 => 2453635748
+    7 => 2870763221
+    8 => 3624381080
+    9 => 310598401
+    10 => 607225278
+    11 => 1426881987
+    12 => 1925078388
+    13 => 2162078206
+    14 => 2614888103
+    15 => 3248222580
+    16 => 3835390401
+    17 => 4022224774
+    18 => 264347078
+    19 => 604807628
+    20 => 770255983
+    21 => 1249150122
+    22 => 1555081692
+    23 => 1996064986
+    24 => 2554220882
+    25 => 2821834349
+    26 => 2952996808
+    27 => 3210313671
+    28 => 3336571891
+    29 => 3584528711
+    30 => 113926993
+    31 => 338241895
+    32 => 666307205
+    33 => 773529912
+    34 => 1294757372
+    35 => 1396182291
+    36 => 1695183700
+    37 => 1986661051
+    38 => 2177026350
+    39 => 2456956037
+    40 => 2730485921
+    41 => 2820302411
+    42 => 3259730800
+    43 => 3345764771
+    44 => 3516065817
+    45 => 3600352804
+    46 => 4094571909
+    47 => 275423344
+    48 => 430227734
+    49 => 506948616
+    50 => 659060556
+    51 => 883997877
+    52 => 958139571
+    53 => 1322822218
+    54 => 1537002063
+    55 => 1747873779
+    56 => 1955562222
+    57 => 2024104815
+    58 => 2227730452
+    59 => 2361852424
+    60 => 2428436474
+    61 => 2756734187
+    62 => 3204031479
+    63 => 3329325298
+    else => 0
+}

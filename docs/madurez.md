@@ -129,13 +129,22 @@ sesiones de trabajo como las de este proyecto.
 - Los cuatro proyectos de referencia en `examples/`, probados en la integración
   continua.
 
-## Pendiente por falta de slices anidados
+## Pendientes del lenguaje que salieron al hacer la biblioteca
 
-`chunks(xs, n)` espera a que existan los slices de slices (`[][]T`), que hoy el
-parser no acepta (sí `[K: []T]` y structs con campos slice). Con ellos también
-faltan los tipos recursivos a través de slices y diccionarios (un `Json` con
-`Arr([]Json)`), que piden `csv` y `json`. Es un cambio grande: print, publicar,
-guardar y los eventos tienen que recorrer slices dentro de slices.
+- **Slices anidados (`[][]T`):** hoy se usa un struct con un campo slice
+  (`csv.Row { fields }`). Con ellos llegarían `chunks`, `csv.rows() ![][]string` y
+  otras funciones naturales.
+- **Tipos recursivos a través de slices y diccionarios**
+  (`enum Json { ..., Arr(items: []Json) }`): hoy `json` usa una representación
+  plana (nodos con índices).
+- **Varios slices que crecen a la vez:** `acc + [x]` crece en su lugar solo si es
+  lo último que se reservó. Un `fold` o una recursión de cola con *un* acumulador
+  slice o texto son lineales, pero con dos o más alternados se copia. Hace falta
+  capacidad propia por slice.
+- **Leer JSON directo a un struct**, generado por el compilador, como el guardado
+  de las arenas.
+- `tests/windows.sh` no aplica la línea `// entorno:` de las pruebas como
+  `run.sh`: dos pruebas de oleadas fallan en Windows por eso.
 
 ## Prioridad
 

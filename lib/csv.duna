@@ -1,0 +1,96 @@
+// Biblioteca estándar de Duna: CSV (RFC 4180).  Uso: use csv
+// Lee campos entre comillas (con "" para una comilla y saltos de línea adentro),
+// \n o \r\n entre filas, y escribe poniendo comillas solo donde hacen falta.
+//
+// Cómo lee sin recorrer carácter por carácter (todo con split, replace y join, que
+// son lineales): al partir el texto por las comillas, los trozos pares quedan fuera
+// de comillas y los impares dentro. Fuera, el separador y el salto de línea se
+// cambian por marcas (ESC F y ESC R); dentro, el texto va tal cual. Un trozo par
+// vacío entre dos impares es un "" (una comilla). Luego se parte por las marcas.
+// Un ESC del texto se guarda como ESC E y se restaura al final.
+
+// Una fila: sus campos
+type Row { fields: []string }
+
+// Una tabla con encabezado: la primera fila, y las demás
+type Table { header: []string, rows: []Row }
+
+// Las filas de un CSV separado por comas
+fn parse(texto: string) ![]Row = parse_sep(texto, ",")
+
+// Con otro separador de un carácter: ";" o "\t", por ejemplo
+fn parse_sep(texto: string, sep: string) ![]Row = {
+    let trozos = split(texto, "\"")
+    if len(sep) != 1 or sep == "\"" or sep == "\n" or sep == "\r" {
+        error("csv: el separador debe ser un carácter distinto de comilla y salto de línea, no '{sep}'")
+    } else if len(trozos) % 2 == 0 {
+        // Cantidad impar de comillas: la última abre un campo que nunca se cierra
+        let antes = trozos[:len(trozos) - 1] |> join("\"")
+        error("csv: comilla sin cerrar en la línea {len(split(antes, "\n"))}")
+    } else {
+        let marcado = range(len(trozos)) |> map(i => marcar(trozos, i, sep)) |> join("")
+        let registros = split(marcado, "\eR")
+        // Un salto de línea al final no agrega una fila vacía
+        let n = if len(registros) > 0 and registros[len(registros) - 1] == "" { len(registros) - 1 } else { len(registros) }
+        registros[:n] |> map(r => Row(split(r, "\eF") |> map(restaurar)))
+    }
+}
+
+private fn marcar(trozos: []string, i: int, sep: string) string = {
+    let t = replace(trozos[i], "\e", "\eE")
+    if i % 2 == 1 { t } else if t == "" and i > 0 and i < len(trozos) - 1 { "\"" } else {
+        replace(replace(replace(t, "\r\n", "\n"), sep, "\eF"), "\n", "\eR")
+    }
+}
+
+private fn restaurar(campo: string) string = if contains(campo, "\e") { replace(campo, "\eE", "\e") } else { campo }
+
+// La primera fila es el encabezado
+fn parse_table(texto: string) !Table = parse_table_sep(texto, ",")
+
+fn parse_table_sep(texto: string, sep: string) !Table = {
+    let filas = try parse_sep(texto, sep)
+    if len(filas) == 0 { error("csv: no hay encabezado") } else { Table(filas[0].fields, filas[1:]) }
+}
+
+// Posición de la columna, o -1
+fn index(t: Table, nombre: string) int = posicion(t.header, nombre, 0)
+private fn posicion(xs: []string, x: string, i: int) int =
+    if i >= len(xs) { -1 } else if xs[i] == x { i } else { posicion(xs, x, i + 1) }
+
+// Toda una columna (en las filas cortas, "")
+fn column(t: Table, nombre: string) ![]string = {
+    let i = index(t, nombre)
+    if i < 0 { error("csv: no hay columna \"{nombre}\"") } else { t.rows |> map(r => if i < len(r.fields) { r.fields[i] } else { "" }) }
+}
+
+// El campo de una fila por el nombre de su columna
+fn field(t: Table, fila: Row, nombre: string) !string = {
+    let i = index(t, nombre)
+    if i < 0 { error("csv: no hay columna \"{nombre}\"") } else if i >= len(fila.fields) {
+        error("csv: la fila tiene {len(fila.fields)} campos y falta \"{nombre}\"")
+    } else { fila.fields[i] }
+}
+
+// Una fila como diccionario columna → valor (las columnas que faltan en la fila no aparecen)
+fn to_map(t: Table, fila: Row) [string: string] = {
+    let vacio: [string: string] = [:]
+    fold(range(min(len(t.header), len(fila.fields))), vacio, (m, i) => m with [t.header[i]: fila.fields[i]])
+}
+
+// ---- escribir ----
+
+// Entre comillas si tiene el separador, comillas o saltos de línea
+fn quote(campo: string) string = quote_sep(campo, ",")
+fn quote_sep(campo: string, sep: string) string = {
+    if contains(campo, sep) or contains(campo, "\"") or contains(campo, "\n") or contains(campo, "\r") {
+        "\"" + replace(campo, "\"", "\"\"") + "\""
+    } else { campo }
+}
+
+// El texto CSV de las filas, cada una terminada en \n
+fn format(filas: []Row) string = format_sep(filas, ",")
+fn format_sep(filas: []Row, sep: string) string =
+    filas |> map(f => (f.fields |> map(c => quote_sep(c, sep)) |> join(sep)) + "\n") |> join("")
+
+fn format_table(t: Table) string = format([Row(t.header)] + t.rows)

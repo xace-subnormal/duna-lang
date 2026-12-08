@@ -319,6 +319,9 @@ static void plan(Program& P) {
 }
 
 // Lexer, parser (con los módulos de use) y análisis. Los errores quedan en diag.
+// Las bibliotecas de C que piden los paquetes usados (libs en su duna.toml).
+static std::vector<std::string> libsDePaquetes;
+
 static Program frontend(const std::string& file, const std::string& src) {
     Program P;
     try {
@@ -347,6 +350,9 @@ static Program frontend(const std::string& file, const std::string& src) {
                 }
                 path = R.file;
                 pkgName = R.name;
+                for (auto& l : R.libs)
+                    if (std::find(libsDePaquetes.begin(), libsDePaquetes.end(), "-l" + l) == libsDePaquetes.end())
+                        libsDePaquetes.push_back("-l" + l);
             } else {
                 path = sys::isAbsolute(u.path) ? u.path : dir + "/" + u.path;
             }
@@ -550,7 +556,8 @@ static int realMain(int argc, char** argv) {
 
     if (cmd == "jit") {
         if (tsan || !targetTriple.empty()) return usage();
-        return runJit(backend(ir, opt, ""), file, progArgs, opt);
+        for (auto& l : libsDePaquetes) libs.push_back(l);
+        return runJit(backend(ir, opt, ""), file, progArgs, opt, libs);
     }
 
     std::string obj = tempPath(".o");
@@ -578,6 +585,7 @@ static int realMain(int argc, char** argv) {
     }
     std::vector<std::string> link{cc, obj, rt, "-o", out};
     for (auto& l : libs) link.push_back(l);
+    for (auto& l : libsDePaquetes) link.push_back(l);
     link.push_back("-lm");
     link.push_back("-pthread");
     // La ventana carga SDL3 con dlopen (en glibc anterior a 2.34 está en libdl).

@@ -1,0 +1,11 @@
+// lib/path.duna: join, join_all, base, dir, ext y stem.
+use path
+
+init {
+    print(path.join("datos", "a.txt"), path.join("datos/", "a.txt"), path.join("", "a"), path.join("a", ""))
+    print(path.join("a", "/abs"), path.join_all(["a", "b", "c.txt"]))
+    print(path.base("datos/a.txt"), path.base("datos/"), path.base("a.txt"), path.base("/"), path.base(""))
+    print(path.dir("datos/a.txt"), path.dir("a.txt"), path.dir("/a"), path.dir("a/b//c"), path.dir("datos/"))
+    print(path.ext("foto.png"), path.ext("a/b.tar.gz"), "[" + path.ext("README") + "]", "[" + path.ext(".bashrc") + "]")
+    print(path.stem("datos/foto.png"), path.stem("README"), path.base("c:\\juegos\\save.dat"), path.ext("año.ñu"))
+}

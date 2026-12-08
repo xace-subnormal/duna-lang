@@ -844,3 +844,6 @@
 {"int, string o una tupla de ellos", "int, string or a tuple of them"},
 {"números, bool, string o tuplas de ellos", "numbers, bool, string or tuples of them"},
 {"ordena por una clave: sort_by(xs, x => x.campo)", "sort by a key: sort_by(xs, x => x.field)"},
+{"' pide una biblioteca de C con un nombre no válido: '", "' asks for a C library with an invalid name: '"},
+{"en libs van nombres como \"sqlite3\" o \"z\", separados por espacios", "libs holds names like \"sqlite3\" or \"z\", separated by spaces"},
+{"dunac jit: no encontré la biblioteca de C '%s'\n", "dunac jit: C library '%s' not found\n"},

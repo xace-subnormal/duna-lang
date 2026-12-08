@@ -1,0 +1,157 @@
+// Biblioteca estándar de Duna: números al azar con semilla.  Uso: use random
+// PCG32 (XSH-RR, de M. O'Neill): 64 bits de estado, salidas de 32 bits. Es puro: cada
+// función recibe el generador y devuelve el valor y el generador siguiente.
+//
+//     let r = random.seed(42)
+//     let (x, r2) = random.int(r, 1, 6)
+//     let (y, r3) = random.float(r2)
+//
+// La misma semilla da siempre la misma secuencia. No sirve para criptografía.
+// Dentro de este módulo, int, float y split son las funciones incluidas: las propias
+// se llaman entero, real01 y derivar.
+
+type Rng { state: int, inc: int }
+
+private const mult = 6364136223846793005
+private const mask32 = 0xffffffff
+
+private fn paso(r: Rng) Rng = r with { state: r.state * mult + r.inc }
+
+// Un generador con semilla y número de secuencia (como pcg32_srandom): dos secuencias
+// distintas con la misma semilla dan números independientes
+fn seed_stream(semilla: int, secuencia: int) Rng = {
+    let r = paso(Rng(0, bor(shl(secuencia, 1), 1)))
+    paso(r with { state: r.state + semilla })
+}
+
+fn seed(semilla: int) Rng = seed_stream(semilla, 54)
+
+// Un entero de 32 bits sin signo, de 0 a 4294967295
+fn next(r: Rng) (int, Rng) = {
+    let viejo = r.state
+    let x = band(ushr(bxor(ushr(viejo, 18), viejo), 27), mask32)
+    let rot = ushr(viejo, 59)
+    (band(bor(ushr(x, rot), shl(x, band(-rot, 31))), mask32), paso(r))
+}
+
+// 64 bits (dos salidas de 32): cualquier int
+fn next64(r: Rng) (int, Rng) = {
+    let (alto, r2) = next(r)
+    let (bajo, r3) = next(r2)
+    (bor(shl(alto, 32), bajo), r3)
+}
+
+// Un entero de a a b, los dos incluidos, sin sesgo
+fn int(r: Rng, a: int, b: int) (int, Rng) = entero(r, a, b)
+private fn entero(r: Rng, a: int, b: int) (int, Rng) = {
+    if b < a { entero(r, b, a) } else {
+        let n = b - a + 1
+        if n <= 0 {
+            // El rango cubre todos los int (o casi): cualquier valor de 64 bits sirve si cae dentro
+            let (x, r2) = next64(r)
+            if x >= a and x <= b { (x, r2) } else { entero(r2, a, b) }
+        } else if n <= mask32 + 1 {
+            // Como pcg32_boundedrand: se descartan los valores bajos que darían sesgo
+            let (x, r2) = menor_que(r, n, (mask32 + 1 - n) % n)
+            (a + x, r2)
+        } else {
+            let (x, r2) = con_mascara(r, n - 1, mascara(n - 1, 1))
+            (a + x, r2)
+        }
+    }
+}
+
+private fn menor_que(r: Rng, n: int, umbral: int) (int, Rng) = {
+    let (x, r2) = next(r)
+    if x >= umbral { (x % n, r2) } else { menor_que(r2, n, umbral) }
+}
+
+// La menor máscara 2^k - 1 que cubre a m
+private fn mascara(m: int, k: int) int = if k >= m { k } else { mascara(m, k * 2 + 1) }
+
+private fn con_mascara(r: Rng, m: int, k: int) (int, Rng) = {
+    let (x, r2) = next64(r)
+    let y = band(x, k)
+    if y <= m { (y, r2) } else { con_mascara(r2, m, k) }
+}
+
+// Un real en [0, 1), con 53 bits de azar
+fn float(r: Rng) (float, Rng) = real01(r)
+private fn real01(r: Rng) (float, Rng) = {
+    let (x, r2) = next64(r)
+    (float(ushr(x, 11)) * (1.0 / 9007199254740992.0), r2)
+}
+
+// Un real en [a, b)
+fn float_in(r: Rng, a: float, b: float) (float, Rng) = {
+    let (x, r2) = real01(r)
+    (a + (b - a) * x, r2)
+}
+
+// true con probabilidad p
+fn chance(r: Rng, p: float) (bool, Rng) = {
+    let (x, r2) = real01(r)
+    (x < p, r2)
+}
+
+fn bool(r: Rng) (bool, Rng) = {
+    let (x, r2) = next(r)
+    (band(x, 1) == 1, r2)
+}
+
+// Un elemento al azar (xs no puede estar vacío)
+fn pick[T](r: Rng, xs: []T) (T, Rng) = {
+    let (i, r2) = entero(r, 0, len(xs) - 1)
+    (xs[i], r2)
+}
+
+// Los elementos en un orden al azar, todos los órdenes con la misma probabilidad, y el
+// generador siguiente. Cada elemento recibe un bit al azar: los de 0 van antes que los
+// de 1 y cada grupo se mezcla igual, por separado (como ordenar por claves al azar
+// de infinitos bits). Toma O(n log n) en promedio y no modifica xs.
+fn shuffle[T](r: Rng, xs: []T) ([]T, Rng) = (mezclar_slice(r, xs), advance(r, 1))
+
+private fn mezclar_slice[T](r: Rng, xs: []T) []T = {
+    if len(xs) <= 1 { xs } else {
+        let bits = range(len(xs)) |> map(j => band(next(derivar(r, j)).0, 1))
+        let ceros = range(len(xs)) |> filter(j => bits[j] == 0) |> map(j => xs[j])
+        let unos = range(len(xs)) |> filter(j => bits[j] == 1) |> map(j => xs[j])
+        mezclar_slice(derivar(r, -1), ceros) + mezclar_slice(derivar(r, -2), unos)
+    }
+}
+
+// Salta k pasos de una vez, en O(log k) (como pcg32_advance)
+fn advance(r: Rng, k: int) Rng = {
+    let (m, s) = saltar(mult, r.inc, k, 1, 0)
+    r with { state: m * r.state + s }
+}
+private fn saltar(m: int, c: int, k: int, am: int, ac: int) (int, int) = {
+    if k == 0 { (am, ac) } else if band(k, 1) == 1 {
+        saltar(m * m, (m + 1) * c, ushr(k, 1), am * m, ac * m + c)
+    } else { saltar(m * m, (m + 1) * c, ushr(k, 1), am, ac) }
+}
+
+// Un generador independiente para la posición i, sin avanzar r: sirve para llenar
+// slices con map (y en paralelo), donde cada elemento usa split(r, i)
+fn split(r: Rng, i: int) Rng = derivar(r, i)
+private fn derivar(r: Rng, i: int) Rng = {
+    let a = mezclar(bxor(r.state, mezclar(i)))
+    let b = mezclar(a + r.inc)
+    seed_stream(a, b)
+}
+
+// SplitMix64: mezcla los bits de un entero
+private fn mezclar(z0: int) int = {
+    let z1 = z0 + -7046029254386353131
+    let z2 = bxor(z1, ushr(z1, 30)) * -4658895280553007687
+    let z3 = bxor(z2, ushr(z2, 27)) * -7723592293110705685
+    bxor(z3, ushr(z3, 31))
+}
+
+// n enteros de a a b, y el generador siguiente
+fn ints(r: Rng, n: int, a: int, b: int) ([]int, Rng) =
+    (range(n) |> map(i => entero(derivar(r, i), a, b).0), advance(r, 1))
+
+// n reales en [0, 1)
+fn floats(r: Rng, n: int) ([]float, Rng) =
+    (range(n) |> map(i => real01(derivar(r, i)).0), advance(r, 1))

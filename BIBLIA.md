@@ -226,7 +226,10 @@ privado de su módulo»). Un enum privado tiene sus variantes privadas, y una ar
 privada, sus datos. `private` no es palabra clave: solo cuenta delante de una
 declaración. Las funciones
 incluidas (`print`, `len`...), los datos del sistema (`Key`, `Screen`...) y sus
-tipos (`Mesh`, `FrameInfo`...) no llevan prefijo. En un `match`, las variantes de un
+tipos (`Mesh`, `FrameInfo`...) no llevan prefijo. Una `fn` de un módulo puede
+llamarse como una función incluida (`path.join`); desde afuera se llama con prefijo,
+y dentro del módulo el nombre sin prefijo sigue siendo la incluida (para usar la
+propia ahí, dale también otro nombre). En el programa principal no se puede. En un `match`, las variantes de un
 enum de otro módulo se pueden escribir sin prefijo. Cada archivo se carga una sola
 vez aunque varios lo usen, y los errores señalan el archivo donde ocurren. Un
 módulo puede declarar tipos, constantes, arenas, `fn` y procesos, pero no `init`.
@@ -252,6 +255,12 @@ version = "v0.1.0"
 [replace]                               # opcional: una copia local
 "github.com/ana/json" = "../json"
 ```
+
+Un paquete que usa una biblioteca de C (con `extern fn`) la declara en el
+`[package]` de su `duna.toml`, con nombres separados por espacios:
+`libs = "sqlite3 z"`. Quien lo usa no tiene que pasar `-lsqlite3`: `dunac build`
+y `run` la enlazan, y `dunac jit` la carga (también con los `-l` de la línea de
+comandos). Solo se aceptan nombres simples, no opciones del enlazador.
 
 Cada versión de `[deps]` es la **mínima** que se pide: de cada paquete (también
 de los que piden los paquetes) se elige la mayor de las versiones pedidas, como
@@ -280,7 +289,12 @@ Descarga con `git` (`https://<ruta>`; `DUNA_REPOS` cambia la base, por ejemplo
 | `math` | `pi`, `tau`, `clamp`, `clamp_int`, `lerp`, `sign`, `radians`, `degrees`, `pow`, `pow_int`, `gcd`, `lcm`, `factorial`, `is_prime`, `mean` |
 | `lists` | para slices de cualquier tipo (genéricas): `all`, `any`, `count_if`, `position`, `index_of`, `has`, `reverse`, `take`, `skip`, `step_range` |
 | `text` | `repeat`, `pad_left`, `pad_right`, `capitalize`, `count_of`, `reverse_text`, `words` |
+| `base64`, `hex` | codificar y decodificar bytes y textos: ver [Biblioteca estándar](#biblioteca-estándar) |
+| `csv` | leer y escribir CSV: ver [Biblioteca estándar](#biblioteca-estándar) |
+| `hash` | `crc32`, FNV-1a y SHA-256: ver [Biblioteca estándar](#biblioteca-estándar) |
+| `random` | números al azar con semilla (PCG32): ver [Biblioteca estándar](#biblioteca-estándar) |
 | `time` | fechas y calendario en UTC: ver [Biblioteca estándar](#biblioteca-estándar) |
+| `path` | rutas, sin tocar el disco: `join` (`path.join("datos", "a.txt")` es `"datos/a.txt"`; si la segunda es absoluta, gana), `join_all`, `base` (`"a.txt"`), `dir` (`"datos"`, o `"."` si no hay carpeta), `ext` (`".txt"`, con el punto; `".bashrc"` no tiene), `stem` (`"a"`), `is_abs`. Une con `/` y acepta `\` al leer |
 
 **Constantes:** `const nombre = valor` o `const nombre: tipo = valor`, fuera de
 las funciones. Se usan sin paréntesis en funciones, procesos, `init` y valores
@@ -551,6 +565,110 @@ que no tiene signo, `shr` y `ushr` son iguales. Un hash FNV-1a de 32 bits:
 
 Módulos escritos en Duna (en `lib/`), puros y portables. Se usan con `use nombre`;
 las funciones que pueden fallar devuelven `!T`, con un mensaje que dice qué falló.
+
+### base64 y hex
+
+```
+use base64
+use hex
+base64.encode_str("hola")                  // "aG9sYQ=="
+let b = try base64.decode("aG9sYQ==")      // []u8
+hex.encode(b)                              // "686f6c61"
+hex.format_fixed(255, 4)                   // "00ff"
+```
+
+| Función | Resultado |
+|---|---|
+| `base64.encode(b)`, `base64.encode_str(s)` | `[]u8` o texto (sus bytes UTF-8) a base64, con relleno `=` |
+| `base64.decode(s)`, `base64.decode_str(s)` | `![]u8` o `!string`; acepta texto con o sin relleno y con saltos de línea o espacios en el medio. El error dice qué carácter y en qué byte, o que el largo no sirve |
+| `base64.encode_url`, `decode_url` (y `_str`) | el alfabeto para URLs y nombres de archivo (`-` y `_` en lugar de `+` y `/`), sin relleno |
+| `hex.encode(b)`, `hex.encode_upper(b)`, `hex.encode_str(s)` | dos dígitos por byte |
+| `hex.decode(s)`, `hex.decode_str(s)` | `![]u8` o `!string`; minúsculas o mayúsculas |
+| `hex.format_int(n)`, `hex.format_fixed(n, dígitos)` | un `int` en hexadecimal (sin signo: `-1` es `ffffffffffffffff`), o sus últimos dígitos con ceros a la izquierda |
+| `hex.parse_int(s)` | `!int`, con o sin `0x`, hasta 16 dígitos |
+
+Todo es lineal: cada carácter de salida se calcula por su posición con `map`, y el
+texto se arma de una vez desde sus bytes (10 MB ida y vuelta en base64 y hex, en
+unos 0,3 s).
+
+### csv
+
+CSV según el RFC 4180: campos entre comillas (con `""` para una comilla y saltos de
+línea adentro), filas separadas por `\n` o `\r\n`, y comillas al escribir solo donde
+hacen falta. Una fila es `csv.Row { fields: []string }`, y una tabla con
+encabezado, `csv.Table { header: []string, rows: []Row }`.
+
+```
+use csv
+let t = try csv.parse_table(read_file("notas.csv") else "")
+let nombres = try csv.column(t, "nombre")
+let nota = try csv.field(t, t.rows[0], "nota")
+write_file("salida.csv", csv.format(filas))
+```
+
+| Función | Resultado |
+|---|---|
+| `parse(texto)`, `parse_sep(texto, ";")` | `![]Row`; falla si una comilla no se cierra (con la línea) o si el separador no sirve. Un salto de línea al final no agrega una fila |
+| `parse_table(texto)`, `parse_table_sep(texto, sep)` | `!Table`: la primera fila es el encabezado |
+| `index(t, columna)` | la posición de la columna, o -1 |
+| `column(t, columna)` | `![]string`: toda la columna (en las filas cortas, `""`) |
+| `field(t, fila, columna)` | `!string`: un campo por el nombre de su columna |
+| `to_map(t, fila)` | la fila como `[string: string]` |
+| `format(filas)`, `format_sep(filas, sep)`, `format_table(t)` | el texto CSV, cada fila terminada en `\n` |
+| `quote(campo)`, `quote_sep(campo, sep)` | el campo entre comillas si tiene el separador, comillas o saltos de línea |
+
+Lee sin recorrer el texto carácter por carácter: lo parte por las comillas (los
+trozos impares quedan dentro de comillas), marca separadores y saltos de línea en
+los trozos de afuera y parte por las marcas, todo con `split`, `replace` y `join`,
+que son lineales: 15 MB leídos y vueltos a escribir en ~0,6 s. Da las mismas filas que
+el módulo `csv` de Python.
+
+### hash
+
+| Función | Resultado |
+|---|---|
+| `crc32(b)`, `crc32_str(s)` | el CRC-32 de zip, gzip y PNG, como `int` de 0 a 4294967295 |
+| `crc32_update(c, b)` | por partes: empieza con `4294967295` y al final `bxor(c, 4294967295)` |
+| `fnv1a32(b)`, `fnv1a64(b)` (y `_str`) | FNV-1a de 32 y 64 bits (el de 64 puede ser negativo: son sus 64 bits) |
+| `sha256(b)`, `sha256_str(s)` | los 32 bytes del SHA-256 |
+| `sha256_hex(b)`, `sha256_hex_str(s)` | en hexadecimal, como `sha256sum` |
+
+Dan lo mismo que `zlib.crc32` y `hashlib.sha256` de Python. SHA-256 lleva el estado
+y la ventana de 16 palabras en structs, sin slices: 10 MB en unos 0,1 s (con crc32
+y FNV-1a). `crc32` y FNV-1a no sirven para seguridad.
+
+### random
+
+Números al azar con semilla: PCG32 (XSH-RR, de M. O'Neill), con 64 bits de estado.
+Es puro: cada función recibe el generador (`random.Rng`) y devuelve el valor y el
+generador siguiente, así que la misma semilla da siempre la misma secuencia (sirve
+para repeticiones, pruebas y mundos generados). No sirve para criptografía.
+
+```
+use random
+let r = random.seed(42)
+let (dado, r2) = random.int(r, 1, 6)
+let (x, r3) = random.float(r2)                     // en [0, 1)
+let (carta, r4) = random.pick(r3, ["oro", "copa", "espada", "basto"])
+let (mazo, r5) = random.shuffle(r4, cartas)
+let (tiradas, r6) = random.ints(r5, 1000, 1, 6)    // 1000 dados, en paralelo
+```
+
+| Función | Resultado |
+|---|---|
+| `seed(n)`, `seed_stream(n, secuencia)` | un generador; dos secuencias con la misma semilla son independientes |
+| `next(r)` | `(int, Rng)`: 32 bits sin signo, de 0 a 4294967295 (los de la implementación de referencia) |
+| `next64(r)` | 64 bits: cualquier `int` |
+| `int(r, a, b)` | de `a` a `b`, los dos incluidos, sin sesgo (también rangos de más de 32 bits) |
+| `float(r)`, `float_in(r, a, b)` | real en `[0, 1)` con 53 bits de azar, o en `[a, b)` |
+| `bool(r)`, `chance(r, p)` | `true` con probabilidad 1/2, o `p` |
+| `pick(r, xs)` | un elemento (genérica; `xs` no puede estar vacío) |
+| `shuffle(r, xs)` | los elementos en un orden al azar, todos con la misma probabilidad, en O(n log n) (genérica) |
+| `ints(r, n, a, b)`, `floats(r, n)` | n valores; cada posición usa su propio generador, así que se arman con `map` y en paralelo |
+| `split(r, i)` | un generador independiente para la posición `i`, sin avanzar `r`: para llenar slices con `map` |
+| `advance(r, k)` | salta `k` pasos en O(log k) |
+
+La semilla del sistema (distinta en cada corrida) será un dato del sistema, `Random`.
 
 ### time
 

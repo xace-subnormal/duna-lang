@@ -676,12 +676,25 @@ Resolved resolve(const std::string& fromFile, const std::string& usePath) {
         }
     }
     std::string rest = usePath.substr(mod.size());
+    Manifest m;
+    std::string err;
+    bool conManifiesto = fs::exists(fs::path(dir) / "duna.toml", ec) && readManifest(fs::path(dir) / "duna.toml", m, err);
+    // Las bibliotecas de C: solo nombres simples (un paquete es código de otros: que no
+    // pueda pasarle opciones al enlazador).
+    std::istringstream libs(conManifiesto ? get(m.package, "libs") : "");
+    for (std::string l; libs >> l;) {
+        bool ok = !l.empty() && l[0] != '-';
+        for (char c : l) ok = ok && (isalnum((unsigned char)c) || strchr("_.+-", c));
+        if (!ok) {
+            R.error = M("el paquete '") + mod + M("' pide una biblioteca de C con un nombre no válido: '") + l + "'";
+            R.hint = M("en libs van nombres como \"sqlite3\" o \"z\", separados por espacios");
+            return R;
+        }
+        R.libs.push_back(l);
+    }
     if (rest.empty()) {
         // La entrada del paquete: <name>.duna, con el name de su duna.toml.
-        Manifest m;
-        std::string err;
-        if (fs::exists(fs::path(dir) / "duna.toml", ec) && readManifest(fs::path(dir) / "duna.toml", m, err))
-            R.name = get(m.package, "name");
+        if (conManifiesto) R.name = get(m.package, "name");
         if (R.name.empty()) R.name = segments(mod).back();
         R.name = identOf(R.name);
         R.file = dir + "/" + R.name + ".duna";

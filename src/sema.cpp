@@ -70,7 +70,9 @@ bool assignable(const Type& from, const Type& to) {
     return v == to || (to.fallible && v == to.base());
 }
 
-// Expresiones que nunca producen un valor porque cortan la ejecución: error("...").
+}  // namespace
+
+// (Fuera del espacio anónimo: codegen también la usa.) Expresiones que nunca producen un valor porque cortan la ejecución: error("...").
 bool isNever(const Expr* e) {
     if (e->k == EK::Call) return e->s == "error" && !e->fn && !e->st;
     if (e->k == EK::Block)
@@ -78,6 +80,8 @@ bool isNever(const Expr* e) {
     if (e->k == EK::If) return e->a.size() == 3 && isNever(e->a[1].get()) && isNever(e->a[2].get());
     return false;
 }
+
+namespace {
 
 // Cómo se escribe el valor cero de un tipo (para sugerencias).
 std::string zeroText(const Type& t) {
@@ -3388,7 +3392,9 @@ void Sema::run() {
     }
     for (auto& F : P.fns) {
         std::string plain = F->name.substr(own("", F->loc).size());
-        if (BUILTINS.count(plain))
+        // En un módulo sí se puede (path.join): desde afuera se llama con prefijo, y
+        // dentro del módulo el nombre sin prefijo sigue siendo la función incluida.
+        if (BUILTINS.count(plain) && F->name == plain)
             diag.error(F->loc, "'" + F->name + M("' ya es una función de la biblioteca estándar"), M("elige otro nombre"));
         else if (structs.count(F->name))
             diag.error(F->loc, "'" + F->name + M("' ya es un tipo"), M("elige otro nombre para la función"));
