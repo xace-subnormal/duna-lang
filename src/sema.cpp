@@ -3580,6 +3580,57 @@ void Sema::run() {
 
     for (auto& F : P.fns) checkFn(F.get());
     for (auto& pr : P.procs) checkProcess(pr.get());
+    // Un proceso que llama (también de forma indirecta) a una fn con unsafe o extern
+    // corre solo, como si tuviera el unsafe adentro: el código de C no se llama desde
+    // dos hilos a la vez. Un proceso de fondo no puede llamarla.
+    {
+        std::map<const FnDecl*, int> estado;  // 0 sin ver, 1 viendo, 2 no usa, 3 usa
+        std::function<bool(const FnDecl*)> usaC;
+        std::function<const FnDecl*(const Expr*)> buscar = [&](const Expr* e) -> const FnDecl* {
+            if (!e) return nullptr;
+            if (e->k == EK::Block && e->isUnsafe) return nullptr;  // lo marca quien lo contiene
+            if (e->fn && usaC(e->fn)) return e->fn;
+            for (auto& x : e->a)
+                if (auto f = buscar(x.get())) return f;
+            for (auto& s : e->stmts) {
+                if (auto f = buscar(s->e.get())) return f;
+                if (auto f = buscar(s->target.get())) return f;
+            }
+            for (auto& pt : e->pats)
+                if (auto f = buscar(pt.lit.get())) return f;
+            return nullptr;
+        };
+        std::function<bool(const Expr*)> tieneUnsafe = [&](const Expr* e) {
+            if (!e) return false;
+            if (e->k == EK::Block && e->isUnsafe) return true;
+            for (auto& x : e->a)
+                if (tieneUnsafe(x.get())) return true;
+            for (auto& s : e->stmts)
+                if (tieneUnsafe(s->e.get()) || tieneUnsafe(s->target.get())) return true;
+            return false;
+        };
+        usaC = [&](const FnDecl* f) {
+            int& st = estado[f];
+            if (st == 1) return false;  // recursión: lo decide la primera llamada
+            if (st >= 2) return st == 3;
+            st = 1;
+            bool usa = f->isExtern || tieneUnsafe(f->body.get()) || buscar(f->body.get()) != nullptr;
+            estado[f] = usa ? 3 : 2;
+            return usa;
+        };
+        for (auto& pr : P.procs) {
+            const FnDecl* f = buscar(pr->body.get());
+            for (auto& tr : pr->triggers)
+                if (!f) f = buscar(tr.cond.get());
+            if (!f) continue;
+            std::string nombre = f->genericOf ? f->genericOf->name : f->name;
+            if (pr->background)
+                diag.error(pr->bgLoc, M("un proceso de fondo no puede llamar a '") + nombre + M("', que usa unsafe"),
+                           M("no se puede saber qué toca el código de C desde otro hilo"));
+            else if (pr->exclusive.empty())
+                pr->exclusive = M("llama a '") + nombre + M("', que usa unsafe");
+        }
+    }
     checkBackground();
 
     if (P.init) {

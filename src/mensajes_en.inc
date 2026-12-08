@@ -873,3 +873,6 @@
 {"se esperaba '{' después del nombre del test", "expected '{' after the name of the test"},
 {"por ejemplo: test \"suma\" { assert(1 + 1 == 2) }", "for example: test \"sum\" { assert(1 + 1 == 2) }"},
 {"línea ", "line "},
+{"un proceso de fondo no puede llamar a '", "a background process cannot call '"},
+{"', que usa unsafe", "', which uses unsafe"},
+{"llama a '", "calls '"},

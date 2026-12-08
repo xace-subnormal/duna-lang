@@ -1,0 +1,29 @@
+// Un proceso que llama (también de forma indirecta) a una fn con unsafe corre solo.
+extern fn abs(x: i32) i32
+fn c_abs(x: int) int = int(unsafe { abs(i32(x)) })
+fn indirecta(x: int) int = c_abs(x) + 1
+fn pura(x: int) int = x * 2
+arena E {
+    data A: int = 0
+    data B: int = 0
+    data C: int = 0
+}
+process p1
+    on start
+    write A
+= indirecta(-3)
+process p2
+    on start
+    write B
+= pura(4)
+process p3
+    on start
+    write C
+= range(3) |> map(c_abs) |> sum
+init {
+    load E
+    start p1
+    start p2
+    start p3
+    print("listo")
+}

@@ -69,6 +69,14 @@ done
 n=$($DUNAC ir tests/programas/paralelo_extern.duna 2>&1 | grep -c 'call void @duna_parallel_for')
 if [ "$n" = 1 ]; then pass; else bad "paralelo_extern: repartos en el IR" "$n"; fi
 
+# Un proceso que llama a una fn con unsafe (también indirecta) corre solo; uno puro, no.
+out=$($DUNAC plan tests/programas/unsafe_indirecto.duna 2>&1)
+case "$out" in
+    *"calls 'indirecta', which uses unsafe"*"calls 'c_abs', which uses unsafe"*)
+        if echo "$out" | grep -A1 "^  p2 " | grep -q "runs alone\|corre solo"; then bad "plan unsafe_indirecto (p2)" "$out"; else pass; fi ;;
+    *) bad "plan unsafe_indirecto" "$out" ;;
+esac
+
 # dunac plan avisa cuando un load despierta a un proceso que va antes en el plan.
 out=$($DUNAC plan tests/programas/oleada_pasada.duna 2>&1)
 case "$out" in

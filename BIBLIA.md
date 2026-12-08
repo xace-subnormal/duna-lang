@@ -1171,7 +1171,11 @@ fn rapido(xs: []float, i: int) float = unsafe { xs[i] }  // sin comprobar rangos
   principal. `dunac run examples/cripta/cripta.duna -lSDL2` (o `-- bench` para
   medir sin ventana). Para gráficos ya no hace falta: ver [Gráficos](#gráficos).
 - **`unsafe { ... }`:** dentro no se comprueban índices ni divisiones entre cero,
-  y se pueden llamar funciones extern. Un proceso que usa `unsafe` corre solo.
+  y se pueden llamar funciones extern. Un proceso que usa `unsafe` corre solo, y
+  también uno que llama (directa o indirectamente) a una `fn` con `unsafe` o a un
+  `extern fn`: así el código de C nunca se llama desde dos hilos a la vez (`dunac
+  plan` muestra el motivo). Por lo mismo, un proceso de fondo no puede llamarlas, y
+  una tubería grande que las llama no se reparte entre hilos.
 - **Punteros crudos** (`*T`), solo dentro de `unsafe`:
 
   ```
