@@ -1,0 +1,50 @@
+// Tipos recursivos en una arena: se cargan de un archivo (los campos que sobran se
+// ignoran), se publican (copia profunda), viajan por each y van y vuelven por un
+// archivo.
+type Nodo { nombre: string, hijos: []Nodo }
+type Json {
+    Null
+    Num(v: float)
+    Str(s: string)
+    Arr(items: []Json)
+    Obj(campos: [string: Json])
+}
+
+arena Datos {
+    data Raiz:    Nodo = Nodo()
+    data Config:  Json = Null
+    data Nuevos:  []Nodo = []
+    data Vueltas: int = 0
+}
+process crecer
+    on     tick(1ms)
+    update Raiz, Config, Vueltas
+    write  Nuevos
+= {
+    let n = Nodo("n{Vueltas}", [Nodo("h{Vueltas}", [])])
+    Raiz = Raiz with { hijos: Raiz.hijos + [n] }
+    Config = Arr([Config, Num(float(Vueltas))])
+    Nuevos = [n]
+    Vueltas = Vueltas + 1
+    if Vueltas == 2 { stop crecer }
+}
+process ver
+    on   each(Nuevos)
+    read Nuevos, Raiz, Config, Vueltas
+= if len(Nuevos) > 0 {
+    print(Nuevos, len(Raiz.hijos))
+    if Vueltas == 2 {
+        unload Datos to "build/prueba_recursivos.txt"
+        load Datos from "build/prueba_recursivos.txt"
+        print(Raiz)
+        print(Config)
+        exit()
+    }
+}
+init {
+    load Datos from "tests/programas/recursivos_arena.datos"
+    print(Raiz)
+    print(Config)
+    start crecer
+    start ver
+}

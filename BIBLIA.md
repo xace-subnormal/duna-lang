@@ -220,6 +220,28 @@ bool) o `else`. El compilador exige cubrir todas las variantes de un enum (o pon
 `else`), y `else` con números y strings. Los enums se pueden comparar con `==`,
 guardar en datos y slices, enviar por `each` y guardar en archivos.
 
+**Tipos recursivos:** un struct o un enum puede contenerse a sí mismo a través de
+un slice o de un diccionario, que pueden estar vacíos:
+
+```
+type Nodo { nombre: string, hijos: []Nodo }
+type Json {
+    Null
+    Num(v: float)
+    Arr(items: []Json)
+    Obj(campos: [string: Json])
+}
+fn contar(n: Nodo) int = 1 + (n.hijos |> map(h => contar(h)) |> sum)
+```
+
+Se usan como cualquier otro tipo: `print`, `==`, `with`, `match`, datos, `each`,
+archivos y genéricos (`type Arbol[T] { v: T, hijos: []Arbol[T] }`). Directamente
+(`type Nodo { siguiente: Nodo }`, una variante que guarda su propio enum, o `A`
+dentro de `B` y `B` dentro de `A`) es un error: ocuparía memoria sin fin. Por
+dentro, imprimir, comparar y copiar un valor así son funciones que se llaman a sí
+mismas, y en el formato de los archivos el tipo se describe con referencias hacia
+atrás.
+
 **Módulos, al estilo de Go:** cada archivo es un módulo. `use "geometria.duna"`
 usa otro archivo (la ruta es relativa al archivo que lo usa) y `use math`, un
 módulo de la biblioteca estándar (`lib/`, o la carpeta de `DUNA_LIB`). Lo que

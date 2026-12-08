@@ -6,6 +6,8 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <functional>
+#include <set>
 
 Diagnostics diag;
 
@@ -56,6 +58,32 @@ bool hasStr(const Type& t) {
         for (auto& v : t.s->variants)
             if (hasStr(Type::structOf(v.get()))) return true;
     return false;
+}
+
+bool recursive(const Type& t) {
+    if ((t.k != TK::Struct && t.k != TK::Enum) || !t.s || t.s->parent) return false;
+    const StructDecl* d = t.s;
+    if (d->rec >= 0) return d->rec;
+    std::set<const StructDecl*> seen;
+    std::function<bool(const Type&)> reach = [&](const Type& x) -> bool {
+        if (x.k == TK::Slice || x.k == TK::Stream) return reach(x.elem(0)) || (x.width == 2 && reach(x.elem(1)));
+        if ((x.k != TK::Struct && x.k != TK::Enum) || !x.s) return false;
+        const StructDecl* s = x.s->parent ? x.s->parent : x.s;
+        if (s == d) return true;
+        if (!seen.insert(s).second) return false;
+        for (auto& f : s->fields)
+            if (reach(f.ty)) return true;
+        for (auto& v : s->variants)
+            for (auto& f : v->fields)
+                if (reach(f.ty)) return true;
+        return false;
+    };
+    bool r = false;
+    for (auto& f : d->fields) r = r || reach(f.ty);
+    for (auto& v : d->variants)
+        for (auto& f : v->fields) r = r || reach(f.ty);
+    d->rec = r;
+    return r;
 }
 
 int sizeOf(const Type& t) {

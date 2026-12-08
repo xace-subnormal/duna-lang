@@ -1,0 +1,7 @@
+// espera: use []P[int], which can be empty
+// Un genérico que se contiene a sí mismo se detecta al crear su versión.
+type P[T] { v: T, otro: P[T] }
+init {
+    let p: P[int] = P()
+    print(p.v)
+}

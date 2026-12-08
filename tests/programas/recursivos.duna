@@ -1,0 +1,41 @@
+// Tipos recursivos a través de slices y diccionarios: imprimir, comparar, textos,
+// match, genéricos y dos tipos que se contienen uno al otro.
+type Nodo { nombre: string, hijos: []Nodo }
+type Arbol[T] { v: T, hijos: []Arbol[T] }
+type A { nombre: string, bs: []B }
+type B { peso: int, a: A }
+type Json {
+    Null
+    Num(v: float)
+    Str(s: string)
+    Arr(items: []Json)
+    Obj(campos: [string: Json])
+}
+
+fn contar(n: Nodo) int = 1 + (n.hijos |> map(h => contar(h)) |> sum)
+fn suma(t: Arbol[int]) int = t.v + (t.hijos |> map(h => suma(h)) |> sum)
+fn prof(j: Json) int = match j {
+    Arr(items) => 1 + fold(items, 0, (m, x) => max(m, prof(x)))
+    Obj(campos) => 1 + fold(values(campos), 0, (m, x) => max(m, prof(x)))
+    else => 0
+}
+fn hoja(nombre: string) Nodo = Nodo(nombre, [])
+
+init {
+    let arbol = Nodo("raiz", [hoja("a"), Nodo("b", [hoja("c")])])
+    print(contar(arbol), arbol.hijos[1].hijos[0].nombre)
+    print(arbol)
+    print(arbol == arbol, arbol == hoja("raiz"), arbol.hijos[1] != Nodo("b", [hoja("d")]))
+    let otro = arbol with { nombre: "copia" }
+    print(otro.nombre, otro.hijos == arbol.hijos)
+    let t: Arbol[int] = Arbol(1, [Arbol(2, []), Arbol(3, [Arbol(4, [])])])
+    print(suma(t), t)
+    let a = A("a", [B(1, A("b", [])), B(2, A("c", [B(3, A("d", []))]))])
+    print(a)
+    print(a == a, a == A("a", []))
+    let j = Arr([Obj(["k": Arr([Null]), "b": Str("x")]), Num(2.0)])
+    print("j = {j}, profundidad {prof(j)}")
+    print(j == j, j != Null, [j, Null] == [j, Null])
+    let indice = ["arbol": arbol, "hoja": hoja("h")]
+    print(indice["hoja"] else hoja("?"))
+}

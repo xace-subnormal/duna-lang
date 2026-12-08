@@ -1,0 +1,9 @@
+// espera: type 'Lista' contains itself
+// Una variante que guarda su propio enum ocuparía memoria sin fin: hace falta un slice.
+type Lista {
+    Nada
+    Par(cabeza: int, resto: Lista)
+}
+init {
+    print(Nada)
+}

@@ -1,0 +1,7 @@
+// espera: use []A, which can be empty
+// A contiene un B y B contiene un A: tampoco tiene fin.
+type A { b: B }
+type B { a: A }
+init {
+    print(1)
+}

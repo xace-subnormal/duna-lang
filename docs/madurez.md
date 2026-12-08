@@ -134,9 +134,9 @@ sesiones de trabajo como las de este proyecto.
 - ~~**Slices anidados (`[][]T`)**~~: hechos, con `chunks(xs, n)`. Falta
   `csv.rows() ![][]string` y pasar a ellos lo que hoy usa un struct con un campo
   slice (`csv.Row { fields }`).
-- **Tipos recursivos a través de slices y diccionarios**
-  (`enum Json { ..., Arr(items: []Json) }`): hoy `json` usa una representación
-  plana (nodos con índices).
+- ~~**Tipos recursivos a través de slices y diccionarios**~~ (hecho:
+  `type Json { ..., Arr(items: []Json) }`). Falta pasar `json` de su
+  representación plana (nodos con índices) a un enum recursivo.
 - **Varios slices que crecen a la vez:** `acc + [x]` crece en su lugar solo si es
   lo último que se reservó. Un `fold` o una recursión de cola con *un* acumulador
   slice o texto son lineales, pero con dos o más alternados se copia. Hace falta

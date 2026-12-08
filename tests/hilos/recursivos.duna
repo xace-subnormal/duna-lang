@@ -1,0 +1,35 @@
+// Tipos recursivos entre hilos: árboles creados en paralelo, publicados, leídos por
+// un proceso de fondo y comparados.
+type Nodo { n: int, hijos: []Nodo }
+
+fn hacer(d: int, n: int) Nodo = if d == 0 { Nodo(n, []) } else { Nodo(n, range(0, 3) |> map(i => hacer(d - 1, n * 3 + i))) }
+fn contar(t: Nodo) int = 1 + (t.hijos |> map(h => contar(h)) |> sum)
+
+arena A {
+    data Bosque: []Nodo = []
+    data Total: int = 0
+}
+
+process plantar
+    on     start
+    write  Bosque
+    = range(0, 2000) |> map(i => hacer(4, i))
+
+process medir
+    background
+    on     changed(Bosque)
+    read   Bosque
+    write  Total
+    = Bosque |> map(t => contar(t)) |> sum
+
+process ver
+    on   changed(Total)
+    read Total, Bosque
+    = print(Total, len(Bosque), Bosque[1999].hijos[2].hijos[0].n, Bosque[3] == Bosque[3], Bosque[3] == Bosque[4])
+
+init {
+    load A
+    start plantar
+    start medir
+    start ver
+}
