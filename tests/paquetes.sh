@@ -125,8 +125,9 @@ printf '\n[replace]\n"ejemplo.com/ana/saludo-duna" = "../local"\n' >> duna.toml
 
 # libs: un paquete pide una biblioteca de C (libm), con run y con jit; un nombre
 # que parece una opción del enlazador se rechaza.
+# (round: la cbrt de glibc da 3.0000000000000004, la de musl da 3 exacto.)
 printf '[package]\nname = "saludo"\nlibs = "m"\n' > "$d/local/duna.toml"
-printf 'extern fn cbrt(x: float) float\nfn hola(n: string) string = "raiz {unsafe { cbrt(27.0) }} {n}"\n' > "$d/local/saludo.duna"
+printf 'extern fn cbrt(x: float) float\nfn hola(n: string) string = "raiz {round(unsafe { cbrt(27.0) })} {n}"\n' > "$d/local/saludo.duna"
 [ "$($DUNAC run main.duna 2>&1)" = "raiz 3.0 mundo" ] || falla "libs (run)" "$($DUNAC run main.duna 2>&1)"
 [ "$($DUNAC jit main.duna 2>&1)" = "raiz 3.0 mundo" ] || falla "libs (jit)" "$($DUNAC jit main.duna 2>&1)"
 # El paquete en su propia carpeta (sus pruebas, por ejemplo) también enlaza sus libs.
