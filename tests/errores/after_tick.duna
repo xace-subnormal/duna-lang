@@ -1,0 +1,4 @@
+// espera: tick and after cannot be combined
+process p
+    on tick(1s), after(2s)
+= print("x")

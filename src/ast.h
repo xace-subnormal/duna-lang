@@ -114,14 +114,14 @@ struct Arena {
 // y Raton los publica el runtime en cada cuadro, igual que Touches (los dedos en
 // una pantalla táctil, que va al final para no mover a los demás). Los de la GPU (sandstorm): Gpu
 // (mallas, texturas y sombreadores) y Dibujo (lo que se dibuja en este cuadro) los
-// escribe el programa.
+// escribe el programa. Env (las variables de entorno) se llena al arrancar, como Args.
 inline const char* const SYS_SLOTS[] = {"Args", "Line",  "InputEnd", "Key", "Message", "Connections",
                                         "Screen",   "Frame", "Keys",     "Mouse", "Gpu",     "Drawing",
-                                        "Touches",  "Request", "Packet"};
+                                        "Touches",  "Request", "Packet", "Env"};
 inline const char* const SYS_TYPES[] = {"[]string", "string",    "bool",     "string",      "NetMessage", "int",
                                         "[]i32",    "FrameInfo", "[]string", "MouseState", "GpuResources", "Canvas",
-                                        "[]Touch",  "HttpRequest", "NetPacket"};
-constexpr int N_SYS = 15;
+                                        "[]Touch",  "HttpRequest", "NetPacket", "[string: string]"};
+constexpr int N_SYS = 16;
 constexpr int SYS_PANTALLA = 6;
 constexpr int SYS_GPU = 10;
 constexpr int SYS_DIBUJO = 11;
@@ -162,7 +162,7 @@ struct FnDecl {
     int state = 0;          // 0 sin revisar, 1 revisando, 2 lista
 };
 
-enum class TrigK { Changed, Each, When, Tick, Start, Next };
+enum class TrigK { Changed, Each, When, Tick, Start, Next, After };
 
 struct Trigger {
     TrigK k;
@@ -194,6 +194,7 @@ struct Process {
     // Rellenado por sema
     std::set<Slot*> readable, writable, trigSlots, usedRead, usedWrite;
     bool readsTime = false, usedTime = false;
+    bool readsNow = false, usedNow = false;  // Now: la hora del reloj, como Time
     Slot* implicitTarget = nullptr;  // dato que recibe el valor del cuerpo
     std::set<Arena*> loads;          // arenas que (re)carga
     int declIdx = 0, order = 0, level = 0;
@@ -213,7 +214,7 @@ struct Process {
     }
     int64_t tickMs() const {
         for (auto& t : triggers)
-            if (t.k == TrigK::Tick) return t.ms;
+            if (t.k == TrigK::Tick || t.k == TrigK::After) return t.ms;
         return 0;
     }
 };

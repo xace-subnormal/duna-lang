@@ -266,6 +266,7 @@ static std::string trigText(const Trigger& t) {
         case TrigK::Each: return "each(" + (t.qual.empty() ? "" : t.qual + ".") + t.name + ")";
         case TrigK::When: return "when(...)";
         case TrigK::Tick: return "tick(" + std::to_string(t.ms) + "ms)";
+        case TrigK::After: return "after(" + std::to_string(t.ms) + "ms)";
         case TrigK::Start: return "start";
         case TrigK::Next: return "next";
     }

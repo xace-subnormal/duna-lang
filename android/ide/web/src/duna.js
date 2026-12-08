@@ -8,7 +8,7 @@ const claves = palabras("on read write update background load unload start stop 
 const operadores = palabras("and or not");
 const booleanos = palabras("true false");
 const tipos = palabras("int float bool string i32 u8 f32 i64 f64 soa");
-const disparadores = palabras("changed each when tick");
+const disparadores = palabras("changed each when tick after");
 export const funciones = palabras(`print exit len abs sqrt min max range zip map filter sum count fold error str
   contains starts_with ends_with split join trim upper lower replace find keys values remove
   listen send broadcast ptr as_slice is_null sin cos tan atan2 floor window capture_mouse
@@ -17,7 +17,7 @@ export const funciones = palabras(`print exit len abs sqrt min max range zip map
   bytes from_bytes code char
   exp log log10 round ceil pow hypot sort sort_by sort_desc unique group_by min_by max_by sum_by`);
 export const sistema = palabras(`Time Args Line InputEnd Key Message Connections
-  Screen Frame Keys Mouse Gpu Drawing Touches`);
+  Screen Frame Keys Mouse Gpu Drawing Touches Now Env`);
 export const todas = [...declaraciones, ...claves, ...operadores, ...booleanos, ...tipos, ...disparadores];
 
 // Estado: dentro de un texto "..." (con cuántas llaves de interpolación abiertas) o

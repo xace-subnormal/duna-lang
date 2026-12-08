@@ -239,7 +239,7 @@ private:
     std::vector<std::string> visibleNames();
     bool effects(Loc l, const std::string& what);
     void readSlot(Slot* s, Loc l);
-    void readTime(Loc l);
+    void readTime(Loc l, const std::string& reloj = "Time");
     void writeSlot(Slot* s, Loc l);
 
     Type ex(Expr* e, const Type* want = nullptr) {
@@ -943,23 +943,31 @@ void Sema::readSlot(Slot* s, Loc l) {
     }
 }
 
-void Sema::readTime(Loc l) {
+// Time y Now: los dos relojes. Los mensajes hablan de Time; para Now se cambia el nombre.
+static std::string reloj(std::string m, const std::string& nombre) {
+    for (size_t i = m.find("Time"); i != std::string::npos; i = m.find("Time", i + nombre.size())) m.replace(i, 4, nombre);
+    return m;
+}
+
+void Sema::readTime(Loc l, const std::string& nombre) {
     switch (C().k) {
         case CtxK::Fn:
-            if (C().fn->isConst) diag.error(l, M("una constante no puede leer Time"));
-            else diag.error(l, M("las funciones fn son puras: no pueden leer Time"), M("pásalo como parámetro"));
+            if (C().fn->isConst) diag.error(l, reloj(M("una constante no puede leer Time"), nombre));
+            else diag.error(l, reloj(M("las funciones fn son puras: no pueden leer Time"), nombre), M("pásalo como parámetro"));
             break;
-        case CtxK::DataInit: diag.error(l, M("el valor inicial de un dato no puede leer Time")); break;
+        case CtxK::DataInit: diag.error(l, reloj(M("el valor inicial de un dato no puede leer Time"), nombre)); break;
         case CtxK::Guard:
-            diag.error(l, M("when no puede depender de Time"), M("usa on tick(100ms) para activarte con el tiempo"));
+            diag.error(l, reloj(M("when no puede depender de Time"), nombre), M("usa on tick(100ms) para activarte con el tiempo"));
             break;
         case CtxK::Init: break;
-        case CtxK::Proc:
-            if (C().proc->readsTime) C().proc->usedTime = true;
+        case CtxK::Proc: {
+            bool now = nombre == "Now";
+            if (now ? C().proc->readsNow : C().proc->readsTime) (now ? C().proc->usedNow : C().proc->usedTime) = true;
             else
-                diag.error(l, M("el proceso '") + C().proc->name + M("' no declara que lee 'Time'"),
-                           M("agrega 'read Time' en la cabecera del proceso"));
+                diag.error(l, M("el proceso '") + C().proc->name + reloj(M("' no declara que lee 'Time'"), nombre),
+                           reloj(M("agrega 'read Time' en la cabecera del proceso"), nombre));
             break;
+        }
     }
 }
 
@@ -1140,9 +1148,9 @@ Type Sema::name(Expr* e) {
     }
     if (e->qual.empty()) {
         if (const Type* t = local(e->s)) return *t;
-        if (e->s == "Time") {
+        if (e->s == "Time" || e->s == "Now") {
             e->isTime = true;
-            readTime(e->loc);
+            readTime(e->loc, e->s);
             return FLOAT;
         }
     }
@@ -2999,12 +3007,12 @@ void Sema::checkProcess(Process* pr) {
     std::map<Slot*, std::string> seen;
     auto list = [&](std::vector<NameRef>& L, const char* kind) {
         for (auto& r : L) {
-            if (r.qual.empty() && r.name == "Time") {
+            if (r.qual.empty() && (r.name == "Time" || r.name == "Now")) {
                 r.isTime = true;
                 if (std::string(kind) != "read")
-                    diag.error(r.loc, M("Time lo escribe el sistema; los procesos solo pueden leerlo"),
-                               M("usa 'read Time'"));
-                else pr->readsTime = true;
+                    diag.error(r.loc, reloj(M("Time lo escribe el sistema; los procesos solo pueden leerlo"), r.name),
+                               reloj(M("usa 'read Time'"), r.name));
+                else (r.name == "Now" ? pr->readsNow : pr->readsTime) = true;
                 continue;
             }
             r.slot = findSlot(r.name, r.qual, r.loc, true);
@@ -3040,18 +3048,18 @@ void Sema::checkProcess(Process* pr) {
     for (auto& t : pr->triggers) {
         switch (t.k) {
             case TrigK::Changed:
-                if (t.qual.empty() && t.name == "Time") {
-                    diag.error(t.loc, M("Time cambia continuamente y no puede ser un trigger"),
-                               M("usa 'on tick(16ms)' y lee el tiempo con 'read Time'"));
+                if (t.qual.empty() && (t.name == "Time" || t.name == "Now")) {
+                    diag.error(t.loc, reloj(M("Time cambia continuamente y no puede ser un trigger"), t.name),
+                               reloj(M("usa 'on tick(16ms)' y lee el tiempo con 'read Time'"), t.name));
                     break;
                 }
                 t.slot = findSlot(t.name, t.qual, t.loc, true);
                 if (t.slot) pr->trigSlots.insert(t.slot);
                 break;
             case TrigK::Each:
-                if (t.qual.empty() && t.name == "Time") {
-                    diag.error(t.loc, M("Time cambia continuamente y no puede ser un trigger"),
-                               M("usa 'on tick(16ms)' y lee el tiempo con 'read Time'"));
+                if (t.qual.empty() && (t.name == "Time" || t.name == "Now")) {
+                    diag.error(t.loc, reloj(M("Time cambia continuamente y no puede ser un trigger"), t.name),
+                               reloj(M("usa 'on tick(16ms)' y lee el tiempo con 'read Time'"), t.name));
                     break;
                 }
                 t.slot = findSlot(t.name, t.qual, t.loc, true);
@@ -3086,6 +3094,11 @@ void Sema::checkProcess(Process* pr) {
             }
             case TrigK::Tick:
                 if (t.ms <= 0) diag.error(t.loc, M("el intervalo de tick debe ser mayor que cero"));
+                if (pr->has(TrigK::After))
+                    diag.error(t.loc, M("tick y after no se pueden combinar"), M("usa dos procesos"));
+                break;
+            case TrigK::After:
+                if (t.ms <= 0) diag.error(t.loc, M("la espera de after debe ser mayor que cero"), M("para correr al arrancar usa on start"));
                 break;
             case TrigK::Start: break;
             case TrigK::Next:
@@ -3120,8 +3133,8 @@ void Sema::checkProcess(Process* pr) {
     ctxs.pop_back();
 
     for (auto& r : pr->reads) {
-        if (r.isTime && !pr->usedTime)
-            diag.warning(r.loc, M("el proceso '") + pr->name + M("' declara 'read Time' pero no lo usa"));
+        if (r.isTime && !(r.name == "Now" ? pr->usedNow : pr->usedTime))
+            diag.warning(r.loc, M("el proceso '") + pr->name + reloj(M("' declara 'read Time' pero no lo usa"), r.name));
         if (r.slot && !pr->usedRead.count(r.slot) && !pr->trigSlots.count(r.slot))
             diag.warning(r.loc, M("el proceso '") + pr->name + M("' declara 'read ") + r.name + M("' pero no lo usa"));
     }
@@ -3331,6 +3344,14 @@ static void addSystem(Program& P) {
         s->ann.present = true;
         s->ann.slice = t.rfind("[]", 0) == 0;
         s->ann.name = s->ann.slice ? t.substr(2) : t;
+        if (t == "[string: string]") {  // Env
+            TypeAnn str;
+            str.present = true;
+            str.name = "string";
+            s->ann.name.clear();
+            s->ann.map = true;
+            s->ann.args = {str, str};
+        }
         s->arena = a.get();
         s->sysOut = i == SYS_PANTALLA || i == SYS_GPU || i == SYS_DIBUJO;
         a->slots.push_back(std::move(s));
@@ -3411,8 +3432,8 @@ void Sema::run() {
         }
         for (auto& S : A->slots) {
             if (A->isPrivate) S->isPrivate = true;
-            if (S->name == "Time")
-                diag.error(S->loc, M("'Time' es un dato del sistema"), M("elige otro nombre"));
+            if (S->name == "Time" || S->name == "Now")
+                diag.error(S->loc, reloj(M("'Time' es un dato del sistema"), S->name), M("elige otro nombre"));
             auto prev = slots.find(S->name);
             bool clash = prev != slots.end() && A->isSystem;
             if (clash)

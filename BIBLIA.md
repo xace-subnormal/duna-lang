@@ -424,6 +424,7 @@ fn hasta(listo: fn(int) bool, paso: fn(int) int, x: int) int =
 | `each(Dato)` | una vez por cada valor publicado, en orden, aunque se repita. Al leer `Dato`, el proceso ve ese valor. |
 | `when(condición)` | cuando la condición pasa de falsa a verdadera. Se revisa cuando cambia un dato que lee; sin datos (`when(true)`) nunca se activa, y el compilador lo avisa. |
 | `tick(100ms)`, `tick(1s)` | periódicamente. |
+| `after(500ms)`, `after(2s)` | una sola vez, ese tiempo después de arrancar el proceso (otro `start` después de un `stop` lo vuelve a armar). No se combina con `tick`. |
 | `start` | una vez cada vez que el proceso arranca (`start p`), en la misma oleada. Para preparar algo al empezar, como el arranque de un paquete. |
 | `next` | todo el tiempo: al arrancar y de nuevo apenas termina cada oleada suya, en una oleada propia, fuera de la grilla de los ticks. Para simulaciones a toda velocidad; se detiene con `stop`. |
 
@@ -493,6 +494,8 @@ Rust, 0,27 s) y un millón de strings, 0,05 s (0,16 s; Rust, 0,24 s). Ver
 | Dato | Contenido | Uso típico |
 |---|---|---|
 | `Time: float` | segundos desde el inicio | `read Time` |
+| `Now: float` | la hora del reloj: segundos desde 1970-01-01 UTC, con fracción (como `Time`, solo en procesos y en `init`) | `read Now` |
+| `Env: [string: string]` | las variables de entorno, leídas al arrancar | `read Env`, `Env["HOME"] else ""` |
 | `Args: []string` | argumentos del programa (`dunac run x.duna -- a b`) | `read Args` |
 | `Line: string` | cada línea de la entrada estándar | `on each(Line)` |
 | `InputEnd: bool` | se vuelve `true` al terminar la entrada | `on when(InputEnd)` |

@@ -1,0 +1,4 @@
+// espera: does not declare that it reads 'Now'
+process p
+    on start
+= print(Now)

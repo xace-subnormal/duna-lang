@@ -153,6 +153,7 @@ extern void duna_program_init(void);
 #define FLAG_NEXT 4   // on next: corre de nuevo apenas termina su oleada
 #define FLAG_BACKGROUND 8  // background: calcula en otro hilo y publica en su propia oleada
 #define FLAG_REPEAT 16     // changed, when o start: un pedido mientras calcula de fondo se repite al terminar
+#define FLAG_AFTER 32      // after(t): su temporizador vence una sola vez (se rearma con cada start)
 enum { ON_ERROR_STOP, ON_ERROR_CONTINUE, ON_ERROR_EXIT };
 
 // Con -DDUNA_HELGRIND la sincronización se describe a Helgrind mediante anotaciones
@@ -653,6 +654,13 @@ static long num_cores(void) { return sysconf(_SC_NPROCESSORS_ONLN); }
 
 double duna_time(void) { return now(); }
 
+// Now: la hora del reloj, en segundos desde 1970-01-01 UTC (con fracción).
+double duna_now(void) {
+    struct timespec ts;
+    timespec_get(&ts, TIME_UTC);
+    return (double)ts.tv_sec + (double)ts.tv_nsec * 1e-9;
+}
+
 
 // ---------------------------------------------------------------- procesos
 
@@ -663,6 +671,8 @@ static atomic_bool *pending;
 // Así los procesos que arrancan juntos vencen en los mismos instantes, y los ticks
 // del mismo instante comparten oleada sin depender de cuándo despierta el bucle.
 static int64_t *next_tick;
+static bool *after_done;  // on after: ya venció (hasta el próximo start)
+#define TICK_ACTIVO(k) (enabled[k] && duna_tick_ms[k] > 0 && !after_done[k])
 static int64_t wave_ms;  // instante de la oleada actual (ms desde que arrancó el programa)
 
 static int64_t now_ms(void) { return (int64_t)(now() * 1000.0); }
@@ -679,7 +689,7 @@ static bool any_failed, in_init;
 
 // Datos del sistema, en el orden de SYS_SLOTS (src/ast.h).
 enum { SYS_ARGUMENTOS, SYS_LINEA, SYS_FIN, SYS_TECLA, SYS_MENSAJE, SYS_CONEXIONES,
-       SYS_PANTALLA, SYS_CUADRO, SYS_TECLAS, SYS_RATON, SYS_GPU, SYS_DIBUJO, SYS_TOQUES, SYS_PETICION, SYS_PAQUETE, N_SYS };
+       SYS_PANTALLA, SYS_CUADRO, SYS_TECLAS, SYS_RATON, SYS_GPU, SYS_DIBUJO, SYS_TOQUES, SYS_PETICION, SYS_PAQUETE, SYS_ENV, N_SYS };
 #ifndef DUNA_JIT
 extern const int64_t duna_sys_slot[];
 #endif
@@ -789,6 +799,7 @@ void duna_start(int64_t p, int64_t policy) {
     if (enabled[p]) return;
     enabled[p] = true;
     if (duna_tick_ms[p] > 0) next_tick[p] = wave_ms + duna_tick_ms[p];
+    after_done[p] = false;
     // on start: en la misma oleada del start (en init, en la primera oleada).
     if (duna_proc_flags[p] & FLAG_START) atomic_store(&pending[p], true);
 }
@@ -1193,7 +1204,7 @@ static void run_passes(void) {
 // Una oleada que empieza un dato del sistema (con un detalle, para la traza).
 static const char *const sys_names[] = {"Args", "Line",  "InputEnd", "Key",     "Message", "Connections",
                                         "Screen", "Frame", "Keys",   "Mouse", "Gpu",     "Drawing", "Touches",
-                                        "Request", "Packet"};
+                                        "Request", "Packet", "Env"};
 
 static void wave_from(int k, const char *detail, int n) {
     wave_ms = now_ms();
@@ -1231,6 +1242,59 @@ static void set_arguments(int argc, char **argv) {
     DunaSlice *slot = duna_sys_ptr[SYS_ARGUMENTOS];
     slot->p = xs;
     slot->len = argc - 1;
+}
+
+// Env: las variables de entorno, como diccionario [string: string] (entradas
+// { clave, valor } ordenadas por clave; si una se repite, queda la primera).
+typedef struct {
+    SysStr k, v;
+} SysEnv;
+
+typedef struct {
+    SysEnv e;
+    size_t i;  // la posición en environ: desempate para que quede la primera
+} SysEnvPos;
+
+int64_t duna_str_cmp(const char *a, int64_t an, const char *b, int64_t bn);
+
+static int env_cmp(const void *a, const void *b) {
+    const SysEnvPos *x = a, *y = b;
+    int64_t c = duna_str_cmp(x->e.k.p, x->e.k.len, y->e.k.p, y->e.k.len);
+    return c ? (int)c : (x->i < y->i ? -1 : x->i > y->i);
+}
+
+#ifndef _WIN32
+extern char **environ;
+#endif
+
+static void set_env(void) {
+#ifdef _WIN32
+    char **env = _environ;
+#else
+    char **env = environ;
+#endif
+    size_t n = 0;
+    while (env && env[n]) n++;
+    SysEnvPos *ps = malloc((n ? n : 1) * sizeof(SysEnvPos));
+    SysEnv *xs = malloc((n ? n : 1) * sizeof(SysEnv));
+    if (!ps || !xs) fatal(M("sin memoria"));
+    size_t k = 0;
+    for (size_t i = 0; i < n; i++) {
+        const char *e = env[i], *eq = strchr(e, '=');
+        if (!eq || eq == e) continue;  // en Windows hay entradas como "=C:=C:\\"
+        ps[k].e.k = (SysStr){e, (int64_t)(eq - e)};
+        ps[k].e.v = (SysStr){eq + 1, (int64_t)strlen(eq + 1)};
+        ps[k].i = i;
+        k++;
+    }
+    qsort(ps, k, sizeof(SysEnvPos), env_cmp);
+    size_t w = 0;
+    for (size_t i = 0; i < k; i++)
+        if (w == 0 || duna_str_cmp(xs[w - 1].k.p, xs[w - 1].k.len, ps[i].e.k.p, ps[i].e.k.len) != 0) xs[w++] = ps[i].e;
+    free(ps);
+    DunaSlice *slot = duna_sys_ptr[SYS_ENV];
+    slot->p = xs;
+    slot->len = (int64_t)w;
 }
 
 // Los textos publicados viven en memoria del runtime; se conservan los dos últimos
@@ -2477,7 +2541,7 @@ static void event_loop(void) {
         http_pendientes();
         double best = INFINITY;
         for (int64_t i = 0; i < duna_nprocs; i++)
-            if (enabled[i] && duna_tick_ms[i] > 0 && arenas_ok(i) && (double)next_tick[i] / 1000.0 < best)
+            if (TICK_ACTIVO(i) && arenas_ok(i) && (double)next_tick[i] / 1000.0 < best)
                 best = (double)next_tick[i] / 1000.0;
         pollfd_t fds[5 + MAX_CLIENTS + HTTP_PUERTOS + HTTP_CONEXIONES];
         int nfds = 0, in_ix = -1, ls_ix = -1, cl0 = 0, vivo_ix = -1;
@@ -2550,13 +2614,14 @@ static void event_loop(void) {
         for (;;) {
             int64_t at = INT64_MAX;
             for (int64_t k = 0; k < duna_nprocs; k++)
-                if (enabled[k] && duna_tick_ms[k] > 0 && next_tick[k] <= t && next_tick[k] < at) at = next_tick[k];
+                if (TICK_ACTIVO(k) && next_tick[k] <= t && next_tick[k] < at) at = next_tick[k];
             if (at == INT64_MAX) break;
             int n = 0;
             if (tracing) snprintf(wave_cause, sizeof wave_cause, "tick");
             for (int64_t k = 0; k < duna_nprocs; k++) {
-                if (!enabled[k] || duna_tick_ms[k] <= 0 || next_tick[k] != at) continue;
+                if (!TICK_ACTIVO(k) || next_tick[k] != at) continue;
                 atomic_store(&pending[k], true);
+                if (duna_proc_flags[k] & FLAG_AFTER) after_done[k] = true;
                 int64_t ms = duna_tick_ms[k];
                 next_tick[k] += ms;
                 // Atrasado: salta los vencimientos perdidos, sin salirse de la grilla.
@@ -3659,6 +3724,7 @@ int main(int argc, char **argv) {
     ANNOTATE_BENIGN_RACE_SIZED(pending, n * sizeof(atomic_bool), "pending es atómico");
 #endif
     next_tick = calloc(n, sizeof(int64_t));
+    after_done = calloc(n, sizeof(bool));
     outbufs = calloc(n, sizeof(Buf));
     trbufs = calloc(n, sizeof(Buf));
     nruns = calloc(n, sizeof(int64_t));
@@ -3689,6 +3755,7 @@ int main(int argc, char **argv) {
 
     loaded_mask |= 1ull << duna_sys_arena;  // la arena Sistema siempre está cargada
     set_arguments(argc, argv);
+    set_env();
     vivo_iniciar();
     in_init = true;
     wave_ms = now_ms();

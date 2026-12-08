@@ -1,0 +1,2 @@
+// espera: fn functions are pure: they cannot read Now
+fn ahora() float = Now

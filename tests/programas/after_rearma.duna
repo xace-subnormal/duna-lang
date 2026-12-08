@@ -1,0 +1,19 @@
+// after se rearma con stop y start; sin nada pendiente, el programa termina solo.
+arena A {
+    data N: int = 0
+}
+process eco
+    on after(50ms)
+    update N
+= {
+    print("eco", N)
+    N = N + 1
+    if N < 3 {
+        stop eco
+        start eco
+    }
+}
+init {
+    load A
+    start eco
+}

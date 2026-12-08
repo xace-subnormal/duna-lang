@@ -1,0 +1,11 @@
+// Datos del sistema Env (variables de entorno) y Now (hora del reloj).
+process main
+    on start
+    read Env, Now, Time
+= {
+    print(Env["NO_EXISTE_XYZ"] else "falta", contains(Env, "NO_EXISTE_XYZ"), len(Env) > 0, keys(Env) == sort(keys(Env)))
+    print(Now > 1700000000.0, Now < 4000000000.0, Time < 5.0)
+}
+init {
+    start main
+}
