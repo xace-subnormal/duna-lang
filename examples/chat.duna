@@ -1,5 +1,8 @@
 // Servidor de chat: escuchar(puerto) abre un puerto TCP (solo esta máquina).
 // Cada línea que llega es un Mensaje { cliente, texto }. Pruébalo con: nc 127.0.0.1 47123
+// (otro puerto: dunac run examples/chat.duna -- 5000)
+// El puerto: el argumento i, o el de siempre si no lo pasan (run.sh elige uno libre).
+fn puerto(args: []string, i: int, otro: int) int = if len(args) > i { int(args[i]) else otro } else { otro }
 arena Sala {
     data Total: int = 0
 }
@@ -19,7 +22,7 @@ process conexiones
 = print("conectados: {Connections}")
 init {
     load Sala
-    listen(47123)
+    listen(puerto(Args, 0, 47123))
     start recibir
     start conexiones
 }

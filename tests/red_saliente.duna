@@ -1,14 +1,17 @@
 // connect: una conexión saliente (con tests/red_servidor.py). Sus líneas llegan
 // por Message y Connections la cuenta; al cerrarse, el programa termina.
+// El puerto: el argumento i, o el de siempre si no lo pasan (run.sh elige uno libre).
+fn puerto(args: []string, i: int, otro: int) int = if len(args) > i { int(args[i]) else otro } else { otro }
 arena Red {
     data Id: int = 0
 }
 
 process conectar
     on start
+    read Args
     write Id
 = {
-    let c = try connect("localhost", 47125)
+    let c = try connect("localhost", puerto(Args, 0, 47125))
     send(c, "hola")
     c
 }

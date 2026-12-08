@@ -204,13 +204,26 @@ if [ "$out" = "ok" ]; then pass; else bad "vivo (tests/vivo.sh)" "$out"; fi
 out=$(sh tests/paquetes.sh 2>&1)
 if [ "$out" = "ok" ]; then pass; else bad "paquetes (tests/paquetes.sh)" "$out"; fi
 
-# Red: un servidor de chat y dos clientes (si hay python3).
+# Red (si hay python3). Cada prueba usa puertos libres que elige el sistema, así que
+# varias copias del proyecto pueden correr make test a la vez sin pisarse: los
+# servidores en Python escuchan en el puerto 0 y anuncian "listo <puerto>", y para
+# los servidores en Duna, tests/puerto_libre.py elige uno y se pasa por argumentos.
 if command -v python3 > /dev/null; then
     tmp=${TMPDIR:-/tmp}
-    $DUNAC run examples/chat.duna > "$tmp/duna_chat.$$" 2>&1 &
+    # El puerto que anunció un servidor en Python ("listo <puerto>" en el archivo $1).
+    listo() {
+        for i in $(seq 1 50); do
+            p=$(sed -n 's/^listo \([0-9][0-9]*\)$/\1/p' "$1" 2>/dev/null)
+            [ -n "$p" ] && { echo "$p"; return; }
+            sleep 0.1
+        done
+    }
+
+    # Un servidor de chat y dos clientes.
+    p=$(python3 -I tests/puerto_libre.py)
+    $DUNAC run examples/chat.duna -- "$p" > "$tmp/duna_chat.$$" 2>&1 &
     srv=$!
-    sleep 1.5
-    cli=$(python3 -I tests/red_cliente.py 2>&1)
+    cli=$(python3 -I tests/red_cliente.py "$p" 2>&1)
     wait $srv
     out="$(cat "$tmp/duna_chat.$$")
 $cli"
@@ -220,31 +233,31 @@ $cli"
     # Una conexión saliente (connect) a un servidor en Python.
     python3 -I tests/red_servidor.py > "$tmp/duna_srv.$$" 2>&1 &
     py=$!
-    for i in 1 2 3 4 5 6 7 8 9 10; do grep -q listo "$tmp/duna_srv.$$" 2>/dev/null && break; sleep 0.3; done
-    out=$($DUNAC run tests/red_saliente.duna 2>&1 < /dev/null)
+    out=$($DUNAC run tests/red_saliente.duna -- "$(listo "$tmp/duna_srv.$$")" 2>&1 < /dev/null)
     wait $py
     rm -f "$tmp/duna_srv.$$"
     if [ "$out" = "$(cat tests/salidas/red_saliente.txt)" ]; then pass; else bad "red saliente (tests/red_saliente.duna)" "$out"; fi
+
     # Red binaria: connect_binary contra un servidor en Python.
     python3 -I tests/binario_servidor.py > "$tmp/duna_bin.$$" 2>&1 &
     py=$!
-    for i in 1 2 3 4 5 6 7 8 9 10; do grep -q listo "$tmp/duna_bin.$$" 2>/dev/null && break; sleep 0.3; done
-    out=$($DUNAC run tests/binario_cliente.duna 2>&1 < /dev/null)
+    out=$($DUNAC run tests/binario_cliente.duna -- "$(listo "$tmp/duna_bin.$$")" 2>&1 < /dev/null)
     wait $py
     if [ "$out" = "$(cat tests/salidas/binario_cliente.txt)" ] && grep -q "cerrado por el cliente: True" "$tmp/duna_bin.$$"; then pass
     else bad "red binaria (tests/binario_cliente.duna)" "$out$(cat "$tmp/duna_bin.$$")"; fi
     rm -f "$tmp/duna_bin.$$"
+
     # connect_tls contra un servidor TLS en Python (si Python tiene ssl y hay OpenSSL 3):
     # con el certificado de prueba como confiable, y sin él (tiene que rechazarlo).
     if python3 -I -c "import ssl" 2>/dev/null; then
-        python3 -I tests/tls/servidor.py 18443 > "$tmp/duna_tls.$$" 2>&1 &
+        python3 -I tests/tls/servidor.py > "$tmp/duna_tls.$$" 2>&1 &
         py=$!
-        for i in 1 2 3 4 5 6 7 8 9 10; do grep -q listo "$tmp/duna_tls.$$" 2>/dev/null && break; sleep 0.3; done
-        out=$(SSL_CERT_FILE=tests/tls/cert.pem $DUNAC run tests/tls/cliente.duna 2>&1 < /dev/null)
+        p=$(listo "$tmp/duna_tls.$$")
+        out=$(SSL_CERT_FILE=tests/tls/cert.pem $DUNAC run tests/tls/cliente.duna -- "$p" 2>&1 < /dev/null)
         if [ "$out" = "$(cat tests/salidas/tls.txt)" ]; then pass
         elif echo "$out" | grep -q "OpenSSL 3"; then pass  # sin libssl: el error claro también vale
         else bad "tls (tests/tls/cliente.duna)" "$out"; fi
-        out=$(SSL_CERT_FILE=/dev/null SSL_CERT_DIR=/dev/null $DUNAC run tests/tls/cliente.duna 2>&1 < /dev/null)
+        out=$(SSL_CERT_FILE=/dev/null SSL_CERT_DIR=/dev/null $DUNAC run tests/tls/cliente.duna -- "$p" 2>&1 < /dev/null)
         if echo "$out" | grep -q "no es válido\|is not valid\|OpenSSL 3"; then pass; else bad "tls: certificado no confiable" "$out"; fi
         wait $py
         rm -f "$tmp/duna_tls.$$"
@@ -252,24 +265,28 @@ $cli"
 
     # HTTP: el servidor de Duna con un cliente en Python, y el cliente de Duna con un
     # servidor en Python (en http, y en https con el certificado de tests/tls).
-    $DUNAC run tests/http_servidor.duna > "$tmp/duna_http.$$" 2>&1 < /dev/null &
+    set -- $(python3 -I tests/puerto_libre.py 2)
+    $DUNAC run tests/http_servidor.duna -- "$1" "$2" > "$tmp/duna_http.$$" 2>&1 < /dev/null &
     srv=$!
-    cli=$(timeout 60 python3 -I -u tests/http_peticiones.py 2>&1)
+    cli=$(timeout 60 python3 -I -u tests/http_peticiones.py "$1" "$2" 2>&1)
     wait $srv
     out="$(cat "$tmp/duna_http.$$")
 $cli"
     rm -f "$tmp/duna_http.$$"
     if [ "$out" = "$(cat tests/salidas/http_servidor.txt)" ]; then pass; else bad "http (tests/http_servidor.duna)" "$out"; fi
-    for url in http://127.0.0.1:47131 https://localhost:47132; do
-        case $url in https*) python3 -I -c "import ssl" 2>/dev/null || continue; set -- 47132 tests/tls/cert.pem tests/tls/clave.pem ;; *) set -- 47131 ;; esac
+    for esquema in http https; do
+        case $esquema in
+            https) python3 -I -c "import ssl" 2>/dev/null || continue; set -- 0 tests/tls/cert.pem tests/tls/clave.pem; host=localhost ;;
+            *) set -- 0; host=127.0.0.1 ;;
+        esac
         timeout 60 python3 -I tests/http_servidor.py "$@" > "$tmp/duna_https.$$" 2>&1 &
         py=$!
-        for i in 1 2 3 4 5 6 7 8 9 10; do grep -q listo "$tmp/duna_https.$$" 2>/dev/null && break; sleep 0.3; done
+        url="$esquema://$host:$(listo "$tmp/duna_https.$$")"
         out=$(SSL_CERT_FILE=tests/tls/cert.pem $DUNAC run tests/http_cliente.duna -- "$url" 2>&1 < /dev/null)
         wait $py
         rm -f "$tmp/duna_https.$$"
         if [ "$out" = "$(cat tests/salidas/http_cliente.txt)" ]; then pass
-        else case $url in https*) echo "$out" | grep -q "OpenSSL 3" && { pass; continue; } ;; esac
+        else case $esquema in https) echo "$out" | grep -q "OpenSSL 3" && { pass; continue; } ;; esac
              bad "http cliente $url (tests/http_cliente.duna)" "$out"; fi
     done
 fi

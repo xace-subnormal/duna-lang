@@ -1,6 +1,7 @@
 # Servidor de prueba para tests/http_cliente.duna: rutas con Content-Length,
 # chunked, redirecciones, fin por cierre, eco de POST y de cabeceras. Atiende hasta
 # que le piden /fin. Con un certificado (argumentos: puerto cert clave), en https.
+# Con el puerto 0, elige uno libre y lo anuncia: "listo <puerto>".
 import http.server, socketserver, ssl, sys
 
 class Manejador(http.server.BaseHTTPRequestHandler):
@@ -73,13 +74,13 @@ class Servidor(socketserver.ThreadingMixIn, http.server.HTTPServer):
     daemon_threads = True
     terminar = False
 
-puerto = int(sys.argv[1]) if len(sys.argv) > 1 else 47131
+puerto = int(sys.argv[1]) if len(sys.argv) > 1 else 0  # 0: uno libre
 s = Servidor(("127.0.0.1", puerto), Manejador)
 if len(sys.argv) > 3:
     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     ctx.load_cert_chain(sys.argv[2], sys.argv[3])
     s.socket = ctx.wrap_socket(s.socket, server_side=True)
 s.timeout = 30
-print("listo", flush=True)
+print("listo", s.server_address[1], flush=True)
 while not s.terminar:
     s.handle_request()

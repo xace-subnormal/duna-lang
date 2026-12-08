@@ -1,10 +1,12 @@
 # Cliente de prueba para tests/http_servidor.duna (urllib, http.client y sockets).
 import http.client, socket, sys, time, urllib.request
 
-B = "http://127.0.0.1:47133"
+HTTP = int(sys.argv[1]) if len(sys.argv) > 1 else 47133
+LINEAS = int(sys.argv[2]) if len(sys.argv) > 2 else 47134
+B = "http://127.0.0.1:%d" % HTTP
 for i in range(50):  # espera a que el servidor abra el puerto
     try:
-        socket.create_connection(("127.0.0.1", 47133)).close()
+        socket.create_connection(("127.0.0.1", HTTP)).close()
         break
     except OSError:
         time.sleep(0.1)
@@ -21,7 +23,7 @@ print(get("/tarde"))
 print(get("/dos"))
 
 # keep-alive: varias peticiones por la misma conexión
-c = http.client.HTTPConnection("127.0.0.1", 47133)
+c = http.client.HTTPConnection("127.0.0.1", HTTP)
 for ruta in ["/uno", "/dos-veces", "/tres"]:
     c.request("GET", ruta)
     r = c.getresponse()
@@ -36,7 +38,7 @@ print("chunked", r.status, r.read().decode())
 c.close()
 
 def crudo(datos, esperar=1.0):
-    s = socket.create_connection(("127.0.0.1", 47133))
+    s = socket.create_connection(("127.0.0.1", HTTP))
     s.sendall(datos)
     s.settimeout(esperar)
     t = b""
@@ -55,7 +57,7 @@ def crudo(datos, esperar=1.0):
 # dos peticiones seguidas en un solo envío (la segunda cierra)
 print(crudo(b"GET /p1 HTTP/1.1\r\nHost: x\r\n\r\nGET /p2 HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n"))
 # Expect: 100-continue
-s = socket.create_connection(("127.0.0.1", 47133))
+s = socket.create_connection(("127.0.0.1", HTTP))
 s.sendall(b"POST /continuar HTTP/1.1\r\nHost: x\r\nContent-Length: 5\r\nExpect: 100-continue\r\n\r\n")
 print(s.recv(100).decode().strip())
 s.sendall(b"hola!")
@@ -65,7 +67,7 @@ s.close()
 print(crudo(b"ESTO NO ES HTTP\r\n\r\n"))
 print(crudo(b"POST /grande HTTP/1.1\r\nContent-Length: 99999999999\r\n\r\n"))
 # el otro puerto (listen) sigue funcionando junto al HTTP
-s = socket.create_connection(("127.0.0.1", 47134))
+s = socket.create_connection(("127.0.0.1", LINEAS))
 s.sendall("por tcp\n".encode())
 time.sleep(0.3)
 s.close()

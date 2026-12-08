@@ -1,6 +1,8 @@
 // El servidor HTTP, con tests/http_peticiones.py como cliente: rutas, consulta,
 // cuerpos (también chunked), keep-alive, varias peticiones seguidas, HEAD, respond
 // en otra oleada, respond dos veces y listen en otro puerto al mismo tiempo.
+// El puerto: el argumento i, o el de siempre si no lo pasan (run.sh elige uno libre).
+fn puerto(args: []string, i: int, otro: int) int = if len(args) > i { int(args[i]) else otro } else { otro }
 arena S {
     data Tarde: int = 0
 }
@@ -39,8 +41,8 @@ process linea
 
 init {
     load S
-    http_listen(47133)
-    listen(47134)
+    http_listen(puerto(Args, 0, 47133))
+    listen(puerto(Args, 1, 47134))
     start api
     start tarde
     start linea
