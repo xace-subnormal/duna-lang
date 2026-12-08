@@ -1,0 +1,485 @@
+// Biblioteca estándar de Duna: JSON (RFC 8259).  Uso: use json
+//
+// Un documento leído es plano: un Doc con sus nodos (valores) en el orden en que
+// aparecen, y cada nodo se nombra por su número; la raíz es el 0.
+//
+//     let doc = try json.parse(texto)
+//     let nombre = try json.get_str(doc, json.root(doc), "nombre")
+//     let items = try json.get(doc, json.root(doc), "items")
+//     json.items(doc, items) |> map(n => json.as_num(doc, n) else 0.0)
+//
+// Para escribir, json.Value es un texto JSON ya armado: se construye con null, boolean,
+// number, text, array, object... y se combina, o sale de un Doc con value.
+//
+// Cómo lee (todo lineal):
+//  1. Se marcan las barras dobles (\\) y las comillas escapadas (\"), y se parte el texto
+//     por las comillas que quedan: los trozos impares son los textos.
+//  2. Cada texto se cambia por "k (su número de trozo), se separan los signos ({ } [ ] , :)
+//     y los espacios con una marca y se parte por la marca: quedan los tokens.
+//  3. Qué token es un valor y cuál una clave se ve mirando al vecino (una clave es un
+//     texto seguido de :), así que los nodos se arman con map.
+//  4. La gramática y la pila de contenedores las lleva un fold que agrega un registro por
+//     token (un slice que crece en su lugar): cada registro guarda el contenedor abierto,
+//     y al cerrarlo se vuelve al de afuera leyendo el registro de su apertura. Otro fold,
+//     de atrás hacia adelante, empareja cada [ o { con su cierre.
+//  5. Los hijos de cada contenedor quedan juntos en un slice (kids) que arma un tercer
+//     fold saltando de un hermano al siguiente.
+
+type Kind { Null, Bool, Num, Str, Arr, Obj }
+
+// Un valor: su clase, el número (en Num, y 1 o 0 en Bool), el texto (en Str; en Num, el
+// número tal como estaba escrito), su clave si está en un objeto (o ""), cuántos hijos
+// tiene y dónde empiezan en kids (en Arr y Obj), su padre (-1 en la raíz) y el primer
+// nodo después de todo lo que tiene adentro
+type Node { kind: Kind, num: float, text: string, key: string, count: int, first: int, parent: int, end: int }
+
+// kids: los hijos de cada contenedor, juntos y en orden; fields: (n, clave) es el valor
+// de esa clave en el objeto n (si se repite, el último)
+type Doc { nodes: []Node, kids: []int, fields: [(int, string): int] }
+
+// ---- leer ----
+
+fn parse(texto: string) !Doc = {
+    let b = bytes(texto)
+    let control = primero(range(len(b)) |> filter(i => int(b[i]) < 32 and int(b[i]) != 9 and int(b[i]) != 10 and int(b[i]) != 13))
+    if control >= 0 { error("json: carácter de control (byte {int(b[control])}) {lugar(b, control)}") } else {
+        let piezas = split(replace(replace(texto, "\\\\", "\x01\x01"), "\\\"", "\x02\x02"), "\"")
+        if len(piezas) % 2 == 0 {
+            let abre = fold(piezas[:len(piezas) - 1], 0, (acc, p) => acc + len(bytes(p))) + len(piezas) - 2
+            error("json: texto sin cerrar {lugar(b, abre)}")
+        } else {
+            let crudo = range(len(piezas)) |> map(k => if k % 2 == 0 { piezas[k] } else { "\x03\"" + str(k) + "\x03" }) |> join("")
+            let toks = split(separar(crudo), "\x03")
+            let sig = range(len(toks)) |> filter(i => significativo(toks[i]))
+            try leer_tokens(b, piezas, toks, sig)
+        }
+    }
+}
+
+private fn separar(p: string) string = {
+    let r1 = replace(replace(replace(p, "{{", "\x03{{\x03"), "}}", "\x03}}\x03"), "[", "\x03[\x03")
+    let r2 = replace(replace(replace(r1, "]", "\x03]\x03"), ",", "\x03,\x03"), ":", "\x03:\x03")
+    replace(replace(replace(replace(r2, " ", "\x03 \x03"), "\t", "\x03\t\x03"), "\n", "\x03\n\x03"), "\r", "\x03\r\x03")
+}
+
+private fn significativo(t: string) bool = t != "" and t != " " and t != "\t" and t != "\n" and t != "\r"
+
+private fn primero(xs: []int) int = fold(xs, -1, (m, i) => if m < 0 { i } else { m })
+
+// ¿Empieza un valor el token s? Todo lo que no es signo ni clave (un texto seguido de :)
+private fn valor_en(t: []string, s: int) bool = {
+    let x = t[s]
+    x != "," and x != ":" and x != "]" and x != "}}" and not (starts_with(x, "\"") and s + 1 < len(t) and t[s + 1] == ":")
+}
+
+// Estados de la gramática
+private const st_valor = 0         // un valor (al empezar, después de : o de , en un arreglo)
+private const st_valor_o_fin = 1   // un valor o ] (después de [)
+private const st_clave = 2         // una clave (después de , en un objeto)
+private const st_clave_o_fin = 3   // una clave o } (después de {)
+private const st_dos_puntos = 4
+private const st_sigue = 5         // , o el cierre (después de un valor dentro de algo)
+private const st_listo = 6         // ya terminó el valor de arriba
+private const st_cierre_malo = 7   // un ] que cierra un { o al revés
+
+private const st_error = 15
+
+// Un registro por token, con el estado después de leerlo:
+//   a: el estado de la gramática + 16 × los nodos leídos hasta ahí
+//   ab: el token del contenedor abierto (-1 afuera de todo)
+//   k: cuántos hijos lleva ese contenedor
+//   x: en un [ o {, los hijos que lleva el de afuera (contándolo) + 2^32 × (el token
+//      del de afuera + 1), para volver al cerrar; en un error, el token malo
+// En un error, k es el estado en que estaba.
+private type Reg { a: int, ab: int, k: int, x: int }
+
+// El registro del token s, a partir del anterior y del de la apertura del contenedor abierto
+private fn paso(t: []string, es_valor: []bool, prev: Reg, abierto: Reg, s: int) Reg = {
+    let st = band(prev.a, 15)
+    let n = ushr(prev.a, 4)
+    let x = t[s]
+    let en_obj = prev.ab >= 0 and t[prev.ab] == "{{"
+    let cierra = x == "]" or x == "}}"
+    if st == st_error { prev } else if (st == st_valor or st == st_valor_o_fin) and es_valor[s] {
+        if x == "[" or x == "{{" {
+            let sigue = if x == "{{" { st_clave_o_fin } else { st_valor_o_fin }
+            Reg(sigue + shl(n + 1, 4), s, 0, prev.k + 1 + shl(prev.ab + 1, 32))
+        } else {
+            let sigue = if prev.ab < 0 { st_listo } else { st_sigue }
+            Reg(sigue + shl(n + 1, 4), prev.ab, prev.k + 1, 0)
+        }
+    } else if (st == st_valor_o_fin and x == "]") or (st == st_clave_o_fin and x == "}}") or (st == st_sigue and cierra) {
+        if (x == "}}") != en_obj { Reg(st_error + shl(n, 4), prev.ab, st_cierre_malo, s) } else {
+            let fuera = ushr(abierto.x, 32) - 1
+            let sigue = if fuera < 0 { st_listo } else { st_sigue }
+            Reg(sigue + shl(n, 4), fuera, band(abierto.x, 0xffffffff), 0)
+        }
+    } else if (st == st_clave or st == st_clave_o_fin) and starts_with(x, "\"") { prev with { a: st_dos_puntos + shl(n, 4) } } else if st == st_dos_puntos and x == ":" {
+        prev with { a: st_valor + shl(n, 4) }
+    } else if st == st_sigue and x == "," {
+        let sigue = if en_obj { st_clave } else { st_valor }
+        prev with { a: sigue + shl(n, 4) }
+    } else { Reg(st_error + shl(n, 4), prev.ab, st, s) }
+}
+
+// regs[s + 1] es el registro del token s; regs[0], el estado inicial
+private fn registros(t: []string, es_valor: []bool) []Reg =
+    fold(range(len(t)), [Reg(st_valor, -1, 0, 0)], (acc, s) => {
+        let prev = acc[len(acc) - 1]
+        let abierto = if prev.ab >= 0 { acc[prev.ab + 1] } else { prev }
+        acc + [paso(t, es_valor, prev, abierto, s)]
+})
+
+// De atrás hacia adelante: c es el cierre abierto (-1 si no hay); y, en un cierre, el
+// cierre de afuera (para volver) y, en una apertura, su cierre. pares[n - s] es el del token s.
+private type Par { c: int, y: int }
+
+private fn cierres(t: []string) []Par = {
+    let n = len(t)
+    fold(range(n), [Par(-1, -1)], (acc, r) => {
+            let s = n - 1 - r
+            let prev = acc[len(acc) - 1]
+            let x = t[s]
+            let p = if x == "]" or x == "}}" { Par(s, prev.c) } else if x == "[" or x == "{{" { Par(acc[n - prev.c].y, prev.c) } else { Par(prev.c, -1) }
+            acc + [p]
+    })
+}
+
+// Un hijo en kids: su nodo y el lugar de su padre en la lista de contenedores con hijos
+private type Hijo { nodo: int, r: int }
+
+private fn leer_tokens(b: []u8, piezas: []string, toks: []string, sig: []int) !Doc = {
+    let t = sig |> map(i => toks[i])
+    let es_valor = range(len(t)) |> map(s => valor_en(t, s))
+    let regs = registros(t, es_valor)
+    let ult = regs[len(regs) - 1]
+    let st = band(ult.a, 15)
+    if st == st_error {
+        let obj = ult.ab >= 0 and t[ult.ab] == "{{"
+        let que = if ult.k == st_listo { "sobra {mostrar(t[ult.x])} después del valor" } else { "{esperado(ult.k, obj)}, pero hay {mostrar(t[ult.x])}" }
+        error("json: {que} {lugar(b, desplazamiento(piezas, toks, sig[ult.x]))}")
+    } else if st != st_listo {
+        let msj = if len(t) == 0 { "no hay ningún valor" } else { "el texto termina antes de cerrar todo {lugar(b, len(b))}" }
+        error("json: {msj}")
+    } else {
+        let vals = range(len(t)) |> filter(s => es_valor[s])
+        // La clave de cada nodo: el token dos antes, si el anterior es :
+        let clave_tok = vals |> map(s => if s >= 2 and t[s - 1] == ":" { s - 2 } else { -1 })
+        let malos = range(len(vals)) |> filter(j => not escalar_valido(t[vals[j]], piezas) or (clave_tok[j] >= 0 and not texto_valido(piezas[num_pieza(t[clave_tok[j]])])))
+        if len(malos) > 0 {
+            let j = malos[0]
+            let s = if escalar_valido(t[vals[j]], piezas) { clave_tok[j] } else { vals[j] }
+            error("json: {problema(t[s], piezas)} {lugar(b, desplazamiento(piezas, toks, sig[s]))}")
+        } else { armar(t, vals, clave_tok, regs, piezas, b, toks, sig) }
+    }
+}
+
+// El nodo padre del que empieza en el token s: el contenedor abierto antes de él (-1 en la raíz)
+private fn padre(regs: []Reg, s: int) int = ushr(regs[regs[s].ab + 1].a, 4) - 1
+
+private fn es_contenedor(x: string) bool = x == "[" or x == "{{"
+
+private fn armar(t: []string, vals: []int, clave_tok: []int, regs: []Reg, piezas: []string, b: []u8, toks: []string, sig: []int) !Doc = {
+    let pares = cierres(t)
+    let nt = len(t)
+    let n = len(vals)
+    // Por nodo: cuántos hijos tiene, el primer nodo después de su subárbol y dónde empiezan sus hijos en kids
+    let cuenta = vals |> map(v => if es_contenedor(t[v]) { regs[pares[nt - v].y].k } else { 0 })
+    let despues = range(n) |> map(j => if es_contenedor(t[vals[j]]) { ushr(regs[pares[nt - vals[j]].y + 1].a, 4) } else { j + 1 })
+    let primeros = fold(range(n), [0], (acc, j) => acc + [acc[len(acc) - 1] + cuenta[j]])
+    // Los hijos: el primero de un contenedor es el nodo siguiente, y cada hermano empieza
+    // donde termina el subárbol del anterior
+    let llenos = range(n) |> filter(j => cuenta[j] > 0)
+    let ninguno: []Hijo = []
+    let hijos = if n < 2 { ninguno } else {
+        fold(range(n - 2), [Hijo(1, 0)], (acc, k) => {
+                let ult = acc[len(acc) - 1]
+                let p = llenos[ult.r]
+                let h = if len(acc) - primeros[p] < cuenta[p] { Hijo(despues[ult.nodo], ult.r) } else { Hijo(llenos[ult.r + 1] + 1, ult.r + 1) }
+                acc + [h]
+        })
+    }
+    let kids = hijos |> map(h => h.nodo)
+    let nodos = range(n) |> map(j => nodo(t[vals[j]], clave_tok[j], t, piezas, cuenta[j], primeros[j]) with { parent: padre(regs, vals[j]), end: despues[j] })
+    let fuera = primero(range(n) |> filter(j => nodos[j].kind == Num and nodos[j].num != nodos[j].num))
+    if fuera >= 0 { error("json: número fuera de rango '{nodos[fuera].text}' {lugar(b, desplazamiento(piezas, toks, sig[vals[fuera]]))}") } else {
+        let vacio: [(int, string): int] = [:]
+        let campos = fold(range(n) |> filter(j => clave_tok[j] >= 0), vacio, (m, j) => m with [(nodos[j].parent, nodos[j].key): j])
+        Doc(nodos, kids, campos)
+    }
+}
+
+private fn nodo(x: string, kt: int, t: []string, piezas: []string, hijos: int, primero_hijo: int) Node = {
+    let clave = if kt < 0 { "" } else { decodificar(piezas[num_pieza(t[kt])]) }
+    let base = Node(Null, 0.0, "", clave, 0, 0, -1, 0)
+    if x == "{{" { base with { kind: Obj, count: hijos, first: primero_hijo } } else if x == "[" { base with { kind: Arr, count: hijos, first: primero_hijo } } else if x == "true" {
+        base with { kind: Bool, num: 1.0 }
+    } else if x == "false" { base with { kind: Bool } } else if x == "null" { base } else if starts_with(x, "\"") {
+        base with { kind: Str, text: decodificar(piezas[num_pieza(x)]) }
+    } else {
+        // float falla con números fuera de rango (1e400): queda NaN y se avisa
+        base with { kind: Num, num: float(x) else 0.0 / 0.0, text: x }
+    }
+}
+
+private fn num_pieza(t: string) int = int(t[1:]) else 0
+
+private fn esperado(st: int, obj: bool) string = match st {
+    0 => "se esperaba un valor"
+    1 => "se esperaba un valor o ]"
+    2 => "se esperaba una clave entre comillas"
+    3 => "se esperaba una clave entre comillas o }}"
+    4 => "se esperaba :"
+    5 => if obj { "se esperaba , o }}" } else { "se esperaba , o ]" }
+    else => if obj { "se esperaba }} para cerrar el objeto" } else { "se esperaba ] para cerrar el arreglo" }
+}
+
+private fn mostrar(t: string) string = if starts_with(t, "\"") { "un texto" } else { "'{t}'" }
+
+// ¿Es un literal, un número o un texto bien escrito?
+private fn escalar_valido(t: string, piezas: []string) bool =
+    t == "[" or t == "{{" or t == "true" or t == "false" or t == "null" or (starts_with(t, "\"") and texto_valido(piezas[num_pieza(t)])) or numero_valido(t)
+
+private fn problema(t: string, piezas: []string) string =
+    if starts_with(t, "\"") { "texto mal escrito ({problema_texto(piezas[num_pieza(t)])})" } else { "valor inválido '{t}'" }
+
+// La gramática de los números de JSON: -?(0|[1-9][0-9]*)(.[0-9]+)?([eE][+-]?[0-9]+)?
+private fn numero_valido(t: string) bool = {
+    let b = bytes(t)
+    let p0 = if len(b) > 0 and b[0] == u8(45) { 1 } else { 0 }
+    let p1 = if p0 < len(b) and b[p0] == u8(48) { p0 + 1 } else if p0 < len(b) and es_digito(b[p0]) { digitos(b, p0 + 1) } else { -1 }
+    let p2 = if p1 < 0 { -1 } else if p1 < len(b) and b[p1] == u8(46) { con_digito(b, p1 + 1) } else { p1 }
+    let p3 = if p2 < 0 { -1 } else if p2 < len(b) and (b[p2] == u8(101) or b[p2] == u8(69)) {
+        let q = if p2 + 1 < len(b) and (b[p2 + 1] == u8(43) or b[p2 + 1] == u8(45)) { p2 + 2 } else { p2 + 1 }
+        con_digito(b, q)
+    } else { p2 }
+    p3 == len(b)
+}
+private fn es_digito(c: u8) bool = c >= u8(48) and c <= u8(57)
+private fn digitos(b: []u8, p: int) int = if p < len(b) and es_digito(b[p]) { digitos(b, p + 1) } else { p }
+// Al menos un dígito desde p: hasta dónde llegan, o -1
+private fn con_digito(b: []u8, p: int) int = if p < len(b) and es_digito(b[p]) { digitos(b, p + 1) } else { -1 }
+
+// ---- textos ----
+
+private fn texto_valido(p: string) bool = problema_texto(p) == ""
+
+// "" si el contenido de un texto (con las marcas de \\ y \") está bien escrito
+private fn problema_texto(p: string) string = {
+    if contains(p, "\n") or contains(p, "\t") or contains(p, "\r") { "salto de línea o tabulador sin escapar" } else if not contains(p, "\\") { "" } else {
+        let partes = split(p, "\\")
+        let malas = partes[1:] |> filter(q => not escape_valido(q))
+        if len(malas) == 0 { "" } else { "escape inválido \\{malas[0][:min(len(malas[0]), 5)]}" }
+    }
+}
+
+private fn escape_valido(q: string) bool =
+    len(q) > 0 and (contains("nrtbf/", q[0]) or (q[0] == "u" and len(q) >= 5 and hex4(q[1:5]) >= 0))
+
+// El valor de 4 dígitos hexadecimales, o -1
+private fn hex4(s: string) int = {
+    let v = bytes(s) |> map(c => valor_hex(int(c)))
+    if len(v) != 4 or (v |> filter(x => x < 0) |> count) > 0 { -1 } else { ((v[0] * 16 + v[1]) * 16 + v[2]) * 16 + v[3] }
+}
+private fn valor_hex(c: int) int =
+    if c >= 48 and c <= 57 { c - 48 } else if c >= 97 and c <= 102 { c - 87 } else if c >= 65 and c <= 70 { c - 55 } else { -1 }
+
+// El texto que representa un contenido ya validado
+private fn decodificar(p: string) string = {
+    let sin_esc = if not contains(p, "\\") { p } else {
+        let partes = split(p, "\\")
+        partes[0] + (range(1, len(partes)) |> map(i => escape(partes, i)) |> join(""))
+    }
+    if contains(sin_esc, "\x01") or contains(sin_esc, "\x02") {
+        replace(replace(sin_esc, "\x01\x01", "\\"), "\x02\x02", "\"")
+    } else { sin_esc }
+}
+
+private fn escape(partes: []string, i: int) string = {
+    let q = partes[i]
+    match q[0] {
+        "n" => "\n" + q[1:]
+        "t" => "\t" + q[1:]
+        "r" => "\r" + q[1:]
+        "b" => "\x08" + q[1:]
+        "f" => "\x0c" + q[1:]
+        "/" => "/" + q[1:]
+        else => {
+            let c = hex4(q[1:5])
+            let sigue_bajo = c >= 55296 and c <= 56319 and len(q) == 5 and i + 1 < len(partes) and bajo(partes[i + 1]) >= 0
+            let tras_alto = c >= 56320 and c <= 57343 and i > 1 and len(partes[i - 1]) == 5 and alto(partes[i - 1]) >= 0
+            if sigue_bajo { char(65536 + (c - 55296) * 1024 + (bajo(partes[i + 1]) - 56320)) } else if tras_alto { q[5:] } else { char(c) + q[5:] }
+        }
+    }
+}
+private fn bajo(q: string) int = if len(q) >= 5 and q[0] == "u" and hex4(q[1:5]) >= 56320 and hex4(q[1:5]) <= 57343 { hex4(q[1:5]) } else { -1 }
+private fn alto(q: string) int = if len(q) >= 5 and q[0] == "u" and hex4(q[1:5]) >= 55296 and hex4(q[1:5]) <= 56319 { hex4(q[1:5]) } else { -1 }
+
+// ---- posiciones para los errores ----
+
+// El byte donde empieza el token ti
+private fn desplazamiento(piezas: []string, toks: []string, ti: int) int =
+    fold(range(ti), 0, (acc, k) => acc + largo_token(piezas, toks[k]))
+private fn largo_token(piezas: []string, t: string) int = if starts_with(t, "\"") { len(bytes(piezas[num_pieza(t)])) + 2 } else { len(bytes(t)) }
+
+// "en la línea 3, columna 7" para un byte del texto
+private fn lugar(b: []u8, p: int) string = {
+    let antes = b[:min(p, len(b))]
+    let linea = 1 + (antes |> filter(c => c == u8(10)) |> count)
+    let ultimo = fold(range(len(antes)), -1, (m, i) => if antes[i] == u8(10) { i } else { m })
+    let columna = len(from_bytes(antes[ultimo + 1:]) else "") + 1
+    "en la línea {linea}, columna {columna}"
+}
+
+// ---- consultar ----
+
+fn root(d: Doc) int = 0
+fn kind(d: Doc, n: int) Kind = d.nodes[n].kind
+fn kind_name(k: Kind) string = match k {
+    Null => "null"
+    Bool => "bool"
+    Num => "number"
+    Str => "string"
+    Arr => "array"
+    Obj => "object"
+}
+fn is_null(d: Doc, n: int) bool = d.nodes[n].kind == Null
+
+// Cuántos hijos tiene un arreglo u objeto (0 en los demás)
+fn length(d: Doc, n: int) int = d.nodes[n].count
+
+// El hijo i de un arreglo u objeto
+fn at(d: Doc, n: int, i: int) !int = {
+    if d.nodes[n].kind != Arr and d.nodes[n].kind != Obj { error("json: el valor es {kind_name(d.nodes[n].kind)}, no un arreglo") } else if i < 0 or i >= d.nodes[n].count {
+        error("json: posición {i} fuera de rango (el arreglo tiene {d.nodes[n].count})")
+    } else { d.kids[d.nodes[n].first + i] }
+}
+
+// El valor de una clave de un objeto (si se repite, el último)
+fn get(d: Doc, n: int, clave: string) !int = {
+    if d.nodes[n].kind != Obj { error("json: el valor es {kind_name(d.nodes[n].kind)}, no un objeto") } else {
+        d.fields[(n, clave)] else error("json: no hay \"{clave}\" en el objeto")
+    }
+}
+
+fn has(d: Doc, n: int, clave: string) bool = contains(d.fields, (n, clave))
+
+// Los hijos, en orden
+fn items(d: Doc, n: int) []int = d.kids[d.nodes[n].first:d.nodes[n].first + d.nodes[n].count]
+// Las claves de un objeto, en orden
+fn keys(d: Doc, n: int) []string = items(d, n) |> map(c => d.nodes[c].key)
+
+fn as_str(d: Doc, n: int) !string = if d.nodes[n].kind == Str { d.nodes[n].text } else { error(no_es(d, n, "un texto")) }
+fn as_num(d: Doc, n: int) !float = if d.nodes[n].kind == Num { d.nodes[n].num } else { error(no_es(d, n, "un número")) }
+fn as_bool(d: Doc, n: int) !bool = if d.nodes[n].kind == Bool { d.nodes[n].num == 1.0 } else { error(no_es(d, n, "true ni false")) }
+// Un número entero: sin pérdida hasta 64 bits si está escrito sin decimales
+fn as_int(d: Doc, n: int) !int = {
+    let x = try as_num(d, n)
+    let t = d.nodes[n].text
+    if not contains(t, ".") and not contains(t, "e") and not contains(t, "E") { int(t) else error("json: {t} no cabe en un int") } else if x == floor(x) and abs(x) < 9.2e18 {
+        int(x)
+    } else { error("json: {t} no es un número entero") }
+}
+private fn no_es(d: Doc, n: int, que: string) string = "json: el valor es {kind_name(d.nodes[n].kind)}, no {que}"
+
+fn get_str(d: Doc, n: int, clave: string) !string = as_str(d, try get(d, n, clave))
+fn get_num(d: Doc, n: int, clave: string) !float = as_num(d, try get(d, n, clave))
+fn get_int(d: Doc, n: int, clave: string) !int = as_int(d, try get(d, n, clave))
+fn get_bool(d: Doc, n: int, clave: string) !bool = as_bool(d, try get(d, n, clave))
+
+// Sigue un camino de claves (en objetos) y posiciones (en arreglos): find(d, 0, ["a", "2", "b"])
+fn find(d: Doc, n: int, camino: []string) !int = buscar(d, n, camino)
+private fn buscar(d: Doc, n: int, camino: []string) !int = {
+    if len(camino) == 0 { n } else if d.nodes[n].kind == Arr {
+        let i = int(camino[0]) else error("json: \"{camino[0]}\" no es una posición del arreglo")
+        buscar(d, try at(d, n, i), camino[1:])
+    } else { buscar(d, try get(d, n, camino[0]), camino[1:]) }
+}
+
+// ---- escribir ----
+
+// Un valor JSON ya escrito (compacto)
+type Value { json: string }
+
+fn null() Value = Value("null")
+fn boolean(b: bool) Value = Value(if b { "true" } else { "false" })
+// NaN y los infinitos no existen en JSON: se escriben null
+fn number(x: float) Value = Value(if x - x != 0.0 { "null" } else { str(x) })
+fn integer(n: int) Value = Value(str(n))
+fn text(s: string) Value = Value(quote(s))
+fn array(vs: []Value) Value = Value("[" + (vs |> map(v => v.json) |> join(",")) + "]")
+fn object(campos: [](string, Value)) Value = Value("{{" + (campos |> map(c => quote(c.0) + ":" + c.1.json) |> join(",")) + "}}")
+fn object_map(m: [string: Value]) Value = Value("{{" + (m |> map(e => quote(e.key) + ":" + e.value.json) |> join(",")) + "}}")
+fn texts(xs: []string) Value = array(xs |> map(s => text(s)))
+fn numbers(xs: []float) Value = array(xs |> map(x => number(x)))
+fn integers(xs: []int) Value = array(xs |> map(x => integer(x)))
+
+// Un texto entre comillas, con lo que haga falta escapado
+fn quote(s: string) string = {
+    let b = bytes(s)
+    let raros = b |> filter(c => int(c) < 32 or c == u8(34) or c == u8(92)) |> count
+    if raros == 0 { "\"" + s + "\"" } else {
+        let r = replace(replace(replace(replace(replace(s, "\\", "\\\\"), "\"", "\\\""), "\n", "\\n"), "\t", "\\t"), "\r", "\\r")
+        let r1 = if contains(r, "\x08") or contains(r, "\x0c") { replace(replace(r, "\x08", "\\b"), "\x0c", "\\f") } else { r }
+        let quedan = bytes(r1) |> filter(c => int(c) < 32) |> count
+        let r2 = if quedan == 0 { r1 } else { split(r1, "") |> map(c => if code(c) < 32 { "\\u00" + hex2(code(c)) } else { c }) |> join("") }
+        "\"" + r2 + "\""
+    }
+}
+private fn hex2(n: int) string = {
+    let d = "0123456789abcdef"
+    d[n / 16] + d[n % 16]
+}
+
+// El valor del nodo n (con todo lo que tiene adentro)
+fn value(d: Doc, n: int) Value = Value(format_node(d, n))
+
+fn format(d: Doc) string = format_node(d, 0)
+fn format_node(d: Doc, n: int) string = escribir(d, n, false)
+
+// Con saltos de línea y sangría de 2 espacios
+fn pretty(d: Doc) string = pretty_node(d, 0)
+fn pretty_node(d: Doc, n: int) string = escribir(d, n, true)
+
+// Sin recursión, para que no importe la profundidad: cada nodo del subárbol de n da su
+// trozo (coma, salto, clave y el valor o la apertura) y, si es el último de uno o más
+// contenedores, sus cierres.
+private fn escribir(d: Doc, n: int, bonito: bool) string = {
+    let fin = d.nodes[n].end
+    // La profundidad de cada nodo, contada desde n
+    let prof = if bonito { fold(range(n + 1, fin), [0], (acc, j) => acc + [acc[d.nodes[j].parent - n] + 1]) } else { [0] }
+    range(n, fin) |> map(j => trozo(d, n, j, bonito, prof)) |> join("")
+}
+
+private fn sangria(k: int) string = range(k) |> map(i => "  ") |> join("")
+
+private fn trozo(d: Doc, n: int, j: int, bonito: bool, prof: []int) string = {
+    let x = d.nodes[j]
+    let p = x.parent
+    let antes = if j == n { "" } else {
+        let coma = if j == p + 1 { "" } else { "," }
+        let salto = if bonito { "\n" + sangria(prof[j - n]) } else { "" }
+        let clave = if d.nodes[p].kind != Obj { "" } else if bonito { quote(x.key) + ": " } else { quote(x.key) + ":" }
+        coma + salto + clave
+    }
+    let lleno = x.count > 0
+    let cuerpo = match x.kind {
+        Null => "null"
+        Bool => if x.num == 1.0 { "true" } else { "false" }
+        Num => x.text
+        Str => quote(x.text)
+        Arr => if lleno { "[" } else { "[]" }
+        Obj => if lleno { "{{" } else { "{{}}" }
+    }
+    if lleno { antes + cuerpo } else { cerrar(d, n, j, bonito, prof, antes + cuerpo) }
+}
+
+// Agrega los cierres de los contenedores que terminan con el nodo q
+private fn cerrar(d: Doc, n: int, q: int, bonito: bool, prof: []int, acc: string) string = {
+    let p = d.nodes[q].parent
+    if q == n or d.nodes[p].end != d.nodes[q].end { acc } else {
+        let salto = if bonito { "\n" + sangria(prof[p - n]) } else { "" }
+        let signo = if d.nodes[p].kind == Obj { "}}" } else { "]" }
+        cerrar(d, n, p, bonito, prof, acc + salto + signo)
+    }
+}
