@@ -292,6 +292,7 @@ Descarga con `git` (`https://<ruta>`; `DUNA_REPOS` cambia la base, por ejemplo
 | `base64`, `hex` | codificar y decodificar bytes y textos: ver [Biblioteca estándar](#biblioteca-estándar) |
 | `csv` | leer y escribir CSV: ver [Biblioteca estándar](#biblioteca-estándar) |
 | `hash` | `crc32`, FNV-1a y SHA-256: ver [Biblioteca estándar](#biblioteca-estándar) |
+| `json` | leer, consultar y escribir JSON: ver [Biblioteca estándar](#biblioteca-estándar) |
 | `random` | números al azar con semilla (PCG32): ver [Biblioteca estándar](#biblioteca-estándar) |
 | `time` | fechas y calendario en UTC: ver [Biblioteca estándar](#biblioteca-estándar) |
 | `http` | lo puro de HTTP: `url_encode`, `url_decode`, `form_decode` (con `+` como espacio), `query` (`"a=1&b=2"` a `["a": "1", "b": "2"]`), `status_text(404)` y `route("/usuarios/:id", ruta)` (`!["id": "7"]`, o un error si no coincide). Ver [HTTP](#http) |
@@ -638,6 +639,58 @@ el módulo `csv` de Python.
 Dan lo mismo que `zlib.crc32` y `hashlib.sha256` de Python. SHA-256 lleva el estado
 y la ventana de 16 palabras en structs, sin slices: 10 MB en unos 0,1 s (con crc32
 y FNV-1a). `crc32` y FNV-1a no sirven para seguridad.
+
+### json
+
+JSON según el RFC 8259. Un documento leído es **plano**: un `json.Doc` con sus valores
+(nodos) en el orden en que aparecen, y cada nodo se nombra por su número; la raíz es
+`json.root(doc)`, el 0. Las funciones de consulta reciben el documento y el nodo.
+
+```
+use json
+let doc = try json.parse(read_file("config.json") else "")
+let r = json.root(doc)
+let nombre = try json.get_str(doc, r, "nombre")
+let puerto = json.get_int(doc, r, "puerto") else 8080
+let notas = try json.get(doc, r, "notas")
+let total = json.items(doc, notas) |> map(n => json.as_num(doc, n) else 0.0) |> sum
+let calle = try json.as_str(doc, try json.find(doc, r, ["dir", "calle"]))
+
+let v = json.object([("nombre", json.text("Ana")), ("notas", json.numbers([7.5, 6.0]))])
+write_file("salida.json", v.json)              // {"nombre":"Ana","notas":[7.5,6.0]}
+print(json.pretty(doc))                        // con sangría de 2 espacios
+```
+
+| Función | Resultado |
+|---|---|
+| `parse(texto)` | `!Doc`. Los errores dicen qué se esperaba y dónde: «json: se esperaba , o ], pero hay '2' en la línea 1, columna 4» |
+| `root(d)`, `kind(d, n)`, `kind_name(k)`, `is_null(d, n)` | la raíz (0); la clase del nodo, `json.Kind`: `Null`, `Bool`, `Num`, `Str`, `Arr` u `Obj`; su nombre (`"array"`...) |
+| `length(d, n)` | cuántos hijos tiene un arreglo u objeto (0 en los demás) |
+| `at(d, n, i)`, `items(d, n)` | `!int`: el hijo `i` (en O(1)); todos los hijos, en orden (una vista, sin copiar) |
+| `get(d, n, clave)`, `has(d, n, clave)`, `keys(d, n)` | `!int`: el valor de una clave (si se repite, el último); si está; las claves en el orden del texto |
+| `find(d, n, camino)` | `!int`: sigue claves y posiciones, `find(d, r, ["items", "0", "id"])` |
+| `as_str`, `as_num`, `as_int`, `as_bool` | `!T` del nodo; fallan si es de otra clase. `as_int` no pierde precisión si el número está escrito sin decimales (64 bits) |
+| `get_str`, `get_num`, `get_int`, `get_bool` | `(d, n, clave)`: `get` y `as_` juntos |
+| `format(d)`, `format_node(d, n)` | el texto compacto del documento o de un nodo |
+| `pretty(d)`, `pretty_node(d, n)` | con saltos de línea y sangría de 2 espacios, como `json.dumps(x, indent=2)` de Python |
+| `null()`, `boolean(b)`, `number(x)`, `integer(n)`, `text(s)` | un `json.Value` (texto JSON ya armado, en `.json`); `number` escribe NaN e infinito como `null` |
+| `array(vs)`, `object([(clave, v)...])`, `object_map(m)` | arreglos y objetos de `Value`; `object_map` toma un `[string: Value]` (claves ordenadas) |
+| `texts(xs)`, `numbers(xs)`, `integers(xs)`, `value(d, n)` | arreglos de una vez; un nodo de un `Doc` como `Value` |
+| `quote(s)` | un texto entre comillas con lo que haga falta escapado |
+
+Los números guardan además su texto original (`d.nodes[n].text`), así que `format`
+los escribe tal como venían. Los textos se decodifican al leer (`\n`, `\u00f1`, pares
+sustitutos). `parse` es estricto: rechaza comas de más, `NaN`, `01`, `.5` y
+caracteres de control sin escapar, y un número fuera de rango (`1e400`) es un error.
+
+Lee sin recursión y en tiempo lineal: parte el texto por las comillas y separa los
+tokens con `split`, `replace` y `join` (como `csv`); la gramática y la pila de
+contenedores las lleva un `fold` que agrega un registro por token (un slice que crece
+en su lugar), y cada registro recuerda el contenedor abierto, al que se vuelve al
+cerrar. `format` y `pretty` tampoco usan recursión: miles de niveles de anidamiento no
+son un problema. 11 MB (650 000 valores) se leen y se vuelven a escribir en ~1,7 s;
+el `json` de Python, en C, tarda ~0,5 s. Leer y escribir directo a structs necesita
+al compilador y vendrá después.
 
 ### random
 

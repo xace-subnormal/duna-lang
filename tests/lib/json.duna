@@ -1,0 +1,62 @@
+// lib/json: leer y escribir. Cada línea de json.entrada es un documento; las que
+// empiezan con | se juntan y se leen como uno solo en la siguiente línea vacía (para
+// probar errores en varias líneas).
+use json
+
+arena Prueba {
+    data Junto: string = ""
+    data Texto: string = ""
+}
+
+process juntar
+    on each(Line)
+    read Line
+    update Junto
+    write Texto
+= if starts_with(Line, "|") { Junto = Junto + Line[1:] + "\n" } else {
+    Texto = if Line == "" { Junto } else { Line }
+    Junto = ""
+}
+
+process leer
+    on each(Texto)
+    read Texto
+= if Texto != "" { print(json.format(try json.parse(Texto))) }
+
+process api
+    on start
+= {
+    let d = try json.parse(`{"nombre": "Ana", "edad": 30, "notas": [7.5, 6, 9.25], "activa": true, "jefe": null,
+        "dir": {"calle": "Sol 1", "piso": 2}, "grande": 9007199254740993, "vacio": {}}`)
+    let r = json.root(d)
+    print(json.kind(d, r), json.length(d, r), json.keys(d, r))
+    print(try json.get_str(d, r, "nombre"), try json.get_int(d, r, "edad"), try json.get_bool(d, r, "activa"), json.is_null(d, try json.get(d, r, "jefe")))
+    let notas = try json.get(d, r, "notas")
+    print(json.items(d, notas) |> map(n => json.as_num(d, n) else 0.0), json.as_num(d, try json.at(d, notas, 1)) else 0.0, json.length(d, notas))
+    print(try json.as_str(d, try json.find(d, r, ["dir", "calle"])), json.as_int(d, try json.get(d, r, "grande")) else 0, json.as_int(d, try json.at(d, notas, 0)) else -1)
+    print(json.has(d, r, "edad"), json.has(d, r, "peso"), json.get(d, r, "peso") else -1, json.at(d, notas, 3) else -1, json.at(d, r, 0) else -1)
+    print(json.get_str(d, r, "edad") else "no es texto", json.find(d, r, ["notas", "x"]) else -1, json.kind_name(json.kind(d, try json.get(d, r, "vacio"))))
+    print(json.format(d) == json.format(try json.parse(json.pretty(d))))
+    print(json.pretty_node(d, try json.get(d, r, "dir")))
+    let e = try json.parse(`{"a": [[], {}, [[1]], {"b": {"c": []}}], "z": {}}`)
+    print(json.pretty(e))
+    print(json.format_node(e, try json.find(e, 0, ["a", "3"])), json.pretty_node(e, try json.find(e, 0, ["a", "2", "0"])))
+    // 10000 niveles: ni leer ni escribir usan recursión
+    let abre = range(10000) |> map(i => "[") |> join("")
+    let cierra = range(10000) |> map(i => "]") |> join("")
+    let hondo = try json.parse(abre + cierra)
+    print(len(hondo.nodes), len(json.format(hondo)))
+    let v = json.object([("nombre", json.text("Luis \"el\"\n")), ("edad", json.integer(12)), ("altura", json.number(1.5)),
+            ("nada", json.null()), ("si", json.boolean(true)), ("lista", json.integers([1, 2])), ("nan", json.number(0.0 / 0.0)),
+            ("dir", json.value(d, try json.get(d, r, "dir"))), ("tags", json.texts(["a", "b"])), ("m", json.object_map(["z": json.number(2.0), "a": json.array([])]))])
+    print(v.json)
+    let d2 = try json.parse(v.json)
+    print(try json.get_str(d2, 0, "nombre"), json.quote("tab\t" + char(8) + char(1) + "fin"))
+}
+
+init {
+    start api
+    load Prueba
+    start juntar
+    start leer on error continue
+}
