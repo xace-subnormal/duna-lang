@@ -1,0 +1,47 @@
+// El servidor HTTP, con tests/http_peticiones.py como cliente: rutas, consulta,
+// cuerpos (también chunked), keep-alive, varias peticiones seguidas, HEAD, respond
+// en otra oleada, respond dos veces y listen en otro puerto al mismo tiempo.
+arena S {
+    data Tarde: int = 0
+}
+
+process api
+    on each(Request)
+    read Request
+    write Tarde
+= {
+    let r = Request
+    print("{r.method} {r.path} [{r.query}] [{r.body}] {r.headers["x-prueba"] else "-"}")
+    if r.path == "/tarde" {
+        Tarde = r.id
+    } else if r.path == "/dos" {
+        respond(r.id, 200, [:], "primera")
+        respond(r.id, 500, [:], "segunda")
+    } else if r.path == "/json" {
+        respond(r.id, 201, ["content-type": "application/json", "x-a": "1"], "{{\"ok\": true}}")
+    } else if r.path == "/fin" {
+        respond(r.id, 200, [:], "fin")
+        exit(0)
+    } else {
+        respond(r.id, 200, [:], "eco {r.method} {r.path} {len(r.body)}")
+    }
+}
+
+process tarde
+    on changed(Tarde)
+    read Tarde
+= respond(Tarde, 202, [:], "más tarde")
+
+process linea
+    on each(Message)
+    read Message
+= print("línea: {Message.text}")
+
+init {
+    load S
+    http_listen(47133)
+    listen(47134)
+    start api
+    start tarde
+    start linea
+}

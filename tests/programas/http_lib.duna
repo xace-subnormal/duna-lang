@@ -1,0 +1,13 @@
+// lib/http.duna: url_encode, url_decode, form_decode, query, status_text y route.
+use http
+
+init {
+    print(http.url_encode("a b/ñ?&=~._-"), http.url_decode("a%20b%2F%C3%B1%zz%4"), http.url_decode("%FF"))
+    print(http.url_decode(http.url_encode("¿qué tal? 100% ñandú")))
+    print(http.form_decode("dos+tres%2B"), http.query("a=1&b=dos+tres&c&&a=2&%C3%B1=%C3%B1"))
+    print(http.query(""), http.status_text(404), http.status_text(201), "[" + http.status_text(999) + "]")
+    print(http.route("/usuarios/:id", "/usuarios/7") else ["?": "?"])
+    print(http.route("/a/:x/b/:y", "/a/1/b/dos") else ["?": "?"])
+    print(http.route("/usuarios/:id", "/usuarios") else ["no": "coincide"], http.route("/u/:id", "/u/") else ["vacío": "no"])
+    print(http.route("/", "/") else ["?": "?"], http.route("/x", "/y") else ["no": "coincide"])
+}

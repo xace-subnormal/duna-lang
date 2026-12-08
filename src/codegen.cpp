@@ -1699,7 +1699,8 @@ static bool parSafe(Expr* e, const std::function<Expr*(const std::string&)>& res
             "print",      "exit",        "error",       "listen",     "send",          "broadcast",
             "read_file",  "read_bytes",  "write_file",  "write_bytes", "append_file",  "file_exists",
             "list_dir",   "make_dir",    "play_sound",  "stop_sounds", "load_sound", "listen_public", "connect", "connect_tls", "disconnect",
-            "exec",       "remove_file", "rename",      "file_info"};
+            "exec",       "remove_file", "rename",      "file_info",   "http_listen", "http_listen_public",
+            "respond",    "http_get",    "http_post",   "http_request"};
         if (bad.count(e->s)) return false;
     }
     if (e->k == EK::Unary && e->s == "try") return false;
@@ -2464,6 +2465,25 @@ Val CG::builtin(Expr* e) {
         Val prog = expr(A[0].get());
         Val args = expr(A[1].get());
         return fallible("duna_exec", strArgs(prog) + ", " + strArgs(args));
+    }
+    if (n == "http_get") return fallible("duna_http_get", strArgs(expr(A[0].get())));
+    if (n == "http_post") {
+        Val u = expr(A[0].get()), t = expr(A[1].get()), b = expr(A[2].get());
+        return fallible("duna_http_post", strArgs(u) + ", " + strArgs(t) + ", " + strArgs(b));
+    }
+    if (n == "http_request") {
+        Val m = expr(A[0].get()), u = expr(A[1].get()), h = expr(A[2].get()), b = expr(A[3].get());
+        return fallible("duna_http_request", strArgs(m) + ", " + strArgs(u) + ", " + strArgs(h) + ", " + strArgs(b));
+    }
+    if (n == "http_listen" || n == "http_listen_public") {
+        emit("call void @duna_http_escuchar" + std::string(n == "http_listen" ? "" : "_publico") + "(i64 " +
+             expr(A[0].get()).r + ", i64 " + line + ")");
+        return none;
+    }
+    if (n == "respond") {
+        Val id = expr(A[0].get()), st = expr(A[1].get()), h = expr(A[2].get()), b = expr(A[3].get());
+        emit("call void @duna_http_responder(i64 " + id.r + ", i64 " + st.r + ", " + strArgs(h) + ", " + strArgs(b) + ")");
+        return none;
     }
     if (n == "file_info") return fallible("duna_file_info", strArgs(expr(A[0].get())));
     if (n == "remove_file") {
@@ -3414,6 +3434,12 @@ declare ptr @duna_exec(ptr, i64, ptr, i64, i64, ptr) nounwind
 declare ptr @duna_file_info(ptr, i64, i64, ptr) nounwind
 declare void @duna_remove_file(ptr, i64, i64) nounwind
 declare void @duna_rename(ptr, i64, ptr, i64, i64) nounwind
+declare ptr @duna_http_get(ptr, i64, i64, ptr) nounwind
+declare ptr @duna_http_post(ptr, i64, ptr, i64, ptr, i64, i64, ptr) nounwind
+declare ptr @duna_http_request(ptr, i64, ptr, i64, ptr, i64, ptr, i64, i64, ptr) nounwind
+declare void @duna_http_escuchar(i64, i64) nounwind
+declare void @duna_http_escuchar_publico(i64, i64) nounwind
+declare void @duna_http_responder(i64, i64, ptr, i64, ptr, i64) nounwind
 declare void @duna_play_sound(ptr, i64, i64) nounwind
 declare void @duna_stop_sounds() nounwind
 declare void @duna_enviar(i64, ptr, i64) nounwind

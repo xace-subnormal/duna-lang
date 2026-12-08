@@ -117,11 +117,11 @@ struct Arena {
 // escribe el programa.
 inline const char* const SYS_SLOTS[] = {"Args", "Line",  "InputEnd", "Key", "Message", "Connections",
                                         "Screen",   "Frame", "Keys",     "Mouse", "Gpu",     "Drawing",
-                                        "Touches"};
+                                        "Touches",  "Request"};
 inline const char* const SYS_TYPES[] = {"[]string", "string",    "bool",     "string",      "NetMessage", "int",
                                         "[]i32",    "FrameInfo", "[]string", "MouseState", "GpuResources", "Canvas",
-                                        "[]Touch"};
-constexpr int N_SYS = 13;
+                                        "[]Touch",  "HttpRequest"};
+constexpr int N_SYS = 14;
 constexpr int SYS_PANTALLA = 6;
 constexpr int SYS_GPU = 10;
 constexpr int SYS_DIBUJO = 11;

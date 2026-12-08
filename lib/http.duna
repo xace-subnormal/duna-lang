@@ -1,0 +1,93 @@
+// Biblioteca estándar de Duna: lo puro de HTTP.  Uso: use http
+// Codificar y decodificar URLs, leer la consulta (lo que va después de '?'), el
+// texto de cada estado y rutas con parámetros ("/usuarios/:id"). Los efectos
+// (http_listen, respond, http_get...) son funciones incluidas.
+
+private fn es_hex(b: int) bool = (b >= 48 and b <= 57) or (b >= 65 and b <= 70) or (b >= 97 and b <= 102)
+private fn valor_hex(b: int) int = if b <= 57 { b - 48 } else if b <= 70 { b - 55 } else { b - 87 }
+private fn digito_hex(n: int) string = "0123456789ABCDEF"[n]
+
+// ¿Hay un %XX que empieza en i?
+private fn escape(bs: []u8, i: int) bool =
+    i >= 0 and i + 2 < len(bs) and int(bs[i]) == 37 and es_hex(int(bs[i + 1])) and es_hex(int(bs[i + 2]))
+
+// url_decode("a%20b%C3%B1") es "a bñ". Los % que no forman un %XX quedan como están;
+// si el resultado no es UTF-8 válido, devuelve el texto sin cambios.
+fn url_decode(s: string) string = {
+    let bs = bytes(s)
+    let r = range(len(bs))
+        |> filter(i => not escape(bs, i - 1) and not escape(bs, i - 2))
+        |> map(i => if escape(bs, i) { u8(valor_hex(int(bs[i + 1])) * 16 + valor_hex(int(bs[i + 2]))) } else { bs[i] })
+    from_bytes(r) else s
+}
+
+// Lo que no hay que escapar: letras y dígitos ASCII, y - _ . ~
+private fn libre(b: int) bool =
+    (b >= 48 and b <= 57) or (b >= 65 and b <= 90) or (b >= 97 and b <= 122) or b == 45 or b == 95 or b == 46 or b == 126
+
+// url_encode("a b/ñ") es "a%20b%2F%C3%B1": sirve para un parámetro o un trozo de ruta.
+fn url_encode(s: string) string =
+    bytes(s) |> map(b => if libre(int(b)) { char(int(b)) } else { "%" + digito_hex(int(b) / 16) + digito_hex(int(b) % 16) }) |> join("")
+
+// Como url_decode, pero con '+' como espacio (formularios y consultas).
+fn form_decode(s: string) string = url_decode(replace(s, "+", " "))
+
+// query("a=1&b=dos+tres&c") es ["a": "1", "b": "dos tres", "c": ""]. Si una clave se
+// repite, gana la última.
+fn query(q: string) [string: string] = {
+    let vacio: [string: string] = [:]
+    split(q, "&") |> filter(p => len(p) > 0) |> fold(vacio, (m, p) => {
+            let i = find(p, "=")
+            let k = if i < 0 { p } else { p[:i] }
+            let v = if i < 0 { "" } else { p[i + 1:] }
+            m with [form_decode(k): form_decode(v)]
+    })
+}
+
+fn status_text(code: int) string = match code {
+    100 => "Continue"
+    200 => "OK"
+    201 => "Created"
+    202 => "Accepted"
+    204 => "No Content"
+    301 => "Moved Permanently"
+    302 => "Found"
+    303 => "See Other"
+    304 => "Not Modified"
+    307 => "Temporary Redirect"
+    308 => "Permanent Redirect"
+    400 => "Bad Request"
+    401 => "Unauthorized"
+    403 => "Forbidden"
+    404 => "Not Found"
+    405 => "Method Not Allowed"
+    409 => "Conflict"
+    410 => "Gone"
+    413 => "Content Too Large"
+    415 => "Unsupported Media Type"
+    422 => "Unprocessable Content"
+    429 => "Too Many Requests"
+    500 => "Internal Server Error"
+    501 => "Not Implemented"
+    502 => "Bad Gateway"
+    503 => "Service Unavailable"
+    504 => "Gateway Timeout"
+    else => ""
+}
+
+// route("/usuarios/:id", "/usuarios/7") es ["id": "7"]; si la ruta no coincide con
+// el patrón, es un error: route(p, Request.path) else ... Los trozos con ':' toman
+// un segmento entero (no vacío); los demás tienen que ser iguales.
+fn route(pattern: string, path: string) ![string: string] = {
+    let ps = split(pattern, "/")
+    let xs = split(path, "/")
+    let malos = if len(ps) != len(xs) { 1 } else {
+        range(len(ps)) |> filter(i => if starts_with(ps[i], ":") { len(xs[i]) == 0 } else { ps[i] != xs[i] }) |> count
+    }
+    let vacio: [string: string] = [:]
+    if malos > 0 {
+        error("'{path}' no coincide con '{pattern}'")
+    } else {
+        range(len(ps)) |> filter(i => starts_with(ps[i], ":")) |> fold(vacio, (m, i) => m with [ps[i][1:]: xs[i]])
+    }
+}

@@ -1,0 +1,20 @@
+200 6 [hola ñ]
+text/plain; charset=utf-8 a=1
+b=2
+200 4008 uno dos tres
+200 6 [hola ñ] 200 6 [hola ñ]
+200 15 [hasta el cierre]
+200 19 [/consulta?a=1&b=dos]
+201 26 [recibi text/plain: datos ñ]
+200 6 [hola ñ]
+201 28 [recibi application/json: [1]]
+200 57 [accept=text/html
+connection=close
+user-agent=duna
+x-uno=1]
+200 1234 0
+404 9 [no existe]
+HttpResponse(status: -1, headers: [:], body: "error")
+HttpResponse(status: -2, headers: [:], body: "")
+HttpResponse(status: -3, headers: [:], body: "")
+fin

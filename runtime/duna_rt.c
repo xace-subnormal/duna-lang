@@ -679,7 +679,7 @@ static bool any_failed, in_init;
 
 // Datos del sistema, en el orden de SYS_SLOTS (src/ast.h).
 enum { SYS_ARGUMENTOS, SYS_LINEA, SYS_FIN, SYS_TECLA, SYS_MENSAJE, SYS_CONEXIONES,
-       SYS_PANTALLA, SYS_CUADRO, SYS_TECLAS, SYS_RATON, SYS_GPU, SYS_DIBUJO, SYS_TOQUES, N_SYS };
+       SYS_PANTALLA, SYS_CUADRO, SYS_TECLAS, SYS_RATON, SYS_GPU, SYS_DIBUJO, SYS_TOQUES, SYS_PETICION, N_SYS };
 #ifndef DUNA_JIT
 extern const int64_t duna_sys_slot[];
 #endif
@@ -1192,7 +1192,8 @@ static void run_passes(void) {
 
 // Una oleada que empieza un dato del sistema (con un detalle, para la traza).
 static const char *const sys_names[] = {"Args", "Line",  "InputEnd", "Key",     "Message", "Connections",
-                                        "Screen", "Frame", "Keys",   "Mouse", "Gpu",     "Drawing", "Touches"};
+                                        "Screen", "Frame", "Keys",   "Mouse", "Gpu",     "Drawing", "Touches",
+                                        "Request"};
 
 static void wave_from(int k, const char *detail, int n) {
     wave_ms = now_ms();
@@ -1971,6 +1972,8 @@ static void read_client(int i) {
     if (i >= 0 && clients[i].tls && !clients[i].cerrar && ossl.pending(clients[i].tls) > 0) read_client(i);
 }
 
+#include "http.inc"
+
 // ---- ventana
 // Con una ventana abierta, el bucle publica un Cuadro por cada cuadro del monitor:
 // antes actualiza Teclas y Raton, después de las oleadas muestra Pantalla si
@@ -2447,16 +2450,19 @@ static void event_loop(void) {
         // Un trabajo de fondo terminado empieza su propia oleada, antes que lo demás.
         if (bg_commit()) continue;
         net_pendientes();
+        http_pendientes();
         double best = INFINITY;
         for (int64_t i = 0; i < duna_nprocs; i++)
             if (enabled[i] && duna_tick_ms[i] > 0 && arenas_ok(i) && (double)next_tick[i] / 1000.0 < best)
                 best = (double)next_tick[i] / 1000.0;
-        pollfd_t fds[4 + MAX_CLIENTS];
+        pollfd_t fds[4 + MAX_CLIENTS + HTTP_PUERTOS + HTTP_CONEXIONES];
         int nfds = 0, in_ix = -1, ls_ix = -1, cl0 = 0, vivo_ix = -1;
         if (input_open) fds[in_ix = nfds++] = (pollfd_t){input_fd(), POLLIN, 0};
         if (listen_fd != BAD_SOCK) fds[ls_ix = nfds++] = (pollfd_t){listen_fd, POLLIN, 0};
         cl0 = nfds;
         for (int i = 0; i < nclients; i++) fds[nfds++] = (pollfd_t){clients[i].fd, POLLIN, 0};
+        int http0 = nfds, nhttp = http_preparar(fds + nfds);
+        nfds += nhttp;
         bool con_ventana = vt_abierta();
         if (con_ventana) mostrar_pantalla();  // lo que dibujó init o un proceso fuera de un cuadro
         if (con_ventana && proximo_cuadro < best) best = proximo_cuadro;
@@ -2502,8 +2508,9 @@ static void event_loop(void) {
         if (r > 0) {
             if (in_ix >= 0 && fds[in_ix].revents) read_input();
             if (ls_ix >= 0 && fds[ls_ix].revents) accept_client();
+            http_atender(fds + http0, nhttp);
             // De atrás hacia adelante: read_client puede quitar un cliente de la lista.
-            for (int k = nfds - 1; k >= cl0; k--)
+            for (int k = http0 - 1; k >= cl0; k--)
                 if (fds[k].revents) {
                     int i = find_client_fd(fds[k].fd);
                     if (i >= 0 && !clients[i].cerrar) read_client(i);
@@ -2811,14 +2818,6 @@ typedef struct {
     bool is_dir;
 } DunaFileInfo;
 
-// Pasa un Buf a la memoria temporal y lo libera.
-static DunaStr buf_temporal(Buf *b) {
-    char *d = scratch_bytes((int64_t)b->len);
-    if (b->len) memcpy(d, b->p, b->len);
-    free(b->p);
-    return (DunaStr){d, (int64_t)b->len};
-}
-
 #ifdef _WIN32
 void *duna_exec(const char *pp, int64_t pn, const DunaStr *args, int64_t na, int64_t line, DunaExecOutput *o) {
     (void)args;
@@ -2838,6 +2837,14 @@ void *duna_exec(const char *pp, int64_t pn, const DunaStr *args, int64_t na, int
 #endif
 #include <sys/wait.h>
 extern char **environ;
+
+// Pasa un Buf a la memoria temporal y lo libera.
+static DunaStr buf_temporal(Buf *b) {
+    char *d = scratch_bytes((int64_t)b->len);
+    if (b->len) memcpy(d, b->p, b->len);
+    free(b->p);
+    return (DunaStr){d, (int64_t)b->len};
+}
 
 // Una tubería cuyos extremos no heredan los programas que se lancen en otros hilos.
 static int tuberia(int p[2]) {
