@@ -47,6 +47,24 @@ error en tiempo de ejecución: línea 3: índice 5 fuera de rango (el slice tien
 Un slice vacío necesita su tipo escrito, porque no hay elementos de donde
 deducirlo: `let vacio: []int = []`.
 
+Los slices se pueden anidar: `[][]int` es un slice de slices, como una tabla con
+filas de distinto largo. `chunks(xs, n)` corta un slice en trozos de `n` (el último,
+más corto) sin copiar nada:
+
+```duna
+init {
+    let tabla = [[1, 2, 3], [], [4]]
+    print(tabla[0][2], len(tabla), tabla |> map(fila => sum(fila)))
+    print(chunks([1, 2, 3, 4, 5], 2), sort([[2], [1, 9], [1]]))
+}
+```
+
+```salida
+3 3 [6, 0, 4]
+[[1, 2], [3, 4], [5]] [[1], [1, 9], [2]]
+```
+
+
 ## Tuberías
 
 `x |> f(a)` es otra forma de escribir `f(x, a)`. Leída de izquierda a derecha,

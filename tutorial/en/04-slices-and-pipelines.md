@@ -47,6 +47,23 @@ runtime error: line 3: index 5 out of range (the slice has 3 elements)
 An empty slice needs its type written, because there are no elements to infer it
 from: `let empty: []int = []`.
 
+Slices can be nested: `[][]int` is a slice of slices, like a table whose rows have
+different lengths. `chunks(xs, n)` cuts a slice into pieces of `n` (the last one
+shorter) without copying anything:
+
+```duna
+init {
+    let table = [[1, 2, 3], [], [4]]
+    print(table[0][2], len(table), table |> map(row => sum(row)))
+    print(chunks([1, 2, 3, 4, 5], 2), sort([[2], [1, 9], [1]]))
+}
+```
+
+```output
+3 3 [6, 0, 4]
+[[1, 2], [3, 4], [5]] [[1], [1, 9], [2]]
+```
+
 ## Pipelines
 
 `x |> f(a)` is another way of writing `f(x, a)`. Read from left to right, a

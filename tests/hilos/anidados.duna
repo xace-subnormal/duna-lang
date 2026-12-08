@@ -1,0 +1,41 @@
+// Slices anidados ([][]T) que se publican desde procesos paralelos, viajan por
+// each y se copian a la arena (copia profunda) mientras otros los leen.
+arena X {
+    data Filas:  [][]string = []
+    data Numeros: [][]int = []
+    data Ultima: [][]string = []
+    data Dic:    [][string: int] = []
+    data Vistas: int = 0
+}
+process pa
+    on tick(2ms)
+    update Filas
+    write  Ultima
+= {
+    let f = range(len(Filas) % 7 + 1) |> map(i => "c{i}-{len(Filas)}")
+    Filas = Filas + [f]
+    Ultima = chunks(f, 2)
+}
+process pb
+    on tick(2ms)
+    update Numeros, Dic
+= {
+    Numeros = Numeros + [range(len(Numeros) % 5) |> map(i => i * i)]
+    Dic = Dic + [["k{len(Dic)}": len(Dic)]]
+}
+process ver
+    on   each(Ultima)
+    read Ultima, Numeros, Dic
+    update Vistas
+= {
+    let n = Ultima |> map(c => len(c)) |> sum()
+    Vistas = Vistas + n + len(Numeros) * 0 + len(Dic) * 0
+}
+process fin
+    on tick(2ms)
+    read Filas, Numeros, Vistas, Dic
+= if len(Filas) >= 60 and len(Numeros) >= 60 {
+    print(len(Filas), Filas[59], sort(Numeros)[0], len(Dic) >= 60, Vistas > 0)
+    exit()
+}
+init { load X; start pa; start pb; start ver; start fin }

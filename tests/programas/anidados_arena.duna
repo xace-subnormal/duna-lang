@@ -1,0 +1,45 @@
+// Slices anidados en una arena: se cargan de un archivo (versión 1 del formato),
+// se publican (copia profunda), viajan por each y van y vuelven por un archivo.
+type Fila { celdas: [][]string }
+
+arena Datos {
+    data M:       [][]int = []
+    data Nombres: [][]string = [["x"]]
+    data F:       Fila = Fila([])
+    data Ultima:  [][]int = []
+    data Dic:     [][string: int] = []
+    data Vueltas: int = 0
+}
+process llenar
+    on     tick(1ms)
+    update M, Nombres, F, Vueltas, Dic
+    write  Ultima
+= {
+    let fila = range(Vueltas + 1) |> map(i => i * 10)
+    M = M + [fila]
+    Nombres = Nombres + [["a{Vueltas}", "ñ"]]
+    F = Fila(F.celdas + [["c{Vueltas}"]])
+    Dic = Dic + [["k{Vueltas}": Vueltas]]
+    Ultima = [fila, [Vueltas]]
+    Vueltas = Vueltas + 1
+    if Vueltas == 3 { stop llenar }
+}
+process ver
+    on   each(Ultima)
+    read Ultima, M, Nombres, F, Vueltas, Dic
+= if len(Ultima) > 0 {
+    print(Ultima, len(M))
+    if Vueltas == 3 {
+        print(M, Nombres, F, Dic)
+        unload Datos to "build/prueba_anidados.txt"
+        load Datos from "build/prueba_anidados.txt"
+        print(M, Nombres, F, Dic)
+        exit()
+    }
+}
+init {
+    load Datos from "tests/programas/anidados_arena.datos"
+    print(M, Nombres, F, Dic)
+    start llenar
+    start ver
+}
