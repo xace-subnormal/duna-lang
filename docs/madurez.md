@@ -36,7 +36,7 @@ de otro lado. Cada uno queda en `examples/` y se prueba en la integración conti
    o un JSON, ordena, agrupa e imprime una tabla o escribe JSON. Se mide contra
    un script de Python equivalente.
 2. **Servicio web:** un servidor HTTP con rutas que responde JSON y guarda en una
-   arena, más un cliente que lo consulta.
+   arena, más un cliente que lo consulta. **Hecho:** `examples/servicio_web/`.
 3. **Juego:** ya existe (Bastión, Cripta). Solo falta lo de base: azar, ordenar
    por distancia y guardar la partida con fecha.
 4. **Procesamiento de datos:** lee un archivo grande, filtra, agrupa, calcula

@@ -1,0 +1,55 @@
+// Servicio web de notas: un servidor HTTP con rutas que responde JSON y guarda las
+// notas en una arena. Las rutas están en notas.duna (puro); aquí solo hay red y datos.
+//
+//     dunac run examples/servicio_web/servidor.duna -- [puerto] [archivo]
+//
+// Escucha en 127.0.0.1 (8080 por omisión). Si se le da un archivo, carga la arena de
+// ahí al empezar y la guarda ahí al apagarse (POST /apagar). cliente.duna lo consulta.
+use "notas.duna"
+
+fn puerto(args: []string) int = if len(args) > 0 { int(args[0]) else 8080 } else { 8080 }
+fn archivo(args: []string) string = if len(args) > 1 { args[1] } else { "" }
+
+// Las notas y el próximo id viven en la arena: es lo que se guarda.
+arena Tienda {
+    data Notas: []notas.Nota = []
+    data Siguiente: int = 1
+}
+
+arena Control {
+    data Apagar: bool = false
+}
+
+// Cada petición, en orden: el resultado de notas.atender se contesta y se publica.
+process api
+    on each(Request)
+    read Request
+    update Notas, Siguiente
+    write Apagar
+= {
+    let p = Request
+    let r = notas.atender(Notas, Siguiente, p.method, p.path, p.query, p.body)
+    let tipo: [string: string] = if r.cuerpo == "" { [:] } else { ["content-type": "application/json"] }
+    respond(p.id, r.estado, tipo, r.cuerpo)
+    Notas = r.notas
+    Siguiente = r.siguiente
+    Apagar = r.apagar
+}
+
+process apagar
+    on when(Apagar)
+    read Notas, Siguiente, Args
+= {
+    if archivo(Args) != "" { unload Tienda to archivo(Args) }
+    print("apagado con {len(Notas)} notas")
+    exit(0)
+}
+
+init {
+    if archivo(Args) != "" { load Tienda from archivo(Args) } else { load Tienda }
+    load Control
+    http_listen(puerto(Args))
+    print("listo {puerto(Args)}")
+    start api
+    start apagar
+}

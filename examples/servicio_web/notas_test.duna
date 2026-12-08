@@ -1,0 +1,57 @@
+// dunac test examples/servicio_web: las rutas, sin red.
+use "notas.duna"
+
+fn con(ns: []notas.Nota, metodo: string, ruta: string, cuerpo: string) notas.Resultado = notas.atender(ns, len(ns) + 1, metodo, ruta, "", cuerpo)
+
+fn tres() []notas.Nota = [
+    notas.Nota(id: 1, titulo: "Comprar pan", texto: "integral", hecha: false),
+    notas.Nota(id: 2, titulo: "Llamar a Ana", texto: "", hecha: true),
+    notas.Nota(id: 3, titulo: "Leer", texto: "un libro sobre PAN", hecha: false)
+]
+
+test "crear" {
+    let r = con([], "POST", "/notas", `{"titulo": "  hola ", "texto": "ñandú"}`)
+    assert(r.estado == 201)
+    assert(r.cuerpo == `{"id":1,"titulo":"hola","texto":"ñandú","hecha":false}`)
+    assert(len(r.notas) == 1 and r.siguiente == 2)
+}
+
+test "crear con un cuerpo malo" {
+    assert(con([], "POST", "/notas", "no es json").estado == 400)
+    assert(con([], "POST", "/notas", "[1, 2]").estado == 400)
+    assert(con([], "POST", "/notas", `{"texto": "sin título"}`).estado == 400)
+    assert(con([], "POST", "/notas", `{"titulo": 3}`).estado == 400)
+    assert(len(con([], "POST", "/notas", `{}`).notas) == 0)
+}
+
+test "listar y filtrar" {
+    let ns = tres()
+    assert(con(ns, "GET", "/notas", "").cuerpo == notas.lista_json(ns))
+    let pan = notas.atender(ns, 4, "GET", "/notas", "q=pan", "")
+    assert(contains(pan.cuerpo, "\"total\":2"))
+    let hechas = notas.atender(ns, 4, "GET", "/notas", "hecha=true", "")
+    assert(contains(hechas.cuerpo, "\"total\":1") and contains(hechas.cuerpo, "Ana"))
+    let pendientes = notas.atender(ns, 4, "GET", "/notas", "q=pan&hecha=false", "")
+    assert(contains(pendientes.cuerpo, "\"total\":2"))
+}
+
+test "una nota: leer, cambiar y borrar" {
+    let ns = tres()
+    assert(con(ns, "GET", "/notas/2", "").cuerpo == `{"id":2,"titulo":"Llamar a Ana","texto":"","hecha":true}`)
+    let p = con(ns, "PUT", "/notas/1", `{"hecha": true}`)
+    assert(p.estado == 200 and p.notas[0].hecha and p.notas[0].titulo == "Comprar pan")
+    assert(con(ns, "PUT", "/notas/1", `{"titulo": ""}`).estado == 400)
+    let b = con(ns, "DELETE", "/notas/2", "")
+    assert(b.estado == 204 and len(b.notas) == 2 and b.cuerpo == "")
+    assert(con(ns, "GET", "/notas/9", "").estado == 404)
+    assert(con(ns, "GET", "/notas/abc", "").estado == 404)
+}
+
+test "otras rutas" {
+    assert(con(tres(), "GET", "/salud", "").cuerpo == `{"ok":true,"notas":3}`)
+    assert(con([], "GET", "/nada", "").estado == 404)
+    assert(con([], "PATCH", "/notas", "").estado == 405)
+    assert(con(tres(), "POST", "/notas/1", "").estado == 405)
+    assert(con([], "POST", "/apagar", "").apagar)
+    assert(not con([], "GET", "/apagar", "").apagar)
+}

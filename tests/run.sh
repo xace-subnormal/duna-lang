@@ -147,6 +147,9 @@ for f in tests/test/*_test.duna; do
 done
 out=$($DUNAC test tests/test --filtro o 2>&1)
 case "$out" in *"3 passed, 3 failed"*) pass ;; *) bad "test tests/test --filtro" "$out" ;; esac
+# El núcleo puro del servicio web (examples/servicio_web/notas.duna), sin red.
+out=$($DUNAC test examples/servicio_web 2>&1)
+if [ $? -eq 0 ]; then pass; else bad "dunac test examples/servicio_web" "$out"; fi
 out=$($DUNAC test tests/test/bien_test.duna --json --filter textos 2>&1)
 case "$out" in *'"name": "textos", "ok": true'*) pass ;; *) bad "test --json" "$out" ;; esac
 
@@ -267,6 +270,26 @@ $cli"
         wait $py
         rm -f "$tmp/duna_tls.$$"
     fi
+
+    # Proyecto de referencia 2 (examples/servicio_web): el servidor de notas y su
+    # cliente, dos vueltas con el mismo archivo (la segunda encuentra lo guardado).
+    arch="$tmp/duna_notas.$$.txt"
+    rm -f "$arch"
+    out=""
+    for vuelta in 1 2; do
+        rm -f "$tmp/duna_web.$$"  # que listo no lea el puerto de la vuelta anterior
+        $DUNAC run examples/servicio_web/servidor.duna -- "$(python3 -I tests/puerto_libre.py)" "$arch" > "$tmp/duna_web.$$" 2>&1 < /dev/null &
+        srv=$!
+        p=$(listo "$tmp/duna_web.$$")
+        cli=$($DUNAC run examples/servicio_web/cliente.duna -- "http://127.0.0.1:$p" 2>&1 < /dev/null)
+        wait $srv
+        out="$out$cli
+$(grep -v '^listo ' "$tmp/duna_web.$$")
+"
+    done
+    rm -f "$tmp/duna_web.$$" "$arch"
+    if [ "$out" = "$(cat tests/salidas/servicio_web.txt)
+" ]; then pass; else bad "servicio web (examples/servicio_web)" "$out"; fi
 
     # HTTP: el servidor de Duna con un cliente en Python, y el cliente de Duna con un
     # servidor en Python (en http, y en https con el certificado de tests/tls).

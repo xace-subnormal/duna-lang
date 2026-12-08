@@ -1,0 +1,69 @@
+// Cliente del servicio de notas: crea, lista, busca, cambia y borra notas por HTTP, y
+// al final apaga el servidor. Si el servidor guarda en un archivo, una segunda vuelta
+// encuentra las notas de la primera.
+//
+//     dunac run examples/servicio_web/servidor.duna -- 8080 &
+//     dunac run examples/servicio_web/cliente.duna -- http://127.0.0.1:8080
+//
+// Las peticiones son bloqueantes, así que van en un proceso de fondo: la oleada no
+// espera la red.
+use json
+
+fn base(args: []string) string = if len(args) > 0 { args[0] } else { "http://127.0.0.1:8080" }
+
+arena Sesion {
+    data Servidor: string = ""
+    data Listo: bool = false
+}
+
+// Una línea por respuesta: método, ruta, estado y el cuerpo.
+fn linea(metodo: string, ruta: string, r: HttpResponse) string = if r.body == "" { "{metodo} {ruta} → {r.status}" } else { "{metodo} {ruta} → {r.status} {r.body}" }
+
+// Los títulos de una lista de notas (lo que devuelve GET /notas).
+fn titulos(cuerpo: string) ![]string = {
+    let d = try json.parse(cuerpo)
+    let ns = try json.get(d, json.root(d), "notas")
+    json.items(d, ns) |> map(n => json.get_str(d, n, "titulo") else "?")
+}
+
+process consultar
+    on changed(Servidor)
+    read Servidor
+    write Listo
+    background
+= {
+    let u = Servidor
+    print(linea("GET", "/salud", try http_get("{u}/salud")))
+    let tipo = ["content-type": "application/json"]
+    let nuevas = [
+        `{"titulo": "Comprar pan", "texto": "integral, de la panadería"}`,
+        `{"titulo": "Llamar a Ana", "texto": "por lo del viaje"}`,
+        `{"titulo": "Leer", "texto": "el capítulo 3"}`
+    ]
+    // map, no un bucle: cada POST en orden (http_post es un efecto; no se reparte).
+    let creadas = nuevas |> map(c => http_request("POST", "{u}/notas", tipo, c) else HttpResponse(status: 0, headers: [:], body: ""))
+    print(join(creadas |> map(r => linea("POST", "/notas", r)), "\n"))
+
+    let todas = try http_get("{u}/notas")
+    print("títulos:", try titulos(todas.body))
+    print(linea("GET", "/notas?q=pan", try http_get("{u}/notas?q=pan")))
+    print(linea("PUT", "/notas/2", try http_request("PUT", "{u}/notas/2", tipo, `{"hecha": true}`)))
+    print(linea("GET", "/notas?hecha=true", try http_get("{u}/notas?hecha=true")))
+    print(linea("DELETE", "/notas/1", try http_request("DELETE", "{u}/notas/1", [:], "")))
+    print(linea("GET", "/notas/1", try http_get("{u}/notas/1")))
+    print(linea("POST", "/notas", try http_post("{u}/notas", "application/json", `{"texto": "sin título"}`)))
+    print(linea("GET", "/salud", try http_get("{u}/salud")))
+    print(linea("POST", "/apagar", try http_post("{u}/apagar", "text/plain", "")))
+    true
+}
+
+process terminar
+    on when(Listo)
+= exit(0)
+
+init {
+    load Sesion
+    start consultar on error exit
+    start terminar
+    Servidor = base(Args)
+}
