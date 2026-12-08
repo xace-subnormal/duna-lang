@@ -1,0 +1,10 @@
+FAIL  comparación (0 ms)
+      assert failed: line 3: assert(1 + 1 == 3): expected 3, got 2 (aritmética)
+FAIL  menor (0 ms)
+      assert failed: line 7: assert("b" < "a"): left side "b", right side "a"
+FAIL  sin comparación (0 ms)
+      assert failed: line 11: assert(contains("hola", "x"))
+FAIL  índice (0 ms)
+      runtime error: line 16: index 3 out of range (the slice has 1 elements)
+ok    bien (0 ms)
+1 passed, 4 failed

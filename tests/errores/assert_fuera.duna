@@ -1,0 +1,4 @@
+// espera: assert is only used inside a test block
+init {
+    assert(true)
+}

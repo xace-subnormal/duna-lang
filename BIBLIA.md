@@ -44,6 +44,7 @@ los quita. `DUNA_RT` y `DUNA_LIB` permiten usar otros.
 | `dunac check --json prog.duna`   | lo mismo, como datos para un editor (archivo, línea, columnas, mensaje) |
 | `dunac ir prog.duna [--opt]`     | muestra el LLVM IR, sin o con optimizar     |
 | `dunac plan prog.duna`           | muestra el orden de los procesos y cuáles corren en paralelo |
+| `dunac test [archivo o carpeta]` | corre los bloques `test "..."` (ver [Pruebas](#pruebas-dunac-test)) |
 | `-O0`                            | desactiva las optimizaciones                |
 | `-march=native`                  | usa todas las instrucciones de este procesador (AVX2, AVX-512...) |
 | `-lfoo`                          | enlaza una biblioteca de C (para `extern fn`) |
@@ -146,6 +147,10 @@ finales de línea de Windows (`\r\n`) da el mismo texto que uno de Unix. Para un
 | `trim(s)` | sin espacios ni saltos de línea al principio y al final |
 | `upper(s)`, `lower(s)` | también con tildes, diéresis y ñ |
 | `replace(s, viejo, nuevo)` | reemplaza todas las apariciones |
+| `chars(s)` | `[]string`: cada carácter UTF-8 por separado: `chars("ñu")` es `["ñ", "u"]` |
+| `lines(s)` | `[]string`: las líneas, sin el `\n` ni el `\r` de un `\r\n`; un `\n` al final no agrega una línea vacía |
+| `parse_int(s, base)` | `!int`: un entero en base 2 a 36 (`parse_int("ff", 16)` es 255), con signo y espacios opcionales; falla si no lo es o no cabe en `int` |
+| `fixed(x, d)` | `x` con `d` decimales (0 a 20), como `printf("%.*f")`: `fixed(3.14159, 2)` es `"3.14"` (un medio exacto va al par: `fixed(2.5, 0)` es `"2"`). Para rellenar: `text.pad_left(s, n, "0")` |
 | `bytes(s)` | los bytes UTF-8 del texto, como `[]u8` (una copia) |
 | `from_bytes(b)` | `!string`: el texto de esos bytes; falla si no son UTF-8 válido, con la posición del primer byte malo |
 | `code(s)` | `int`: el código Unicode del primer carácter (`code("ñ")` es 241); un texto vacío es un error en ejecución, y un byte que no es UTF-8 válido da 65533 (U+FFFD) |
@@ -1475,6 +1480,40 @@ En un i7-1165G7 (4 núcleos, 8 hilos), con 3 millones de cubos:
 Desde 2 hilos el límite es la memoria: cada cuadro lee y escribe todos los cubos
 (288 MB con `float`, unos 38 GB/s a 133 FPS), por eso `f32` casi duplica. Con
 `-march=native` da lo mismo (±5 %): ya con un hilo se mueven unos 27 GB/s.
+
+## Pruebas: dunac test
+
+```
+fn doble(x: int) int = x * 2
+
+test "doble" {
+    assert(doble(21) == 42)
+    assert(doble(-1) < 0, "negativos")       // con un mensaje
+}
+```
+
+- **`test "nombre" { ... }`** es una declaración, en cualquier archivo, también en
+  un módulo. El cuerpo es como el de `init` (`let`, llamadas a `fn`, `print`,
+  archivos, `Now`, `Env`), pero sin `load` ni `start`: un test prueba las `fn` y los
+  valores; los procesos se prueban con un programa y su salida esperada.
+- **`assert(cond)`** y **`assert(cond, "mensaje")`** solo existen dentro de un test.
+  Si falla, el test termina y el informe muestra la línea, la condición como está
+  escrita, el mensaje y, si es una comparación (`==`, `!=`, `<`, `<=`, `>`, `>=`),
+  los dos valores: `assert(1 + 1 == 3): esperaba 3, fue 2`. Para mostrarlos se
+  vuelven a calcular los dos lados (solo cuando falla).
+- **`dunac test archivo.duna`** compila los tests una vez y corre cada uno en su
+  propio proceso, varios a la vez: un fallo en ejecución (un índice fuera de rango)
+  hace fallar solo ese test. El informe dice `ok` o `FALLA` con el tiempo y, de los
+  que fallan, lo que escribieron. El código de salida es 1 si alguno falló o un
+  archivo no compiló.
+- **`dunac test carpeta`** (por omisión, la actual) busca en ella y en sus
+  subcarpetas los `*_test.duna` y los `.duna` con bloques `test` (sin entrar en
+  `vendor/`, `build/` ni carpetas ocultas). Un `*_test.duna` no necesita `init`.
+- Opciones: `--filtro texto` (o `--filter`) corre solo los tests cuyo nombre lo
+  contiene; `-j N` limita los procesos a la vez (por omisión, los núcleos);
+  `--json` da una lista de `{file, name, ok, ms, output}` para un editor.
+- `dunac run`, `build` y `jit` no generan los tests (sí los revisa `check`), y los
+  tests de un módulo que se usa con `use` no se compilan en el programa.
 
 ## Herramientas
 

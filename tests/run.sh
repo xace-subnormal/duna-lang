@@ -132,6 +132,19 @@ if command -v python3 > /dev/null; then
     if out=$(python3 -I tests/tutorial.py ./build/dunac 2>&1); then pass; else bad "tutorial/*.md" "$out"; fi
 fi
 
+# dunac test: el informe (con los tiempos como "(0 ms)") y el código de salida.
+for f in tests/test/*_test.duna; do
+    exp="${f%_test.duna}.txt"
+    out=$($DUNAC test "$f" -j 2 2>&1); rc=$?
+    out=$(printf '%s\n' "$out" | sed -E 's/\([0-9]+ ms\)/(0 ms)/')
+    case "$f" in *mal_test.duna) want=1 ;; *) want=0 ;; esac
+    if [ "$rc" = "$want" ] && [ "$out" = "$(cat "$exp")" ]; then pass; else bad "test $f (código $rc)" "$out"; fi
+done
+out=$($DUNAC test tests/test --filtro o 2>&1)
+case "$out" in *"3 passed, 3 failed"*) pass ;; *) bad "test tests/test --filtro" "$out" ;; esac
+out=$($DUNAC test tests/test/bien_test.duna --json --filter textos 2>&1)
+case "$out" in *'"name": "textos", "ok": true'*) pass ;; *) bad "test --json" "$out" ;; esac
+
 for f in tests/errores/*.duna; do
     want=$(sed -n 's|^// espera: ||p' "$f")
     out=$($DUNAC check "$f" 2>&1)

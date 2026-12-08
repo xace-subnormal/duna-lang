@@ -172,7 +172,16 @@ Program Parser::program() {
             if (!is("fn")) fail(cur().loc, M("se esperaba 'fn' después de extern"), M("por ejemplo: extern fn cos(x: float) float"));
             fn(P, true);
         } else if (is("process")) process(P, false);
-        else if (is("init")) {
+        else if (cur().t == Tk::Ident && cur().s == "test" && p + 1 < T.size() && T[p + 1].t == Tk::Str) {
+            p++;  // test "nombre" { ... }
+            TestDecl t;
+            t.loc = l;
+            t.name = cur().s;
+            p++;
+            if (!is("{")) fail(cur().loc, M("se esperaba '{' después del nombre del test"), M("por ejemplo: test \"suma\" { assert(1 + 1 == 2) }"));
+            t.body = block();
+            P.tests.push_back(std::move(t));
+        } else if (is("init")) {
             if (P.init) fail(l, M("ya hay un bloque init"), M("un programa tiene un solo init"));
             p++;
             P.initLoc = l;

@@ -2431,6 +2431,10 @@ Val CG::builtin(Expr* e) {
         {"from_bytes", {"duna_from_bytes", RtFallible}},
         {"code", {"duna_code", RtLine}},
         {"char", {"duna_char", RtOut}},
+        {"chars", {"duna_chars", RtOut}},
+        {"lines", {"duna_lines", RtOut}},
+        {"parse_int", {"duna_parse_int_base", RtFallible}},
+        {"fixed", {"duna_fixed", RtOut}},
     };
     if (auto rp = RT_PURE.find(n); rp != RT_PURE.end()) {
         std::string args;
@@ -2628,6 +2632,45 @@ Val CG::builtin(Expr* e) {
         Val empty = op("xor i1 " + s.r + ", true", T_BOOL);
         panicIf(empty.r, "call void @duna_panic_empty(i64 " + std::to_string(e->loc.line) + ", ptr " + str(n) + ")");
         return r;
+    }
+    if (n == "assert") {
+        Val c = expr(A[0].get());
+        std::string bad = blk("assert_falla"), ok = blk("assert_ok");
+        condBr(c.r, ok, bad);
+        label(bad);
+        // El informe: la condición como está escrita y, si es una comparación, los dos
+        // valores (se vuelven a calcular: solo pasa cuando falla).
+        emit("call void @duna_capture_begin()");
+        emit("call void @duna_print_str(ptr " + str(M("línea ") + line + ": assert(" + e->srcText + ")") + ")");
+        Expr* cond = A[0].get();
+        static const std::set<std::string> cmp = {"==", "!=", "<", "<=", ">", ">="};
+        if (cond->k == EK::Binary && cmp.count(cond->s)) {
+            Val l = expr(cond->a[0].get());
+            Val r = expr(cond->a[1].get());
+            if (cond->s == "==") {
+                emit("call void @duna_print_str(ptr " + str(M(": esperaba ")) + ")");
+                printVal(r, true);
+                emit("call void @duna_print_str(ptr " + str(M(", fue ")) + ")");
+                printVal(l, true);
+            } else {
+                emit("call void @duna_print_str(ptr " + str(M(": a la izquierda ")) + ")");
+                printVal(l, true);
+                emit("call void @duna_print_str(ptr " + str(M(", a la derecha ")) + ")");
+                printVal(r, true);
+            }
+        }
+        if (A.size() == 2) {
+            emit("call void @duna_print_str(ptr " + str(" (") + ")");
+            printVal(expr(A[1].get()));
+            emit("call void @duna_print_str(ptr " + str(")") + ")");
+        }
+        std::string o = reservaLocal("{ ptr, i64 }");
+        emit("call void @duna_capture_end(ptr " + o + ")");
+        Val text = op("load { ptr, i64 }, ptr " + o, T_STR);
+        emit("call void @duna_assert_fail(" + strArgs(text) + ")");
+        emit("unreachable");
+        label(ok);
+        return none;
     }
     if (n == "sort" || n == "sort_by" || n == "sort_desc" || n == "unique" || n == "group_by" || n == "min_by" ||
         n == "max_by") {
@@ -3357,11 +3400,42 @@ std::string CG::run(const std::string& src) {
     emit("ret void");
     endFn("define void @duna_vivo_guardar()");
 
-    beginFn();
-    if (P.init) dbgBegin("init", "duna_program_init", P.init->loc);
-    if (P.init) expr(P.init.get());
-    emit("ret void");
-    endFn("define void @duna_program_init()");
+    if (P.testMode) {
+        // dunac test: cada test es una función; el programa corre el que pide
+        // --duna-test=N y termina (sin init ni procesos).
+        for (size_t i = 0; i < P.tests.size(); i++) {
+            beginFn();
+            dbgBegin("test." + std::to_string(i), "test." + std::to_string(i), P.tests[i].loc);
+            expr(P.tests[i].body.get());
+            emit("ret void");
+            endFn("define internal void @\"test." + std::to_string(i) + "\"()");
+        }
+        beginFn();
+        Val n = op("call i64 @duna_test_numero()", T_INT);
+        std::string fin = blk("fin");
+        std::string sw = "switch i64 " + n.r + ", label %" + fin + " [";
+        std::vector<std::string> bs;
+        for (size_t i = 0; i < P.tests.size(); i++) {
+            bs.push_back(blk("test"));
+            sw += " i64 " + std::to_string(i) + ", label %" + bs.back();
+        }
+        emit(sw + " ]");
+        for (size_t i = 0; i < P.tests.size(); i++) {
+            label(bs[i]);
+            emit("call void @\"test." + std::to_string(i) + "\"()");
+            emit("call void @duna_exit(i64 0)");
+            br(fin);
+        }
+        label(fin);
+        emit("ret void");
+        endFn("define void @duna_program_init()");
+    } else {
+        beginFn();
+        if (P.init) dbgBegin("init", "duna_program_init", P.init->loc);
+        if (P.init) expr(P.init.get());
+        emit("ret void");
+        endFn("define void @duna_program_init()");
+    }
 
     genTables();
 
@@ -3428,6 +3502,12 @@ declare i64 @duna_arg_extremo(ptr, i64, i64, ptr, i1 zeroext, i64, ptr) nounwind
 declare ptr @duna_from_bytes(ptr, i64, i64, ptr) nounwind
 declare i64 @duna_code(ptr, i64, i64) nounwind
 declare void @duna_char(ptr, i64) nounwind
+declare i64 @duna_test_numero() nounwind
+declare void @duna_assert_fail(ptr, i64) cold noreturn nounwind
+declare void @duna_chars(ptr, ptr, i64) nounwind
+declare void @duna_lines(ptr, ptr, i64) nounwind
+declare ptr @duna_parse_int_base(ptr, i64, i64, i64, ptr) nounwind
+declare void @duna_fixed(ptr, double, i64) nounwind
 declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 declare void @llvm.memmove.p0.p0.i64(ptr, ptr, i64, i1)
 declare void @duna_parallel_for(ptr, ptr, i64) nounwind

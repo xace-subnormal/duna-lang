@@ -21,6 +21,7 @@
 #include <io.h>
 #include <clocale>
 #else
+#include <fcntl.h>
 #include <sys/wait.h>
 #include <unistd.h>
 #if defined(__APPLE__)
@@ -171,6 +172,38 @@ int run(const std::vector<std::string>& argv) {
     return (int)code;
 }
 
+int runCapture(const std::vector<std::string>& argv, std::string& out) {
+    std::wstring cmd;
+    for (auto& a : argv) cmd += (cmd.empty() ? L"" : L" ") + quote(wide(a));
+    SECURITY_ATTRIBUTES sa{sizeof sa, nullptr, TRUE};
+    HANDLE rd, wr;
+    if (!CreatePipe(&rd, &wr, &sa, 0)) return 127;
+    SetHandleInformation(rd, HANDLE_FLAG_INHERIT, 0);
+    STARTUPINFOW si{};
+    si.cb = sizeof si;
+    si.dwFlags = STARTF_USESTDHANDLES;
+    si.hStdOutput = si.hStdError = wr;
+    si.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
+    PROCESS_INFORMATION pi{};
+    if (!CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, TRUE, 0, nullptr, nullptr, &si, &pi)) {
+        CloseHandle(rd);
+        CloseHandle(wr);
+        out = "no pude ejecutar " + argv[0];
+        return 127;
+    }
+    CloseHandle(wr);
+    char b[4096];
+    DWORD n;
+    while (ReadFile(rd, b, sizeof b, &n, nullptr) && n > 0) out.append(b, n);
+    CloseHandle(rd);
+    WaitForSingleObject(pi.hProcess, INFINITE);
+    DWORD code = 1;
+    GetExitCodeProcess(pi.hProcess, &code);
+    CloseHandle(pi.hProcess);
+    CloseHandle(pi.hThread);
+    return (int)code;
+}
+
 #else  // POSIX
 
 std::vector<std::string> setup(int argc, char** argv) {
@@ -243,6 +276,47 @@ int run(const std::vector<std::string>& argv) {
         fprintf(stderr, M("dunac: no pude ejecutar '%s'\n"), a[0]);
         _exit(127);
     }
+    int st = 0;
+    waitpid(pid, &st, 0);
+    if (WIFEXITED(st)) return WEXITSTATUS(st);
+    if (WIFSIGNALED(st)) return 128 + WTERMSIG(st);
+    return 1;
+}
+
+int runCapture(const std::vector<std::string>& argv, std::string& out) {
+    std::vector<char*> a;
+    for (auto& s : argv) a.push_back(const_cast<char*>(s.c_str()));
+    a.push_back(nullptr);
+    // Los extremos de la tubería no se heredan en los programas que lancen otros
+    // hilos al mismo tiempo (si no, la lectura no terminaría hasta que terminen ellos).
+    static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
+    int fd[2];
+    pthread_mutex_lock(&mu);
+    if (pipe(fd) != 0) {
+        pthread_mutex_unlock(&mu);
+        return 127;
+    }
+    fcntl(fd[0], F_SETFD, FD_CLOEXEC);
+    fcntl(fd[1], F_SETFD, FD_CLOEXEC);
+    pid_t pid = fork();
+    pthread_mutex_unlock(&mu);
+    if (pid == 0) {
+        dup2(fd[1], 1);
+        dup2(fd[1], 2);
+        close(fd[0]);
+        close(fd[1]);
+        execvp(a[0], a.data());
+        _exit(127);
+    }
+    close(fd[1]);
+    if (pid < 0) {
+        close(fd[0]);
+        return 127;
+    }
+    char b[4096];
+    ssize_t n;
+    while ((n = read(fd[0], b, sizeof b)) > 0) out.append(b, (size_t)n);
+    close(fd[0]);
     int st = 0;
     waitpid(pid, &st, 0);
     if (WIFEXITED(st)) return WEXITSTATUS(st);

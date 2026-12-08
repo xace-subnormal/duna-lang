@@ -219,6 +219,43 @@ diga el nombre del módulo, un archivo `<name>.duna` con lo que se usa, y un tag
 `v1.0.0`. En el IDE de Android, los paquetes se agregan desde el menú ⋯ del
 proyecto, en **Paquetes…**.
 
+## Pruebas: dunac test
+
+Un bloque `test "nombre" { ... }` comprueba que tu código hace lo que debe. Adentro
+se escribe como en `init` (puedes usar `let`, llamar a tus `fn` e imprimir), más
+`assert(condición)` o `assert(condición, "mensaje")`. Un test no carga arenas ni
+arranca procesos: prueba las `fn` y los valores.
+
+```duna
+fn promedio(xs: []float) float = sum(xs) / float(len(xs))
+
+test "promedio de tres" {
+    assert(promedio([1.0, 2.0, 6.0]) == 3.0)
+}
+
+test "promedio de uno" {
+    assert(promedio([5.0]) == 4.0, "un solo número")
+}
+```
+
+`dunac test archivo.duna` los corre, cada uno en su propio proceso y varios a la vez,
+y muestra un informe. Cuando un `assert` de una comparación falla, dice los dos
+valores:
+
+```salida
+ok    promedio de tres (0 ms)
+FALLA promedio de uno (0 ms)
+      assert falló: línea 8: assert(promedio([5.0]) == 4.0): esperaba 4.0, fue 5.0 (un solo número)
+1 bien, 1 mal
+```
+
+`dunac run` y `dunac build` no compilan los tests, así que pueden vivir junto al
+código, también dentro de un módulo (`dunac test mimodulo.duna`). Si prefieres
+separarlos, ponlos en un archivo que termine en `_test.duna`, que use el módulo y
+no necesite `init`. `dunac test carpeta` busca en la carpeta (y sus subcarpetas)
+todos los archivos con tests. Con `--filtro texto` corre solo los tests cuyo nombre
+lo contiene, y `-j 2` limita cuántos corren a la vez.
+
 ## Ejercicios
 
 1. Escribe un módulo `temperaturas.duna` con funciones para convertir entre

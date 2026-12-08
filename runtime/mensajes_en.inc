@@ -151,3 +151,6 @@
 {"línea %lld: el mensaje es demasiado grande (%lld bytes; el máximo es 16 MB)", "line %lld: the message is too large (%lld bytes; the maximum is 16 MB)"},
 {"línea %lld: la conexión %lld es de líneas: usa send", "line %lld: connection %lld sends lines: use send"},
 {"la conexión %lld es binaria: usa send_bytes", "connection %lld is binary: use send_bytes"},
+{"la base de parse_int va de 2 a 36, no %lld", "the base of parse_int goes from 2 to 36, not %lld"},
+{"número entero en base %lld", "integer in base %lld"},
+{"assert falló: ", "assert failed: "},
