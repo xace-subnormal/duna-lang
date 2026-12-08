@@ -4879,6 +4879,17 @@ static int orden_cmp(const unsigned char *a, const unsigned char *b, const char 
             int64_t c = duna_str_cmp(x->p, x->len, y->p, y->len);
             return c < 0 ? -1 : c > 0;
         }
+        case '[': {  // un slice: elemento por elemento; si uno es prefijo del otro, va primero
+            const DunaSlice *x = (const DunaSlice *)a, *y = (const DunaSlice *)b;
+            size_t es, ea;
+            desc_layout(kd + 1, &es, &ea);
+            int64_t n = x->len < y->len ? x->len : y->len;
+            for (int64_t i = 0; i < n; i++) {
+                int c = orden_cmp((const unsigned char *)x->p + i * es, (const unsigned char *)y->p + i * es, kd + 1);
+                if (c) return c;
+            }
+            return x->len < y->len ? -1 : x->len > y->len;
+        }
         case '(': {
             size_t off = 0;
             const char *f = kd + 1;
@@ -5204,6 +5215,24 @@ static void orden_juntar_todo(const void *src, void *dst, const OrdReg *r, int64
         J.tramos = 1;
         orden_juntar(&J, 0, 1);
     }
+}
+
+// chunks(xs, k): trozos de k elementos, el último más corto; vistas de xs (no copian).
+void duna_chunks(DunaSlice *o, const unsigned char *p, int64_t n, int64_t esz, int64_t k, int64_t line) {
+    if (k <= 0) {
+        char m[128];
+        snprintf(m, sizeof m, M("línea %lld: chunks necesita trozos de 1 o más elementos, pero recibió %lld"),
+                 (long long)line, (long long)k);
+        failure(m);
+    }
+    int64_t t = n / k + (n % k != 0);
+    DunaSlice *r = duna_alloc(0, (t ? t : 1) * (int64_t)sizeof(DunaSlice));
+    for (int64_t i = 0; i < t; i++) {
+        r[i].p = (void *)(p + i * k * esz);
+        r[i].len = n - i * k < k ? n - i * k : k;
+    }
+    o->p = r;
+    o->len = t;
 }
 
 // sort(xs), sort(xs, f), sort_desc: los elementos p ordenados por las claves (que

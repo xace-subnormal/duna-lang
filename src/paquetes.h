@@ -33,6 +33,10 @@ struct Resolved {
 // del programa: dentro de un paquete valen las versiones que eligió el proyecto.
 Resolved resolve(const std::string& fromFile, const std::string& usePath);
 
+// Las bibliotecas de C del proyecto de 'file' (libs en el [package] de su duna.toml):
+// un paquete que se prueba o se corre en su propia carpeta las necesita también.
+Resolved projectLibs(const std::string& file);
+
 // dunac pkg <subcomando> ...
 int command(const std::vector<std::string>& args);
 

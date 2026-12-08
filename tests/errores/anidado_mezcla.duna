@@ -1,0 +1,4 @@
+// espera: all the elements of the slice must be []int, but this one is []string
+init {
+    print([[1], ["a"]])
+}

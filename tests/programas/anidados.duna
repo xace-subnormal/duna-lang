@@ -1,0 +1,43 @@
+// Slices anidados ([][]T): literales, tuberías, orden, genéricos, structs, enums,
+// diccionarios y chunks.
+type Hoja { nombre: string, filas: [][]string }
+type Forma { Malla(celdas: [][]float), Vacia }
+
+fn filas(n: int) [][]int = range(n) |> map(i => range(i) |> map(j => j))
+fn planos[T](xs: [][]T) []T = {
+    let ini: []T = []
+    xs |> fold(ini, (acc, f) => acc + f)
+}
+fn primera[T](xs: [][]T) []T = xs[0]
+fn suma(m: [][]int) int = m |> map(f => sum(f)) |> sum()
+
+init {
+    let m = filas(4)
+    print(m, len(m), m[2][1], m[1:])
+    print([[], ["a"]], [["a"], []], [range(3) |> map(i => i * 2)])
+    print(m |> filter(f => len(f) > 1), m |> map(f => sum(f)), suma(m))
+    print(m == filas(4), m == [[0]], m != [])
+    print(sort([[2, 1], [1, 5], [1], []]), sort_desc([[2, 1], [1, 5], [1], []]))
+    print(unique([[1], [1], [2]]), sort_by(m, f => -len(f)), max_by(m, f => len(f)))
+    print(group_by([[1], [2, 3], [4]], f => len(f)))
+    print(zip(m, [10, 20, 30, 40]) |> map((f, k) => len(f) + k))
+    print([["b", "a"], ["c"]] |> map(f => sort(f)))
+    print([3, 4] |> map(x => ["a": x]))
+    let ds: [][string: string] = [["x": "1"], []]
+    print(ds, len(ds[0]))
+    let d: [string: [][]int] = ["a": [[1], [2]]]
+    print(d, (d["a"] else [])[1], values(d))
+    let h = Hoja("h", [["a", "b"], ["c"]])
+    let h2 = h with { filas: h.filas + [["d"]] }
+    print(h, h.filas[1][0], h2 == h, len(h2.filas))
+    match Malla([[1.0], [2.5, 3.0]]) {
+        Malla(c) => print(c, len(c))
+        Vacia => print("vacía")
+    }
+    print(planos([[1, 2], [3]]), primera([["x"]]))
+    let tri: [][][]int = [[[1], [2, 3]], []]
+    print(tri, len(tri[0][1]))
+    let vacio: []int = []
+    print(chunks([1, 2, 3, 4, 5], 2), chunks(vacio, 4), chunks([1, 2, 3], 5))
+    print(chunks(range(6) |> map(i => "s{i}"), 3), chunks([1, 2, 3], 2) |> map(c => sum(c)))
+}

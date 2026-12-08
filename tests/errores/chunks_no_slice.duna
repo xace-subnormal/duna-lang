@@ -1,0 +1,4 @@
+// espera: needs a slice
+init {
+    print(chunks(5, 2))
+}

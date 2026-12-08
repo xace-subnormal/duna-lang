@@ -1,0 +1,11 @@
+// espera: a background process cannot call 'c_abs', which uses unsafe
+extern fn abs(x: i32) i32
+fn c_abs(x: int) int = int(unsafe { abs(i32(x)) })
+arena E { data A: int = 0 }
+process p1
+    on start
+    background
+    write A
+= c_abs(-3)
+init { load E
+    start p1 }

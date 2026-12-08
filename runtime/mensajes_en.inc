@@ -154,3 +154,4 @@
 {"la base de parse_int va de 2 a 36, no %lld", "the base of parse_int goes from 2 to 36, not %lld"},
 {"número entero en base %lld", "integer in base %lld"},
 {"assert falló: ", "assert failed: "},
+{"línea %lld: chunks necesita trozos de 1 o más elementos, pero recibió %lld", "line %lld: chunks needs chunks of 1 or more elements, but got %lld"},

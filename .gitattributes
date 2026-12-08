@@ -1,0 +1,3 @@
+# Las traducciones: cada rama agrega líneas al final; al fusionar se suman las dos.
+src/mensajes_en.inc merge=union
+runtime/mensajes_en.inc merge=union

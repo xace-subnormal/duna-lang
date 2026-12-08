@@ -340,6 +340,11 @@ static Program frontend(const std::string& file, const std::string& src, bool te
         // módulos que nombra en sus use, con ese nombre (o el de 'as').
         std::map<std::string, int> loaded;  // ruta completa → módulo
         P.mods.push_back(ModInfo{"", "", file, {}});
+        if (pkg::Resolved L = pkg::projectLibs(file); !L.error.empty()) diag.error(Loc{}, L.error, L.hint);
+        else
+            for (auto& l : L.libs)
+                if (std::find(libsDePaquetes.begin(), libsDePaquetes.end(), "-l" + l) == libsDePaquetes.end())
+                    libsDePaquetes.push_back("-l" + l);
         P.fileMod[0] = 0;
         if (std::string r = sys::fullPath(file); !r.empty()) loaded[r] = 0;
         std::set<std::string> prefixes;

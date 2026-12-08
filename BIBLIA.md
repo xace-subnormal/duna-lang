@@ -95,6 +95,12 @@ init load unload start stop let var if else and or not true false try unsafe wit
 
 **Tipos:** `int` (i64), `float` (f64), `bool`, `string`, structs declarados con
 `type`, tuplas (`(int, string)`) y slices de todos ellos: `[]int`, `[]string`, `[]Vec2`... También se aceptan `i64` y `f64`.
+Los slices se anidan: `[][]int` (`[[1, 2], [], [3]]`), `[][]string`, `[][string: int]`
+(un slice de diccionarios) o `[][][]float`. `m[i][j]` toma un elemento; se imprimen,
+comparan (`==`), ordenan (en orden lexicográfico), pasan por las tuberías y los
+genéricos (`fn f[T](xs: [][]T)`), van en campos, variantes y diccionarios, y al
+publicarlos, guardarlos o mandarlos por `each` se copian enteros (copia profunda).
+En un literal, el tipo de un `[]` vacío sale de los otros elementos: `[[1], []]`.
 Para ahorrar memoria hay `i32`, `u8` (de 0 a 255) y `f32`: un `[]u8` ocupa un
 byte por elemento. Un número literal toma el tipo que hace falta (`x * 2` con
 `x: float`, `b + 1` con `b: u8`), y es un error si no cabe (`let b: u8 = 300`).
@@ -482,9 +488,11 @@ estables (los iguales quedan en su orden original).
 | `group_by(xs, f)` | `[K: []T]`: los elementos agrupados por `f(x)`, cada grupo en su orden original |
 | `min_by(xs, f)`, `max_by(xs, f)` | el elemento de clave menor o mayor (el primero si empatan); con un slice vacío es un error, como `min` |
 | `sum_by(xs, f)` | `xs \|> map(f) \|> sum` |
+| `chunks(xs, n)` | `[][]T`: trozos de `n` elementos, el último más corto: `chunks([1, 2, 3], 2)` da `[[1, 2], [3]]`. Son trozos de `xs`, sin copiar; con `n` menor que 1 es un error en ejecución |
 
-Se ordenan números, `bool`, `string` (por bytes, como `<`) y tuplas de ellos (por el
-primer elemento, luego el segundo...). Los structs se ordenan por una clave
+Se ordenan números, `bool`, `string` (por bytes, como `<`), y tuplas y slices de
+ellos (por el primer elemento, luego el segundo...; un slice que es el comienzo de
+otro va antes: `[1] < [1, 0]`). Los structs se ordenan por una clave
 (`sort_by(ps, p => p.nombre)`, o una tupla para varias: `p => (p.edad, p.nombre)`).
 Las claves de `group_by` son las de un diccionario: `int`, `string` o tuplas de ellos.
 En `float`, `-0.0` y `0.0` son iguales y los `nan` van al final; `sort_desc` da
@@ -1171,7 +1179,11 @@ fn rapido(xs: []float, i: int) float = unsafe { xs[i] }  // sin comprobar rangos
   principal. `dunac run examples/cripta/cripta.duna -lSDL2` (o `-- bench` para
   medir sin ventana). Para gráficos ya no hace falta: ver [Gráficos](#gráficos).
 - **`unsafe { ... }`:** dentro no se comprueban índices ni divisiones entre cero,
-  y se pueden llamar funciones extern. Un proceso que usa `unsafe` corre solo.
+  y se pueden llamar funciones extern. Un proceso que usa `unsafe` corre solo, y
+  también uno que llama (directa o indirectamente) a una `fn` con `unsafe` o a un
+  `extern fn`: así el código de C nunca se llama desde dos hilos a la vez (`dunac
+  plan` muestra el motivo). Por lo mismo, un proceso de fondo no puede llamarlas, y
+  una tubería grande que las llama no se reparte entre hilos.
 - **Punteros crudos** (`*T`), solo dentro de `unsafe`:
 
   ```

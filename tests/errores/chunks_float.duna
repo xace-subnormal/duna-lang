@@ -1,0 +1,4 @@
+// espera: the size of the chunks must be int, but it is float
+init {
+    print(chunks([1, 2, 3], 1.5))
+}
