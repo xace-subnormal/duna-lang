@@ -122,12 +122,18 @@ Duna comes with the most common math functions built in, with no `use`:
 | `floor(x)` | the nearest integer downwards, as a `float` (use `int(...)` to convert it) |
 | `sin(x)`, `cos(x)`, `tan(x)` | sine, cosine and tangent, with the angle in radians |
 | `atan2(y, x)` | the angle, in radians, of the point `(x, y)` |
+| `ceil(x)`, `round(x)` | upwards, and to the nearest (`round(2.5)` is `3.0`, `round(-2.5)` is `-3.0`), as a `float` |
+| `exp(x)`, `log(x)`, `log10(x)` | e raised to `x`, the natural logarithm and the base-10 one |
+| `pow(x, y)` | `x` raised to `y`; `y` can be `int` or `float`: `pow(2.0, 0.5)` |
+| `hypot(x, y)` | `sqrt(x*x + y*y)`, without overflowing |
+| `PI`, `E` | the constants π and e |
 
 ```duna
 init {
     print(abs(-7), abs(-2.5), min(3, 8), max(3.5, 1.0))
     print(sqrt(2.0), floor(2.7), floor(-2.7))
     print(sin(0.0), cos(0.0), atan2(1.0, 1.0) * 4.0)
+    print(ceil(1.2), round(2.5), pow(2.0, 10), hypot(3.0, 4.0), log(E), PI)
 }
 ```
 
@@ -135,6 +141,7 @@ init {
 7 2.5 3 3.5
 1.4142135623730951 2.0 -3.0
 0.0 1.0 3.141592653589793
+2.0 3.0 1024.0 5.0 1.0 3.141592653589793
 ```
 
 Except for `abs`, `min` and `max`, which also take integers, they work with

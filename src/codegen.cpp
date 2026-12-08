@@ -2534,6 +2534,11 @@ Val CG::builtin(Expr* e) {
         std::string ins = n == "shl" ? "shl " : (n == "ushr" || T.k == TK::U8) ? "lshr " : "ashr ";
         return op(ins + t + " " + a.r + ", " + m.r, T);
     }
+    if (n == "pow" || n == "hypot") {
+        Val a = convert(expr(A[0].get()), T_FLOAT), b = convert(expr(A[1].get()), T_FLOAT);
+        std::string f = n == "pow" ? "@llvm.pow.f64" : "@duna_hypot";
+        return op("call double " + f + "(double " + a.r + ", double " + b.r + ")", T_FLOAT);
+    }
     if (n == "atan2") {
         Val y = convert(expr(A[0].get()), T_FLOAT), x = convert(expr(A[1].get()), T_FLOAT);
         return op("call double @llvm.atan2.f64(double " + y.r + ", double " + x.r + ")", T_FLOAT);
@@ -2550,7 +2555,8 @@ Val CG::builtin(Expr* e) {
         return none;
     }
     if ((n == "int" || n == "float" || n == "abs" || n == "sqrt" || n == "i32" || n == "u8" || n == "f32" || n == "sin" ||
-         n == "cos" || n == "tan" || n == "floor") &&
+         n == "cos" || n == "tan" || n == "floor" || n == "exp" || n == "log" || n == "log10" || n == "round" ||
+         n == "ceil") &&
         !e->ty.fallible) {
         Val v = expr(A[0].get());
         if (n == "abs") {
@@ -2559,7 +2565,8 @@ Val CG::builtin(Expr* e) {
             return v.ty.isFloat() ? op("call " + t + " @llvm.fabs." + isuf(v.ty) + "(" + t + " " + v.r + ")", T)
                                   : op("call " + t + " @llvm.abs." + isuf(v.ty) + "(" + t + " " + v.r + ", i1 false)", T);
         }
-        if (n == "sqrt" || n == "sin" || n == "cos" || n == "tan" || n == "floor") {
+        if (n == "sqrt" || n == "sin" || n == "cos" || n == "tan" || n == "floor" || n == "exp" || n == "log" ||
+            n == "log10" || n == "round" || n == "ceil") {
             v = convert(v, T);
             return op("call " + lty(T) + " @llvm." + n + "." + isuf(T) + "(" + lty(T) + " " + v.r + ")", T);
         }
@@ -3431,6 +3438,18 @@ declare void @duna_panic_index(i64, i64, i64) cold noreturn nounwind
 declare void @duna_panic_div(i64) cold noreturn nounwind
 declare void @duna_panic_empty(i64, ptr) cold noreturn nounwind
 declare double @llvm.sqrt.f64(double)
+declare double @llvm.exp.f64(double)
+declare float @llvm.exp.f32(float)
+declare double @llvm.log.f64(double)
+declare float @llvm.log.f32(float)
+declare double @llvm.log10.f64(double)
+declare float @llvm.log10.f32(float)
+declare double @llvm.round.f64(double)
+declare float @llvm.round.f32(float)
+declare double @llvm.ceil.f64(double)
+declare float @llvm.ceil.f32(float)
+declare double @llvm.pow.f64(double, double)
+declare double @duna_hypot(double, double) nounwind willreturn memory(none)
 declare double @llvm.sin.f64(double)
 declare double @llvm.cos.f64(double)
 declare double @llvm.tan.f64(double)

@@ -4115,6 +4115,9 @@ static int utf8_encode(int64_t c, char *d) {
     return 4;
 }
 
+// hypot(x, y): con otro nombre, para que un programa pueda declarar su extern fn hypot.
+double duna_hypot(double x, double y) { return hypot(x, y); }
+
 // bytes(s): los bytes UTF-8 del texto, copiados.
 void duna_str_bytes(DunaSlice *o, const char *p, int64_t n) {
     char *d = scratch_bytes(n);

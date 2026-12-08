@@ -540,7 +540,7 @@ Con `Key`, la terminal pasa a modo raw y se restaura al terminar. Ver
 física por ticks y dibujo con códigos ANSI, cada uno en su proceso).
 
 Otras funciones: `print(...)`, `exit(código?)`, `error("...")`, `len`, `abs`, `sqrt`,
-`sin`, `cos`, `tan`, `atan2(y, x)`, `floor`, `min(a, b)`, `max(a, b)`, `int`, `float`,
+`sin`, `cos`, `tan`, `atan2(y, x)`, `floor`, `ceil`, `round` (al más cercano; los medios, lejos del cero: `round(-2.5)` es `-3.0`), `exp`, `log`, `log10`, `pow(x, y)` (con `y` `int` o `float`), `hypot(x, y)`, las constantes `PI` y `E` (una variable o constante propia con ese nombre las tapa), `min(a, b)`, `max(a, b)`, `int`, `float`,
 `i32`, `u8`, `f32`, `listen`, `listen_public`, `connect`, `connect_tls`, `send`, `broadcast`,
 `disconnect`, `window`, `capture_mouse`, `exec`, las de [archivos](#archivos) y las de
 [sonido](#sonido).
@@ -1078,6 +1078,8 @@ fn rapido(xs: []float, i: int) float = unsafe { xs[i] }  // sin comprobar rangos
 - **extern fn:** declara una función de C. Los parámetros y el retorno son
   números (`int` es `int64_t`, `i32` es `int32_t`, `u8` es `uint8_t`, `f32` es
   `float`...), `bool` o punteros; sin tipo de retorno, devuelve nada.
+  Un `extern fn` puede llevar el nombre de un builtin (`extern fn exp`, de antes
+  de que `exp` viniera incluida): en ese programa, la llamada va a la de C.
 - **Bibliotecas de C:** `examples/cripta/` es un juego en 3D estilo raycaster
   (texturas, piso y techo, orbes con halo, minimapa) que abre su ventana con SDL2
   sin una línea de C. El motor (`motor.duna`) es Duna puro y calcula cada cuadro
