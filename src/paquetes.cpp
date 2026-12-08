@@ -600,6 +600,35 @@ bool isPackagePath(const std::string& p) {
     return sl != std::string::npos && p.substr(0, sl).find('.') != std::string::npos;
 }
 
+// Las bibliotecas de C de un [package] (libs = "sqlite3 z"): solo nombres simples (un
+// paquete es código de otros: que no pueda pasarle opciones al enlazador).
+static bool leerLibs(const std::string& texto, const std::string& mod, Resolved& R) {
+    std::istringstream libs(texto);
+    for (std::string l; libs >> l;) {
+        bool ok = !l.empty() && l[0] != '-';
+        for (char c : l) ok = ok && (isalnum((unsigned char)c) || strchr("_.+-", c));
+        if (!ok) {
+            R.error = M("el paquete '") + mod + M("' pide una biblioteca de C con un nombre no válido: '") + l + "'";
+            R.hint = M("en libs van nombres como \"sqlite3\" o \"z\", separados por espacios");
+            return false;
+        }
+        R.libs.push_back(l);
+    }
+    return true;
+}
+
+Resolved projectLibs(const std::string& file) {
+    Resolved R;
+    std::error_code ec;
+    std::string root = findRoot(fs::absolute(file, ec).parent_path());
+    if (root.empty()) return R;
+    Manifest m;
+    std::string err;
+    if (!readManifest(fs::path(root) / "duna.toml", m, err)) return R;  // los errores del manifiesto, al resolver un use
+    leerLibs(get(m.package, "libs"), get(m.package, "name"), R);
+    return R;
+}
+
 Resolved resolve(const std::string& fromFile, const std::string& usePath) {
     Resolved R;
     if (!validPath(usePath)) {
@@ -679,19 +708,7 @@ Resolved resolve(const std::string& fromFile, const std::string& usePath) {
     Manifest m;
     std::string err;
     bool conManifiesto = fs::exists(fs::path(dir) / "duna.toml", ec) && readManifest(fs::path(dir) / "duna.toml", m, err);
-    // Las bibliotecas de C: solo nombres simples (un paquete es código de otros: que no
-    // pueda pasarle opciones al enlazador).
-    std::istringstream libs(conManifiesto ? get(m.package, "libs") : "");
-    for (std::string l; libs >> l;) {
-        bool ok = !l.empty() && l[0] != '-';
-        for (char c : l) ok = ok && (isalnum((unsigned char)c) || strchr("_.+-", c));
-        if (!ok) {
-            R.error = M("el paquete '") + mod + M("' pide una biblioteca de C con un nombre no válido: '") + l + "'";
-            R.hint = M("en libs van nombres como \"sqlite3\" o \"z\", separados por espacios");
-            return R;
-        }
-        R.libs.push_back(l);
-    }
+    if (!leerLibs(conManifiesto ? get(m.package, "libs") : "", mod, R)) return R;
     if (rest.empty()) {
         // La entrada del paquete: <name>.duna, con el name de su duna.toml.
         if (conManifiesto) R.name = get(m.package, "name");

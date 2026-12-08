@@ -129,6 +129,9 @@ printf '[package]\nname = "saludo"\nlibs = "m"\n' > "$d/local/duna.toml"
 printf 'extern fn cbrt(x: float) float\nfn hola(n: string) string = "raiz {unsafe { cbrt(27.0) }} {n}"\n' > "$d/local/saludo.duna"
 [ "$($DUNAC run main.duna 2>&1)" = "raiz 3.0 mundo" ] || falla "libs (run)" "$($DUNAC run main.duna 2>&1)"
 [ "$($DUNAC jit main.duna 2>&1)" = "raiz 3.0 mundo" ] || falla "libs (jit)" "$($DUNAC jit main.duna 2>&1)"
+# El paquete en su propia carpeta (sus pruebas, por ejemplo) también enlaza sus libs.
+printf 'use "saludo.duna"\ninit { print(saludo.hola("adentro")) }\n' > "$d/local/probar.duna"
+[ "$(cd "$d/local" && $DUNAC run probar.duna 2>&1)" = "raiz 3.0 adentro" ] || falla "libs propias" "$(cd "$d/local" && $DUNAC run probar.duna 2>&1)"
 printf '[package]\nname = "saludo"\nlibs = "-Wl,-x"\n' > "$d/local/duna.toml"
 out=$($DUNAC run main.duna 2>&1) && falla "libs con opción" "$out"
 case "$out" in *"invalid name"*) ;; *) falla "libs con opción" "$out" ;; esac
