@@ -22,7 +22,7 @@ const std::set<std::string> BUILTINS = {"print", "exit", "len",   "int",   "floa
                                         "sin", "cos", "tan", "atan2", "floor", "window", "capture_mouse",
                                         "keys", "values", "remove",
                                         "band", "bor", "bxor", "bnot", "shl", "shr", "ushr",
-                                        "bytes", "from_bytes", "code", "char", "chars", "lines", "parse_int", "fixed",
+                                        "bytes", "from_bytes", "code", "char", "chars", "lines", "parse_int", "fixed", "chunks",
                                         "exp", "log", "log10", "round", "ceil", "pow", "hypot",
                                         "assert", "sort", "sort_by", "sort_desc", "unique", "group_by", "min_by", "max_by", "sum_by",
                                         // archivos, sonido y red (ver IO_BUILTINS)
@@ -82,7 +82,8 @@ std::string assertText(Loc l) {
     return b == std::string::npos ? "" : t.substr(b, e - b + 1);
 }
 
-// ¿Se puede ordenar? Números, bool, string y tuplas de ellos (en orden lexicográfico).
+// ¿Se puede ordenar? Números, bool, string, y tuplas y slices de ellos (en orden
+// lexicográfico).
 // Los structs no: se ordenan por una clave, con sort_by.
 // Funciones matemáticas de un argumento que bajan a un intrínseco de LLVM.
 bool mathFn(const std::string& n) { return n == "exp" || n == "log" || n == "log10" || n == "round" || n == "ceil"; }
@@ -90,6 +91,7 @@ bool mathFn(const std::string& n) { return n == "exp" || n == "log" || n == "log
 bool sortable(const Type& t) {
     if (t.fallible) return false;
     if (t.numeric() || t.k == TK::Bool || t.k == TK::Str) return true;
+    if (t.k == TK::Slice) return !isMap(t) && sortable(t.elem(0));  // en orden lexicográfico
     if (t.k != TK::Struct || !t.s->isTuple) return false;
     for (auto& f : t.s->fields)
         if (!sortable(f.ty)) return false;
@@ -427,6 +429,16 @@ Type Sema::resolve(const TypeAnn& a) {
         Type m = mapOf(k, v);
         return a.fallible ? m.orError() : m;
     }
+    if (a.slice && a.name == "[]") {  // [][]T: un slice de slices
+        Type el = resolve(a.args[0]);
+        if (el.err()) return ERR;
+        if (el.fallible || el.k == TK::RawPtr) {
+            diag.error(a.args[0].loc, M("un slice no puede contener ") + typeName(el));
+            return ERR;
+        }
+        Type t = Type::sliceOf(el);
+        return a.fallible ? t.orError() : t;
+    }
     Type el;
     std::string tk = typeKey(a.name, a.qual, a.loc);
     if (!a.qual.empty() && tk.empty()) {
@@ -435,8 +447,8 @@ Type Sema::resolve(const TypeAnn& a) {
     }
     if (a.qual.empty() && subst && subst->count(a.name)) {  // un tipo genérico, en una versión
         el = subst->at(a.name);
-        if (el.k == TK::Slice && (a.slice || a.ptr)) {
-            diag.error(a.loc, M("aquí ") + a.name + M(" es ") + typeName(el) + M(", y no hay slices de slices ni punteros a slices"));
+        if (el.k == TK::Slice && a.ptr) {
+            diag.error(a.loc, M("aquí ") + a.name + M(" es ") + typeName(el) + M(", y no hay punteros a slices"));
             return ERR;
         }
         if (!a.slice && !a.ptr) return a.fallible ? el.orError() : el;
@@ -627,6 +639,7 @@ std::string Sema::unify(const TypeAnn& a, Type t, std::map<std::string, Type>& b
     if (a.slice) {
         if (t.k != TK::Slice) return M("se esperaba un slice, pero es ") + typeName(t);
         t = t.elem(0);
+        if (a.name == "[]") return unify(a.args[0], t, b, isTP);  // [][]T
     }
     if (a.args.empty()) {
         if (!a.qual.empty() || !isTP(a.name)) return "";
@@ -1483,18 +1496,34 @@ Type Sema::sliceLit(Expr* e, const Type* want) {
         return ERR;
     }
     Type ew = known ? want->elem(0) : ERR;
-    std::vector<Type> ts;
+    std::vector<Type> ts(e->a.size());
+    std::vector<bool> done(e->a.size());
+    if (!known) {  // [[1, 2], []]: el tipo de los slices vacíos sale del primero que no lo es
+        auto empty = [](Expr* x) { return x->k == EK::SliceLit && x->a.empty(); };
+        for (size_t i = 0; i < e->a.size(); i++)
+            if (!empty(e->a[i].get())) {
+                ts[i] = ex(e->a[i].get());
+                done[i] = true;
+                if (ts[i].k == TK::Stream) ts[i] = valueOf(ts[i]);
+                if (ts[i].k == TK::Slice) {
+                    ew = ts[i];
+                    known = true;
+                }
+                break;
+            }
+    }
     bool anyFloat = false, bad = false;
-    for (auto& x : e->a) {
-        Type t = ex(x.get(), known ? &ew : nullptr);
+    for (size_t i = 0; i < e->a.size(); i++) {
+        if (!done[i]) ts[i] = ex(e->a[i].get(), known ? &ew : nullptr);
+        if (ts[i].k == TK::Stream) ts[i] = valueOf(ts[i]);  // [xs |> map(...)]: se recolecta
+        Type t = ts[i];
         if (t.err()) bad = true;
         if (t.k == TK::Float) anyFloat = true;
-        ts.push_back(t);
     }
     if (bad) return ERR;
     Type target = anyFloat ? FLOAT : ts[0];
     if (!target.element()) {
-        diag.error(e->a[0]->loc, M("un slice solo puede contener int, float, bool, string o structs, pero esto es ") +
+        diag.error(e->a[0]->loc, M("un slice solo puede contener números, bool, string, structs, enums u otros slices, pero esto es ") +
                                      typeName(target));
         return ERR;
     }
@@ -2516,6 +2545,21 @@ Type Sema::builtin(Expr* e) {
     }
     // Ordenar y agrupar: sort(xs), sort(xs, f), sort_by(xs, f), sort_desc(xs[, f]),
     // unique(xs), group_by(xs, f), min_by(xs, f), max_by(xs, f) y sum_by(xs, f).
+    if (n == "chunks") {  // chunks(xs, n): trozos de n elementos (el último, más corto), sin copiar
+        if (!arity(2, 2)) return ERR;
+        Type st = asStream(A[0].get(), n);
+        Type k = ex(A[1].get(), &INT);
+        if (st.err() || k.err()) return ERR;
+        if (st.width != 1) {
+            diag.error(A[0]->loc, std::string("'chunks") + M("' necesita un slice, pero recibió ") + typeName(st));
+            return ERR;
+        }
+        if (!k.isInt() || k.k != TK::Int) {
+            diag.error(A[1]->loc, M("el tamaño de los trozos debe ser int, pero es ") + typeName(k));
+            return ERR;
+        }
+        return Type::sliceOf(Type::sliceOf(st.elem(0)));
+    }
     if (n == "sort" || n == "sort_by" || n == "sort_desc" || n == "unique" || n == "group_by" || n == "min_by" ||
         n == "max_by" || n == "sum_by") {
         bool optKey = n == "sort" || n == "sort_desc", noKey = n == "unique";
@@ -2543,7 +2587,7 @@ Type Sema::builtin(Expr* e) {
         if (n == "group_by" ? !keyType(k) : !sortable(k)) {
             std::string que = A.size() == 2 ? M("la clave de '") + n + M("' debe ser ") : "'" + n + M("' necesita elementos ");
             diag.error(A.size() == 2 ? A[1]->loc : A[0]->loc,
-                       que + (n == "group_by" ? M("int, string o una tupla de ellos") : M("números, bool, string o tuplas de ellos")) +
+                       que + (n == "group_by" ? M("int, string o una tupla de ellos") : M("números, bool, string, o tuplas o slices de ellos")) +
                            M(", pero es ") + typeName(k),
                        A.size() == 2 ? "" : M("ordena por una clave: sort_by(xs, x => x.campo)"));
             return ERR;
@@ -2567,7 +2611,7 @@ Type Sema::builtin(Expr* e) {
             return s;
         }
         if (!r.element()) {
-            diag.error(A[1]->loc, M("la función de map debe producir int, float, bool, string o un struct, pero produce ") +
+            diag.error(A[1]->loc, M("la función de map debe producir un número, bool, string, un struct, un enum o un slice, pero produce ") +
                                       typeName(r));
             return ERR;
         }

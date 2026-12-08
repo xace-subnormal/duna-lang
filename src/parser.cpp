@@ -252,6 +252,11 @@ TypeAnn Parser::type() {
             return t;
         }
         t.slice = true;
+        if (is("[")) {  // [][]int, [][string: int]: un slice de slices (el elemento, en args[0])
+            t.name = "[]";
+            t.args.push_back(type());
+            return t;
+        }
     }
     if (is("(")) {  // (int, string): una tupla
         Loc l = cur().loc;

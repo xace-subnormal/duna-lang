@@ -1,0 +1,6 @@
+// duna: guardado 1
+// Escrito a mano: slices anidados en el formato de guardado (versión 1).
+M = [[1, 2], [], [3]]
+Nombres = [["a", "ñ"], ["b"]]
+F = Fila(celdas: [["x"]])
+Dic = [["k": 1], []]

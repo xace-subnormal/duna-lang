@@ -1,0 +1,5 @@
+// chunks con trozos de 0 elementos: error en ejecución.
+init {
+    let n = len("")
+    print(chunks([1, 2, 3], n))
+}

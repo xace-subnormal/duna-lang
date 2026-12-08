@@ -756,7 +756,7 @@ void CG::publish(Slot* s, const Val& v0, bool always, const std::string& appendF
              ", ptr " + g("wcap.", s->name) + ", i64 " + std::to_string(s->arena->id) + ", ptr " + p.r + ", i64 " +
              n.r + ", i64 " + std::to_string(esz) + ")");
         Type et = s->ty.elem(0);
-        if (hasStr(et)) {
+        if (outOfLine(et)) {
             Val cur = op("load { ptr, i64 }, ptr " + gp, s->ty);
             Val ep0 = extract(cur, 0), en = extract(cur, 1);
             auto elems = [&](const Val& i) {
@@ -885,7 +885,7 @@ Val CG::extraBytes(const Val& v) {
     Val p = extract(v, 0), n = extract(v, 1);
     Val elems = op("mul i64 " + n.r + ", " + std::to_string(sizeOf(et)), T_INT);
     Val acc = op("add i64 " + elems.r + ", 8", T_INT);  // margen para alinear los elementos
-    if (!hasStr(et)) return acc;
+    if (!outOfLine(et)) return acc;
     std::string a = reservaLocal("i64");
     emit("store i64 " + acc.r + ", ptr " + a);
     loop(intV(0), n,
@@ -922,7 +922,7 @@ Val CG::serialize(const Val& v, const std::string& cursor, const std::string& ba
     Val bytes = op("mul i64 " + n.r + ", " + std::to_string(sizeOf(et)), T_INT);
     Val dst = bump(cursor, bytes.r, true);
     emit("call void @llvm.memcpy.p0.p0.i64(ptr " + dst.r + ", ptr " + p.r + ", i64 " + bytes.r + ", i1 false)");
-    if (hasStr(et))
+    if (outOfLine(et))
         loop(intV(0), n,
              [&](const Val& i) {
                  Val ep = elemPtr(et, dst.r, i.r);
@@ -947,7 +947,7 @@ Val CG::fixup(const Val& v, const std::string& base) {
     if (v.ty.k != TK::Slice) return v;
     Type et = v.ty.elem(0);
     Val p = absPtr(extract(v, 0).r, base), n = extract(v, 1);
-    if (hasStr(et))
+    if (outOfLine(et))
         loop(intV(0), n,
              [&](const Val& i) {
                  Val ep = elemPtr(et, p.r, i.r);
@@ -983,7 +983,7 @@ Val CG::relocate(const Val& v, const std::string& cursor) {
         Val bytes = op("mul i64 " + n.r + ", " + std::to_string(sizeOf(et)), T_INT);
         Val dst = bump(cursor, bytes.r, true);
         emit("call void @llvm.memcpy.p0.p0.i64(ptr " + dst.r + ", ptr " + p.r + ", i64 " + bytes.r + ", i1 false)");
-        if (hasStr(et))
+        if (outOfLine(et))
             loop(intV(0), n,
                  [&](const Val& i) {
                      Val ep = elemPtr(et, dst.r, i.r);
@@ -2672,6 +2672,13 @@ Val CG::builtin(Expr* e) {
         label(ok);
         return none;
     }
+    if (n == "chunks") {
+        Val xs = expr(A[0].get());
+        Val k = expr(A[1].get());
+        Type et = xs.ty.elem(0);
+        return outCall("duna_chunks", "ptr " + extract(xs, 0).r + ", i64 " + extract(xs, 1).r + ", i64 " +
+                                          std::to_string(sizeOf(et)) + ", i64 " + k.r + ", i64 " + line, T);
+    }
     if (n == "sort" || n == "sort_by" || n == "sort_desc" || n == "unique" || n == "group_by" || n == "min_by" ||
         n == "max_by") {
         Val xs = expr(A[0].get());
@@ -3363,7 +3370,7 @@ std::string CG::run(const std::string& src) {
             for (const char* b : {"sbuf.", "wsbuf."}) globals += g(b, s->name) + " = internal global ptr null\n";
         if (hasStr(s->ty))
             for (const char* c : {"scap.", "wscap."}) globals += g(c, s->name) + " = internal global i64 0\n";
-        if (s->ty.k == TK::Slice && hasStr(s->ty.elem(0)))
+        if (s->ty.k == TK::Slice && outOfLine(s->ty.elem(0)))
             globals += g("sused.", s->name) + " = internal global i64 0\n";  // bytes usados del buffer de texto publicado
     }
     for (auto& pr : P.procs)
@@ -3503,6 +3510,7 @@ declare ptr @duna_from_bytes(ptr, i64, i64, ptr) nounwind
 declare i64 @duna_code(ptr, i64, i64) nounwind
 declare void @duna_char(ptr, i64) nounwind
 declare i64 @duna_test_numero() nounwind
+declare void @duna_chunks(ptr, ptr, i64, i64, i64, i64) nounwind
 declare void @duna_assert_fail(ptr, i64) cold noreturn nounwind
 declare void @duna_chars(ptr, ptr, i64) nounwind
 declare void @duna_lines(ptr, ptr, i64) nounwind

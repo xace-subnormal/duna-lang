@@ -17,7 +17,8 @@ export const funciones = palabras(`print exit len abs sqrt min max range zip map
   bytes from_bytes code char
   exp log log10 round ceil pow hypot sort sort_by sort_desc unique group_by min_by max_by sum_by
   chars lines parse_int fixed bytes from_bytes code char
-  assert`);
+  assert
+  chunks`);
 export const sistema = palabras(`Time Args Line InputEnd Key Message Connections
   Screen Frame Keys Mouse Gpu Drawing Touches Now Env`);
 export const todas = [...declaraciones, ...claves, ...operadores, ...booleanos, ...tipos, ...disparadores];

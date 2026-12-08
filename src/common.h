@@ -13,7 +13,8 @@ struct Loc {
     int file = 0;  // índice en diag.files (0: el programa principal)
 };
 
-// Clases de tipo. Los slices contienen escalares o structs.
+// Clases de tipo. Los slices contienen escalares, strings, structs, enums u otros
+// slices ([][]int).
 // Un "flujo" (Stream) es el resultado intermedio de una tubería (map, filter,
 // zip, range): nunca se guarda en memoria, el compilador lo fusiona en un bucle.
 // Str es el tipo string (texto UTF-8 inmutable: { ptr, bytes }). Ptr es un puntero
@@ -32,20 +33,34 @@ struct Type {
     const StructDecl* s2 = nullptr;      // struct de e2
     int width = 0;                       // valores por elemento de flujo (zip = 2)
     bool fallible = false;               // !T: un T o un error
+    // Si un elemento es a su vez un slice (e1 o e2 == Slice), su tipo completo. Se
+    // comparte entre copias (es inmutable) y no hay tablas globales: los tipos de una
+    // compilación no quedan vivos en la siguiente (el LSP y --live compilan muchas veces).
+    std::shared_ptr<const Type> in, in2;
 
     static Type of(TK k) { Type t; t.k = k; return t; }
     static Type structOf(const StructDecl* d) { Type t; t.k = TK::Struct; t.s = d; return t; }
     static Type enumOf(const StructDecl* d) { Type t; t.k = TK::Enum; t.s = d; return t; }
     // *T: puntero crudo (solo en unsafe); e1/s describen T
     static Type ptrTo(const Type& el) { Type t; t.k = TK::RawPtr; t.e1 = el.k; t.s = el.s; return t; }
-    static Type sliceOf(const Type& el) { Type t; t.k = TK::Slice; t.e1 = el.k; t.s = el.s; return t; }
+    static std::shared_ptr<const Type> inner(const Type& el) {
+        if (el.k != TK::Slice) return nullptr;
+        Type b = el;
+        b.fallible = false;
+        return std::make_shared<const Type>(std::move(b));
+    }
+    static Type sliceOf(const Type& el) { Type t; t.k = TK::Slice; t.e1 = el.k; t.s = el.s; t.in = inner(el); return t; }
     static Type streamOf(const Type& el) {
-        Type t; t.k = TK::Stream; t.e1 = el.k; t.s = el.s; t.width = 1; return t;
+        Type t; t.k = TK::Stream; t.e1 = el.k; t.s = el.s; t.in = inner(el); t.width = 1; return t;
     }
     static Type streamOf2(const Type& a, const Type& b) {
-        Type t; t.k = TK::Stream; t.e1 = a.k; t.s = a.s; t.e2 = b.k; t.s2 = b.s; t.width = 2; return t;
+        Type t; t.k = TK::Stream; t.e1 = a.k; t.s = a.s; t.e2 = b.k; t.s2 = b.s; t.width = 2;
+        t.in = inner(a); t.in2 = inner(b);
+        return t;
     }
     Type elem(int i = 0) const {
+        if (i == 0 && in) return *in;
+        if (i == 1 && in2) return *in2;
         Type t;
         t.k = i == 0 ? e1 : e2;
         t.s = i == 0 ? s : s2;
@@ -61,10 +76,14 @@ struct Type {
     bool isFloat() const { return !fallible && isFloatK(k); }
     bool scalar() const { return numeric() || (!fallible && k == TK::Bool); }
     bool isStr() const { return !fallible && k == TK::Str; }
-    bool element() const { return scalar() || isStruct() || isStr() || (!fallible && k == TK::Enum); }  // lo que puede ir en un slice
+    // lo que puede ir en un slice (también otro slice: [][]int)
+    bool element() const { return scalar() || isStruct() || isStr() || (!fallible && (k == TK::Enum || k == TK::Slice)); }
+    static bool sameIn(const std::shared_ptr<const Type>& a, const std::shared_ptr<const Type>& b) {
+        return a == b || (a && b && *a == *b);
+    }
     bool operator==(const Type& o) const {
         return k == o.k && e1 == o.e1 && e2 == o.e2 && s == o.s && s2 == o.s2 && width == o.width &&
-               fallible == o.fallible;
+               fallible == o.fallible && sameIn(in, o.in) && sameIn(in2, o.in2);
     }
     bool operator!=(const Type& o) const { return !(*this == o); }
 };
