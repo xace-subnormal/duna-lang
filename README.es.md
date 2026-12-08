@@ -1,5 +1,7 @@
 # Duna
 
+[English](README.md) · **Español**
+
 Un lenguaje compilado y concurrente, basado en **datos y procesos reactivos**: no hay
 `main`, sino datos con nombre y procesos que se activan cuando cambian los datos que
 leen. Como cada proceso declara qué lee y qué escribe, el compilador ordena la
@@ -13,12 +15,12 @@ arena Estado {
     data Contador: int = 0
 }
 
-proceso contar
-    on tick(100ms)
+process contar
+    on     tick(100ms)
     update Contador
 = Contador + 1
 
-proceso mostrar
+process mostrar
     on changed(Contador)
 = {
     print("contador:", Contador)
@@ -35,9 +37,9 @@ init {
 ## Por dónde empezar
 
 - **[Tutorial: Duna de cero a experto](tutorial/README.md)**: 15 capítulos con
-ejercicios, desde el primer `print` hasta un juego de la vida en paralelo.
+  ejercicios, desde el primer `print` hasta un juego de la vida en paralelo.
 - **[La biblia de Duna](BIBLIA.md)**: la referencia completa (el lenguaje, la
-biblioteca, gráficos, GPU, paralelismo, memoria, herramientas y cómo está hecho).
+  biblioteca, gráficos, GPU, paralelismo, memoria, herramientas y cómo está hecho).
 - **[Ejemplos](examples/)**: desde `hola.duna` hasta Bastión, un juego de disparos
   en 3D (`examples/bastion`, y `bastion_gpu` con la tarjeta gráfica).
 - [docs/diseno.md](docs/diseno.md): el documento de diseño original. [docs/playtest.md](docs/playtest.md):
@@ -51,15 +53,15 @@ segundos, el mejor de 3, en un i7-1165G7 (4 núcleos, 8 hilos):
 
 | prueba | Duna | Duna, 1 hilo | C (clang -O2) | Rust | Go | LuaJIT | Python 3 |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| fib (llamadas) | 0.082 | 0.082 | 0.083 | 0.079 | 0.159 | 0.243 | 3.45 |
-| primos (enteros) | 0.060 | 0.211 | 0.211 | 0.212 | 0.348 | 0.216 | 8.13 |
-| collatz (ramas) | 0.023 | 0.125 | 0.123 | 0.119 | 0.182 | 0.566 | 7.06 |
-| mandelbrot (float) | 0.016 | 0.095 | 0.094 | 0.094 | 0.095 | 0.095 | 3.90 |
-| nbody (structs) | 0.042 | 0.042 | 0.026 | 0.023 | 0.042 | 0.204 | 2.63 |
-| palabras (diccionarios) | 0.465 | 0.457 | 0.376 | 0.278 | 0.147 | 0.277 | 0.75 |
-| matriz (slices) | 0.005 | 0.024 | 0.021 | 0.021 | 0.025 | 0.056 | 5.32 |
-| texto (armar texto) | 0.282 | 0.282 | 0.484 | 0.334 | 0.101 | 1.91 | 0.37 |
-| reduccion (suma) | 0.027 | 0.068 | 0.067 | 0.073 | 0.092 | 0.101 | 7.82 |
+| fib (llamadas) | 0,082 | 0,082 | 0,083 | 0,079 | 0,159 | 0,243 | 3,45 |
+| primos (enteros) | 0,060 | 0,211 | 0,211 | 0,212 | 0,348 | 0,216 | 8,13 |
+| collatz (ramas) | 0,023 | 0,125 | 0,123 | 0,119 | 0,182 | 0,566 | 7,06 |
+| mandelbrot (float) | 0,016 | 0,095 | 0,094 | 0,094 | 0,095 | 0,095 | 3,90 |
+| nbody (structs) | 0,042 | 0,042 | 0,026 | 0,023 | 0,042 | 0,204 | 2,63 |
+| palabras (diccionarios) | 0,465 | 0,457 | 0,376 | 0,278 | 0,147 | 0,277 | 0,75 |
+| matriz (slices) | 0,005 | 0,024 | 0,021 | 0,021 | 0,025 | 0,056 | 5,32 |
+| texto (armar texto) | 0,282 | 0,282 | 0,484 | 0,334 | 0,101 | 1,91 | 0,37 |
+| reduccion (suma) | 0,027 | 0,068 | 0,067 | 0,073 | 0,092 | 0,101 | 7,82 |
 
 Con un hilo, Duna va a la par de C y Rust en cálculo; sin cambiar el programa,
 reparte los `map` y las reducciones entre los hilos (la primera columna). Los otros
@@ -86,16 +88,16 @@ make                                  # genera build/dunac y build/duna_rt.o
 ./build/dunac run examples/hola.duna  # compila y ejecuta
 make test                             # ejemplos, pruebas y tutorial
 make install PREFIX=~/.local          # solo para tu usuario (~/.local/bin en el PATH)
-sudo make install                      # o para todos, en /usr/local
+sudo make install                     # o para todos, en /usr/local
 ```
 
-| Comando | Qué hace |
-|---|---|
-| `dunac run prog.duna` | compila y ejecuta |
-| `dunac build prog.duna -o prog` | genera un ejecutable |
-| `dunac check prog.duna` | solo revisa errores y avisos |
-| `dunac fmt -w prog.duna` | formatea |
-| `dunac lspa` | servidor LSP para el editor (ver `editores/`) |
+| Comando                       | Qué hace                                        |
+|-------------------------------|-------------------------------------------------|
+| `dunac run prog.duna`         | compila y ejecuta                               |
+| `dunac build prog.duna -o p`  | genera un ejecutable                            |
+| `dunac check prog.duna`       | solo revisa errores y avisos                    |
+| `dunac fmt -w prog.duna`      | formatea                                        |
+| `dunac lsp`                   | servidor LSP para el editor (ver `editores/`)   |
 
 Todos los comandos y opciones: [BIBLIA.md](BIBLIA.md#comandos).
 
@@ -128,7 +130,7 @@ Licencia mixta (ver [LICENSE](LICENSE)):
 
 - **MPL-2.0**: el compilador y el IDE (`src/`, `mlir/`, `android/ide/`).
 - **Apache-2.0**: el runtime, la biblioteca estándar y el ejecutor de Android
-  (`runtime/`, `lib/`, `android/executor/`), más el código de los ejemplos, las
+  (`runtime/`, `lib/`, `android/ejecutor/`), más el código de los ejemplos, las
   pruebas y las herramientas.
 - **CC-BY-4.0**: los textos (este README, la biblia, el tutorial y las guías).
 
