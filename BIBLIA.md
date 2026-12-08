@@ -451,6 +451,7 @@ sin slices intermedios; LLVM además suele vectorizarla. Puedes verlo con
 | `Key: string` | cada tecla, sin esperar Enter: `"a"`, `"ñ"`, `"enter"`, `"space"`, `"tab"`, `"backspace"`, `"esc"`, `"up"`, `"down"`, `"left"`, `"right"`... | `on each(Key)` |
 | `Message: NetMessage` | cada línea recibida por red: `{ client: int, text: string }` | `on each(Message)` |
 | `Connections: int` | clientes conectados | `on changed(Connections)` |
+| `Packet: NetPacket` | cada mensaje de una conexión binaria: `{ client: int, bytes: []u8 }` | `on each(Packet)` |
 | `Request: HttpRequest` | cada petición a un puerto de `http_listen` (ver [HTTP](#http)) | `on each(Request)` |
 
 `listen(puerto)` abre un puerto TCP (solo en esta máquina, 127.0.0.1), y
@@ -490,6 +491,20 @@ process respuesta
     read Message
 = print(Message.text)
 ```
+**Red binaria** (para juegos en red y protocolos propios): `listen_binary(puerto)`,
+`listen_binary_public(puerto)` y `connect_binary(host, puerto)` abren conexiones
+cuyos mensajes son bytes, cada uno con su largo delante (4 bytes big-endian y los
+datos, así que un mensaje llega siempre entero, aunque la red lo parta o junte
+varios). Van en la misma lista que las de líneas: tienen número, cuentan en
+`Connections` y se cierran con `disconnect`. Cada mensaje llega por `Packet`
+(`on each(Packet)`, con `Packet.client` y `Packet.bytes`); `send_bytes(id, datos)`
+manda uno y `broadcast_bytes(datos)` se lo manda a todos los clientes binarios
+aceptados. Un mensaje puede tener hasta 16 MB: mandar uno más grande es un fallo,
+y si llega el anuncio de uno más grande, la conexión se corta. Usar `send` en una
+conexión binaria, o `send_bytes` en una de líneas, es un fallo que lo dice. Sin
+TLS. Para armar los bytes: `bytes(texto)`, `from_bytes`, `xs + ys` y `u8(n)`. Ver
+`tests/programas/binario_propio.duna`.
+
 Con `Key`, la terminal pasa a modo raw y se restaura al terminar. Ver
 `examples/chat.duna` y `examples/pong.duna` (un pong en la terminal: teclado,
 física por ticks y dibujo con códigos ANSI, cada uno en su proceso).
@@ -497,6 +512,7 @@ física por ticks y dibujo con códigos ANSI, cada uno en su proceso).
 Otras funciones: `print(...)`, `exit(código?)`, `error("...")`, `len`, `abs`, `sqrt`,
 `sin`, `cos`, `tan`, `atan2(y, x)`, `floor`, `min(a, b)`, `max(a, b)`, `int`, `float`,
 `i32`, `u8`, `f32`, `listen`, `listen_public`, `connect`, `connect_tls`, `send`, `broadcast`,
+`listen_binary`, `listen_binary_public`, `connect_binary`, `send_bytes`, `broadcast_bytes`,
 `disconnect`, `window`, `capture_mouse`, `exec`, las de [HTTP](#http), las de [archivos](#archivos) y las de
 [sonido](#sonido).
 

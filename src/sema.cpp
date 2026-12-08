@@ -30,7 +30,10 @@ const std::set<std::string> BUILTINS = {"print", "exit", "len",   "int",   "floa
                                         // sistema
                                         "exec", "remove_file", "rename", "file_info",
                                         // HTTP
-                                        "http_listen", "http_listen_public", "respond", "http_get", "http_post", "http_request"};
+                                        "http_listen", "http_listen_public", "respond", "http_get", "http_post", "http_request",
+                                        // red binaria
+                                        "listen_binary", "listen_binary_public", "connect_binary", "send_bytes",
+                                        "broadcast_bytes"};
 const std::set<std::string> SCALARS = {"int", "i64", "float", "f64", "bool", "string", "i32", "u8", "f32"};
 const Type STR = Type::of(TK::Str);
 
@@ -2142,6 +2145,11 @@ Type Sema::builtin(Expr* e) {
         {"http_get", {{STR}, VOID, "HttpResponse"}},
         {"http_post", {{STR, STR, STR}, VOID, "HttpResponse"}},
         {"http_request", {{STR, STR, VOID, STR}, VOID, "HttpResponse", 2}},
+        {"listen_binary", {{INT}, VOID}},
+        {"listen_binary_public", {{INT}, VOID}},
+        {"connect_binary", {{STR, INT}, INT.orError()}},
+        {"send_bytes", {{INT, U8S}, VOID}},
+        {"broadcast_bytes", {{U8S}, VOID}},
     };
     if (auto io = IO_BUILTINS.find(n); io != IO_BUILTINS.end()) {
         effects(l, n);
@@ -3209,6 +3217,7 @@ static void addSystem(Program& P) {
         P.structs.insert(P.structs.begin(), std::move(t));
     }
     tipo("NetMessage", {{"client", "int"}, {"text", "string"}});
+    tipo("NetPacket", {{"client", "int"}, {"bytes", "[]u8"}});
     tipo("ExecOutput", {{"code", "int"}, {"stdout", "string"}, {"stderr", "string"}});
     tipo("FileInfo", {{"size", "int"}, {"modified", "float"}, {"is_dir", "bool"}});
     tipo("HttpRequest", {{"id", "int"},

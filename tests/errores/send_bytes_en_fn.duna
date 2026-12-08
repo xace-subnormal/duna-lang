@@ -1,0 +1,8 @@
+// espera: fn functions are pure: they cannot use send_bytes
+fn mandar(c: int) int = {
+    send_bytes(c, [u8(1)])
+    c
+}
+init {
+    print(mandar(1))
+}

@@ -212,6 +212,15 @@ $cli"
     wait $py
     rm -f "$tmp/duna_srv.$$"
     if [ "$out" = "$(cat tests/salidas/red_saliente.txt)" ]; then pass; else bad "red saliente (tests/red_saliente.duna)" "$out"; fi
+    # Red binaria: connect_binary contra un servidor en Python.
+    python3 -I tests/binario_servidor.py > "$tmp/duna_bin.$$" 2>&1 &
+    py=$!
+    for i in 1 2 3 4 5 6 7 8 9 10; do grep -q listo "$tmp/duna_bin.$$" 2>/dev/null && break; sleep 0.3; done
+    out=$($DUNAC run tests/binario_cliente.duna 2>&1 < /dev/null)
+    wait $py
+    if [ "$out" = "$(cat tests/salidas/binario_cliente.txt)" ] && grep -q "cerrado por el cliente: True" "$tmp/duna_bin.$$"; then pass
+    else bad "red binaria (tests/binario_cliente.duna)" "$out$(cat "$tmp/duna_bin.$$")"; fi
+    rm -f "$tmp/duna_bin.$$"
     # connect_tls contra un servidor TLS en Python (si Python tiene ssl y hay OpenSSL 3):
     # con el certificado de prueba como confiable, y sin él (tiene que rechazarlo).
     if python3 -I -c "import ssl" 2>/dev/null; then
