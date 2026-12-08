@@ -1,0 +1,21 @@
+// on after(t): se activa una sola vez, t después de arrancar (y otra vez tras cada start).
+arena A {
+    data Veces: int = 0
+}
+process una
+    on after(200ms)
+    update Veces
+= Veces + 1
+
+process fin
+    on after(700ms)
+    read Veces
+= {
+    print("fin", Veces)
+    exit()
+}
+init {
+    load A
+    start una
+    start fin
+}

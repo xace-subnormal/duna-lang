@@ -463,12 +463,12 @@ Trigger Parser::trigger() {
         expect(")", M("al final de when(...)"));
     } else if (k == "next") {  // on next: de nuevo apenas termina su oleada
         t.k = TrigK::Next;
-    } else if (k == "tick") {
-        t.k = TrigK::Tick;
-        expect("(", M("después de tick"));
+    } else if (k == "tick" || k == "after") {  // after(2s): una vez, 2 s después de arrancar
+        t.k = k == "tick" ? TrigK::Tick : TrigK::After;
+        expect("(", k == "tick" ? M("después de tick") : M("después de after"));
         if (cur().t != Tk::Int)
-            fail(cur().loc, M("tick necesita un intervalo, pero encontré ") + describe(cur()),
-                 M("por ejemplo: tick(100ms) o tick(1s)"));
+            fail(cur().loc, (k == "tick" ? M("tick necesita un intervalo, pero encontré ") : M("after necesita una espera, pero encontré ")) + describe(cur()),
+                 k == "tick" ? M("por ejemplo: tick(100ms) o tick(1s)") : M("por ejemplo: after(500ms) o after(2s)"));
         t.ms = cur().i;
         p++;
         if (cur().t == Tk::Ident) {
@@ -476,10 +476,10 @@ Trigger Parser::trigger() {
             else if (cur().s == "s") { t.ms *= 1000; p++; }
             else fail(cur().loc, M("unidad de tiempo desconocida '") + cur().s + "'", M("usa ms o s"));
         }
-        expect(")", M("al final de tick(...)"));
+        expect(")", k == "tick" ? M("al final de tick(...)") : M("al final de after(...)"));
     } else {
         fail(t.loc, M("trigger desconocido '") + k + "'",
-             M("los triggers son changed(Dato), each(Dato), when(condición), tick(100ms), start y next"));
+             M("los triggers son changed(Dato), each(Dato), when(condición), tick(100ms), after(2s), start y next"));
     }
     return t;
 }

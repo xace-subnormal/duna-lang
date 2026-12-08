@@ -1228,7 +1228,7 @@ Val CG::expr0(Expr* e) {
 }
 
 Val CG::name(Expr* e) {
-    if (e->isTime) return op("call double @duna_time()", T_FLOAT);
+    if (e->isTime) return op(std::string("call double @duna_") + (e->s == "Now" ? "now" : "time") + "()", T_FLOAT);
     if (e->st) return makeVariant(e->st, {"zeroinitializer", Type::structOf(e->st)});
     if (e->slot) return loadSlot(e->slot);
     for (auto it = scopes.rbegin(); it != scopes.rend(); ++it) {
@@ -3179,11 +3179,12 @@ void CG::genTables() {
         masks.push_back(std::to_string((int64_t)m));
         names.push_back(str(pr->name));
         levels.push_back(std::to_string(pr->level));
-        // 1: corre solo; 2: on start; 4: on next; 8: de fondo; 16: changed, when o start
+        // 1: corre solo; 2: on start; 4: on next; 8: de fondo; 16: changed, when o start; 32: after
         // (un pedido que llega mientras calcula de fondo se repite al terminar). Como FLAG_* en el runtime.
         bool repeat = pr->has(TrigK::Changed) || pr->has(TrigK::When) || pr->has(TrigK::Start);
         flags.push_back(std::to_string((pr->exclusive.empty() ? 0 : 1) | (pr->has(TrigK::Start) ? 2 : 0) |
-                                       (pr->has(TrigK::Next) ? 4 : 0) | (pr->background ? 8 : 0) | (repeat ? 16 : 0)));
+                                       (pr->has(TrigK::Next) ? 4 : 0) | (pr->background ? 8 : 0) | (repeat ? 16 : 0) |
+                                       (pr->has(TrigK::After) ? 32 : 0)));
     }
     globals += "@duna_nprocs = constant i64 " + std::to_string(n) + "\n";
     arr("duna_procs", "ptr", procs);
@@ -3426,6 +3427,7 @@ declare void @duna_stop_sounds() nounwind
 declare void @duna_enviar(i64, ptr, i64) nounwind
 declare void @duna_difundir(ptr, i64) nounwind
 declare double @duna_time() nounwind
+declare double @duna_now() nounwind
 declare void @duna_print_int(i64) nounwind
 declare void @duna_print_float(double) nounwind
 declare void @duna_print_f32(float) nounwind

@@ -7,7 +7,7 @@ syn keyword dunaCond      if else
 syn keyword dunaOperator  and or not
 syn keyword dunaBool      true false
 syn keyword dunaType      int float bool string i32 u8 f32 i64 f64 soa
-syn keyword dunaTrigger   changed each when tick
+syn keyword dunaTrigger   changed each when tick after
 syn keyword dunaBuiltin   print exit len abs sqrt min max range zip map filter sum count fold error str
 syn keyword dunaBuiltin   contains starts_with ends_with split join trim upper lower replace find keys values remove
 syn keyword dunaBuiltin   listen send broadcast ptr as_slice is_null
@@ -17,7 +17,7 @@ syn keyword dunaBuiltin   band bor bxor bnot shl shr ushr
 syn keyword dunaBuiltin   bytes from_bytes code char
 syn keyword dunaBuiltin   exp log log10 round ceil pow hypot sort sort_by sort_desc unique group_by min_by max_by sum_by
 syn keyword dunaSystem    Time Args Line InputEnd Key Message Connections
-syn keyword dunaSystem    Screen Frame Keys Mouse Gpu Drawing Touches
+syn keyword dunaSystem    Screen Frame Keys Mouse Gpu Drawing Touches Now Env
 syn match   dunaNumber    "\<\d[0-9_]*\(\.\d[0-9_]*\)\?\([eE][+-]\?\d\+\)\?\>"
 syn match   dunaNumber    "\<0[xX][0-9a-fA-F_]\+\>"
 syn match   dunaNumber    "\<0[bB][01_]\+\>"
