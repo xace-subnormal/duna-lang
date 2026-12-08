@@ -336,6 +336,68 @@ private:
         dbgSP = -1;
     }
 
+    // ---- Tipos recursivos (Nodo { hijos: []Nodo }, un enum con []Json): sus recorridos
+    // (imprimir, comparar, copiar a una arena) no se pueden expandir en línea, porque no
+    // terminarían. Cada uno va en una función aparte, una por operación y tipo, que
+    // expande un nivel en línea y se llama a sí misma donde el tipo se repite.
+    std::map<std::pair<std::string, const StructDecl*>, std::string> recFns;
+    const StructDecl* recInline = nullptr;  // el nivel que la función aparte expande en línea
+    int recN = 0;
+    // ¿Hay que llamar a la función aparte para un valor de tipo t? (Dentro de ella, el
+    // primer nivel va en línea.)
+    bool recCall(const Type& t) {
+        if (!recursive(t)) return false;
+        if (recInline == t.s) {
+            recInline = nullptr;
+            return false;
+        }
+        return true;
+    }
+    // La función de la operación opn para el tipo t: la genera la primera vez, con
+    // params (registro, tipo LLVM) y el cuerpo que emite gen. Devuelve su nombre.
+    std::string recFn(const std::string& opn, const Type& t, const std::string& ret,
+                      const std::vector<std::pair<std::string, std::string>>& params, const std::function<void()>& gen) {
+        auto key = std::make_pair(opn, t.s);
+        if (auto it = recFns.find(key); it != recFns.end()) return it->second;
+        std::string name = "@\"rec." + opn + "." + std::to_string(recN++) + "\"";
+        recFns[key] = name;  // antes de generarla: el cuerpo se llama a sí mismo
+        auto sBody = std::move(body), sAllocas = std::move(allocas), sBlk = curBlk;
+        auto sScopes = std::move(scopes);
+        auto sWork = std::move(work);
+        auto sSnap = std::move(bgSnap);
+        auto sBinds = std::move(binds);
+        auto sLoops = std::move(inlineLoops);
+        int sUnsafe = unsafeDepth, sSP = dbgSP, sFileIdx = dbgFileIdx;
+        FnDecl* sFn = curFn;
+        Process* sProc = curProc;
+        Loc sLoc = dbgLoc;
+        const StructDecl* sRec = recInline;
+        beginFn();
+        binds.clear();
+        inlineLoops.clear();
+        recInline = t.s;
+        gen();
+        std::string ps;
+        for (size_t i = 0; i < params.size(); i++) ps += (i ? ", " : "") + params[i].second + " " + params[i].first;
+        endFn("define internal " + ret + " " + name + "(" + ps + ")");
+        body = std::move(sBody);
+        allocas = std::move(sAllocas);
+        curBlk = sBlk;
+        scopes = std::move(sScopes);
+        work = std::move(sWork);
+        bgSnap = std::move(sSnap);
+        binds = std::move(sBinds);
+        inlineLoops = std::move(sLoops);
+        unsafeDepth = sUnsafe;
+        dbgSP = sSP;
+        dbgFileIdx = sFileIdx;
+        dbgLoc = sLoc;
+        curFn = sFn;
+        curProc = sProc;
+        recInline = sRec;
+        return name;
+    }
+
     std::string str(const std::string& s);
     Val op(const std::string& ins, const Type& ty) {
         std::string r = t();
@@ -902,6 +964,13 @@ Val CG::extraBytes(const Val& v) {
 }
 
 Val CG::serialize(const Val& v, const std::string& cursor, const std::string& base) {
+    if (recCall(v.ty)) {
+        std::string T = lty(v.ty);
+        std::string f = recFn("serializar", v.ty, T, {{"%v", T}, {"%cursor", "ptr"}, {"%base", "ptr"}}, [&] {
+            emit("ret " + T + " " + serialize({"%v", v.ty}, "%cursor", "%base").r);
+        });
+        return op("call " + T + " " + f + "(" + T + " " + v.r + ", ptr " + cursor + ", ptr " + base + ")", v.ty);
+    }
     if (v.ty.k == TK::Enum && hasStr(v.ty))
         return eachVariant(v, [&](const Val& d) { return serialize(d, cursor, base); }, false);
     if (v.ty.isStr()) {
@@ -935,6 +1004,13 @@ Val CG::serialize(const Val& v, const std::string& cursor, const std::string& ba
 }
 
 Val CG::fixup(const Val& v, const std::string& base) {
+    if (recCall(v.ty)) {
+        std::string T = lty(v.ty);
+        std::string f = recFn("corregir", v.ty, T, {{"%v", T}, {"%base", "ptr"}}, [&] {
+            emit("ret " + T + " " + fixup({"%v", v.ty}, "%base").r);
+        });
+        return op("call " + T + " " + f + "(" + T + " " + v.r + ", ptr " + base + ")", v.ty);
+    }
     if (v.ty.k == TK::Enum && hasStr(v.ty))
         return eachVariant(v, [&](const Val& d) { return fixup(d, base); }, false);
     if (v.ty.isStr()) return insert(v, absPtr(extract(v, 0).r, base), 0);
@@ -961,6 +1037,11 @@ Val CG::fixup(const Val& v, const std::string& base) {
 
 // Bytes de todos los strings de un valor (escalar o struct).
 Val CG::strBytes(const Val& v) {
+    if (recCall(v.ty)) {
+        std::string T = lty(v.ty);
+        std::string f = recFn("bytes", v.ty, "i64", {{"%v", T}}, [&] { emit("ret i64 " + strBytes({"%v", v.ty}).r); });
+        return op("call i64 " + f + "(" + T + " " + v.r + ")", T_INT);
+    }
     if (v.ty.isStr()) return extract(v, 1);
     if (v.ty.k == TK::Slice) return extraBytes(v);  // campo slice: elementos (alineados) y lo suyo
     if (v.ty.k == TK::Enum) return eachVariant(v, [&](const Val& d) { return strBytes(d); }, true);
@@ -977,6 +1058,13 @@ Val CG::strBytes(const Val& v) {
 // Copia los bytes de los strings de un valor a partir de *cursor y devuelve el
 // valor apuntando a la copia.
 Val CG::relocate(const Val& v, const std::string& cursor) {
+    if (recCall(v.ty)) {
+        std::string T = lty(v.ty);
+        std::string f = recFn("copiar", v.ty, T, {{"%v", T}, {"%cursor", "ptr"}}, [&] {
+            emit("ret " + T + " " + relocate({"%v", v.ty}, "%cursor").r);
+        });
+        return op("call " + T + " " + f + "(" + T + " " + v.r + ", ptr " + cursor + ")", v.ty);
+    }
     if (v.ty.k == TK::Slice) {  // campo slice: copia los elementos (alineados a 8) y lo que contengan
         Type et = v.ty.elem(0);
         Val p = extract(v, 0), n = extract(v, 1);
@@ -1292,6 +1380,13 @@ Val CG::neg(const Val& v) {
 }
 
 Val CG::equal(const Val& a, const Val& b) {
+    if (recCall(a.ty)) {
+        std::string T = lty(a.ty);
+        std::string f = recFn("igual", a.ty, "i1", {{"%a", T}, {"%b", T}}, [&] {
+            emit("ret i1 " + equal({"%a", a.ty}, {"%b", a.ty}).r);
+        });
+        return op("call i1 " + f + "(" + T + " " + a.r + ", " + T + " " + b.r + ")", T_BOOL);
+    }
     if (a.ty.k == TK::Slice) {  // mismo largo y elementos iguales
         Type et = a.ty.elem(0);
         Val pa = extract(a, 0), na = extract(a, 1), pb = extract(b, 0), nb = extract(b, 1);
@@ -2284,6 +2379,15 @@ Val CG::minmax(const std::string& n, const Val& a, const Val& b) {
 
 // Imprime un valor. Dentro de structs y slices, los strings van entre comillas.
 void CG::printVal(const Val& v, bool quoted) {
+    if (recCall(v.ty)) {
+        std::string T = lty(v.ty);
+        std::string f = recFn("imprimir", v.ty, "void", {{"%v", T}}, [&] {
+            printVal({"%v", v.ty}, true);
+            emit("ret void");
+        });
+        emit("call void " + f + "(" + T + " " + v.r + ")");
+        return;
+    }
     switch (v.ty.k) {
         case TK::Int:
         case TK::I32:
@@ -3148,30 +3252,59 @@ void CG::genBackground(Process* pr) {
 
 // Descripción de un tipo para el lector de archivos del runtime:
 // i int, f float, b bool, s string, [X slice, (campo:X,campo:X) struct.
-static std::string desc(const Type& t) {
+// El descriptor de un tipo para el runtime (leer arenas de un archivo, comparar
+// claves). En un tipo recursivo, "@n;" es el tipo cuyo descriptor empieza n
+// caracteres antes de la '@': Nodo { hijos: []Nodo } es "(hijos:[@8;)".
+static void descInto(const Type& t, std::string& o, std::vector<std::pair<const StructDecl*, size_t>>& abiertos) {
+    if ((t.k == TK::Struct || t.k == TK::Enum) && t.s)
+        for (auto& [d, at] : abiertos)
+            if (d == t.s) {
+                o += "@" + std::to_string(o.size() - at) + ";";
+                return;
+            }
     switch (t.k) {
-        case TK::Int: return "i";
-        case TK::Float: return "f";
-        case TK::I32: return "w";
-        case TK::U8: return "u";
-        case TK::F32: return "g";
-        case TK::Bool: return "b";
-        case TK::Str: return "s";
-        case TK::Slice: return (isMap(t) ? "{" : "[") + desc(t.elem(0));
+        case TK::Int: o += "i"; return;
+        case TK::Float: o += "f"; return;
+        case TK::I32: o += "w"; return;
+        case TK::U8: o += "u"; return;
+        case TK::F32: o += "g"; return;
+        case TK::Bool: o += "b"; return;
+        case TK::Str: o += "s"; return;
+        case TK::Slice:
+            o += isMap(t) ? "{" : "[";
+            descInto(t.elem(0), o, abiertos);
+            return;
         case TK::Enum: {  // <Circulo(r:f)|Vacio()>
-            std::string r = "<";
-            for (size_t i = 0; i < t.s->variants.size(); i++)
-                r += (i ? "|" : "") + bare(t.s->variants[i]->name) + desc(Type::structOf(t.s->variants[i].get()));
-            return r + ">";
+            abiertos.push_back({t.s, o.size()});
+            o += "<";
+            for (size_t i = 0; i < t.s->variants.size(); i++) {
+                o += (i ? "|" : "") + bare(t.s->variants[i]->name);
+                descInto(Type::structOf(t.s->variants[i].get()), o, abiertos);
+            }
+            o += ">";
+            abiertos.pop_back();
+            return;
         }
         case TK::Struct: {
-            std::string r = "(";
-            for (size_t i = 0; i < t.s->fields.size(); i++)
-                r += (i ? "," : "") + t.s->fields[i].name + ":" + desc(t.s->fields[i].ty);
-            return r + ")";
+            abiertos.push_back({t.s, o.size()});
+            o += "(";
+            for (size_t i = 0; i < t.s->fields.size(); i++) {
+                o += (i ? "," : "") + t.s->fields[i].name + ":";
+                descInto(t.s->fields[i].ty, o, abiertos);
+            }
+            o += ")";
+            abiertos.pop_back();
+            return;
         }
-        default: return "?";
+        default: o += "?"; return;
     }
+}
+
+static std::string desc(const Type& t) {
+    std::string o;
+    std::vector<std::pair<const StructDecl*, size_t>> abiertos;
+    descInto(t, o, abiertos);
+    return o;
 }
 
 void CG::genLoad(Arena* a) {

@@ -3263,8 +3263,12 @@ static void rd_expect(char c, const char *what) {
     if (!rd_accept(c)) rd_fail(what);
 }
 
-// Tamaño y alineación del tipo descrito por d (igual que LLVM en x86-64/aarch64).
+// En un tipo recursivo, "@n;" es el tipo cuyo descriptor empieza n caracteres antes.
+static const char *desc_ref(const char *d) { return *d == '@' ? d - strtol(d + 1, NULL, 10) : d; }
+
+// Salta el descriptor que empieza en d (una referencia "@n;" no se sigue).
 static const char *desc_skip(const char *d) {
+    if (*d == '@') return strchr(d, ';') + 1;
     if (*d == '[' || *d == '{') return desc_skip(d + 1);
     if (*d == '<') {  // <Nombre(...)|Nombre(...)>
         d++;
@@ -3284,7 +3288,9 @@ static const char *desc_skip(const char *d) {
     return d + 1;
 }
 
+// Tamaño y alineación del tipo descrito por d (igual que LLVM en x86-64/aarch64).
 static void desc_layout(const char *d, size_t *size, size_t *align) {
+    d = desc_ref(d);
     switch (*d) {
         case 'b':
         case 'u': *size = *align = 1; return;
@@ -3475,6 +3481,7 @@ static void rd_string(DunaStr *o) {
 }
 
 static void rd_value(const char *d, void *dst) {
+    d = desc_ref(d);
     rd_ws();
     char *end;
     switch (*d) {
@@ -3552,7 +3559,7 @@ static void rd_value(const char *d, void *dst) {
         case '{': {  // un diccionario: ["pan": 3, "sal": 1] o [:]
             size_t es, ea;
             desc_layout(d + 1, &es, &ea);
-            const char *kd = strchr(d, ':') + 1;  // {(key:X,value:Y)
+            const char *kd = strchr(desc_ref(d + 1), ':') + 1;  // {(key:X,value:Y)
             const char *vd = strchr(desc_skip(kd), ':') + 1;
             size_t ks, ka, vs, va;
             desc_layout(kd, &ks, &ka);
@@ -4851,6 +4858,7 @@ static int orden_f64(double x, double y) {
 }
 
 static int orden_cmp(const unsigned char *a, const unsigned char *b, const char *kd) {
+    kd = desc_ref(kd);
     switch (*kd) {
         case 'i': {
             int64_t x, y;

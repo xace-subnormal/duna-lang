@@ -1,0 +1,4 @@
+// duna: guardado 1
+// Escrito a mano: tipos recursivos en el formato de guardado (versión 1).
+Raiz = Nodo(nombre: "raiz", hijos: [Nodo(nombre: "a", hijos: [], sobra: 1), Nodo(hijos: [Nodo(nombre: "b", hijos: [])], nombre: "c")])
+Config = Obj(campos: ["lista": Arr(items: [Num(v: 1.5), Null, Obj(campos: [:])]), "nombre": Str(s: "x")])

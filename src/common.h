@@ -119,6 +119,7 @@ struct StructDecl {
     Loc loc;
     std::vector<Field> fields;
     int state = 0;  // resolución de tipos: 0 pendiente, 1 en curso, 2 lista
+    mutable int rec = -1;  // ¿se contiene a sí mismo a través de slices o diccionarios? (-1: sin calcular)
     bool isSystem = false;  // de los datos del sistema: se ve desde todos los módulos
     bool isPrivate = false;  // private: solo se nombra en el archivo que lo declara (sus variantes también)
     int size = 0, align = 1;
@@ -164,6 +165,9 @@ bool hasStr(const Type& t);
 // ¿Un valor de este tipo, dentro de un struct, tiene datos fuera de línea (bytes de
 // strings o elementos de slices) que hay que copiar con él?
 inline bool outOfLine(const Type& t) { return t.k == TK::Slice || hasStr(t); }
+// ¿Es un tipo recursivo (Nodo { hijos: []Nodo }, o un enum con []Json)? Sus
+// recorridos (copiar, comparar, imprimir) van en funciones que se llaman a sí mismas.
+bool recursive(const Type& t);
 // Tamaño y alineación en memoria (coinciden con el data layout de LLVM).
 int sizeOf(const Type& t);
 int alignOf(const Type& t);

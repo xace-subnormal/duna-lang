@@ -1,0 +1,6 @@
+Nodo(nombre: "raiz", hijos: [Nodo(nombre: "a", hijos: []), Nodo(nombre: "c", hijos: [Nodo(nombre: "b", hijos: [])])])
+Obj(campos: ["lista": Arr(items: [Num(v: 1.5), Null, Obj(campos: [:])]), "nombre": Str(s: "x")])
+[Nodo(nombre: "n0", hijos: [Nodo(nombre: "h0", hijos: [])])] 3
+[Nodo(nombre: "n1", hijos: [Nodo(nombre: "h1", hijos: [])])] 4
+Nodo(nombre: "raiz", hijos: [Nodo(nombre: "a", hijos: []), Nodo(nombre: "c", hijos: [Nodo(nombre: "b", hijos: [])]), Nodo(nombre: "n0", hijos: [Nodo(nombre: "h0", hijos: [])]), Nodo(nombre: "n1", hijos: [Nodo(nombre: "h1", hijos: [])])])
+Arr(items: [Arr(items: [Obj(campos: ["lista": Arr(items: [Num(v: 1.5), Null, Obj(campos: [:])]), "nombre": Str(s: "x")]), Num(v: 0.0)]), Num(v: 1.0)])

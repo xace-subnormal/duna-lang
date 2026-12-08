@@ -1,0 +1,10 @@
+4 c
+Nodo(nombre: "raiz", hijos: [Nodo(nombre: "a", hijos: []), Nodo(nombre: "b", hijos: [Nodo(nombre: "c", hijos: [])])])
+true false true
+copia true
+10 Arbol(v: 1, hijos: [Arbol(v: 2, hijos: []), Arbol(v: 3, hijos: [Arbol(v: 4, hijos: [])])])
+A(nombre: "a", bs: [B(peso: 1, a: A(nombre: "b", bs: [])), B(peso: 2, a: A(nombre: "c", bs: [B(peso: 3, a: A(nombre: "d", bs: []))]))])
+true false
+j = Arr(items: [Obj(campos: ["b": Str(s: "x"), "k": Arr(items: [Null])]), Num(v: 2.0)]), profundidad 3
+true true true
+Nodo(nombre: "h", hijos: [])

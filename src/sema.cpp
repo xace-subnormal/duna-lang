@@ -253,7 +253,13 @@ private:
     }
 
     Type resolve(const TypeAnn& a);
+    // Tipos recursivos: dentro de un struct, un []X o el valor de un diccionario no
+    // necesitan el tamaño de X, así que X (y las entradas de esos diccionarios) se
+    // resuelven después, al terminar el struct de más afuera.
+    int structDepth = 0, indirecto = 0;
+    std::vector<StructDecl*> porResolver;
     void resolveStruct(StructDecl* d);
+    void resolveStruct0(StructDecl* d);
     // Tipos genéricos: las versiones (Par[int, string]) se crean al usarlas.
     std::map<std::string, StructDecl*> structInst;
     std::vector<std::unique_ptr<StructDecl>> structInsts;
@@ -416,7 +422,10 @@ Type Sema::resolve(const TypeAnn& a) {
         return ERR;
     }
     if (a.map) {  // [K: V]
-        Type k = resolve(a.args[0]), v = resolve(a.args[1]);
+        Type k = resolve(a.args[0]);
+        indirecto++;
+        Type v = resolve(a.args[1]);
+        indirecto--;
         if (k.err() || v.err()) return ERR;
         if (!keyType(k)) {
             diag.error(a.args[0].loc, M("las claves de un diccionario son int, string o tuplas de ellos, pero esta es ") + typeName(k));
@@ -430,7 +439,9 @@ Type Sema::resolve(const TypeAnn& a) {
         return a.fallible ? m.orError() : m;
     }
     if (a.slice && a.name == "[]") {  // [][]T: un slice de slices
+        indirecto++;
         Type el = resolve(a.args[0]);
+        indirecto--;
         if (el.err()) return ERR;
         if (el.fallible || el.k == TK::RawPtr) {
             diag.error(a.args[0].loc, M("un slice no puede contener ") + typeName(el));
@@ -479,24 +490,39 @@ Type Sema::resolve(const TypeAnn& a) {
                 return ERR;
             }
             std::vector<Type> args;
+            int ind = indirecto;
+            indirecto = 0;  // Par[Nodo, int] guarda un Nodo adentro
             for (auto& x : a.args) {
                 Type t = resolve(x);
-                if (t.err()) return ERR;
+                if (t.err()) {
+                    indirecto = ind;
+                    return ERR;
+                }
                 if (t.fallible || t.k == TK::RawPtr) {
                     diag.error(x.loc, M("el tipo de un genérico no puede ser ") + typeName(t));
+                    indirecto = ind;
                     return ERR;
                 }
                 args.push_back(t);
             }
+            indirecto = ind;
             d = instStruct(d, args);
         } else if (!a.args.empty()) {
             diag.error(a.loc, "'" + shown + M("' no es genérico: escribe ") + shown + M(" sin tipos entre corchetes"));
             return ERR;
+        } else if (d->state != 2 && structDepth > 0 && (a.slice || indirecto > 0)) {
+            if (d->state == 0) porResolver.push_back(d);  // []Nodo dentro de Nodo: no hace falta su tamaño
         } else if (d->state != 2) {
             auto saved = subst;  // sus campos no usan los tipos genéricos de quien lo nombra
             subst = nullptr;
             resolveStruct(d);
             subst = saved;
+        }
+        if (d->state == 1 && !a.slice && indirecto == 0 && d->genericOf) {  // A[T] { a: A[T] }
+            diag.error(a.loc, M("el tipo '") + d->name + M("' se contiene a sí mismo"),
+                       M("un valor no puede contener otro de su mismo tipo (ocuparía memoria sin fin): usa []") + d->name +
+                           M(", que puede estar vacío"));
+            return ERR;
         }
         el = d->isEnum ? Type::enumOf(d) : Type::structOf(d);
     } else {
@@ -526,11 +552,28 @@ Type Sema::resolve(const TypeAnn& a) {
 void Sema::resolveStruct(StructDecl* d) {
     if (d->state == 2) return;
     if (d->state == 1) {
-        diag.error(d->loc, M("el tipo '") + d->name + M("' se contiene a sí mismo"),
-                   M("un struct no puede contener (directa o indirectamente) un campo de su mismo tipo"));
+        std::string n = d->shown.empty() || d->genericOf ? d->name : d->shown;  // P[int], no P
+        diag.error(d->loc, M("el tipo '") + n + M("' se contiene a sí mismo"),
+                   M("un valor no puede contener otro de su mismo tipo (ocuparía memoria sin fin): usa []") + n +
+                       M(", que puede estar vacío"));
         d->state = 2;
         return;
     }
+    int ind = indirecto;
+    indirecto = 0;  // los campos de este struct empiezan de nuevo
+    structDepth++;
+    resolveStruct0(d);
+    structDepth--;
+    indirecto = ind;
+    if (structDepth == 0)  // los que quedaron para después
+        while (!porResolver.empty()) {
+            StructDecl* x = porResolver.back();
+            porResolver.pop_back();
+            if (x->state == 0) resolveStruct(x);
+        }
+}
+
+void Sema::resolveStruct0(StructDecl* d) {
     d->state = 1;
     if (d->isEnum) {
         if (d->variants.empty()) diag.error(d->loc, M("el enum '") + d->name + M("' no tiene variantes"));
@@ -746,7 +789,12 @@ Type Sema::mapOf(const Type& k, const Type& v) {
         StructDecl* r = d.get();
         structInst[key] = r;
         structInsts.push_back(std::move(d));
-        resolveStruct(r);
+        // [string: Json] dentro de Json: la entrada guarda un Json, que todavía no
+        // tiene tamaño; se resuelve al terminar.
+        bool espera = structDepth > 0 && ((v.s && (v.k == TK::Struct || v.k == TK::Enum) && v.s->state != 2) ||
+                                          (k.s && k.k == TK::Struct && k.s->state != 2));
+        if (espera) porResolver.push_back(r);
+        else resolveStruct(r);
         it = structInst.find(key);
     }
     return Type::sliceOf(Type::structOf(it->second));
