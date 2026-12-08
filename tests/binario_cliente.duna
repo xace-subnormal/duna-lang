@@ -1,0 +1,40 @@
+// Red binaria con tests/binario_servidor.py: mensajes juntos, partidos, vacíos y de
+// 1 MB; send en una conexión binaria es un error; uno de más de 16 MB corta la
+// conexión, y entonces el programa termina.
+arena Red {
+    data Id: int = 0
+}
+
+process conectar
+    on start
+    write Id
+= {
+    let c = try connect_binary("127.0.0.1", 47135)
+    send_bytes(c, bytes("hola"))
+    send_bytes(c, [])
+    send_bytes(c, range(1000000) |> map(i => u8(i % 251)))
+    c
+}
+
+process recibir
+    on each(Packet)
+    read Packet, Id
+= {
+    let d = Packet.bytes
+    print(Packet.client == Id, len(d), from_bytes(d) else "?")
+    if len(d) == 3 and (from_bytes(d) else "") == "uno" {
+        send(Packet.client, "esto falla")
+    }
+}
+
+process contar
+    on changed(Connections)
+    read Connections
+= print("conexiones:", Connections)
+
+init {
+    load Red
+    start conectar
+    start recibir on error continue
+    start contar
+}

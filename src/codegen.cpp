@@ -1700,7 +1700,8 @@ static bool parSafe(Expr* e, const std::function<Expr*(const std::string&)>& res
             "read_file",  "read_bytes",  "write_file",  "write_bytes", "append_file",  "file_exists",
             "list_dir",   "make_dir",    "play_sound",  "stop_sounds", "load_sound", "listen_public", "connect", "connect_tls", "disconnect",
             "exec",       "remove_file", "rename",      "file_info",   "http_listen", "http_listen_public",
-            "respond",    "http_get",    "http_post",   "http_request"};
+            "respond",    "http_get",    "http_post",   "http_request", "listen_binary", "listen_binary_public",
+            "connect_binary", "send_bytes", "broadcast_bytes"};
         if (bad.count(e->s)) return false;
     }
     if (e->k == EK::Unary && e->s == "try") return false;
@@ -2465,6 +2466,25 @@ Val CG::builtin(Expr* e) {
         Val prog = expr(A[0].get());
         Val args = expr(A[1].get());
         return fallible("duna_exec", strArgs(prog) + ", " + strArgs(args));
+    }
+    if (n == "connect_binary") {
+        Val h = expr(A[0].get());
+        Val port = expr(A[1].get());
+        return fallible("duna_conectar_binario", strArgs(h) + ", i64 " + port.r);
+    }
+    if (n == "listen_binary" || n == "listen_binary_public") {
+        emit("call void @duna_escuchar_binario" + std::string(n == "listen_binary" ? "" : "_publico") + "(i64 " +
+             expr(A[0].get()).r + ", i64 " + line + ")");
+        return none;
+    }
+    if (n == "send_bytes") {
+        Val id = expr(A[0].get()), d = expr(A[1].get());
+        emit("call void @duna_enviar_bytes(i64 " + id.r + ", " + strArgs(d) + ", i64 " + line + ")");
+        return none;
+    }
+    if (n == "broadcast_bytes") {
+        emit("call void @duna_difundir_bytes(" + strArgs(expr(A[0].get())) + ", i64 " + line + ")");
+        return none;
     }
     if (n == "http_get") return fallible("duna_http_get", strArgs(expr(A[0].get())));
     if (n == "http_post") {
@@ -3447,6 +3467,11 @@ declare ptr @duna_http_request(ptr, i64, ptr, i64, ptr, i64, ptr, i64, i64, ptr)
 declare void @duna_http_escuchar(i64, i64) nounwind
 declare void @duna_http_escuchar_publico(i64, i64) nounwind
 declare void @duna_http_responder(i64, i64, ptr, i64, ptr, i64) nounwind
+declare ptr @duna_conectar_binario(ptr, i64, i64, i64, ptr) nounwind
+declare void @duna_escuchar_binario(i64, i64) nounwind
+declare void @duna_escuchar_binario_publico(i64, i64) nounwind
+declare void @duna_enviar_bytes(i64, ptr, i64, i64) nounwind
+declare void @duna_difundir_bytes(ptr, i64, i64) nounwind
 declare void @duna_play_sound(ptr, i64, i64) nounwind
 declare void @duna_stop_sounds() nounwind
 declare void @duna_enviar(i64, ptr, i64) nounwind

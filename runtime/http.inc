@@ -284,16 +284,13 @@ static struct {
 static int nhc;
 static int64_t http_proximo = 1;
 
-static void http_escuchar(int64_t port, int64_t line, bool publico) {
+// Abre un puerto TCP (en esta máquina o en todas las interfaces), sin bloqueo. Si
+// no puede, el proceso falla. Lo usan HTTP y la red binaria.
+static sock_t abrir_puerto(int64_t port, int64_t line, bool publico) {
     char m[160];
 #ifdef _WIN32
     net_init();
 #endif
-    if (nhttp_puertos == HTTP_PUERTOS) {
-        snprintf(m, sizeof m, M("línea %lld: no pude escuchar en el puerto %lld: %s"), (long long)line, (long long)port,
-                 M("hay demasiados puertos HTTP abiertos"));
-        failure(m);
-    }
     sock_t fd = socket(AF_INET, SOCK_STREAM, 0);
     int one = 1;
 #ifdef _WIN32
@@ -317,10 +314,20 @@ static void http_escuchar(int64_t port, int64_t line, bool publico) {
         failure(m);
     }
     http_modo(fd, false);
-    http_puertos[nhttp_puertos++] = fd;
 #if !defined(_WIN32) && !defined(MSG_NOSIGNAL) && !defined(SO_NOSIGPIPE)
     signal(SIGPIPE, SIG_IGN);
 #endif
+    return fd;
+}
+
+static void http_escuchar(int64_t port, int64_t line, bool publico) {
+    char m[160];
+    if (nhttp_puertos == HTTP_PUERTOS) {
+        snprintf(m, sizeof m, M("línea %lld: no pude escuchar en el puerto %lld: %s"), (long long)line, (long long)port,
+                 M("hay demasiados puertos HTTP abiertos"));
+        failure(m);
+    }
+    http_puertos[nhttp_puertos++] = abrir_puerto(port, line, publico);
 }
 
 void duna_http_escuchar(int64_t port, int64_t line) { http_escuchar(port, line, false); }

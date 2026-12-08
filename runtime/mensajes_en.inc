@@ -148,3 +148,6 @@
 {"método HTTP inválido: '%.*s'", "invalid HTTP method: '%.*s'"},
 {"no pude mandar el pedido", "could not send the request"},
 {"se acabó el plazo", "timed out"},
+{"línea %lld: el mensaje es demasiado grande (%lld bytes; el máximo es 16 MB)", "line %lld: the message is too large (%lld bytes; the maximum is 16 MB)"},
+{"línea %lld: la conexión %lld es de líneas: usa send", "line %lld: connection %lld sends lines: use send"},
+{"la conexión %lld es binaria: usa send_bytes", "connection %lld is binary: use send_bytes"},

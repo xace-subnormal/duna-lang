@@ -679,7 +679,7 @@ static bool any_failed, in_init;
 
 // Datos del sistema, en el orden de SYS_SLOTS (src/ast.h).
 enum { SYS_ARGUMENTOS, SYS_LINEA, SYS_FIN, SYS_TECLA, SYS_MENSAJE, SYS_CONEXIONES,
-       SYS_PANTALLA, SYS_CUADRO, SYS_TECLAS, SYS_RATON, SYS_GPU, SYS_DIBUJO, SYS_TOQUES, SYS_PETICION, N_SYS };
+       SYS_PANTALLA, SYS_CUADRO, SYS_TECLAS, SYS_RATON, SYS_GPU, SYS_DIBUJO, SYS_TOQUES, SYS_PETICION, SYS_PAQUETE, N_SYS };
 #ifndef DUNA_JIT
 extern const int64_t duna_sys_slot[];
 #endif
@@ -1193,7 +1193,7 @@ static void run_passes(void) {
 // Una oleada que empieza un dato del sistema (con un detalle, para la traza).
 static const char *const sys_names[] = {"Args", "Line",  "InputEnd", "Key",     "Message", "Connections",
                                         "Screen", "Frame", "Keys",   "Mouse", "Gpu",     "Drawing", "Touches",
-                                        "Request"};
+                                        "Request", "Packet"};
 
 static void wave_from(int k, const char *detail, int n) {
     wave_ms = now_ms();
@@ -1722,7 +1722,9 @@ static struct {
     bool saliente;  // abierta con connect
     void *tls;      // la conexión TLS (connect_tls), o NULL
     bool cerrar;    // disconnect: se cierra entre oleadas (las oleadas no cambian la lista)
+    bool binario;   // mensajes con el largo delante (ver binario.inc)
 } clients[MAX_CLIENTS];
+static void leer_binario(int i);
 static int nclients;
 static int64_t next_client = 1;
 static int conexiones_publicadas;  // el último valor de Connections
@@ -1800,6 +1802,11 @@ static void send_line(sock_t fd, const char *p, int64_t n) {
 
 void duna_enviar(int64_t id, const char *p, int64_t n) {
     int i = find_client(id);
+    if (i >= 0 && clients[i].binario && !clients[i].cerrar) {
+        char m[120];
+        snprintf(m, sizeof m, M("la conexión %lld es binaria: usa send_bytes"), (long long)id);
+        failure(m);
+    }
     if (i >= 0 && !clients[i].cerrar) {
         if (clients[i].tls) {
             tls_escribir(clients[i].tls, clients[i].fd, p, n);
@@ -1811,7 +1818,7 @@ void duna_enviar(int64_t id, const char *p, int64_t n) {
 
 void duna_difundir(const char *p, int64_t n) {
     for (int i = 0; i < nclients; i++)
-        if (!clients[i].saliente && !clients[i].cerrar) send_line(clients[i].fd, p, n);
+        if (!clients[i].saliente && !clients[i].cerrar && !clients[i].binario) send_line(clients[i].fd, p, n);
 }
 
 void duna_desconectar(int64_t id) {
@@ -1902,6 +1909,7 @@ static void *conectar(const char *hp, int64_t hn, int64_t port, int64_t line, in
     clients[nclients].saliente = true;
     clients[nclients].cerrar = false;
     clients[nclients].tls = ssl;
+    clients[nclients].binario = false;
     *id = clients[nclients].id;
     nclients++;
     return NULL;
@@ -1939,11 +1947,16 @@ static void accept_client(void) {
     clients[nclients].saliente = false;
     clients[nclients].cerrar = false;
     clients[nclients].tls = NULL;
+    clients[nclients].binario = false;
     nclients++;
     publicar_conexiones();
 }
 
 static void read_client(int i) {
+    if (clients[i].binario) {
+        leer_binario(i);
+        return;
+    }
     char buf[4096];
     int r = clients[i].tls ? tls_leer(clients[i].tls, buf, sizeof buf) : (int)recv(clients[i].fd, buf, sizeof buf, 0);
     if (r == -2) return;  // TLS: llegó un registro a medias o un mensaje de control
@@ -1983,6 +1996,7 @@ static void read_client(int i) {
 }
 
 #include "http.inc"
+#include "binario.inc"
 
 // ---- ventana
 // Con una ventana abierta, el bucle publica un Cuadro por cada cuadro del monitor:
@@ -2465,10 +2479,12 @@ static void event_loop(void) {
         for (int64_t i = 0; i < duna_nprocs; i++)
             if (enabled[i] && duna_tick_ms[i] > 0 && arenas_ok(i) && (double)next_tick[i] / 1000.0 < best)
                 best = (double)next_tick[i] / 1000.0;
-        pollfd_t fds[4 + MAX_CLIENTS + HTTP_PUERTOS + HTTP_CONEXIONES];
+        pollfd_t fds[5 + MAX_CLIENTS + HTTP_PUERTOS + HTTP_CONEXIONES];
         int nfds = 0, in_ix = -1, ls_ix = -1, cl0 = 0, vivo_ix = -1;
         if (input_open) fds[in_ix = nfds++] = (pollfd_t){input_fd(), POLLIN, 0};
         if (listen_fd != BAD_SOCK) fds[ls_ix = nfds++] = (pollfd_t){listen_fd, POLLIN, 0};
+        int lb_ix = listen_bin_fd != BAD_SOCK ? nfds++ : -1;
+        if (lb_ix >= 0) fds[lb_ix] = (pollfd_t){listen_bin_fd, POLLIN, 0};
         cl0 = nfds;
         for (int i = 0; i < nclients; i++) fds[nfds++] = (pollfd_t){clients[i].fd, POLLIN, 0};
         int http0 = nfds, nhttp = http_preparar(fds + nfds);
@@ -2518,6 +2534,7 @@ static void event_loop(void) {
         if (r > 0) {
             if (in_ix >= 0 && fds[in_ix].revents) read_input();
             if (ls_ix >= 0 && fds[ls_ix].revents) accept_client();
+            if (lb_ix >= 0 && fds[lb_ix].revents) aceptar_binario();
             http_atender(fds + http0, nhttp);
             // De atrás hacia adelante: read_client puede quitar un cliente de la lista.
             for (int k = http0 - 1; k >= cl0; k--)

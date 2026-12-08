@@ -1,0 +1,10 @@
+conexiones: 1
+true 3 uno
+runtime error (process 'recibir'): connection 1 is binary: use send_bytes; the process keeps running
+true 3 dos
+true 10 partido ñ
+true 0 
+true 9 eco 4 420
+true 7 eco 0 0
+true 21 eco 1000000 124998120
+conexiones: 0

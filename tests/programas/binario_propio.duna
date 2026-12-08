@@ -1,0 +1,66 @@
+// Red binaria con el servidor y el cliente en el mismo programa: el servidor
+// contesta a todos con broadcast_bytes. Después, una conexión de líneas al mismo
+// tiempo: send_bytes en ella es un error, y send sigue funcionando.
+arena Red {
+    data Cliente: int = 0
+    data Lineas: int = 0
+    data Recibidos: int = 0
+}
+
+process conectar
+    on start
+    write Cliente
+= {
+    let c = try connect_binary("127.0.0.1", 47136)
+    send_bytes(c, bytes("ABC"))
+    send_bytes(c, bytes("ñandú"))
+    c
+}
+
+process paquete
+    on each(Packet)
+    read Packet, Cliente
+    update Recibidos
+= {
+    let d = Packet.bytes
+    if Packet.client == Cliente {
+        print("cliente recibe", len(d), from_bytes(d) else "?")
+        Recibidos = Recibidos + 1
+    } else {
+        print("servidor recibe", d |> map(b => int(b)))
+        broadcast_bytes(bytes("eco ") + d)
+    }
+}
+
+process lineas
+    on when(Recibidos == 2)
+    write Lineas
+= {
+    let l = try connect("127.0.0.1", 47137)
+    send(l, "una línea")
+    l
+}
+
+process cruzado
+    on when(Lineas != 0)
+    read Lineas
+= send_bytes(Lineas, [u8(0)])
+
+process linea
+    on each(Message)
+    read Message, Lineas
+= {
+    print("línea:", Message.text)
+    if Message.client == Lineas { exit(0) } else { send(Message.client, "respuesta") }
+}
+
+init {
+    load Red
+    listen_binary(47136)
+    listen(47137)
+    start conectar
+    start paquete
+    start lineas
+    start cruzado on error continue
+    start linea
+}
