@@ -22,7 +22,7 @@ const std::set<std::string> BUILTINS = {"print", "exit", "len",   "int",   "floa
                                         "sin", "cos", "tan", "atan2", "floor", "window", "capture_mouse",
                                         "keys", "values", "remove",
                                         "band", "bor", "bxor", "bnot", "shl", "shr", "ushr",
-                                        "bytes", "from_bytes", "code", "char",
+                                        "bytes", "from_bytes", "code", "char", "chars", "lines", "parse_int", "fixed",
                                         "exp", "log", "log10", "round", "ceil", "pow", "hypot",
                                         "sort", "sort_by", "sort_desc", "unique", "group_by", "min_by", "max_by", "sum_by",
                                         // archivos, sonido y red (ver IO_BUILTINS)
@@ -2196,6 +2196,10 @@ Type Sema::builtin(Expr* e) {
         {"from_bytes", {{U8S}, STR.orError()}},
         {"code", {{STR}, INT}},
         {"char", {{INT}, STR}},
+        {"chars", {{STR}, STRS}},
+        {"lines", {{STR}, STRS}},
+        {"parse_int", {{STR, INT}, INT.orError()}},
+        {"fixed", {{FLOAT, INT}, STR}},
     };
     if (auto pb = PURE_BUILTINS.find(n); pb != PURE_BUILTINS.end()) {
         const IoSig& sig = pb->second;

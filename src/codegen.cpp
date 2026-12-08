@@ -2429,6 +2429,10 @@ Val CG::builtin(Expr* e) {
         {"from_bytes", {"duna_from_bytes", RtFallible}},
         {"code", {"duna_code", RtLine}},
         {"char", {"duna_char", RtOut}},
+        {"chars", {"duna_chars", RtOut}},
+        {"lines", {"duna_lines", RtOut}},
+        {"parse_int", {"duna_parse_int_base", RtFallible}},
+        {"fixed", {"duna_fixed", RtOut}},
     };
     if (auto rp = RT_PURE.find(n); rp != RT_PURE.end()) {
         std::string args;
@@ -3388,6 +3392,10 @@ declare i64 @duna_arg_extremo(ptr, i64, i64, ptr, i1 zeroext, i64, ptr) nounwind
 declare ptr @duna_from_bytes(ptr, i64, i64, ptr) nounwind
 declare i64 @duna_code(ptr, i64, i64) nounwind
 declare void @duna_char(ptr, i64) nounwind
+declare void @duna_chars(ptr, ptr, i64) nounwind
+declare void @duna_lines(ptr, ptr, i64) nounwind
+declare ptr @duna_parse_int_base(ptr, i64, i64, i64, ptr) nounwind
+declare void @duna_fixed(ptr, double, i64) nounwind
 declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 declare void @llvm.memmove.p0.p0.i64(ptr, ptr, i64, i1)
 declare void @duna_parallel_for(ptr, ptr, i64) nounwind

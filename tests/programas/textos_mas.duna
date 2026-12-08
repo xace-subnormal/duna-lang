@@ -1,0 +1,16 @@
+// chars, lines, parse_int con base y fixed (decimales fijos).
+init {
+    print(chars("ñandú 😀"), len(chars("")))
+    print(lines("uno\ndos\r\ntres\n"), lines(""), lines("\n"), lines("a\n\nb"))
+    print(parse_int("ff", 16) else -1, parse_int(" -101 ", 2) else -1, parse_int("zz", 36) else -1)
+    print(parse_int("7fffffffffffffff", 16) else -1, parse_int("-8000000000000000", 16) else -1)
+    print(parse_int("8000000000000000", 16) else -1, parse_int("12", 2) else -1, parse_int("", 10) else -1)
+    print(fixed(3.14159, 2), fixed(2.5, 0), fixed(-1.0, 3), fixed(1.0 / 0.0, 2), fixed(0.0 / 0.0, 1), fixed(7.0, -3))
+    print(fixed(1e20, 2), fixed(2, 1))
+    start falla
+}
+process falla
+    on start
+= {
+    print(try parse_int("10", 1))
+}

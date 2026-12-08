@@ -16,6 +16,7 @@ syn keyword dunaBuiltin   read_file read_bytes write_file write_bytes append_fil
 syn keyword dunaBuiltin   band bor bxor bnot shl shr ushr
 syn keyword dunaBuiltin   bytes from_bytes code char
 syn keyword dunaBuiltin   exp log log10 round ceil pow hypot sort sort_by sort_desc unique group_by min_by max_by sum_by
+syn keyword dunaBuiltin   chars lines parse_int fixed bytes from_bytes code char
 syn keyword dunaSystem    Time Args Line InputEnd Key Message Connections
 syn keyword dunaSystem    Screen Frame Keys Mouse Gpu Drawing Touches Now Env
 syn match   dunaNumber    "\<\d[0-9_]*\(\.\d[0-9_]*\)\?\([eE][+-]\?\d\+\)\?\>"

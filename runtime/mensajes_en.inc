@@ -134,3 +134,5 @@
 {"los bytes no son UTF-8 válido (byte %lld)", "the bytes are not valid UTF-8 (byte %lld)"},
 {"línea %lld: code de un texto vacío", "line %lld: code of an empty string"},
 {"sin memoria para ordenar", "out of memory while sorting"},
+{"la base de parse_int va de 2 a 36, no %lld", "the base of parse_int goes from 2 to 36, not %lld"},
+{"número entero en base %lld", "integer in base %lld"},

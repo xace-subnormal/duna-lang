@@ -4073,6 +4073,44 @@ void duna_str_split(DunaSlice *o, const char *p, int64_t n, const char *sep, int
     o->len = k;
 }
 
+// chars(s): los caracteres UTF-8, cada uno como texto (split con separador vacío).
+void duna_chars(DunaSlice *o, const char *p, int64_t n) { duna_str_split(o, p, n, "", 0); }
+
+// lines(s): las líneas, sin el \n (ni el \r de un \r\n). Un \n final no agrega una
+// línea vacía: "a\nb\n" da ["a", "b"].
+void duna_lines(DunaSlice *o, const char *p, int64_t n) {
+    int64_t k = 0;
+    for (int64_t i = 0; i < n; i++) k += p[i] == '\n';
+    if (n > 0 && p[n - 1] != '\n') k++;
+    DunaStr *xs = duna_alloc(0, (k ? k : 1) * (int64_t)sizeof(DunaStr));
+    int64_t w = 0, ini = 0;
+    for (int64_t i = 0; i <= n; i++) {
+        if (i < n && p[i] != '\n') continue;
+        if (i == n && ini == n) break;
+        int64_t fin = i;
+        if (fin > ini && p[fin - 1] == '\r') fin--;
+        xs[w++] = (DunaStr){p + ini, fin - ini};
+        ini = i + 1;
+    }
+    o->p = xs;
+    o->len = w;
+}
+
+// fixed(x, d): x con d decimales fijos (0 a 20), redondeado: fixed(3.14159, 2) es "3.14".
+void duna_fixed(DunaStr *o, double x, int64_t d) {
+    if (d < 0) d = 0;
+    if (d > 20) d = 20;
+    char b[400];
+    int k = snprintf(b, sizeof b, "%.*f", (int)d, x);
+    if (k < 0) k = 0;
+    if ((size_t)k >= sizeof b) k = sizeof b - 1;
+    if (x != x) k = snprintf(b, sizeof b, "nan");  // sin el signo de un -nan
+    char *c = scratch_bytes(k);
+    memcpy(c, b, (size_t)k);
+    o->p = c;
+    o->len = k;
+}
+
 void duna_str_join(DunaStr *o, const DunaStr *xs, int64_t n, const char *sep, int64_t sn) {
     int64_t len = 0;
     for (int64_t i = 0; i < n; i++) len += xs[i].len + (i ? sn : 0);
@@ -4117,6 +4155,39 @@ void *duna_parse_int(const char *p, int64_t n, int64_t line, int64_t *out) {
     *out = 0;
     if (!*c || *end || errno) return parse_error(p, n, line, M("número entero"));
     *out = v;
+    return NULL;
+}
+
+// parse_int(s, base): un entero en base 2 a 36 (dígitos 0-9 y luego letras, sin
+// distinguir mayúsculas), con signo opcional y espacios alrededor.
+void *duna_parse_int_base(const char *p, int64_t n, int64_t base, int64_t line, int64_t *out) {
+    *out = 0;
+    if (base < 2 || base > 36) {
+        char m[120];
+        int k = snprintf(m, sizeof m, M("la base de parse_int va de 2 a 36, no %lld"), (long long)base);
+        if (k < 0) k = 0;
+        if ((size_t)k >= sizeof m) k = sizeof m - 1;
+        char *d = scratch_bytes(k);
+        memcpy(d, m, (size_t)k);
+        return duna_make_err(d, k, line);
+    }
+    char *c = trimmed_cstr(p, n);
+    const char *q = c;
+    bool neg = *q == '-';
+    if (*q == '-' || *q == '+') q++;
+    uint64_t v = 0, lim = neg ? (uint64_t)INT64_MAX + 1 : (uint64_t)INT64_MAX;
+    bool ok = *q != 0;
+    for (; *q && ok; q++) {
+        int dg = *q >= '0' && *q <= '9' ? *q - '0' : *q >= 'a' && *q <= 'z' ? *q - 'a' + 10 : *q >= 'A' && *q <= 'Z' ? *q - 'A' + 10 : 99;
+        if (dg >= base || v > (lim - (uint64_t)dg) / (uint64_t)base) ok = false;
+        else v = v * (uint64_t)base + (uint64_t)dg;
+    }
+    if (!ok) {
+        char what[64];
+        snprintf(what, sizeof what, M("número entero en base %lld"), (long long)base);
+        return parse_error(p, n, line, what);
+    }
+    *out = neg ? (int64_t)(0 - v) : (int64_t)v;
     return NULL;
 }
 

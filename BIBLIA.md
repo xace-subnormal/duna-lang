@@ -146,6 +146,10 @@ finales de línea de Windows (`\r\n`) da el mismo texto que uno de Unix. Para un
 | `trim(s)` | sin espacios ni saltos de línea al principio y al final |
 | `upper(s)`, `lower(s)` | también con tildes, diéresis y ñ |
 | `replace(s, viejo, nuevo)` | reemplaza todas las apariciones |
+| `chars(s)` | `[]string`: cada carácter UTF-8 por separado: `chars("ñu")` es `["ñ", "u"]` |
+| `lines(s)` | `[]string`: las líneas, sin el `\n` ni el `\r` de un `\r\n`; un `\n` al final no agrega una línea vacía |
+| `parse_int(s, base)` | `!int`: un entero en base 2 a 36 (`parse_int("ff", 16)` es 255), con signo y espacios opcionales; falla si no lo es o no cabe en `int` |
+| `fixed(x, d)` | `x` con `d` decimales (0 a 20), como `printf("%.*f")`: `fixed(3.14159, 2)` es `"3.14"` (un medio exacto va al par: `fixed(2.5, 0)` es `"2"`). Para rellenar: `text.pad_left(s, n, "0")` |
 | `bytes(s)` | los bytes UTF-8 del texto, como `[]u8` (una copia) |
 | `from_bytes(b)` | `!string`: el texto de esos bytes; falla si no son UTF-8 válido, con la posición del primer byte malo |
 | `code(s)` | `int`: el código Unicode del primer carácter (`code("ñ")` es 241); un texto vacío es un error en ejecución, y un byte que no es UTF-8 válido da 65533 (U+FFFD) |
