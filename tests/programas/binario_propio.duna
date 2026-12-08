@@ -1,6 +1,9 @@
 // Red binaria con el servidor y el cliente en el mismo programa: el servidor
+// args: $(python3 -I tests/puerto_libre.py 2)
 // contesta a todos con broadcast_bytes. Después, una conexión de líneas al mismo
 // tiempo: send_bytes en ella es un error, y send sigue funcionando.
+// El puerto: el argumento i, o el de siempre si no lo pasan (run.sh elige uno libre).
+fn puerto(args: []string, i: int, otro: int) int = if len(args) > i { int(args[i]) else otro } else { otro }
 arena Red {
     data Cliente: int = 0
     data Lineas: int = 0
@@ -9,9 +12,10 @@ arena Red {
 
 process conectar
     on start
+    read Args
     write Cliente
 = {
-    let c = try connect_binary("127.0.0.1", 47136)
+    let c = try connect_binary("127.0.0.1", puerto(Args, 0, 47136))
     send_bytes(c, bytes("ABC"))
     send_bytes(c, bytes("ñandú"))
     c
@@ -34,9 +38,10 @@ process paquete
 
 process lineas
     on when(Recibidos == 2)
+    read Args
     write Lineas
 = {
-    let l = try connect("127.0.0.1", 47137)
+    let l = try connect("127.0.0.1", puerto(Args, 1, 47137))
     send(l, "una línea")
     l
 }
@@ -56,8 +61,8 @@ process linea
 
 init {
     load Red
-    listen_binary(47136)
-    listen(47137)
+    listen_binary(puerto(Args, 0, 47136))
+    listen(puerto(Args, 1, 47137))
     start conectar
     start paquete
     start lineas

@@ -1,15 +1,18 @@
 // Red binaria con tests/binario_servidor.py: mensajes juntos, partidos, vacíos y de
 // 1 MB; send en una conexión binaria es un error; uno de más de 16 MB corta la
 // conexión, y entonces el programa termina.
+// El puerto: el argumento i, o el de siempre si no lo pasan (run.sh elige uno libre).
+fn puerto(args: []string, i: int, otro: int) int = if len(args) > i { int(args[i]) else otro } else { otro }
 arena Red {
     data Id: int = 0
 }
 
 process conectar
     on start
+    read Args
     write Id
 = {
-    let c = try connect_binary("127.0.0.1", 47135)
+    let c = try connect_binary("127.0.0.1", puerto(Args, 0, 47135))
     send_bytes(c, bytes("hola"))
     send_bytes(c, [])
     send_bytes(c, range(1000000) |> map(i => u8(i % 251)))

@@ -1,13 +1,16 @@
 // connect_tls contra tests/tls/servidor.py (lo corre tests/run.sh).
+// El puerto: el argumento i, o el de siempre si no lo pasan (run.sh elige uno libre).
+fn puerto(args: []string, i: int, otro: int) int = if len(args) > i { int(args[i]) else otro } else { otro }
 arena Estado {
     data Conexion: int = 0
 }
 
 process abrir
     on start
+    read Args
     write Conexion
 = {
-    let c = try connect_tls("localhost", 18443)
+    let c = try connect_tls("localhost", puerto(Args, 0, 18443))
     send(c, "hola por tls")
     send(c, "ñandú")
     send(c, "fin")

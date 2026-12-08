@@ -1,4 +1,7 @@
 // Servidor y cliente HTTP en el mismo programa: el cliente, en un proceso de fondo.
+// args: $(python3 -I tests/puerto_libre.py)
+// El puerto: el argumento i, o el de siempre si no lo pasan (run.sh elige uno libre).
+fn puerto(args: []string, i: int, otro: int) int = if len(args) > i { int(args[i]) else otro } else { otro }
 use http
 
 arena A {
@@ -21,11 +24,11 @@ process api
 
 process consultar
     on changed(Pedido)
-    read Pedido
+    read Pedido, Args
     write Respuesta
     background
 = {
-    let r = try http_get("http://127.0.0.1:47140/usuarios/{http.url_encode(Pedido)}")
+    let r = try http_get("http://127.0.0.1:{puerto(Args, 0, 47140)}/usuarios/{http.url_encode(Pedido)}")
     if r.status != 200 { error("la API respondió {r.status}") }
     r.body
 }
@@ -40,7 +43,7 @@ process mostrar
 
 init {
     load A
-    http_listen(47140)
+    http_listen(puerto(Args, 0, 47140))
     start api
     start consultar
     start mostrar
