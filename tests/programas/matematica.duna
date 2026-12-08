@@ -1,0 +1,9 @@
+// Matemática de la biblioteca: exp, log, log10, round, ceil, pow, hypot, PI y E.
+init {
+    print(exp(1.0), log(E), log10(1000.0), round(2.5), round(-2.5), ceil(1.2), ceil(-1.2))
+    print(pow(2.0, 10), pow(2.0, 0.5), pow(9, 0.5), hypot(3.0, 4.0), PI, E)
+    let x: f32 = f32(2.5)
+    print(round(x), ceil(x), exp(f32(0.0)), sin(PI / 2.0), pow(8.0, 1.0 / 3.0))
+    let E = 5
+    print(E, log(0.0), exp(1000.0))
+}

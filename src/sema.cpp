@@ -23,6 +23,7 @@ const std::set<std::string> BUILTINS = {"print", "exit", "len",   "int",   "floa
                                         "keys", "values", "remove",
                                         "band", "bor", "bxor", "bnot", "shl", "shr", "ushr",
                                         "bytes", "from_bytes", "code", "char",
+                                        "exp", "log", "log10", "round", "ceil", "pow", "hypot",
                                         "sort", "sort_by", "sort_desc", "unique", "group_by", "min_by", "max_by", "sum_by",
                                         // archivos, sonido y red (ver IO_BUILTINS)
                                         "read_file", "read_bytes", "write_file", "write_bytes", "append_file",
@@ -48,6 +49,9 @@ bool keyType(const Type& t) {
 
 // ¿Se puede ordenar? Números, bool, string y tuplas de ellos (en orden lexicográfico).
 // Los structs no: se ordenan por una clave, con sort_by.
+// Funciones matemáticas de un argumento que bajan a un intrínseco de LLVM.
+bool mathFn(const std::string& n) { return n == "exp" || n == "log" || n == "log10" || n == "round" || n == "ceil"; }
+
 bool sortable(const Type& t) {
     if (t.fallible) return false;
     if (t.numeric() || t.k == TK::Bool || t.k == TK::Str) return true;
@@ -1183,6 +1187,11 @@ Type Sema::name(Expr* e) {
                    M("para nombrar uno de sus datos escribe ") + e->s + M(".Dato"));
         return ERR;
     }
+    if (e->qual.empty() && (e->s == "PI" || e->s == "E")) {  // constantes de la biblioteca
+        e->k = EK::Float;
+        e->fval = e->s == "PI" ? 3.141592653589793 : 2.718281828459045;
+        return ex_(e, nullptr);
+    }
     std::string s = suggest(e->s, visibleNames());
     diag.error(e->loc, M("no existe '") + e->s + "'", s.empty() ? "" : M("¿quisiste decir '") + s + "'?");
     return ERR;
@@ -1864,7 +1873,12 @@ Type Sema::call(Expr* e, const Type* want) {
         return bad ? ERR : fp->sigRet;
     }
     if (e->qual.empty() && e->s == "error") return errorE(e, want);
-    if (e->qual.empty() && BUILTINS.count(e->s)) return builtin(e);
+    if (e->qual.empty() && BUILTINS.count(e->s)) {
+        // Un extern fn propio con el nombre de un builtin (extern fn exp de libm, de
+        // antes de que exp fuera builtin) tiene prioridad.
+        auto x = fns.find(k);
+        if (x == fns.end() || !x->second->isExtern) return builtin(e);
+    }
     auto it = fns.find(k);
     if (it == fns.end()) {
         // Sugerencias con los nombres como se escriben desde este archivo.
@@ -2323,11 +2337,11 @@ Type Sema::builtin(Expr* e) {
         }
         return STR;
     }
-    if (n == "atan2") {
+    if (n == "atan2" || n == "pow" || n == "hypot") {
         if (!arity(2, 2)) return ERR;
         for (auto& a : A) {
             Type t = ex(a.get());
-            if (!t.err() && !t.numeric()) diag.error(a->loc, M("'atan2' necesita números, pero recibió ") + typeName(t));
+            if (!t.err() && !t.numeric()) diag.error(a->loc, "'" + n + M("' necesita números, pero recibió ") + typeName(t));
         }
         return FLOAT;
     }
@@ -2352,7 +2366,7 @@ Type Sema::builtin(Expr* e) {
         return VOID;
     }
     if (n == "int" || n == "float" || n == "abs" || n == "sqrt" || n == "i32" || n == "u8" || n == "f32" || n == "sin" ||
-        n == "cos" || n == "tan" || n == "floor") {
+        n == "cos" || n == "tan" || n == "floor" || mathFn(n)) {
         if (!arity(1, 1)) return ERR;
         Type t = ex(A[0].get());
         if (t.err()) return ERR;
@@ -2367,7 +2381,7 @@ Type Sema::builtin(Expr* e) {
         if (n == "u8") return Type::of(TK::U8);
         if (n == "f32") return Type::of(TK::F32);
         if (n == "abs") return t;
-        if ((n == "sqrt" || n == "sin" || n == "cos" || n == "tan" || n == "floor") && t.k == TK::F32) return t;
+        if ((n == "sqrt" || n == "sin" || n == "cos" || n == "tan" || n == "floor" || mathFn(n)) && t.k == TK::F32) return t;
         return FLOAT;
     }
     if (n == "min" || n == "max") {
@@ -3422,7 +3436,7 @@ void Sema::run() {
         std::string plain = F->name.substr(own("", F->loc).size());
         // En un módulo sí se puede (path.join): desde afuera se llama con prefijo, y
         // dentro del módulo el nombre sin prefijo sigue siendo la función incluida.
-        if (BUILTINS.count(plain) && F->name == plain)
+        if (BUILTINS.count(plain) && F->name == plain && !F->isExtern)
             diag.error(F->loc, "'" + F->name + M("' ya es una función de la biblioteca estándar"), M("elige otro nombre"));
         else if (structs.count(F->name))
             diag.error(F->loc, "'" + F->name + M("' ya es un tipo"), M("elige otro nombre para la función"));

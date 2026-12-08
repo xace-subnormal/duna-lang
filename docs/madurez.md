@@ -23,7 +23,7 @@ terminar un proyecto: biblioteca, formatos, sistema, red, herramientas y paquete
 - No se puede **ordenar** un slice (`sort`, `sort_by`). Es lo que más se nota.
 - No hay **números al azar**. Los ejemplos escriben su propio generador.
 - No hay **hora del reloj** (`Time` cuenta desde que arranca el programa) ni fechas.
-- Falta media biblioteca de **matemática**: `exp`, `log`, `round`, `ceil` y `pow` con exponente `float` necesitan `extern fn` (`math.pow` solo acepta exponentes enteros).
+- Falta media biblioteca de **matemática**: `exp`, `log`, `round`, `ceil` y `pow` con exponente `float` necesitaban `extern fn` (hecho: ahora son builtins).
 - **Textos:** no hay recorrido por carácter UTF-8 ni formato de números (`"{x:.2}"`, relleno).
 
 ## Criterio de madurez: cuatro proyectos de referencia
