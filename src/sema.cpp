@@ -2732,9 +2732,11 @@ void Sema::stmt(Stmt* s) {
                 if (s->k == SK::Unload && C().k == CtxK::Proc) {
                     Process* pr = C().proc;
                     std::string missing;
-                    for (auto& sl : s->arena->slots)
+                    for (auto& sl : s->arena->slots) {
                         if (!pr->readable.count(sl.get()) && !pr->writable.count(sl.get()))
                             missing += (missing.empty() ? "" : ", ") + sl->name;
+                        pr->usedRead.insert(sl.get());  // guardarla los lee todos
+                    }
                     if (!missing.empty())
                         diag.error(s->loc, M("para guardar la arena ") + s->arena->name + ", '" + pr->name +
                                                M("' tiene que leer todos sus datos"),
