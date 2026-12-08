@@ -1579,7 +1579,7 @@ static struct {
     void (*err_string)(unsigned long, char *, size_t);
 } ossl;
 
-static bool tls_cargar(char *m, size_t mn) {
+static bool tls_cargar_una(char *m, size_t mn) {
     if (ossl.cargada) {
         if (ossl.cargada < 0) snprintf(m, mn, "%s", M("TLS no disponible: no encontré OpenSSL 3 (libssl)"));
         return ossl.cargada > 0;
@@ -1596,9 +1596,9 @@ static bool tls_cargar(char *m, size_t mn) {
     LibTls s = NULL, c = NULL;
     for (int i = 0; !s && ssl_n[i]; i++) s = tls_abrir_lib(ssl_n[i]);
     for (int i = 0; !c && cry_n[i]; i++) c = tls_abrir_lib(cry_n[i]);
-    if (!s || !c) return tls_cargar(m, mn);
+    if (!s || !c) return tls_cargar_una(m, mn);
 #define TLS_SIM(campo, lib, nombre) \
-    if (!(*(void **)&ossl.campo = tls_sim(lib, nombre))) return tls_cargar(m, mn);
+    if (!(*(void **)&ossl.campo = tls_sim(lib, nombre))) return tls_cargar_una(m, mn);
     TLS_SIM(client_method, s, "TLS_client_method")
     TLS_SIM(ctx_new, s, "SSL_CTX_new")
     TLS_SIM(ctx_default_paths, s, "SSL_CTX_set_default_verify_paths")
@@ -1620,11 +1620,21 @@ static bool tls_cargar(char *m, size_t mn) {
     TLS_SIM(err_string, c, "ERR_error_string_n")
 #undef TLS_SIM
     ossl.ctx = ossl.ctx_new(ossl.client_method());
-    if (!ossl.ctx) return tls_cargar(m, mn);
+    if (!ossl.ctx) return tls_cargar_una(m, mn);
     ossl.ctx_default_paths(ossl.ctx);
     ossl.ctx_set_verify(ossl.ctx, 1 /* SSL_VERIFY_PEER */, NULL);
     ossl.cargada = 1;
     return true;
+}
+
+// OpenSSL se carga una sola vez, aunque se pida desde varios hilos a la vez (el
+// cliente HTTP puede correr en un proceso de fondo).
+static bool tls_cargar(char *m, size_t mn) {
+    static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
+    pthread_mutex_lock(&mu);
+    bool ok = tls_cargar_una(m, mn);
+    pthread_mutex_unlock(&mu);
+    return ok;
 }
 
 static void tls_no_bloquear(sock_t fd) {

@@ -776,7 +776,6 @@ typedef struct {
     double limite;
 } HttpCon;
 
-static pthread_mutex_t http_tls_mu = PTHREAD_MUTEX_INITIALIZER;
 
 static bool http_conectar(HttpCon *c, const HttpUrl *u, char *m, size_t mn) {
 #ifdef _WIN32
@@ -851,9 +850,7 @@ static bool http_conectar(HttpCon *c, const HttpUrl *u, char *m, size_t mn) {
         setsockopt(c->fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
         setsockopt(c->fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof tv);
 #endif
-        pthread_mutex_lock(&http_tls_mu);  // cargar OpenSSL una sola vez, aunque sea desde otro hilo
-        bool ok = tls_cargar(m, mn);
-        pthread_mutex_unlock(&http_tls_mu);
+        bool ok = tls_cargar(m, mn);  // con su propio mutex: se puede llamar desde otro hilo
         if (ok) c->ssl = tls_saludar(c->fd, u->host, m, mn);  // lo deja sin bloqueo
         if (!c->ssl) {
             sock_close(c->fd);
