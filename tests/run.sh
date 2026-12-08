@@ -64,6 +64,11 @@ for f in tests/programas/*.duna tests/lib/*.duna; do
     if [ "$out" = "$(cat "${f%.duna}.txt")" ]; then pass; else bad "$f" "$out"; fi
 done
 
+# Las tuberías que llaman a C (extern o unsafe, también a través de otras fn) no se
+# reparten entre hilos; la pura del mismo programa, sí: exactamente un reparto en el IR.
+n=$($DUNAC ir tests/programas/paralelo_extern.duna 2>&1 | grep -c 'call void @duna_parallel_for')
+if [ "$n" = 1 ]; then pass; else bad "paralelo_extern: repartos en el IR" "$n"; fi
+
 # dunac plan avisa cuando un load despierta a un proceso que va antes en el plan.
 out=$($DUNAC plan tests/programas/oleada_pasada.duna 2>&1)
 case "$out" in

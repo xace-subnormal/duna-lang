@@ -1,0 +1,18 @@
+// Una tubería grande que llama a C (extern, directo o a través de otras fn, o
+// pasada por nombre) no se reparte entre hilos: corre toda en el hilo del proceso.
+// Una fn pura sí se reparte (run.sh lo revisa en el IR: tests/programas/paralelo_extern.duna).
+extern fn pthread_self() int
+
+fn hilo(i: int) int = unsafe { pthread_self() }
+fn indirecta(i: int) int = hilo(i) + 0
+fn recursiva(n: int) int = if n == 0 { hilo(0) } else { recursiva(n - 1) }
+fn pura(i: int) int = i * 2
+
+init {
+    let base = unsafe { pthread_self() }
+    print(range(100000) |> map(i => if hilo(i) == base { 0 } else { 1 }) |> sum)
+    print(range(100000) |> map(i => if indirecta(i) == base { 0 } else { 1 }) |> sum)
+    print(range(100000) |> map(i => if recursiva(i % 3) == base { 0 } else { 1 }) |> sum)
+    print(range(100000) |> map(hilo) |> filter(h => h != base) |> count)
+    print(range(100000) |> map(i => pura(i)) |> sum)
+}

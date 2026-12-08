@@ -1118,8 +1118,10 @@ en `~/.cache/duna-glibc`. Después se usa con bwrap mediante `tests/glibc/en-gli
 calcula un tramo, y el runtime reparte los tramos entre hilos auxiliares cuando hay
 al menos 10 000 elementos (`DUNA_PAR_MIN` cambia el umbral). Cada elemento va a su
 posición, así que el resultado es el mismo con cualquier cantidad de hilos. Se
-reparte solo si las funciones no tienen efectos (`print`, `error`...) y el
-resultado no contiene strings ni slices; si un tramo falla (un índice fuera de
+reparte solo si las funciones no tienen efectos (`print`, `error`...) ni llaman a
+C (una `fn` `extern`, un bloque `unsafe`, o una `fn` que llega a alguna de ellas,
+también pasada por nombre como en `map(f)`: C puede tener estado y no ser seguro
+entre hilos), y el resultado no contiene strings ni slices; si un tramo falla (un índice fuera de
 rango), el fallo se lanza en el proceso cuando terminan todos. Si otro proceso ya
 está usando los hilos auxiliares, la tubería corre en el hilo propio.
 
