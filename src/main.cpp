@@ -466,6 +466,34 @@ static bool targetWindows() {
 }
 
 // Enlaza el objeto del programa con el runtime. Borra el objeto.
+// -lfoo cuando solo está instalada la biblioteca compartida con versión (libfoo.so.0,
+// sin el libfoo.so de los paquetes de desarrollo): se enlaza con -l:libfoo.so.0.
+// Busca en las carpetas habituales y en LIBRARY_PATH; si no la encuentra, deja -lfoo.
+static std::string libParaEnlazar(const std::string& l, const llvm::Triple& tt) {
+    if (!tt.isOSLinux() && !tt.isOSFreeBSD()) return l;
+    std::string nombre = l.substr(2);
+    std::vector<std::string> dirs;
+    if (const char* lp = getenv("LIBRARY_PATH")) {
+        std::stringstream ss(lp);
+        for (std::string d; std::getline(ss, d, ':');)
+            if (!d.empty()) dirs.push_back(d);
+    }
+    std::string multi = tt.getArchName().str() + "-linux-gnu";
+    for (const char* d : {"/usr/local/lib", "/usr/lib64", "/usr/lib", "/lib64", "/lib"}) {
+        dirs.push_back(d);
+        dirs.push_back(std::string(d) + "/" + multi);
+    }
+    std::error_code ec;
+    for (auto& d : dirs)
+        if (std::filesystem::exists(d + "/lib" + nombre + ".so", ec) || std::filesystem::exists(d + "/lib" + nombre + ".a", ec))
+            return l;  // la de desarrollo está: -lfoo
+    for (auto& d : dirs)
+        for (int v = 0; v < 100; v++)
+            if (std::filesystem::exists(d + "/lib" + nombre + ".so." + std::to_string(v), ec))
+                return "-l:lib" + nombre + ".so." + std::to_string(v);
+    return l;
+}
+
 static int linkExe(const std::string& obj, const std::string& out, const std::vector<std::string>& libs, bool tsan) {
     std::string rt = rtPath();
     llvm::Triple tt(targetTriple.empty() ? llvm::sys::getDefaultTargetTriple() : targetTriple);
@@ -477,8 +505,8 @@ static int linkExe(const std::string& obj, const std::string& out, const std::ve
 #endif
     std::string cc = getenv("DUNA_CC") ? getenv("DUNA_CC") : defaultCC;
     std::vector<std::string> link{cc, obj, rt, "-o", out};
-    for (auto& l : libs) link.push_back(l);
-    for (auto& l : libsDePaquetes) link.push_back(l);
+    for (auto& l : libs) link.push_back(libParaEnlazar(l, tt));
+    for (auto& l : libsDePaquetes) link.push_back(libParaEnlazar(l, tt));
     link.push_back("-lm");
     link.push_back("-pthread");
     // La ventana carga SDL3 con dlopen (en glibc anterior a 2.34 está en libdl).
