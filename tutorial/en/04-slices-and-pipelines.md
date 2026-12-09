@@ -28,6 +28,9 @@ init {
 - `xs[a:b]` is a slice of the slice, from `a` up to just before `b`. It copies
   nothing: it looks at a part of the same slice.
 - `xs + ys` joins two slices into a new one.
+- `xs with [i: v]` is a copy of `xs` with position `i` changed to `v`
+  (`grades with [0: 10]` gives `[10, 4, 9, 10, 6]`); several can change at once:
+  `xs with [0: 1, 2: 3]`. Since `xs` doesn't change, the position must exist.
 
 Reading outside the slice doesn't corrupt memory: the program stops with a
 message that says the line, the position and the size.

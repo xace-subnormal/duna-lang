@@ -311,6 +311,7 @@ private:
     // uno, las variables con el buffer del fold y su capacidad.
     std::map<const Expr*, std::string> withEnLugar;    // m with [...] en un fold en su lugar → su estado
     std::map<const Expr*, std::string> lecturaEnLugar;  // m[k] y contains(m, k) ahí mismo → su estado
+    std::set<const Expr*> withSliceEnLugar;             // acc with [i: x] de un slice que el fold ya copió
 
     std::string reservaLocal(const std::string& ty) {
         std::string r = "%v" + std::to_string(tmpN++);
@@ -1290,6 +1291,29 @@ Val CG::expr0(Expr* e) {
         case EK::Match: return matchE(e);
         case EK::With: {
             Val v = expr(e->a[0].get());
+            if (e->isMap && !isMap(v.ty)) {  // xs with [i: x]: una copia con esas posiciones cambiadas
+                // Primero todos los índices y valores (leen el xs de antes: xs with [0: xs[1], 1: xs[0]]).
+                Type et = v.ty.elem(0);
+                Val p = extract(v, 0), n = extract(v, 1);
+                std::vector<std::pair<Val, Val>> cambios;
+                for (size_t k = 1; k + 1 < e->a.size(); k += 2) {
+                    Val i = expr(e->a[k].get());
+                    if (unsafeDepth == 0) {
+                        Val bad = op("icmp uge i64 " + i.r + ", " + n.r, T_BOOL);
+                        panicIf(bad.r, "call void @duna_panic_index(i64 " + std::to_string(e->a[k]->loc.line) + ", i64 " +
+                                           i.r + ", i64 " + n.r + ")");
+                    }
+                    cambios.push_back({i, expr(e->a[k + 1].get())});
+                }
+                std::string buf = p.r;  // en un fold que es dueño del acumulador, se cambia en su lugar
+                if (!withSliceEnLugar.count(e)) {
+                    Val bytes = op("mul i64 " + n.r + ", " + std::to_string(sizeOf(et)), T_INT);
+                    buf = op("call ptr @duna_alloc(i64 0, i64 " + bytes.r + ")", T_PTR).r;
+                    emit("call void @llvm.memcpy.p0.p0.i64(ptr " + buf + ", ptr " + p.r + ", i64 " + bytes.r + ", i1 false)");
+                }
+                for (auto& [i, x] : cambios) emit("store " + lty(et) + " " + x.r + ", ptr " + elemPtr(et, buf, i.r).r);
+                return makeSlice(buf, n.r, et);
+            }
             if (e->isMap) {
                 Val c = expr(e->a[1].get());
                 Val cp = extract(c, 0), cn = extract(c, 1);
@@ -2878,13 +2902,23 @@ Val CG::builtin(Expr* e) {
             emit("store [6 x i64] zeroinitializer, ptr " + estado);
             for (const Expr* w : enLugar) withEnLugar[w] = estado;
             for (const Expr* l : lecturas) lecturaEnLugar[l] = estado;
+        } else if (init.ty.k == TK::Slice && !isMap(init.ty) && foldEnLugar(f, enLugar, nullptr)) {
+            // Un slice que se va cambiando (acc with [i: x]): se copia una vez y después
+            // cada with escribe en esa copia, que solo el fold ve.
+            Type et = init.ty.elem(0);
+            Val p = extract(init, 0), n = extract(init, 1);
+            Val bytes = op("mul i64 " + n.r + ", " + std::to_string(sizeOf(et)), T_INT);
+            Val buf = op("call ptr @duna_alloc(i64 0, i64 " + bytes.r + ")", T_PTR);
+            emit("call void @llvm.memcpy.p0.p0.i64(ptr " + buf.r + ", ptr " + p.r + ", i64 " + bytes.r + ", i1 false)");
+            init = makeSlice(buf.r, n.r, et);
+            for (const Expr* w : enLugar) withSliceEnLugar.insert(w);
         }
         Val r = reduce(A[0].get(), init, [&](const Val& acc, std::vector<Val>& el) {
             std::vector<Val> args{acc};
             args.insert(args.end(), el.begin(), el.end());
             return apply(f, args);
         });
-        for (const Expr* w : enLugar) withEnLugar.erase(w);
+        for (const Expr* w : enLugar) withEnLugar.erase(w), withSliceEnLugar.erase(w);
         for (const Expr* l : lecturas) lecturaEnLugar.erase(l);
         if (!estado.empty()) r = outCall("duna_map_owned_end", mapArgs(r) + ", ptr " + estado, r.ty);
         return r;

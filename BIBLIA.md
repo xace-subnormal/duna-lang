@@ -100,6 +100,13 @@ Los slices se anidan: `[][]int` (`[[1, 2], [], [3]]`), `[][]string`, `[][string:
 comparan (`==`), ordenan (en orden lexicográfico), pasan por las tuberías y los
 genéricos (`fn f[T](xs: [][]T)`), van en campos, variantes y diccionarios, y al
 publicarlos, guardarlos o mandarlos por `each` se copian enteros (copia profunda).
+Un slice no se modifica: `xs with [2: 9, 0: 1]` es una copia con esas posiciones
+cambiadas (cada una debe existir, como en `xs[i]`; los valores se calculan con el
+`xs` de antes, así que `xs with [0: xs[1], 1: xs[0]]` intercambia dos). En un
+`fold` cuya función solo devuelve el acumulador (solo o con `acc with [...]`) y lo
+lee con `acc[i]` o `len(acc)`, el compilador lo copia una vez y lo cambia en su
+lugar, así que llenar una tabla con `fold(ceros, (t, x) => t with [f(x): x])`
+cuesta lo mismo por elemento con 10 que con un millón.
 Un `[]` vacío (o un `[:]`) toma su tipo del contexto: los otros elementos de un
 literal (`[[1], []]`), el tipo anotado del `let`, el que devuelve la función, el
 del parámetro o campo que lo recibe, la otra rama de un `if` o los otros casos de

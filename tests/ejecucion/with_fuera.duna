@@ -1,0 +1,5 @@
+// espera: line 4: index 3 out of range (the slice has 3 elements)
+init {
+    let xs = [1, 2, 3]
+    print(xs with [3: 0])
+}

@@ -335,6 +335,7 @@ private:
     Type mapLit(Expr* e, const Type* want);
     Type mapIndex(Expr* e, const Type& m);
     Type mapWith(Expr* e, const Type& m);
+    Type sliceWith(Expr* e, const Type& xs);
     const Type* local(const std::string& n);
     Slot* findSlot(const std::string& name, const std::string& qual, Loc l, bool reportUnqualified);
     std::vector<std::string> visibleNames();
@@ -972,6 +973,28 @@ Type Sema::mapWith(Expr* e, const Type& m) {
     return m;
 }
 
+// xs with [2: 9, 0: 1]: una copia de xs con esos elementos cambiados. Los índices
+// deben existir (como en xs[i]); en a quedan índices y valores alternados.
+Type Sema::sliceWith(Expr* e, const Type& xs) {
+    Type et = xs.elem(0);
+    bool bad = false;
+    for (size_t i = 1; i + 1 < e->a.size(); i += 2) {
+        Type k = ex(e->a[i].get(), &INT);
+        Type v = ex(e->a[i + 1].get(), &et);
+        if (!k.err() && k.k != TK::Int) {
+            diag.error(e->a[i]->loc, M("en un slice, with cambia posiciones: el índice debe ser un entero, pero es ") + typeName(k),
+                       M("por ejemplo: xs with [0: 5]"));
+            bad = true;
+        }
+        if (!v.err() && !assignable(v, et)) {
+            diag.error(e->a[i + 1]->loc, M("los elementos de este slice son ") + typeName(et) + M(", pero esto es ") + typeName(v));
+            bad = true;
+        }
+        if (k.err() || v.err()) bad = true;
+    }
+    return bad ? ERR : xs;
+}
+
 // ---------------------------------------------------------------- utilidades
 
 const Type* Sema::local(const std::string& n) {
@@ -1237,9 +1260,10 @@ Type Sema::ex_(Expr* e, const Type* want) {
                 return holeKind == 1 && keyType(k) ? mapOf(k, v) : ERR;
             }
             if (b.err()) return ERR;
+            if (e->isMap && valueOf(b).k == TK::Slice && !isMap(valueOf(b))) return sliceWith(e, valueOf(b));
             if (e->isMap) {
                 if (!isMap(b)) {
-                    diag.error(e->loc, M("with [...] se usa con diccionarios, pero esto es ") + typeName(b),
+                    diag.error(e->loc, M("with [...] se usa con diccionarios y slices, pero esto es ") + typeName(b),
                                b.isStruct() ? M("para un struct: p with { campo: valor }") : "");
                     return ERR;
                 }

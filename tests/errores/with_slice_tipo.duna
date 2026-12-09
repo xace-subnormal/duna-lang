@@ -1,0 +1,4 @@
+// espera: the elements of this slice are int, but this is string
+init {
+    print([1, 2] with [0: "a"])
+}

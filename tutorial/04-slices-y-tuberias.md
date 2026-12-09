@@ -28,6 +28,9 @@ init {
 - `xs[a:b]` es un trozo, de `a` hasta antes de `b`. No copia nada: mira una
   parte del mismo slice.
 - `xs + ys` une dos slices en uno nuevo.
+- `xs with [i: v]` es una copia de `xs` con la posición `i` cambiada a `v`
+  (`notas with [0: 10]` da `[10, 4, 9, 10, 6]`); se pueden cambiar varias a la
+  vez: `xs with [0: 1, 2: 3]`. Como `xs` no cambia, la posición tiene que existir.
 
 Leer fuera del slice no corrompe la memoria: el programa se detiene con un
 mensaje que dice la línea, la posición y el tamaño.
