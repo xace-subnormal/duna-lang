@@ -1,0 +1,4 @@
+// duna: guardado 1
+Cuenta = 0
+Nombre = "caja"
+

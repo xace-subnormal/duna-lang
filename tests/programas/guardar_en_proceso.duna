@@ -1,0 +1,21 @@
+// Un proceso que guarda su arena (unload ... to) tiene que leer todos sus datos, y
+// eso cuenta como usarlos: no hay aviso de 'read' sin usar.
+arena Caja {
+    data Cuenta: int = 0
+    data Nombre: string = "caja"
+}
+
+process guardar
+    on start
+    read Cuenta, Nombre
+= {
+    unload Caja to "build/guardar_en_proceso.txt"
+    print(read_file("build/guardar_en_proceso.txt") else "no se guardó")
+    remove_file("build/guardar_en_proceso.txt")
+}
+
+init {
+    make_dir("build")
+    load Caja
+    start guardar
+}

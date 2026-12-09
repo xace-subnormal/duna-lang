@@ -1,0 +1,108 @@
+// El corazón del servicio de notas, todo puro: el modelo, el JSON y las rutas.
+// servidor.duna lo conecta a la red y a la arena; aquí no hay efectos, así que se
+// prueba con dunac test (notas_test.duna) sin abrir ningún puerto.
+use http
+use json
+
+type Nota { id: int, titulo: string, texto: string, hecha: bool }
+
+// Lo que contesta una petición y cómo quedan las notas después.
+type Resultado { estado: int, cuerpo: string, notas: []Nota, siguiente: int, apagar: bool }
+
+// ---- JSON
+
+fn nota_json(n: Nota) json.Value = json.object([
+        ("id", json.integer(n.id)),
+        ("titulo", json.text(n.titulo)),
+        ("texto", json.text(n.texto)),
+        ("hecha", json.boolean(n.hecha))
+])
+
+fn lista_json(ns: []Nota) string = json.object([("total", json.integer(len(ns))), ("notas", json.array(ns |> map(nota_json)))]).json
+
+fn error_json(mensaje: string) string = json.object([("error", json.text(mensaje))]).json
+
+// Los campos de una nota que trae un cuerpo JSON, sobre los de otra (para PUT, que
+// cambia solo los que vienen). El título no puede quedar vacío.
+fn leer_nota(cuerpo: string, base: Nota) !Nota = {
+    let d = try json.parse(cuerpo)
+    let r = json.root(d)
+    if json.kind(d, r) != json.Obj { error("el cuerpo tiene que ser un objeto JSON") }
+    let titulo = if json.has(d, r, "titulo") { try json.get_str(d, r, "titulo") } else { base.titulo }
+    let texto = if json.has(d, r, "texto") { try json.get_str(d, r, "texto") } else { base.texto }
+    let hecha = if json.has(d, r, "hecha") { try json.get_bool(d, r, "hecha") } else { base.hecha }
+    if trim(titulo) == "" { error("falta el título") }
+    Nota(id: base.id, titulo: trim(titulo), texto: texto, hecha: hecha)
+}
+
+// Las notas que pide una consulta: ?q=texto (en el título o el texto, sin
+// distinguir mayúsculas) y ?hecha=true|false.
+fn filtrar(ns: []Nota, consulta: string) []Nota = {
+    let q = http.query(consulta)
+    let buscado = lower(q["q"] else "")
+    let hecha = q["hecha"] else ""
+    ns
+        |> filter(n => buscado == "" or contains(lower(n.titulo), buscado) or contains(lower(n.texto), buscado))
+        |> filter(n => hecha == "" or (hecha == "true") == n.hecha)
+}
+
+// ---- rutas
+
+fn listo(r: Resultado, estado: int, cuerpo: string) Resultado =
+    Resultado(estado: estado, cuerpo: cuerpo, notas: r.notas, siguiente: r.siguiente, apagar: false)
+
+// El índice de la nota con ese id, o -1.
+fn buscar(ns: []Nota, id: int) int = range(len(ns)) |> fold(-1, (a, i) => if ns[i].id == id { i } else { a })
+
+// Atiende una petición: qué contestar y cómo quedan las notas.
+//   GET    /salud              estado del servicio
+//   GET    /notas[?q=&hecha=]  todas, o las que cumplen el filtro
+//   POST   /notas              crea una (201)
+//   GET    /notas/:id          una
+//   PUT    /notas/:id          cambia los campos que vengan
+//   DELETE /notas/:id          la borra (204)
+//   POST   /apagar             contesta y apaga el servidor
+fn atender(notas: []Nota, siguiente: int, metodo: string, ruta: string, consulta: string, cuerpo: string) Resultado = {
+    let r = Resultado(estado: 200, cuerpo: "", notas: notas, siguiente: siguiente, apagar: false)
+    let una = http.route("/notas/:id", ruta) else [:]
+    if ruta == "/salud" {
+        if metodo != "GET" { listo(r, 405, error_json("usa GET")) }
+            else { listo(r, 200, json.object([("ok", json.boolean(true)), ("notas", json.integer(len(notas)))]).json) }
+    } else if ruta == "/notas" {
+        if metodo == "GET" {
+            listo(r, 200, lista_json(filtrar(notas, consulta)))
+        } else if metodo == "POST" {
+            let n = leer_nota(cuerpo, Nota(id: siguiente, titulo: "", texto: "", hecha: false)) else Nota(id: -1, titulo: "", texto: "", hecha: false)
+            if n.id < 0 {
+                listo(r, 400, error_json("nota inválida: hace falta un objeto JSON con \"titulo\""))
+            } else {
+                Resultado(estado: 201, cuerpo: nota_json(n).json, notas: notas + [n], siguiente: siguiente + 1, apagar: false)
+            }
+        } else {
+            listo(r, 405, error_json("usa GET o POST"))
+        }
+    } else if contains(una, "id") {
+        let id = int(una["id"] else "") else -1
+        let i = buscar(notas, id)
+        if i < 0 {
+            listo(r, 404, error_json("no hay una nota {una["id"] else ""}"))
+        } else if metodo == "GET" {
+            listo(r, 200, nota_json(notas[i]).json)
+        } else if metodo == "PUT" {
+            let n = leer_nota(cuerpo, notas[i]) else Nota(id: -1, titulo: "", texto: "", hecha: false)
+            if n.id < 0 {
+                listo(r, 400, error_json("nota inválida"))
+            } else {
+                Resultado(estado: 200, cuerpo: nota_json(n).json, notas: notas |> map(x => if x.id == id { n } else { x }), siguiente: siguiente, apagar: false)
+            }
+        } else if metodo == "DELETE" {
+            Resultado(estado: 204, cuerpo: "", notas: notas |> filter(x => x.id != id), siguiente: siguiente, apagar: false)
+        } else {
+            listo(r, 405, error_json("usa GET, PUT o DELETE"))
+        }
+    } else if ruta == "/apagar" and metodo == "POST" {
+        Resultado(estado: 200, cuerpo: json.object([("adios", json.boolean(true))]).json, notas: notas, siguiente: siguiente, apagar: true)
+    } else {
+        listo(r, 404, error_json("no existe la ruta {ruta}"))
+    }
+}

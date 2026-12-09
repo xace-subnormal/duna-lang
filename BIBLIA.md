@@ -1398,6 +1398,13 @@ process consultar
 }
 ```
 
+**Un servicio completo:** `examples/servicio_web/` es un servicio de notas con rutas
+que responde JSON (`use json`) y guarda en una arena. Las rutas son una `fn` pura
+(`notas.atender`: de las notas y la petición, a la respuesta y las notas nuevas),
+probada con `dunac test` sin abrir puertos. El servidor solo la conecta a `Request`
+y a la arena, y al apagarse la guarda con `unload ... to`. Trae un cliente que lo
+consulta desde un proceso de fondo.
+
 ## Memoria
 
 Cada arena reserva memoria avanzando un puntero y la libera completa al
