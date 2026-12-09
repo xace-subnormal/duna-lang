@@ -1,0 +1,46 @@
+// Enums como clave de diccionario: se ordenan por variante (en el orden en que se
+// declaran) y, dentro de la misma variante, por sus campos. Con with, remove,
+// contains, fold y archivos.
+type Color { Rojo, Verde, Azul }
+type Pieza { Peon(fila: int), Torre, Dama(nombre: string, n: int) }
+
+fn ninguno() [Color: int] = [:]
+fn contar(cs: []Color) [Color: int] =
+    fold(cs, ninguno(), (m, c) => m with [c: (m[c] else 0) + 1])
+
+arena Tablero {
+    data Cuenta: [Color: int] = [:]
+    data Piezas: [Pieza: int] = [Torre: 5, Peon(2): 1]
+}
+
+init {
+    let m = [Azul: "azul", Rojo: "rojo", Verde: "verde"]
+    print(m)
+    print(m[Verde] else "?", contains(m, Rojo), keys(m))
+    print(m with [Rojo: "carmesí"], remove(m, Verde))
+    print(contar([Verde, Azul, Verde, Rojo, Verde]))
+
+    let p = [Dama("b", 2): 9, Peon(3): 1, Torre: 5, Peon(1): 1, Dama("a", 7): 9, Dama("b", 1): 8]
+    print(keys(p))
+    print(p[Dama("b", 1)] else -1, p[Peon(2)] else -1)
+    print(match p[Peon(2)] { ok(v) => "{v}", error(e) => e })
+    print(match p[Dama("zz", 4)] { ok(v) => "{v}", error(e) => e })
+    print(p == [Torre: 5, Peon(1): 1, Peon(3): 1, Dama("a", 7): 9, Dama("b", 2): 9, Dama("b", 1): 8])
+
+    // group_by y un fold que arma el diccionario en su lugar, con variantes con datos
+    print(group_by([3, 1, 4, 1, 5, 9, 2, 6], x => if x % 3 == 0 { Azul } else if x % 2 == 0 { Verde } else { Rojo }))
+    let vacio: [Pieza: int] = [:]
+    print(range(20) |> fold(vacio, (acc, i) => acc with [Peon(i % 4): (acc[Peon(i % 4)] else 0) + i]))
+
+    // Tuplas con enums adentro
+    let g = [(Rojo, 2): "a", (Rojo, 1): "b", (Azul, 0): "c"]
+    print(keys(g), g[(Rojo, 1)] else "?")
+
+    load Tablero
+    Cuenta = contar([Azul, Rojo, Azul])
+    Piezas = Piezas with [Dama("x", 1): 9]
+    make_dir("build/prueba_dicc_enum")
+    unload Tablero to "build/prueba_dicc_enum/tablero.txt"
+    load Tablero from "build/prueba_dicc_enum/tablero.txt"
+    print(Cuenta, Piezas)
+}

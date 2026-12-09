@@ -1,0 +1,13 @@
+[Rojo: "rojo", Verde: "verde", Azul: "azul"]
+verde true [Rojo, Verde, Azul]
+[Rojo: "carmesí", Verde: "verde", Azul: "azul"] [Rojo: "rojo", Azul: "azul"]
+[Rojo: 1, Verde: 3, Azul: 1]
+[Peon(fila: 1), Peon(fila: 3), Torre, Dama(nombre: "a", n: 7), Dama(nombre: "b", n: 1), Dama(nombre: "b", n: 2)]
+8 -1
+Peon(2) is not in the dictionary
+Dama("zz", 4) is not in the dictionary
+true
+[Rojo: [1, 1, 5], Verde: [4, 2], Azul: [3, 9, 6]]
+[Peon(fila: 0): 40, Peon(fila: 1): 45, Peon(fila: 2): 50, Peon(fila: 3): 55]
+[(Rojo, 1), (Rojo, 2), (Azul, 0)] b
+[Rojo: 1, Azul: 2] [Peon(fila: 2): 1, Torre: 5, Dama(nombre: "x", n: 1): 9]

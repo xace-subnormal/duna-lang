@@ -1,4 +1,4 @@
-// espera: dictionary keys are int, string or tuples of them, but this one is (int, float)
+// espera: dictionary keys are int, string, enums or tuples of them, but this one is (int, float)
 init {
     let m: [(int, float): string] = [:]
     print(m)

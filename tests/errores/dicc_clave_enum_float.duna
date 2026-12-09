@@ -1,0 +1,6 @@
+// espera: dictionary keys are int, string, enums or tuples of them, but this one is Medida
+type Medida { Metros(v: float), Nada }
+init {
+    let m = [Nada: 1]
+    print(m)
+}

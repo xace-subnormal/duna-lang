@@ -367,8 +367,8 @@ fn par[A, B](a: A, b: B) string = "{a} y {b}"
 ultimo(["sol", "luna"])                   // T = string
 ```
 
-**Diccionarios:** `[K: V]` asocia claves `int`, `string` o tuplas de ellas
-(`[(int, int): Celda]`, para una grilla o un mapa de juego) con valores de
+**Diccionarios:** `[K: V]` asocia claves `int`, `string`, enums o tuplas de ellas
+(`[(int, int): Celda]`, para una grilla o un mapa de juego; `[Color: int]`) con valores de
 cualquier tipo. Se escriben `["pan": 3, "leche": 2]`, y vacío `[:]` (con el tipo
 anotado o esperado). Leer una clave puede fallar, así que `m[k]` es `!V` y se
 maneja como cualquier error: `m["pan"] else 0` o `try m["pan"]`; si la clave no
@@ -386,7 +386,9 @@ mas |> filter(e => e.value > 1) |> map(e => e.key)   // ["leche", "pan"]
 ```
 
 Las claves están siempre **ordenadas** (números de menor a mayor, textos por
-bytes, tuplas elemento por elemento: `(0, 5)` va antes que `(1, 0)`), sin importar en qué orden se agregaron, así que imprimir, recorrer y
+bytes, tuplas elemento por elemento: `(0, 5)` va antes que `(1, 0)`; enums por
+variante, en el orden en que se declaran, y en la misma variante por sus campos:
+`Peon(1)` antes que `Peon(3)` y que `Torre`), sin importar en qué orden se agregaron, así que imprimir, recorrer y
 comparar con `==` dan lo mismo en cada corrida. Si una clave se repite en un
 literal, gana la última. Por dentro, un diccionario es un slice ordenado de
 entradas `{ key, value }`: buscar una clave es una búsqueda binaria, recorrerlo
@@ -401,7 +403,9 @@ claves, y al terminar se ordenan una vez. El resultado es el mismo; el valor ini
 nunca se toca. Pueden ser datos de una arena,
 campos de un struct, ir por `each` y guardarse en archivos, y las funciones
 genéricas los aceptan (`fn tamano[K, V](m: [K: V]) int`). No hay `+` entre
-diccionarios ni cortes `m[a:b]`; las claves no pueden ser `float` ni structs (sí tuplas de `int` y `string`).
+diccionarios ni cortes `m[a:b]`; las claves no pueden ser `float` ni structs (sí tuplas de `int` y `string`, y enums
+cuyas variantes solo guarden claves: `type Pieza { Peon(fila: int), Torre }` sirve,
+uno con un campo `float`, no).
 
 **Tuplas:** varios valores juntos sin declarar un struct. Se escriben entre
 paréntesis, `(1, "uno")`, y su tipo igual, `(int, string)`; llevan de 2 a 8
@@ -419,7 +423,7 @@ data Pares: [](string, int) = [("a", 1), ("b", 2)]
 ```
 
 Son valores como los structs: se comparan con `==`, van en slices, datos,
-diccionarios (también como clave, si sus elementos son `int` o `string`: `[(x, y):
+diccionarios (también como clave, si sus elementos son `int`, `string` o enums: `[(x, y):
 Celda]`), `each` y archivos, y `print` los muestra como se escriben, `(3, "x")`.
 `(1,)` no es una tupla: llevan al menos 2 elementos. Los literales toman el tipo esperado (`let w: (float, int) = (1, 2)`).
 Por dentro, una tupla es un struct genérico del sistema con campos `0`, `1`...
@@ -527,7 +531,7 @@ Se ordenan números, `bool`, `string` (por bytes, como `<`), y tuplas y slices d
 ellos (por el primer elemento, luego el segundo...; un slice que es el comienzo de
 otro va antes: `[1] < [1, 0]`). Los structs se ordenan por una clave
 (`sort_by(ps, p => p.nombre)`, o una tupla para varias: `p => (p.edad, p.nombre)`).
-Las claves de `group_by` son las de un diccionario: `int`, `string` o tuplas de ellos.
+Las claves de `group_by` son las de un diccionario: `int`, `string`, enums o tuplas de ellos.
 En `float`, `-0.0` y `0.0` son iguales y los `nan` van al final; `sort_desc` da
 exactamente el orden contrario (los `nan` primero), conservando el orden original de
 los iguales. Los números se ordenan por radix (sin comparar) y los strings por un

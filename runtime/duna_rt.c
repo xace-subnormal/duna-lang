@@ -4550,9 +4550,27 @@ const char *duna_jit_enlazar(void *(*buscar)(const char *nombre)) {
 // Un diccionario [K: V] es un slice de entradas { key: K, value: V }, ordenado por
 // clave y sin claves repetidas. La clave va al principio de cada entrada: un int64,
 // un string (DunaStr) o una tupla de claves. kd la describe como en los archivos:
-// i, s, o (0:X,1:Y...) para una tupla, que se compara elemento por elemento.
+// i, s, (0:X,1:Y...) para una tupla, que se compara elemento por elemento, o
+// <A(...)|B(...)> para un enum: primero la variante (en el orden en que se declaran)
+// y, si es la misma, sus campos como en una tupla.
+
+// El descriptor de la variante n de un enum: el '(' de sus campos.
+static const char *enum_variant_desc(const char *kd, int64_t n) {
+    const char *d = kd + 1;
+    for (;;) {
+        const char *v = strchr(d, '(');
+        if (n-- == 0) return v;
+        d = desc_skip(v) + 1;  // salta el '|'
+    }
+}
 
 static int map_cmp(const void *a, const void *b, const char *kd) {
+    kd = desc_ref(kd);
+    if (*kd == '<') {
+        int64_t x = *(const int64_t *)a, y = *(const int64_t *)b;
+        if (x != y) return x < y ? -1 : 1;
+        return map_cmp((const unsigned char *)a + 8, (const unsigned char *)b + 8, enum_variant_desc(kd, x));
+    }
     if (*kd == 's') {
         const DunaStr *x = a, *y = b;
         int64_t c = duna_str_cmp(x->p, x->len, y->p, y->len);
@@ -4684,6 +4702,12 @@ typedef struct {
 } MapPropio;
 
 static uint64_t map_hash(const void *k, const char *kd) {
+    kd = desc_ref(kd);
+    if (*kd == '<') {  // un enum: la variante y sus campos
+        int64_t tag = *(const int64_t *)k;
+        uint64_t h = map_hash((const unsigned char *)k + 8, enum_variant_desc(kd, tag));
+        return (h ^ (uint64_t)tag) * 0x9e3779b97f4a7c15ull;
+    }
     if (*kd == 's') {
         const DunaStr *s = k;
         uint64_t h = 1469598103934665603ull;
@@ -4830,6 +4854,15 @@ void duna_map_column(DunaSlice *o, const void *p, int64_t n, int64_t esz, int64_
 // Escribe una clave como en Duna: 3, "pan" o (1, "a").
 static void key_text(Buf *b, const char *kd, const unsigned char *k) {
     char t[32];
+    kd = desc_ref(kd);
+    if (*kd == '<') {  // Circulo(2) o Vacio: el nombre de la variante y sus campos
+        const char *v = enum_variant_desc(kd, *(const int64_t *)k);
+        const char *nom = v;
+        while (nom > kd + 1 && nom[-1] != '|' && nom[-1] != '<') nom--;
+        buf_add(b, nom, (size_t)(v - nom));
+        if (v[1] != ')') key_text(b, v, k + 8);
+        return;
+    }
     if (*kd == 's') {
         const DunaStr *s = (const DunaStr *)k;
         buf_add(b, "\"", 1);
@@ -4874,7 +4907,7 @@ void *duna_map_missing(const void *key, const char *kd, int64_t line) {
 // ---------------------------------------------------------------- ordenar
 // sort, sort_desc, sort_by, unique, group_by, min_by y max_by. Todos estables. Las
 // claves (los elementos mismos, o lo que da la función) se describen con kd como en
-// los archivos: números, bool, string o tuplas de ellos.
+// los archivos: números, bool, string, enums o tuplas de ellos.
 //
 // - Claves de un número: se vuelven un uint64 que se ordena igual (el signo, al revés;
 //   los float, por su patrón de bits, con NaN al final) y se ordenan por radix (LSD,
@@ -4939,6 +4972,12 @@ static int orden_cmp(const unsigned char *a, const unsigned char *b, const char 
                 if (c) return c;
             }
             return x->len < y->len ? -1 : x->len > y->len;
+        }
+        case '<': {  // un enum: la variante y, si es la misma, sus campos
+            int64_t x, y;
+            memcpy(&x, a, 8), memcpy(&y, b, 8);
+            if (x != y) return x < y ? -1 : 1;
+            return orden_cmp(a + 8, b + 8, enum_variant_desc(kd, x));
         }
         case '(': {
             size_t off = 0;

@@ -1,2 +1,2 @@
-// espera: dictionary keys are int, string or tuples of them, but this one is float
+// espera: dictionary keys are int, string, enums or tuples of them, but this one is float
 fn f(xs: []float) [float: []float] = group_by(xs, x => x)

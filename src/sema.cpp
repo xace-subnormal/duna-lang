@@ -39,11 +39,18 @@ const std::set<std::string> BUILTINS = {"print", "exit", "len",   "int",   "floa
 const std::set<std::string> SCALARS = {"int", "i64", "float", "f64", "bool", "string", "i32", "u8", "f32"};
 const Type STR = Type::of(TK::Str);
 
-// ¿Puede ser la clave de un diccionario? int, string o una tupla de claves, como
-// (x, y) en una grilla: el runtime sabe compararlas (ver duna_map_* en el runtime).
+// ¿Puede ser la clave de un diccionario? int, string, una tupla de claves, como
+// (x, y) en una grilla, o un enum cuyas variantes solo guardan claves: el runtime
+// sabe compararlas (ver duna_map_* en el runtime).
 bool keyType(const Type& t) {
     if (t.fallible) return false;
     if (t.k == TK::Int || t.k == TK::Str) return true;
+    if (t.k == TK::Enum) {
+        for (auto& v : t.s->variants)
+            for (auto& f : v->fields)
+                if (!keyType(f.ty)) return false;
+        return true;
+    }
     if (t.k != TK::Struct || !t.s->isTuple) return false;
     for (auto& f : t.s->fields)
         if (!keyType(f.ty)) return false;
@@ -428,7 +435,7 @@ Type Sema::resolve(const TypeAnn& a) {
         indirecto--;
         if (k.err() || v.err()) return ERR;
         if (!keyType(k)) {
-            diag.error(a.args[0].loc, M("las claves de un diccionario son int, string o tuplas de ellos, pero esta es ") + typeName(k));
+            diag.error(a.args[0].loc, M("las claves de un diccionario son int, string, enums o tuplas de ellos, pero esta es ") + typeName(k));
             return ERR;
         }
         if (v.fallible || v.k == TK::RawPtr) {
@@ -840,7 +847,7 @@ Type Sema::mapLit(Expr* e, const Type* want) {
     if (bad) return ERR;
     Type kt = known ? kw : ks[0], vt = known ? vw : (anyFloat && vs[0].k == TK::Int ? FLOAT : vs[0]);
     if (!keyType(kt)) {
-        diag.error(e->a[0]->loc, M("las claves de un diccionario son int, string o tuplas de ellos, pero esta es ") + typeName(kt));
+        diag.error(e->a[0]->loc, M("las claves de un diccionario son int, string, enums o tuplas de ellos, pero esta es ") + typeName(kt));
         return ERR;
     }
     if (vt.isVoid() || vt.k == TK::Stream || vt.k == TK::RawPtr) {
