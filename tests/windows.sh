@@ -23,6 +23,9 @@ cat > build/win/dunac <<EOF
 #!/bin/sh
 export WINEDEBUG=-all DUNA_CC=$MINGW-gcc DUNA_RT=$raiz/build/win/duna_rt.o DUNA_RUNNER=wine
 c=\$1; shift
+# dunac test corre los tests con el dunac que compila (no genera para otro sistema):
+# esos bloques del tutorial se comprueban en Linux, no en Windows.
+[ "\$c" = test ] && exec env -u DUNA_CC -u DUNA_RT -u DUNA_RUNNER "$raiz/build/dunac" test "\$@"
 exec "$raiz/build/dunac" "\$c" --target=x86_64-w64-windows-gnu "\$@"
 EOF
 chmod +x build/win/dunac
@@ -46,10 +49,11 @@ for f in tests/programas/*.duna tutorial/soluciones/*.duna tutorial/ejemplos/*.d
     in="$raiz/${f%.duna}.entrada"; [ -f "$in" ] || in=/dev/null
     args=$(sed -n 's|^// args: ||p' "$f")
     opts=$(sed -n 's|^// opciones: ||p' "$f")
+    env=$(sed -n 's|^// entorno: ||p' "$f")
     # tests/programas escribe en build/ (como en run.sh); el tutorial, en una carpeta temporal.
     # El tutorial está en español, y sus mensajes también.
     case $f in tests/*) t=$raiz; lang=en ;; *) t=$(mktemp -d); lang=es ;; esac
-    out=$(cd "$t" && eval "DUNA_LANG=$lang $DUNAC run $opts \"\$raiz/\$f\" -- $args" < "$in" 2>&1)
+    out=$(cd "$t" && eval "$env DUNA_LANG=$lang $DUNAC run $opts \"\$raiz/\$f\" -- $args" < "$in" 2>&1)
     [ "$t" = "$raiz" ] || rm -rf "$t"
     if [ "$out" = "$(cat "${f%.duna}.txt")" ]; then pass; else bad "$f" "$out"; fi
 done

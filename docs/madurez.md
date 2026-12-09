@@ -153,8 +153,12 @@ sesiones de trabajo como las de este proyecto.
   corto con `snprintf`/`strtod` (búsqueda binaria, ~1,7 µs por número en musl). Un
   algoritmo como Ryu lo haría unas 10 veces más rápido; es lo que más pesa en
   `json.format` con muchos floats.
-- `tests/windows.sh` no aplica la línea `// entorno:` de las pruebas como
-  `run.sh`: dos pruebas de oleadas fallan en Windows por eso.
+- **`dunac test` no acepta `--target`:** corre los tests con el `dunac` que compila,
+  así que `tests/windows.sh` comprueba esos bloques del tutorial en Linux, no en
+  Windows.
+- **`tests/programas/fondo_copias` se cuelga a veces con wine** (unas 2 de 40
+  vueltas, ya antes de la 0.12; en Linux, 0 de 60). Falta ver en un Windows real
+  si es del runtime (procesos de fondo) o de wine.
 
 ## Prioridad
 
