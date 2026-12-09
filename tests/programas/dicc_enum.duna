@@ -4,9 +4,8 @@
 type Color { Rojo, Verde, Azul }
 type Pieza { Peon(fila: int), Torre, Dama(nombre: string, n: int) }
 
-fn ninguno() [Color: int] = [:]
 fn contar(cs: []Color) [Color: int] =
-    fold(cs, ninguno(), (m, c) => m with [c: (m[c] else 0) + 1])
+    fold(cs, [:], (m, c) => m with [c: (m[c] else 0) + 1])
 
 arena Tablero {
     data Cuenta: [Color: int] = [:]
@@ -29,8 +28,7 @@ init {
 
     // group_by y un fold que arma el diccionario en su lugar, con variantes con datos
     print(group_by([3, 1, 4, 1, 5, 9, 2, 6], x => if x % 3 == 0 { Azul } else if x % 2 == 0 { Verde } else { Rojo }))
-    let vacio: [Pieza: int] = [:]
-    print(range(20) |> fold(vacio, (acc, i) => acc with [Peon(i % 4): (acc[Peon(i % 4)] else 0) + i]))
+    print(range(20) |> fold([:], (acc, i) => acc with [Peon(i % 4): (acc[Peon(i % 4)] else 0) + i]))
 
     // Tuplas con enums adentro
     let g = [(Rojo, 2): "a", (Rojo, 1): "b", (Azul, 0): "c"]
