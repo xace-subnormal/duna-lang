@@ -1,0 +1,3 @@
+// espera: ok takes a single name, but the case names 2
+fn f(s: string) int = match int(s) { ok(a, b) => a, error(e) => 0 }
+init { print(f("1")) }

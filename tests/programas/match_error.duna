@@ -1,0 +1,39 @@
+// match sobre un !T: ok(v) recibe el valor; error(e), el mensaje.
+fn raiz(x: float) !float =
+    if x < 0.0 { error("negative root: {x}") } else { sqrt(x) }
+
+fn describe(x: float) string = match raiz(x) {
+    ok(v) => "root {v}"
+    error(e) => "failed: {e}"
+}
+
+// Una rama puede propagar el error con otro mensaje.
+fn doble(s: string) !int = match int(s) {
+    ok(n) => n * 2
+    error(e) => error("'{s}': {e}")
+}
+
+type Forma { Circulo(r: float), Vacio }
+
+fn radio(s: string) !Forma = match float(s) {
+    ok(r) => if r > 0.0 { Circulo(r) } else { Vacio }
+    error(_) => error("bad radius")
+}
+
+init {
+    print(describe(16.0))
+    print(describe(-1.0))
+    print(match int("12") { ok(_) => "yes", else => "no" })
+    print(match int("x") { error => "no", ok(n) => "{n}" })
+    print(doble("21") else -1)
+    print(doble("a") else -1)
+    let r = match doble("zz") { ok(v) => "{v}", error(e) => e }
+    print(r)
+    print(match radio("2.5") { ok(f) => match f { Circulo(r) => r, Vacio => 0.0 }, error(e) => -1.0 })
+    print(match radio("q") { ok(_) => "?", error(e) => e })
+    // Sin valor: cada rama hace algo.
+    match read_file("/no/such/file") {
+        ok(t) => print(len(t))
+        error(_) => print("no file")
+    }
+}

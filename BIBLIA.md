@@ -480,9 +480,19 @@ fn hipotenusa(a: float, b: float) !float =
     try raiz(a * a + b * b)                // try: si falla, devuelve el error
 
 raiz(x) else 0.0                           // else: valor alternativo si falla
+
+fn describir(x: float) string = match raiz(x) {
+    ok(v) => "raíz {v}"                    // ok(v): v es el valor
+    error(e) => "falló: {e}"               // error(e): e es el mensaje (string)
+}
 ```
 
-El compilador obliga a manejar todo `!T` con `try` o `else`: un `!T` no se puede
+`match` sobre un `!T` separa el éxito del error: sus casos son `ok(v)` y
+`error(e)` (o `else`), los dos obligatorios; `_` o no poner paréntesis ignora el
+valor. Una rama puede propagar el error con otro mensaje:
+`error(e) => error("leyendo {ruta}: {e}")`.
+
+El compilador obliga a manejar todo `!T` con `try`, `else` o `match`: un `!T` no se puede
 guardar en un dato ni en una variable. En un proceso, `try` y `error("...")` hacen
 fallar la activación. Ver `examples/errores.duna`.
 
@@ -1484,7 +1494,7 @@ de 67 s a 0,05 s; un millón tarda 0,6 s.
   usar un dato antes del `load` de su arena (una carga dentro de un `if` solo
   cuenta dentro de ese `if`), y es un error que un proceso use una arena que
   nunca se carga.
-- **Errores:** todo `!T` se maneja con `try` o `else`; `try` solo en funciones que
+- **Errores:** todo `!T` se maneja con `try`, `else` o `match` (`ok(v)` / `error(e)`); `try` solo en funciones que
   devuelven `!T` (o en procesos); `!T` no se guarda en datos ni variables.
 - `var` solo dentro de procesos; `let` no se reasigna.
 - **Ciclos:** si los procesos forman un ciclo de dependencias, es un error (salvo
@@ -1506,7 +1516,7 @@ de 67 s a 0,05 s; un millón tarda 0,6 s.
 | Escritores múltiples | Permitidos, en orden fijo (el de declaración); nunca en paralelo entre sí. Con `changed` se ve el último valor; con `each`, todos. |
 | Activaciones solapadas | Se fusionan por defecto (`changed`); `each` encola los valores. |
 | Lectura durante escritura | Publicación atómica al terminar cada proceso. |
-| Fallos | Errores como valores (`!T`, `try`, `else`) e `init` como supervisor (`stop` por defecto). |
+| Fallos | Errores como valores (`!T`, `try`, `else`, `match`) e `init` como supervisor (`stop` por defecto). |
 | Memoria en fn | Arena implícita: los resultados van a la arena del dato que los guarda; los intermedios, a la arena temporal. |
 | Mutabilidad | Inmutable por defecto (`let`); `var` solo dentro de procesos. |
 | Orden de arranque | Valores iniciales obligatorios. Al cargar una arena, sus datos cuentan como publicados (despiertan a `changed` y a `each`). El compilador verifica el orden de `load` en `init`. |

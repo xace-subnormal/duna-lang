@@ -1,0 +1,10 @@
+root 4.0
+failed: negative root: -1.0
+yes
+no
+42
+-1
+'zz': "zz" is not a whole number
+2.5
+bad radius
+no file

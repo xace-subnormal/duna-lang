@@ -1,0 +1,3 @@
+// espera: this cannot fail (it is int): there is no case ok
+fn f(n: int) int = match n { ok(v) => v, else => 0 }
+init { print(f(1)) }

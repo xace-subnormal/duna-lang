@@ -1,0 +1,3 @@
+// espera: the match is missing the case error(e)
+fn f(s: string) int = match int(s) { ok(v) => v }
+init { print(f("1")) }

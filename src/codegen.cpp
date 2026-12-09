@@ -1541,11 +1541,12 @@ Val CG::matchE(Expr* e) {
     Val v = expr(e->a[0].get());
     bool isEnum = v.ty.k == TK::Enum;
     std::string m;
-    Val tag;
+    Val tag, errP;
     if (isEnum) {
         m = enumMem(v);
         tag = enumTag(m, v.ty);
     }
+    if (e->matchErr) errP = errPart(v);  // nulo si salió bien
     std::string end = blk("fin_match");
     std::vector<std::pair<std::string, std::string>> in;  // valor, bloque
     for (size_t i = 0; i < e->pats.size(); i++) {
@@ -1553,6 +1554,9 @@ Val CG::matchE(Expr* e) {
         std::string body = blk("caso"), next = blk("sig_caso");
         if (pt.k == Pattern::Else) {
             br(body);
+        } else if (e->matchErr) {
+            Val c = op(std::string("icmp ") + (pt.name == "ok" ? "eq" : "ne") + " ptr " + errP.r + ", null", T_BOOL);
+            condBr(c.r, body, next);
         } else {
             Val c = pt.k == Pattern::Variant ? op("icmp eq i64 " + tag.r + ", " + std::to_string(pt.variant->tag), T_BOOL)
                                              : equal(v, expr(pt.lit.get()));
@@ -1560,7 +1564,11 @@ Val CG::matchE(Expr* e) {
         }
         label(body);
         scopes.emplace_back();
-        if (pt.k == Pattern::Variant && !pt.binds.empty()) {
+        if (e->matchErr) {
+            // DunaErr empieza con el mensaje como un string { ptr, i64 }.
+            if (!pt.binds.empty() && pt.binds[0] != "_")
+                scopes.back()[pt.binds[0]] = pt.name == "ok" ? okPart(v) : op("load { ptr, i64 }, ptr " + errP.r, T_STR);
+        } else if (pt.k == Pattern::Variant && !pt.binds.empty()) {
             Val d = enumData(m, v.ty, pt.variant);
             for (size_t k = 0; k < pt.binds.size(); k++)
                 if (pt.binds[k] != "_") scopes.back()[pt.binds[k]] = extract(d, (int)k);

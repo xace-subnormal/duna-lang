@@ -83,6 +83,33 @@ init {
 `if ... { error(...) }` without `else` ends the function with that error if the
 condition holds; otherwise, it goes on with the next line.
 
+## match: the value or the error
+
+Sometimes a fallback value is not enough: you want to do one thing if it worked
+and another if it failed, and know why it failed. `match` on a `!T` has two
+cases: `ok(v)`, with the value, and `error(e)`, with the error message (a
+`string`):
+
+```duna
+fn describe(text: string) string = match int(text) {
+    ok(n) => "twice is {n * 2}"
+    error(e) => "no good: {e}"
+}
+
+init {
+    print(describe("21"))
+    print(describe("twenty"))
+}
+```
+
+```output
+twice is 42
+no good: "twenty" is not a whole number
+```
+
+Both cases are required (or `else`). With `_`, or without parentheses, the value
+is ignored: `match int(s) { ok(_) => true, error => false }`.
+
 ## When nobody handles the error
 
 If you use `try` in `init` and the operation fails, the program ends with the

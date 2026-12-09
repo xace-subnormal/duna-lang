@@ -1,0 +1,3 @@
+// espera: in a match on !int the cases are ok(v) and error(e)
+fn f(s: string) int = match int(s) { Some(v) => v, error(e) => 0 }
+init { print(f("1")) }

@@ -51,6 +51,7 @@ struct Expr {
     bool inlineTail = false;            // llamada de cola de una fn que recibe funciones a sí misma: un salto
     bool callParam = false;             // f(x) donde f es un parámetro función
     std::vector<Pattern> pats;          // match: un patrón por caso; a[0] es el valor y a[i+1] el caso i
+    bool matchErr = false;              // match sobre un !T: los casos son ok(v) y error(e)
     // Resolución
     Slot* slot = nullptr;
     FnDecl* fn = nullptr;

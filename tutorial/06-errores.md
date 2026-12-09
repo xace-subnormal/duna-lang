@@ -84,6 +84,32 @@ init {
 `if ... { error(...) }` sin `else` termina la función con ese error si la
 condición se cumple; si no, sigue con la línea siguiente.
 
+## match: el valor o el error
+
+A veces no basta con un valor alternativo: quieres hacer una cosa si salió bien
+y otra si falló, y saber por qué falló. `match` sobre un `!T` tiene dos casos:
+`ok(v)`, con el valor, y `error(e)`, con el mensaje del error (un `string`):
+
+```duna
+fn describir(texto: string) string = match int(texto) {
+    ok(n) => "el doble es {n * 2}"
+    error(e) => "no sirve: {e}"
+}
+
+init {
+    print(describir("21"))
+    print(describir("veinte"))
+}
+```
+
+```salida
+el doble es 42
+no sirve: "veinte" no es un número entero
+```
+
+Hay que poner los dos casos (o `else`). Con `_`, o sin paréntesis, el valor se
+ignora: `match int(s) { ok(_) => true, error => false }`.
+
 ## Cuando nadie maneja el error
 
 Si usas `try` en `init` y la operación falla, el programa termina con el

@@ -1658,10 +1658,12 @@ Type Sema::ifE(Expr* e, const Type* want) {
 // los de un número, string o bool, tener else (salvo true y false).
 Type Sema::matchE(Expr* e, const Type* want) {
     bool allow = allowHere;
+    pendingAllow = true;  // un !T se puede separar con ok(v) / error(e)
     Type t = ex(e->a[0].get());
     if (t.err()) return ERR;
-    bool isEnum = t.k == TK::Enum;
-    if (!isEnum && !t.isInt() && !t.isStr() && t.k != TK::Bool) {
+    bool errM = e->matchErr = t.fallible;
+    bool isEnum = !errM && t.k == TK::Enum;
+    if (!errM && !isEnum && !t.isInt() && !t.isStr() && t.k != TK::Bool) {
         diag.error(e->a[0]->loc, M("match funciona con enums, enteros, strings y bool, pero esto es ") + typeName(t));
         return ERR;
     }
@@ -1677,6 +1679,33 @@ Type Sema::matchE(Expr* e, const Type* want) {
         C().scopes.emplace_back();
         if (pt.k == Pattern::Else) {
             hasElse = true;
+        } else if (errM) {
+            // match sobre un !T: ok(v) recibe el valor; error(e), el mensaje.
+            bool isOk = pt.k == Pattern::Variant && pt.qual.empty() && pt.name == "ok";
+            bool isErr = pt.k == Pattern::Variant && pt.qual.empty() && pt.name == "error";
+            if (!isOk && !isErr) {
+                diag.error(pt.loc, M("en un match de ") + typeName(t) + M(" los casos son ok(v) y error(e)"),
+                           M("por ejemplo: match f(x) { ok(v) => v, error(e) => 0 }"));
+                bad = true;
+            } else if (!covered.insert(isOk ? 0 : 1).second) {
+                diag.error(pt.loc, M("el caso ") + pt.name + M(" está repetido"));
+            } else if (pt.parens && pt.binds.size() != 1) {
+                diag.error(pt.loc, pt.name + M(" lleva un solo nombre, pero el caso nombra ") + std::to_string(pt.binds.size()),
+                           isOk ? M("por ejemplo: ok(v)") : M("por ejemplo: error(e), donde e es el mensaje"));
+                bad = true;
+            } else if (!pt.binds.empty() && pt.binds[0] != "_") {
+                if (isOk && t.base().isVoid()) {
+                    diag.error(pt.loc, M("esto no produce un valor: escribe ok sin paréntesis"));
+                    bad = true;
+                } else {
+                    C().scopes.back()[pt.binds[0]] = isOk ? t.base() : STR;
+                }
+            }
+        } else if (pt.k == Pattern::Variant && pt.qual.empty() && (pt.name == "ok" || pt.name == "error") &&
+                   !(isEnum && t.s->variant(pt.name))) {
+            diag.error(pt.loc, M("esto no puede fallar (es ") + typeName(t) + M("): no hay caso ") + pt.name,
+                       M("ok(v) y error(e) separan el valor y el error de un !T"));
+            bad = true;
         } else if (pt.k == Pattern::Variant) {
             // La variante se busca en el enum del valor: con o sin el prefijo del módulo.
             std::string epre;
@@ -1755,7 +1784,11 @@ Type Sema::matchE(Expr* e, const Type* want) {
     }
     initLoaded = firstArm ? before : common;
     if (!hasElse) {
-        if (isEnum && covered.size() < t.s->variants.size()) {
+        if (errM) {
+            if (covered.size() < 2 && !bad)
+                diag.error(e->loc, std::string(M("al match le falta el caso ")) + (covered.count(0) ? "error(e)" : "ok(v)"),
+                               M("un match de ") + typeName(t) + M(" necesita ok(v) y error(e), o else"));
+        } else if (isEnum && covered.size() < t.s->variants.size()) {
             std::string miss;
             for (auto& v : t.s->variants)
                 if (!covered.count(v->tag)) miss += (miss.empty() ? "" : ", ") + v->name;
