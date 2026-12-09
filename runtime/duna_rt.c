@@ -348,6 +348,14 @@ void *duna_alloc(int64_t a, int64_t bytes) {
     return p;
 }
 
+// Memoria que dura todo el programa: las constantes de tipo slice o diccionario,
+// que se calculan una sola vez.
+void *duna_alloc_fijo(int64_t bytes) {
+    void *p = malloc(bytes > 0 ? (size_t)bytes : 1);
+    if (!p) fatal(M("sin memoria"));
+    return p;
+}
+
 // Vacía una lista de bloques conservando el más grande (el más reciente).
 static void chunks_reset(Chunk *c) {
     if (!c) return;

@@ -1,0 +1,36 @@
+// Constantes slice y diccionario: se calculan una vez al empezar y después
+// muchos hilos las leen a la vez (map en paralelo y procesos del mismo nivel).
+const pesos = ["a": 1, "b": 2, "c": 3]
+const tabla = range(1000) |> map(i => i * 3)
+const letras = ["a", "b", "c"]
+arena A {
+    data X: int = 0
+    data Y: int = 0
+}
+process px
+    on tick(1ms)
+    write X
+= {
+    X = range(50_000) |> map(i => (pesos[letras[i % 3]] else 0) + tabla[i % 1000]) |> sum
+}
+process py
+    on tick(1ms)
+    write Y
+= {
+    Y = range(50_000) |> map(i => tabla[(i * 7) % 1000] + len(pesos)) |> sum
+}
+process fin
+    on tick(1ms)
+    read X, Y
+= {
+    if X > 0 and Y > 0 {
+        print(X, Y)
+        exit()
+    }
+}
+init {
+    load A
+    start px
+    start py
+    start fin
+}

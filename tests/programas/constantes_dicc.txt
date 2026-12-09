@@ -1,0 +1,5 @@
+["leche": 2, "pan": 3] ["leche": 2, "pan": 3, "sal": 1] ["leche", "pan", "sal"] [2, 3, 5, 7] [:]
+3 0 2 true
+v1 json.Obj(fields: ["k": json.Arr(items: [json.Int(n: 1), json.Str(s: "dos")])]) 285
+[4, 5, 7, 9, 4]
+true

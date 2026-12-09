@@ -366,8 +366,11 @@ las funciones. Se usan sin paréntesis en funciones, procesos, `init` y valores
 iniciales de datos. El valor es una expresión pura, como el cuerpo de una `fn`
 sin parámetros (de hecho, se compila así y el optimizador lo reduce a un
 literal): puede usar otras constantes y llamar funciones, pero no leer datos ni
-`Time`. No puede ser un slice, porque se armaría en cada uso; ni depender de sí
-misma, tampoco a través de funciones.
+`Time`. Puede ser un slice o un diccionario (`const precios = ["pan": 3, "leche": 2]`):
+esas se calculan una sola vez, antes de `init`, y se guardan en memoria que dura
+todo el programa, así que cada uso las lee sin rearmarlas y los procesos las
+comparten sin copiarlas. No puede depender de sí misma, tampoco a través de
+funciones.
 
 **Funciones genéricas:** `fn nombre[T](xs: []T) T = ...`. Los tipos genéricos
 van entre corchetes después del nombre y se deducen de los argumentos; cada uno

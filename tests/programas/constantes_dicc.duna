@@ -1,0 +1,24 @@
+// Constantes slice y diccionario: se calculan una vez, al empezar el programa, y
+// cada uso lee esa copia (no se rearman en cada uso).
+use json
+type Color { Rojo, Verde(n: int), Azul(s: string) }
+const precios = ["pan": 3, "leche": 2]
+const mas = precios with ["sal": 1]
+const nombres: []string = keys(mas)
+const primos = [2, 3, 5, 7]
+const vacio: [string: []int] = [:]
+const tabla = [Rojo: "r", Verde(1): "v1", Azul("x"): "ax"]
+const conf = json.Obj(["k": json.Arr([json.Int(1), json.Str("dos")])])
+const cuadrados = range(10) |> map(x => x * x)
+fn precio(p: string) int = precios[p] else 0
+arena A {
+    data T: [Color: string] = tabla
+}
+init {
+    print(precios, mas, nombres, primos, vacio)
+    print(precio("pan"), precio("x"), len(precios), contains(mas, "sal"))
+    print(tabla[Verde(1)] else "?", conf, cuadrados |> sum)
+    print(range(5) |> map(i => primos[i % 4] + (precios["leche"] else 0)))
+    load A
+    print(T == tabla)
+}

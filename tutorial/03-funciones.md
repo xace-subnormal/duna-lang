@@ -87,9 +87,9 @@ Duna 64 false
 
 Como con `let`, el tipo se deduce, o se escribe: `const velocidad: float = 80.0`.
 Una constante puede usar otras constantes y llamar funciones, pero, igual que una
-`fn`, no puede leer datos ni tener efectos: vale siempre lo mismo. Tampoco puede
-ser una lista, porque su valor se calcula donde se usa y armarla cada vez saldría
-caro; para eso están los datos (capítulo 7).
+`fn`, no puede leer datos ni tener efectos: vale siempre lo mismo. También puede
+ser una lista o un diccionario (capítulos 4 y 6), como `const primos = [2, 3, 5, 7]`:
+esas se calculan una sola vez, al empezar el programa.
 
 ## Repetir: recursión
 

@@ -518,6 +518,11 @@ private:
     Val builtin(Expr* e);
     Val apply(Expr* f, std::vector<Val> args);
     Val callFn(FnDecl* f, const std::vector<Val>& args);
+    // Una constante slice o diccionario se calcula una vez (al empezar el programa) y
+    // se guarda en memoria fija: cada uso lee esa copia en vez de rearmarla.
+    static bool constFija(const FnDecl* f) { return f->isConst && f->ret.k == TK::Slice; }
+    void genConstFija(FnDecl* f);
+    void initConstsFijas();
     Val collect(Expr* e);
     Val reduce(Expr* src, const Val& init, const std::function<Val(const Val& acc, std::vector<Val>& el)>& step);
     bool foldEnLugar(Expr* f, std::set<const Expr*>& withs, std::set<const Expr*>* lecturas = nullptr);
@@ -1646,7 +1651,9 @@ Val CG::callFn(FnDecl* f, const std::vector<Val>& args) {
         if (i) al += ", ";
         al += lty(f->params[i].ty) + " " + args[i].r;
     }
-    std::string callee = f->isExtern ? "@\"" + (f->cname.empty() ? f->name : f->cname) + "\"" : g("fn.", f->name);
+    std::string callee = f->isExtern ? "@\"" + (f->cname.empty() ? f->name : f->cname) + "\""
+                         : constFija(f)  ? g("constget.", f->name)
+                                         : g("fn.", f->name);
     std::string ins = "call " + lty(f->ret) + " " + callee + "(" + al + ")";
     if (f->ret.isVoid()) {
         emit(ins);
@@ -3069,6 +3076,36 @@ void CG::stmt0(Stmt* s) {
 
 // ---------------------------------------------------------------- declaraciones
 
+void CG::genConstFija(FnDecl* f) {
+    std::string T = lty(f->ret);
+    globals += g("const.", f->name) + " = internal global " + T + " zeroinitializer\n";
+    globals += g("constok.", f->name) + " = internal global i1 false\n";
+    beginFn();
+    std::string hecho = blk("hecho"), calc = blk("calcular");
+    Val ok = op("load i1, ptr " + g("constok.", f->name), T_BOOL);
+    condBr(ok.r, hecho, calc);
+    label(calc);
+    Val v = op("call " + T + " " + g("fn.", f->name) + "()", f->ret);
+    Val bytes = extraBytes(v);
+    Val buf = op("call ptr @duna_alloc_fijo(i64 " + bytes.r + ")", T_PTR);
+    std::string cur = reservaLocal("ptr");
+    emit("store ptr " + buf.r + ", ptr " + cur);
+    Val fija = relocate(v, cur);
+    emit("store " + T + " " + fija.r + ", ptr " + g("const.", f->name));
+    emit("store i1 true, ptr " + g("constok.", f->name));
+    emit("ret " + T + " " + fija.r);
+    label(hecho);
+    Val r = op("load " + T + ", ptr " + g("const.", f->name), f->ret);
+    emit("ret " + T + " " + r.r);
+    endFn("define internal " + T + " " + g("constget.", f->name) + "()");
+}
+
+// Al empezar (un solo hilo): así los procesos solo leen las constantes ya hechas.
+void CG::initConstsFijas() {
+    for (auto& f : P.fns)
+        if (constFija(f.get())) op("call " + lty(f->ret) + " " + g("constget.", f->name) + "()", f->ret);
+}
+
 void CG::genFn(FnDecl* f) {
     if (f->isInline) return;  // se expande en cada llamada
     if (f->isGeneric()) return;  // plantilla: se generan sus versiones
@@ -3581,6 +3618,8 @@ std::string CG::run(const std::string& src) {
                        lty(pr->eachSlot->ty) + " zeroinitializer\n" + g("eachbase." + pr->name + ".", pr->eachSlot->name) +
                        " = internal global ptr null\n";
     for (auto& f : P.fns) genFn(f.get());
+    for (auto& f : P.fns)
+        if (constFija(f.get())) genConstFija(f.get());
     for (auto& pr : P.procs) genProcess(pr.get());
     for (auto& a : P.arenas)
         if (!a->isSystem) genLoad(a.get());
@@ -3620,6 +3659,7 @@ std::string CG::run(const std::string& src) {
             endFn("define internal void @\"test." + std::to_string(i) + "\"()");
         }
         beginFn();
+        initConstsFijas();
         Val n = op("call i64 @duna_test_numero()", T_INT);
         std::string fin = blk("fin");
         std::string sw = "switch i64 " + n.r + ", label %" + fin + " [";
@@ -3641,6 +3681,7 @@ std::string CG::run(const std::string& src) {
     } else {
         beginFn();
         if (P.init) dbgBegin("init", "duna_program_init", P.init->loc);
+        initConstsFijas();
         if (P.init) expr(P.init.get());
         emit("ret void");
         endFn("define void @duna_program_init()");
@@ -3659,6 +3700,7 @@ std::string CG::run(const std::string& src) {
         out += "\n";
     }
     out += R"(declare noalias ptr @duna_alloc(i64, i64) nounwind
+declare noalias ptr @duna_alloc_fijo(i64) nounwind
 declare void @duna_changed(i64) nounwind
 declare void @duna_slot_commit(ptr, ptr, ptr, ptr, i64, ptr, i64, i64) nounwind
 declare ptr @duna_bg_begin(i64, i64) nounwind

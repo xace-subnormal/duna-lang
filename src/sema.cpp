@@ -3165,9 +3165,8 @@ void Sema::checkFn(FnDecl* f) {
     if (f->isConst && !f->ret.err()) {
         if (f->ret.fallible) {
             if (f->retAnn.present) diag.error(f->retAnn.loc, M("una constante no puede ser un error"));
-        } else if (f->ret.k == TK::Slice || f->ret.k == TK::Stream || f->ret.k == TK::Ptr || f->ret.k == TK::RawPtr)
-            diag.error(f->body->loc, M("una constante no puede ser ") + typeName(f->ret),
-                       M("su valor se calcula donde se usa; para una lista usa un dato, que se calcula una vez"));
+        } else if (f->ret.k == TK::Stream || f->ret.k == TK::Ptr || f->ret.k == TK::RawPtr)
+            diag.error(f->body->loc, M("una constante no puede ser ") + typeName(f->ret));
     }
     if (f->isInline && !f->selfCalls.empty()) {
         markInlineTail(f->body.get(), f);

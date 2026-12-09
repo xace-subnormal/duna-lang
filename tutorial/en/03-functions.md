@@ -86,9 +86,9 @@ Duna 64 false
 
 As with `let`, the type is inferred, or written: `const speed: float = 80.0`. A
 constant can use other constants and call functions but, just like an `fn`, it
-can't read data or have effects: it is always worth the same. It can't be a list
-either, because its value is computed where it is used, and building the list
-every time would be expensive; that is what data is for (chapter 7).
+can't read data or have effects: it is always worth the same. It can also be a
+list or a dictionary (chapters 4 and 6), like `const primes = [2, 3, 5, 7]`: those
+are computed only once, when the program starts.
 
 ## Repeating: recursion
 

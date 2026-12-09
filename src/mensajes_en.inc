@@ -282,7 +282,6 @@
 {"usa una función anónima: x => ...", "use an anonymous function: x => ..."},
 {"una constante no puede ser un error", "a constant cannot be an error"},
 {"una constante no puede ser ", "a constant cannot be "},
-{"su valor se calcula donde se usa; para una lista usa un dato, que se calcula una vez", "its value is computed where it is used; for a list use a data, which is computed once"},
 {"ya existe un dato llamado '", "there is already a data named '"},
 {"elige otro nombre para la constante", "choose another name for the constant"},
 {"el nombre de la constante", "the name of the constant"},
