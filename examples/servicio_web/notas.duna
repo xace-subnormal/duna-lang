@@ -12,10 +12,10 @@ type Resultado { estado: int, cuerpo: string, notas: []Nota, siguiente: int, apa
 // ---- JSON
 
 fn nota_json(n: Nota) json.Json = json.Obj([
-        "id": json.Int(n.id),
-        "titulo": json.Str(n.titulo),
-        "texto": json.Str(n.texto),
-        "hecha": json.Bool(n.hecha)
+    "id": json.Int(n.id),
+    "titulo": json.Str(n.titulo),
+    "texto": json.Str(n.texto),
+    "hecha": json.Bool(n.hecha)
 ])
 
 fn lista_json(ns: []Nota) string = json.format(json.Obj(["total": json.Int(len(ns)), "notas": json.Arr(ns |> map(nota_json))]))

@@ -13,19 +13,19 @@ arena A {
 process plantar
     on     start
     write  Bosque
-    = range(0, 2000) |> map(i => hacer(4, i))
+= range(0, 2000) |> map(i => hacer(4, i))
 
 process medir
     background
     on     changed(Bosque)
     read   Bosque
     write  Total
-    = Bosque |> map(t => contar(t)) |> sum
+= Bosque |> map(t => contar(t)) |> sum
 
 process ver
     on   changed(Total)
     read Total, Bosque
-    = print(Total, len(Bosque), Bosque[1999].hijos[2].hijos[0].n, Bosque[3] == Bosque[3], Bosque[3] == Bosque[4])
+= print(Total, len(Bosque), Bosque[1999].hijos[2].hijos[0].n, Bosque[3] == Bosque[3], Bosque[3] == Bosque[4])
 
 init {
     load A

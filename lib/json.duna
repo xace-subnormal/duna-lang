@@ -149,7 +149,7 @@ private fn registros(t: []string, es_valor: []bool) []Reg =
         let prev = acc[len(acc) - 1]
         let abierto = if prev.ab >= 0 { acc[prev.ab + 1] } else { prev }
         acc + [paso(t, es_valor, prev, abierto, s)]
-})
+    })
 
 // De atrás hacia adelante: c es el cierre abierto (-1 si no hay); y, en un cierre, el
 // cierre de afuera (para volver) y, en una apertura, su cierre. pares[n - s] es el del token s.
@@ -158,11 +158,11 @@ private type Par { c: int, y: int }
 private fn cierres(t: []string) []Par = {
     let n = len(t)
     fold(range(n), [Par(-1, -1)], (acc, r) => {
-            let s = n - 1 - r
-            let prev = acc[len(acc) - 1]
-            let x = t[s]
-            let p = if x == "]" or x == "}}" { Par(s, prev.c) } else if x == "[" or x == "{{" { Par(acc[n - prev.c].y, prev.c) } else { Par(prev.c, -1) }
-            acc + [p]
+        let s = n - 1 - r
+        let prev = acc[len(acc) - 1]
+        let x = t[s]
+        let p = if x == "]" or x == "}}" { Par(s, prev.c) } else if x == "[" or x == "{{" { Par(acc[n - prev.c].y, prev.c) } else { Par(prev.c, -1) }
+        acc + [p]
     })
 }
 
@@ -214,10 +214,10 @@ private fn armar(t: []string, vals: []int, clave_tok: []int, regs: []Reg, piezas
     let ninguno: []Hijo = []
     let hijos = if n < 2 { ninguno } else {
         fold(range(n - 2), [Hijo(1, 0)], (acc, k) => {
-                let ult = acc[len(acc) - 1]
-                let p = llenos[ult.r]
-                let h = if len(acc) - primeros[p] < cuenta[p] { Hijo(despues[ult.nodo], ult.r) } else { Hijo(llenos[ult.r + 1] + 1, ult.r + 1) }
-                acc + [h]
+            let ult = acc[len(acc) - 1]
+            let p = llenos[ult.r]
+            let h = if len(acc) - primeros[p] < cuenta[p] { Hijo(despues[ult.nodo], ult.r) } else { Hijo(llenos[ult.r + 1] + 1, ult.r + 1) }
+            acc + [h]
         })
     }
     let kids = hijos |> map(h => h.nodo)

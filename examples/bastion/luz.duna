@@ -30,7 +30,7 @@ fn limites(cs: []three.Box) Limites =
     cs |> fold(Limites(cs[0].lo, cs[0].hi), (l, c) => Limites(
         three.v3(min(l.lo.x, c.lo.x), min(l.lo.y, c.lo.y), min(l.lo.z, c.lo.z)),
         three.v3(max(l.hi.x, c.hi.x), max(l.hi.y, c.hi.y), max(l.hi.z, c.hi.z)),
-))
+    ))
 
 fn afuera(l: Limites, p: three.V3) bool = p.x < l.lo.x or p.y < l.lo.y or p.z < l.lo.z or p.x > l.hi.x or p.y > l.hi.y or p.z > l.hi.z
 
@@ -86,12 +86,12 @@ type Tramo { t0: float, t1: float }
 // Recorta el tramo [t0, t1] del segmento p + d·t con la franja lo..hi de un eje.
 fn franja(tr: Tramo, p: float, d: float, lo: float, hi: float) Tramo =
     if abs(d) < 0.000000001 {
-    if p <= lo or p >= hi { Tramo(1.0, 0.0) } else { tr }
-} else {
-    let a = (lo - p) / d
-    let b = (hi - p) / d
-    Tramo(max(tr.t0, min(a, b)), min(tr.t1, max(a, b)))
-}
+        if p <= lo or p >= hi { Tramo(1.0, 0.0) } else { tr }
+    } else {
+        let a = (lo - p) / d
+        let b = (hi - p) / d
+        Tramo(max(tr.t0, min(a, b)), min(tr.t1, max(a, b)))
+    }
 
 // ¿El segmento p → p + d (t de 0 a 1) cruza la caja? Devuelve dónde entra (o 2.0).
 fn entrada(c: three.Box, p: three.V3, d: three.V3) float = {

@@ -64,12 +64,12 @@ fn seguir_mirada(a: Tacto, ts: []Touch) Tacto = {
 
 fn seguir(a: Tacto, ts: []Touch) Tacto =
     seguir_mirada(seguir_palanca(a, ts), ts) with {
-    visto: a.visto or len(ts) > 0,
-    fuego: alguno(ts, fuego),
-    saltar: alguno(ts, saltar),
-    ids: ts |> map(t => t.id),
-    nuevo: len(nuevos(ts, a.ids)) > 0,
-}
+        visto: a.visto or len(ts) > 0,
+        fuego: alguno(ts, fuego),
+        saltar: alguno(ts, saltar),
+        ids: ts |> map(t => t.id),
+        nuevo: len(nuevos(ts, a.ids)) > 0,
+    }
 
 // Al terminar la partida (caer o escapar), un toque empieza otra.
 fn reiniciar(s: simulacion.Sim, a: Tacto) bool = a.nuevo and s.est.fin != 0 and s.est.tiempo - s.est.t_fin > 1.5

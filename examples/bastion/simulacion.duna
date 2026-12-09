@@ -79,10 +79,10 @@ fn fondo_de(cs: []three.Box, p: three.V3) float = cs |> filter(c => toca_cuerpo(
 // Mueve en horizontal hasta q. Si choca con algo bajo (un escalón), sube encima.
 fn paso_horizontal(cs: []three.Box, p: three.V3, q: three.V3, en_suelo: bool) three.V3 =
     if not choca(cs, q) { q } else {
-    let arriba = tope(cs, q)
-    let subido = three.v3(q.x, arriba, q.z)
-    if en_suelo and arriba - p.y <= escalon and not choca(cs, subido) { subido } else { p }
-}
+        let arriba = tope(cs, q)
+        let subido = three.v3(q.x, arriba, q.z)
+        if en_suelo and arriba - p.y <= escalon and not choca(cs, subido) { subido } else { p }
+    }
 
 fn mover_jugador(cs: []three.Box, j: Jugador, e: Entrada) Jugador = {
     let yaw = j.yaw + e.mx * sensibilidad + e.giro * 2.4 * e.dt
@@ -146,9 +146,9 @@ fn impacto(cs: []three.Box, cents: []Centinela, cam: three.Camera) Impacto = {
     let d = three.forward(cam)
     let tp = luz.primer_choque(cs, o, three.add(o, three.mul(d, alcance))) * alcance
     let mejor = range(len(cents)) |> fold(Impacto(-1, three.add(o, three.mul(d, tp))), (m, k) => {
-            let t = rayo_esfera(o, d, cents[k].pos, 0.7)
-            let tm = three.length(three.sub(m.punto, o))
-            if t > 0.0 and t < tm { Impacto(k, three.add(o, three.mul(d, t))) } else { m }
+        let t = rayo_esfera(o, d, cents[k].pos, 0.7)
+        let tm = three.length(three.sub(m.punto, o))
+        if t > 0.0 and t < tm { Impacto(k, three.add(o, three.mul(d, t))) } else { m }
     })
     mejor
 }
@@ -162,7 +162,7 @@ fn azar(x: float) float = sin(x * 12.9898) * 43_758.5453 - floor(sin(x * 12.9898
 
 fn libre_esfera(cs: []three.Box, p: three.V3) bool =
     cs |> filter(c => mapa.solida(c) and p.x > c.lo.x - 0.5 and p.x < c.hi.x + 0.5 and p.y > c.lo.y - 0.5
-        and p.y < c.hi.y + 0.5 and p.z > c.lo.z - 0.5 and p.z < c.hi.z + 0.5) |> count == 0
+            and p.y < c.hi.y + 0.5 and p.z > c.lo.z - 0.5 and p.z < c.hi.z + 0.5) |> count == 0
 
 fn pensar(cs: []three.Box, c: Centinela, k: int, ob: three.V3, dt: float) Centinela = {
     let hacia = three.sub(ob, c.pos)
@@ -201,7 +201,7 @@ fn recargar(c: Centinela, k: int, t: float) Centinela = c with { recarga: 1.6 + 
 
 fn dentro_solida(cs: []three.Box, p: three.V3) bool =
     cs |> filter(c => mapa.solida(c) and p.x > c.lo.x and p.x < c.hi.x and p.y > c.lo.y and p.y < c.hi.y and p.z > c.lo.z
-        and p.z < c.hi.z) |> count > 0
+            and p.z < c.hi.z) |> count > 0
 
 fn centro_j(j: Jugador) three.V3 = three.add(j.pos, three.v3(0.0, 1.0, 0.0))
 
@@ -229,7 +229,7 @@ fn avisar(e: Estado, m: string) Estado = e with { mensaje: m, t_mensaje: e.tiemp
 
 fn chispas_en(p: three.V3, n: int, tam: float) []Chispa =
     range(n) |> map(i => Chispa(three.add(p, three.v3(azar(float(i) + p.x) - 0.5, azar(float(i) * 3.1 + p.y) - 0.5,
-                azar(float(i) * 7.3 + p.z) - 0.5)), 0.35 + azar(float(i) + p.z) * 0.3, tam))
+        azar(float(i) * 7.3 + p.z) - 0.5)), 0.35 + azar(float(i) + p.z) * 0.3, tam))
 
 // El disparo del jugador, si apretó y el arma está lista.
 fn disparar(cs: []three.Box, s: Sim, e: Entrada) Sim = {
@@ -237,8 +237,8 @@ fn disparar(cs: []three.Box, s: Sim, e: Entrada) Sim = {
     if not e.disparar or a.recarga > 0.0 { s with { arma: a } } else {
         let imp = impacto(cs, s.cents, camara(s.j))
         let golpeados = range(len(s.cents)) |> map(k => if k == imp.centinela {
-                s.cents[k] with { salud: s.cents[k].salud - 1, despierto: true, destello: 0.12 }
-            } else { s.cents[k] })
+            s.cents[k] with { salud: s.cents[k].salud - 1, despierto: true, destello: 0.12 }
+        } else { s.cents[k] })
         let vivos = golpeados |> filter(c => c.salud > 0)
         let murio = len(vivos) < len(golpeados)
         let quedan = len(vivos)
@@ -289,11 +289,11 @@ fn curar(s: Sim) Sim = {
 
 fn terminar(s: Sim) Sim =
     if s.j.salud <= 0.0 {
-    s with { j: s.j with { salud: 0.0 }, est: avisar(s.est, "Caíste. R para volver a empezar.") with { fin: 1, t_fin: s.est.tiempo } }
-} else if three.length(three.sub(centro_j(s.j), mapa.portal())) < 1.3 {
-    let n = s.total - len(s.cents)
-    s with { est: avisar(s.est, "¡Escapaste! {n} de {s.total} centinelas, {int(s.est.tiempo)} s. R: otra vez") with { fin: 2, t_fin: s.est.tiempo } }
-} else { s }
+        s with { j: s.j with { salud: 0.0 }, est: avisar(s.est, "Caíste. R para volver a empezar.") with { fin: 1, t_fin: s.est.tiempo } }
+    } else if three.length(three.sub(centro_j(s.j), mapa.portal())) < 1.3 {
+        let n = s.total - len(s.cents)
+        s with { est: avisar(s.est, "¡Escapaste! {n} de {s.total} centinelas, {int(s.est.tiempo)} s. R: otra vez") with { fin: 2, t_fin: s.est.tiempo } }
+    } else { s }
 
 fn envejecer(s: Sim, dt: float) Sim = s with {
     chispas: s.chispas |> map(c => c with { vida: c.vida - dt, pos: three.v3(c.pos.x, c.pos.y + dt * 0.6, c.pos.z) }) |> filter(c => c.vida > 0.0),
@@ -303,6 +303,6 @@ fn envejecer(s: Sim, dt: float) Sim = s with {
 // Todo un cuadro de juego.
 fn paso(cs: []three.Box, s: Sim, e: Entrada) Sim =
     if s.est.fin != 0 { envejecer(s, e.dt) } else {
-    let s1 = s with { j: quemar(mover_jugador(cs, s.j, e), e.dt) }
-    terminar(curar(balas(cs, centinelas(cs, disparar(cs, s1, e), e.dt), e.dt)) |> envejecer(e.dt))
-}
+        let s1 = s with { j: quemar(mover_jugador(cs, s.j, e), e.dt) }
+        terminar(curar(balas(cs, centinelas(cs, disparar(cs, s1, e), e.dt), e.dt)) |> envejecer(e.dt))
+    }

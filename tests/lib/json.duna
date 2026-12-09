@@ -50,8 +50,8 @@ process api
     let cierra = range(1000) |> map(i => "]") |> join("")
     print(len(json.format(try json.parse(abre + cierra))), json.format(json.parse("[" + abre + cierra + "]") else json.Str("muy hondo")))
     let v = json.Obj(["nombre": json.Str("Luis \"el\"\n"), "edad": json.Int(12), "altura": json.Num(1.5), "nada": json.Null,
-            "si": json.Bool(true), "lista": json.integers([1, 2]), "nan": json.Num(0.0 / 0.0), "dir": try json.get(j, "dir"),
-            "tags": json.texts(["a", "b"]), "notas": json.numbers([1.0, 2.5])])
+        "si": json.Bool(true), "lista": json.integers([1, 2]), "nan": json.Num(0.0 / 0.0), "dir": try json.get(j, "dir"),
+        "tags": json.texts(["a", "b"]), "notas": json.numbers([1.0, 2.5])])
     print(json.format(v))
     print(try json.get_str(try json.parse(json.format(v)), "nombre"), json.quote("tab\t" + char(8) + char(1) + "fin"))
 }

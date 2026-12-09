@@ -21,9 +21,9 @@ init {
     // m sin cambios en algunas ramas, y match.
     let r3 = ws |> fold(base, (m, w) => if contains(m, w) { m } else { m with [w: 7] })
     let r4 = ws |> fold(base, (m, w) => match w {
-            "a" => m,
-            "b" => m with [w: 2],
-            else => m with [w: 3, "q": 9]
+        "a" => m,
+        "b" => m with [w: 2],
+        else => m with [w: 3, "q": 9]
     })
     print(r3, r4, base)
 
@@ -33,14 +33,14 @@ init {
     print(len(r5), r5["f"] else Nodo([:], -1))
     let vi: [int: int] = [:]
     let r6 = range(6) |> fold(vi, (m, i) => {
-            let antes = m
-            let nuevo = m with [i: i * i]
-            if len(antes) == len(nuevo) { antes } else { nuevo }
+        let antes = m
+        let nuevo = m with [i: i * i]
+        if len(antes) == len(nuevo) { antes } else { nuevo }
     })
     print(r6)
     let r7 = range(6) |> fold(vi, (m, i) => {
-            let m = vi with [i: 1]
-            m with [i + 10: 2]
+        let m = vi with [i: 1]
+        m with [i + 10: 2]
     })
     print(r7, vi)
 

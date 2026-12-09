@@ -88,7 +88,7 @@ type ViewP { pos: V3, fw: V3, rt: V3, upv: V3, f: float, cx: float, cy: float }
 
 fn view_of(cam: Camera, width: int, height: int) ViewP =
     ViewP(cam.pos, forward(cam), right(cam), up(cam), float(width) / 2.0 / tan(cam.fov / 2.0), float(width) / 2.0,
-    float(height) / 2.0)
+        float(height) / 2.0)
 
 fn to_camera(vi: ViewP, x: Vertex) CamVertex = {
     let d = sub(x.p, vi.pos)

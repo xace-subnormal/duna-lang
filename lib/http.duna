@@ -38,10 +38,10 @@ fn form_decode(s: string) string = url_decode(replace(s, "+", " "))
 fn query(q: string) [string: string] = {
     let vacio: [string: string] = [:]
     split(q, "&") |> filter(p => len(p) > 0) |> fold(vacio, (m, p) => {
-            let i = find(p, "=")
-            let k = if i < 0 { p } else { p[:i] }
-            let v = if i < 0 { "" } else { p[i + 1:] }
-            m with [form_decode(k): form_decode(v)]
+        let i = find(p, "=")
+        let k = if i < 0 { p } else { p[:i] }
+        let v = if i < 0 { "" } else { p[i + 1:] }
+        m with [form_decode(k): form_decode(v)]
     })
 }
 

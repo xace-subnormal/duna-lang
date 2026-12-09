@@ -257,8 +257,8 @@ fn lienzo(s: simulacion.Sim) Canvas = {
     let valores = cam + ojo + [f32(s.est.tiempo)] + luces + colores
     let sin_texturas: []int = []
     Canvas(graphics.rgb(10, 12, 30), [
-            Draw(shader: 1, mesh: 2, textures: sin_texturas, values: cam + ojo),
-            Draw(shader: 0, mesh: 0, textures: [0, 1], values: valores, one_sided: true),
-            Draw(shader: 0, mesh: 1, textures: [0, 1], values: valores),
+        Draw(shader: 1, mesh: 2, textures: sin_texturas, values: cam + ojo),
+        Draw(shader: 0, mesh: 0, textures: [0, 1], values: valores, one_sided: true),
+        Draw(shader: 0, mesh: 1, textures: [0, 1], values: valores),
     ])
 }
