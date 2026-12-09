@@ -674,7 +674,11 @@ double duna_time(void) { return now(); }
 // Now: la hora del reloj, en segundos desde 1970-01-01 UTC (con fracción).
 double duna_now(void) {
     struct timespec ts;
+#ifdef _WIN32
     timespec_get(&ts, TIME_UTC);
+#else
+    clock_gettime(CLOCK_REALTIME, &ts);  // timespec_get llegó a Android recién en la API 29
+#endif
     return (double)ts.tv_sec + (double)ts.tv_nsec * 1e-9;
 }
 
