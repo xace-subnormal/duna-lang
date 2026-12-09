@@ -1,0 +1,5 @@
+// espera: cannot deduce A when creating Par
+type Par[A] { xs: []A }
+init {
+    print(Par([]))
+}

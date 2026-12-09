@@ -220,6 +220,8 @@
 {" y también ", " and also "},
 {"al crear ", "when creating "},
 {" al crear ", " when creating "},
+{" al llamar a ", " when calling "},
+{"anota el tipo del slice vacío, por ejemplo: let xs: []int = []", "annotate the type of the empty slice, for example: let xs: []int = []"},
 {": los argumentos no lo dicen", ": the arguments don't say"},
 {"escribe el tipo donde lo guardas, por ejemplo: let x: ", "write the type where you store it, for example: let x: "},
 {"no sé de qué tipo es '", "can't tell the type of '"},

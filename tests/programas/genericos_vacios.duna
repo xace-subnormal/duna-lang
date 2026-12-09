@@ -1,0 +1,13 @@
+// [] y [:] como argumentos de genéricos: el tipo sale de los demás argumentos,
+// estén antes o después.
+type Par[A] { a: A, xs: []A }
+type Arbol[T] { v: T, hijos: []Arbol[T], m: [string: T] }
+fn largo[T](xs: []T, x: T) int = len(xs) + len([x])
+fn hojas[T](hs: []Arbol[T], x: T) int = len(hs)
+
+init {
+    print(Par(1, []), Par(xs: [], a: "x"))
+    let t = Arbol(1, [Arbol(2, [], [:])], ["a": 3])
+    print(t)
+    print(largo([], 1), largo([], "a"), hojas([], 2.5))
+}

@@ -723,6 +723,8 @@ const StructDecl* Sema::genericCtor(Expr* e, const StructDecl* st, const Type* w
         if (idx < 0 || idx >= (int)st->fields.size()) continue;  // construct lo informa
         const TypeAnn& fa = st->fields[idx].ann;
         if (!mentions(fa, isTP)) continue;  // con tipo fijo: se revisa después, con ese tipo
+        // [] o [:] no dicen su tipo: se revisan después, con el que digan los demás.
+        if (e->a[i]->k == EK::SliceLit && e->a[i]->a.empty()) continue;
         Type t = ex(e->a[i].get());
         pre[i] = t;
         if (t.err()) return nullptr;
@@ -2824,9 +2826,11 @@ void Sema::stmt(Stmt* s) {
                 if (s->k == SK::Unload && C().k == CtxK::Proc) {
                     Process* pr = C().proc;
                     std::string missing;
-                    for (auto& sl : s->arena->slots)
+                    for (auto& sl : s->arena->slots) {
                         if (!pr->readable.count(sl.get()) && !pr->writable.count(sl.get()))
                             missing += (missing.empty() ? "" : ", ") + sl->name;
+                        pr->usedRead.insert(sl.get());  // guardar la arena los lee todos
+                    }
                     if (!missing.empty())
                         diag.error(s->loc, M("para guardar la arena ") + s->arena->name + ", '" + pr->name +
                                                M("' tiene que leer todos sus datos"),
@@ -2980,6 +2984,8 @@ FnDecl* Sema::instantiate(FnDecl* g, Expr* e, std::vector<Type>& pre, std::vecto
     bool bad = false;
     for (size_t i = 0; i < e->a.size(); i++) {
         const TypeAnn& a = g->params[i].ann;
+        // [] o [:] no dicen su tipo: se revisan después, con el de la versión.
+        if (!a.fn && e->a[i]->k == EK::SliceLit && e->a[i]->a.empty() && mentions(a, isTP)) continue;
         if (!a.fn && !a.args.empty() && mentions(a, isTP)) {  // Par[T, int], []Opcion[T]...
             Type t = ex(e->a[i].get());
             pre[i] = t;
@@ -3038,6 +3044,16 @@ FnDecl* Sema::instantiate(FnDecl* g, Expr* e, std::vector<Type>& pre, std::vecto
         }
     }
     if (bad) return nullptr;
+    std::string missing;
+    for (auto& tp : g->typeParams)
+        if (!b.count(tp)) missing += (missing.empty() ? "" : ", ") + tp;
+    if (!missing.empty()) {
+        diag.error(e->loc, M("no puedo deducir ") + missing + M(" al llamar a ") + "'" + g->name + "'" + M(": los argumentos no lo dicen"),
+                   M("anota el tipo del slice vacío, por ejemplo: let xs: []int = []"));
+        for (size_t i = 0; i < e->a.size(); i++)  // ese error ya los explica
+            if (e->a[i]->k == EK::SliceLit && e->a[i]->a.empty()) checked[i] = true;
+        return nullptr;
+    }
     std::string key = g->name + "[", desc;
     for (size_t k = 0; k < g->typeParams.size(); k++) {
         const std::string& tp = g->typeParams[k];

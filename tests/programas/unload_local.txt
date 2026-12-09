@@ -1,0 +1,3 @@
+Nodo(nombre: "raiz", hijos: [Nodo(nombre: "hoja", hijos: [])])
+true Fila(nombre: "hola", xs: [1, 2, 3])
+Fila(nombre: "hola", xs: [1, 2, 3]) Fila(nombre: "hola", xs: [1, 2, 3])

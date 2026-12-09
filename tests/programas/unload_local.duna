@@ -1,0 +1,30 @@
+// Una variable que copió un dato sigue valiendo después de unload y load de su
+// arena en el mismo proceso (o en el init): la memoria vieja se libera al terminar.
+type Fila { nombre: string, xs: []int }
+type Nodo { nombre: string, hijos: []Nodo }
+
+arena D {
+    data F: Fila = Fila("hola", [1, 2, 3])
+    data N: Nodo = Nodo("raiz", [Nodo("hoja", [])])
+}
+process ver
+    on     start
+    update F
+    read   N
+= {
+    let antes = F
+    unload D to "build/prueba_unload_local.txt"
+    load D from "build/prueba_unload_local.txt"
+    print(F == antes, antes)
+    F = Fila("otro", [4])
+    load D
+    print(antes, F)
+}
+init {
+    load D
+    let n = N
+    unload D
+    load D
+    print(n)
+    start ver
+}

@@ -1,0 +1,5 @@
+// espera: cannot deduce T when calling 'largo'
+fn largo[T](xs: []T) int = len(xs)
+init {
+    print(largo([]))
+}

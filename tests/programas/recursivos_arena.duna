@@ -34,10 +34,12 @@ process ver
 = if len(Nuevos) > 0 {
     print(Nuevos, len(Raiz.hijos))
     if Vueltas == 2 {
+        let antes = (Raiz, Config)
         unload Datos to "build/prueba_recursivos.txt"
         load Datos from "build/prueba_recursivos.txt"
         print(Raiz)
         print(Config)
+        print((Raiz, Config) == antes)
         exit()
     }
 }

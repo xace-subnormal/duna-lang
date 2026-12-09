@@ -362,7 +362,28 @@ static void chunks_reset(Chunk *c) {
     c->last_off = NO_LAST;
 }
 
-static void scratch_reset(void) { chunks_reset(scratch); }
+// Los bloques de una arena que se descargó o se volvió a cargar dentro de un proceso
+// (o del init): las variables locales del proceso pueden seguir apuntándolos, así
+// que se liberan recién al terminar, junto con la memoria temporal.
+static _Thread_local Chunk *retirados;
+
+static void retirar(Chunk *c) {
+    while (c) {
+        Chunk *nx = c->next;
+        c->next = retirados;
+        retirados = c;
+        c = nx;
+    }
+}
+
+static void scratch_reset(void) {
+    chunks_reset(scratch);
+    while (retirados) {
+        Chunk *nx = retirados->next;
+        free(retirados);
+        retirados = nx;
+    }
+}
 
 // Un bucle de recursión de cola (una fn que se llama a sí misma al final) marca la
 // memoria temporal al entrar. En la llamada de cola, lo único que pasa
@@ -494,18 +515,14 @@ static uint64_t arena_gen[MAX_ARENAS];
 
 void duna_arena_load(int64_t a) {
     arena_gen[a]++;
-    chunks_reset(arena_head[a]);
+    retirar(arena_head[a]);  // no se reutilizan: una variable local puede seguir leyéndolos
+    arena_head[a] = NULL;
     loaded_mask |= 1ull << a;
 }
 
 void duna_arena_unload(int64_t a) {
     arena_gen[a]++;
-    Chunk *c = arena_head[a];
-    while (c) {
-        Chunk *nx = c->next;
-        free(c);
-        c = nx;
-    }
+    retirar(arena_head[a]);
     arena_head[a] = NULL;
     loaded_mask &= ~(1ull << a);
 }
