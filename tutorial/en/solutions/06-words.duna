@@ -1,10 +1,9 @@
 // Counts how many times each word of a text appears, with a dictionary.
 fn word_count(text: string) [string: int] = {
-    let empty: [string: int] = [:]
     split(lower(text), " ")
         |> map(w => trim(w))
         |> filter(w => len(w) > 0)
-        |> fold(empty, (m, w) => m with [w: (m[w] else 0) + 1])
+        |> fold([:], (m, w) => m with [w: (m[w] else 0) + 1])
 }
 
 init {

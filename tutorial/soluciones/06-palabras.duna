@@ -1,10 +1,9 @@
 // Cuenta cuántas veces aparece cada palabra de un texto, con un diccionario.
 fn contar(texto: string) [string: int] = {
-    let vacio: [string: int] = [:]
     split(lower(texto), " ")
         |> map(p => trim(p))
         |> filter(p => len(p) > 0)
-        |> fold(vacio, (m, p) => m with [p: (m[p] else 0) + 1])
+        |> fold([:], (m, p) => m with [p: (m[p] else 0) + 1])
 }
 
 init {

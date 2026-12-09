@@ -1,0 +1,4 @@
+// espera: cannot mix int and float in '*'
+init {
+    print(range(3) |> fold([], (acc, x) => acc + [x * 1.5]))
+}

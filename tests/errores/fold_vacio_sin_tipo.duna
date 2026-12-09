@@ -1,0 +1,4 @@
+// espera: cannot tell the type of this empty slice
+init {
+    print(range(3) |> fold([], (acc, x) => acc))
+}

@@ -44,8 +44,11 @@ init {
 runtime error: line 3: index 5 out of range (the slice has 3 elements)
 ```
 
-An empty slice needs its type written, because there are no elements to infer it
-from: `let empty: []int = []`.
+An empty slice has no elements to infer its type from, so it takes it from where
+it is: the type the function returns, a parameter's type, the other branch of an
+`if`, the other side of `==` or `+`, or what the `fold` function does with the
+accumulator (`fold([], (acc, x) => acc + [x])`). If nothing tells, write it:
+`let empty: []int = []`.
 
 Slices can be nested: `[][]int` is a slice of slices, like a table whose rows have
 different lengths. `chunks(xs, n)` cuts a slice into pieces of `n` (the last one

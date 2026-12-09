@@ -1,0 +1,25 @@
+// [] y [:] toman su tipo del contexto: retorno, let, parámetro, la otra rama
+// de un if o match, el otro lado de == o +, y el acumulador de fold.
+fn vacio() []int = []
+fn dic() [string: int] = [:]
+fn largo(xs: []int) int = len(xs)
+fn junta(xs: []string, x: int) []string = xs + [str(x)]
+
+init {
+    let a: []int = []
+    let b: [string: int] = [:]
+    print(a, b, vacio(), dic(), largo([]))
+    let xs = [1, 2]
+    print([] == xs, xs == [], [] + xs, xs + [], [:] == ["a": 1])
+    print(range(3) |> map(x => if x == 0 { [] } else { [x] }))
+    print(range(3) |> map(x => match x { 0 => [:], else => ["k": x] }))
+    print(range(4) |> fold([], (acc, x) => acc + [x * x]))
+    print(range(3) |> fold([:], (acc, x) => acc with [x: str(x)]))
+    print(["a", "b", "a"] |> fold([:], (acc, w) => acc with [w: (acc[w] else 0) + 1]))
+    print(range(5) |> fold([], (acc, x) => if x % 2 == 0 { acc + [float(x) / 2.0] } else { acc }))
+    print(range(3) |> fold([], (acc, x) => junta(acc, x)))
+    print(range(3) |> fold([], junta))
+    print(range(3) |> fold([], (acc, x) => range(2) |> fold(acc, (a, y) => a + [x * y])))
+    let ys: []bool = range(2) |> fold([], (acc, x) => acc)
+    print(ys)
+}

@@ -44,8 +44,11 @@ init {
 error en tiempo de ejecución: línea 3: índice 5 fuera de rango (el slice tiene 3 elementos)
 ```
 
-Un slice vacío necesita su tipo escrito, porque no hay elementos de donde
-deducirlo: `let vacio: []int = []`.
+Un slice vacío no tiene elementos de donde deducir su tipo, así que lo toma del
+lugar donde está: el tipo que devuelve la función, el de un parámetro, el de la
+otra rama de un `if`, el del otro lado de `==` o `+`, o lo que la función de
+`fold` hace con el acumulador (`fold([], (acc, x) => acc + [x])`). Si nada lo
+dice, hay que escribirlo: `let vacio: []int = []`.
 
 Los slices se pueden anidar: `[][]int` es un slice de slices, como una tabla con
 filas de distinto largo. `chunks(xs, n)` corta un slice en trozos de `n` (el último,

@@ -184,8 +184,9 @@ init {
 ["leche: 2", "pan: 4"]
 ```
 
-Un diccionario vacío se escribe `[:]`, y como no tiene elementos de los que
-deducir el tipo, hay que anotarlo: `let m: [string: int] = [:]`. Las claves
+Un diccionario vacío se escribe `[:]`, y como `[]`, toma su tipo del contexto
+(`fold([:], (m, p) => m with [p: 1])` arma un `[string: int]` si `p` es un
+`string`); si nada lo dice, hay que anotarlo: `let m: [string: int] = [:]`. Las claves
 pueden ser `int` o `string`; los valores, de cualquier tipo, incluso structs.
 
 ## Ejercicios

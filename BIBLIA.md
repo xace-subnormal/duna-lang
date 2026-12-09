@@ -100,7 +100,12 @@ Los slices se anidan: `[][]int` (`[[1, 2], [], [3]]`), `[][]string`, `[][string:
 comparan (`==`), ordenan (en orden lexicográfico), pasan por las tuberías y los
 genéricos (`fn f[T](xs: [][]T)`), van en campos, variantes y diccionarios, y al
 publicarlos, guardarlos o mandarlos por `each` se copian enteros (copia profunda).
-En un literal, el tipo de un `[]` vacío sale de los otros elementos: `[[1], []]`.
+Un `[]` vacío (o un `[:]`) toma su tipo del contexto: los otros elementos de un
+literal (`[[1], []]`), el tipo anotado del `let`, el que devuelve la función, el
+del parámetro o campo que lo recibe, la otra rama de un `if` o los otros casos de
+un `match`, el otro lado de `==` o `+`, y en `fold([], f)` lo que `f` hace con el
+acumulador (`fold([], (acc, x) => acc + [x * x])`, `fold([:], (m, w) => m with
+[w: (m[w] else 0) + 1])`). Si nada lo dice, es un error que pide anotarlo.
 Para ahorrar memoria hay `i32`, `u8` (de 0 a 255) y `f32`: un `[]u8` ocupa un
 byte por elemento. Un número literal toma el tipo que hace falta (`x * 2` con
 `x: float`, `b + 1` con `b: u8`), y es un error si no cabe (`let b: u8 = 300`).
@@ -370,7 +375,7 @@ ultimo(["sol", "luna"])                   // T = string
 **Diccionarios:** `[K: V]` asocia claves `int`, `string`, enums o tuplas de ellas
 (`[(int, int): Celda]`, para una grilla o un mapa de juego; `[Color: int]`) con valores de
 cualquier tipo. Se escriben `["pan": 3, "leche": 2]`, y vacío `[:]` (con el tipo
-anotado o esperado). Leer una clave puede fallar, así que `m[k]` es `!V` y se
+anotado o deducido del contexto, como `[]`). Leer una clave puede fallar, así que `m[k]` es `!V` y se
 maneja como cualquier error: `m["pan"] else 0` o `try m["pan"]`; si la clave no
 está, el error dice «no hay "pan" en el diccionario». Como todo valor, un
 diccionario no se modifica: `m with ["pan": 4, "sal": 1]` es una copia con esas
@@ -394,7 +399,7 @@ literal, gana la última. Por dentro, un diccionario es un slice ordenado de
 entradas `{ key, value }`: buscar una clave es una búsqueda binaria, recorrerlo
 con `map`/`filter` recorre las entradas (`e.key`, `e.value`), y `with` y `remove`
 arman uno nuevo (costo lineal, como `Filas + [x]`). Excepción: en un `fold` que arma
-un diccionario (`fold(vacio, (m, w) => m with [w: (m[w] else 0) + 1])`), si la función
+un diccionario (`fold([:], (m, w) => m with [w: (m[w] else 0) + 1])`), si la función
 solo lee `m` con `m[k]`, `len(m)` o `contains(m, k)` y lo devuelve (solo o con
 `with`), el compilador sabe que nadie más lo ve y lo modifica en su lugar: mientras
 dura el `fold`, las entradas se guardan en el orden en que llegan, con un índice hash,

@@ -133,6 +133,59 @@ bool isNever(const Expr* e) {
 
 namespace {
 
+// [] o [:] (también { [] }): un literal vacío, cuyo tipo sale del contexto.
+bool pureEmpty(const Expr* e) {
+    if (e->k == EK::SliceLit) return e->a.empty();
+    if (e->k == EK::Block)
+        return !e->isUnsafe && e->stmts.size() == 1 && e->stmts[0]->k == SK::Expr && pureEmpty(e->stmts[0]->e.get());
+    return false;
+}
+bool emptyIsMap(const Expr* e) { return e->k == EK::SliceLit ? e->isMap : emptyIsMap(e->stmts[0]->e.get()); }
+
+// Una copia del árbol tal como sale del parser (sin anotaciones de sema), para
+// revisarla a modo de prueba sin tocar el original: sema cambia el árbol al revisarlo.
+ExprP cloneExpr(const Expr* e);
+StmtP cloneStmt(const Stmt* s) {
+    auto c = std::make_unique<Stmt>(s->k, s->loc);
+    c->name = s->name;
+    c->qual = s->qual;
+    c->ann = s->ann;
+    if (s->e) c->e = cloneExpr(s->e.get());
+    c->onError = s->onError;
+    c->toVar = s->toVar;
+    if (s->target) c->target = cloneExpr(s->target.get());
+    return c;
+}
+ExprP cloneExpr(const Expr* e) {
+    auto c = std::make_unique<Expr>(e->k, e->loc);
+    c->ival = e->ival;
+    c->fval = e->fval;
+    c->bval = e->bval;
+    c->s = e->s;
+    c->qual = e->qual;
+    for (auto& x : e->a) c->a.push_back(x ? cloneExpr(x.get()) : nullptr);
+    c->argNames = e->argNames;
+    c->params = e->params;
+    for (auto& s : e->stmts) c->stmts.push_back(cloneStmt(s.get()));
+    c->isUnsafe = e->isUnsafe;
+    c->range = e->range;
+    c->isMap = e->isMap;
+    c->tupleDestr = e->tupleDestr;
+    c->srcText = e->srcText;
+    for (auto& p : e->pats) {
+        Pattern q;
+        q.k = p.k;
+        q.loc = p.loc;
+        q.name = p.name;
+        q.qual = p.qual;
+        q.binds = p.binds;
+        q.parens = p.parens;
+        if (p.lit) q.lit = cloneExpr(p.lit.get());
+        c->pats.push_back(std::move(q));
+    }
+    return c;
+}
+
 // Cómo se escribe el valor cero de un tipo (para sugerencias).
 std::string zeroText(const Type& t) {
     switch (t.k) {
@@ -328,7 +381,15 @@ private:
     Type call(Expr* e, const Type* want);
     Type moduleName(Expr* e, const Type* want);
     Type construct(Expr* e, const StructDecl* st, const std::vector<Type>* pre = nullptr);
-    Type builtin(Expr* e);
+    Type builtin(Expr* e, const Type* want = nullptr);
+    // Deducir el acumulador vacío de fold ([] o [:]) revisando a modo de prueba una
+    // copia de la función con el acumulador sin tipo (ERR hace de comodín).
+    int speculating = 0;
+    std::string holeName;  // el acumulador, durante la prueba
+    int holeKind = 0;      // 0: [], 1: [:], 2: cualquiera de los dos (fold(acc, ...) dentro de la prueba)
+    Type holeHint = ERR;   // el tipo que le pidió el contexto a holeName
+    bool holeFits(const Type& t) const { return t.k == TK::Slice && (holeKind == 2 || isMap(t) == (holeKind == 1)); }
+    Type guessAcc(int kind, Expr* f, const std::vector<Type>& elemTs);
     Type asStream(Expr* arg, const std::string& who);
     Type fnArg(Expr* f, const std::vector<Type>& params, const std::string& who, const Type* want = nullptr);
     Param* fnParam(const std::string& n);
@@ -1169,6 +1230,12 @@ Type Sema::ex_(Expr* e, const Type* want) {
         }
         case EK::With: {
             Type b = ex(e->a[0].get());
+            if (b.err() && speculating && e->isMap && e->a.size() >= 3) {  // acc with [k: v], con acc el comodín
+                Type k = valueOf(ex(e->a[1].get())), v = valueOf(ex(e->a[2].get()));
+                if (k.err() || v.err()) return ERR;
+                if (holeKind == 0) return k.k == TK::Int ? Type::sliceOf(v) : ERR;
+                return holeKind == 1 && keyType(k) ? mapOf(k, v) : ERR;
+            }
             if (b.err()) return ERR;
             if (e->isMap) {
                 if (!isMap(b)) {
@@ -1239,6 +1306,8 @@ Type Sema::ex_(Expr* e, const Type* want) {
 Type Sema::name(Expr* e) {
     const Type* want = nameWant;
     nameWant = nullptr;
+    if (speculating && e->qual.empty() && e->s == holeName && want && holeFits(want->base()) && holeHint.err())
+        holeHint = want->base();  // f(acc) con f(xs: []int): acc es []int
     if (isModule(e->qual, e->loc) && !arenas.count(own(e->qual, e->loc))) return moduleName(e, want);
     if (!e->qual.empty() && !arenas.count(own(e->qual, e->loc))) {
         // No es Arena.Dato: es variable.campo.
@@ -1413,12 +1482,25 @@ Type Sema::binary(Expr* e, const Type* want) {
     bool arith = op == "+" || op == "-" || op == "*" || op == "/" || op == "%";
     bool logic = op == "and" || op == "or";
 
-    Type lt = ex(L, (arith && want && (want->numeric() || want->k == TK::Slice)) ? want : nullptr);
-    if (op == "+" && lt.k == TK::Stream && lt.width == 1) lt = valueOf(lt);
-    // El tipo de la izquierda guía a la derecha: literales (x * 2), slices y la
-    // versión de un genérico (Elegido != Nada).
-    Type rt = ex(R, (lt.numeric() || lt.k == TK::Slice || lt.k == TK::Enum || lt.k == TK::Struct) ? &lt : nullptr);
+    Type lt, rt;
+    bool wantSlice = arith && want && want->k == TK::Slice;
+    if (pureEmpty(L) && !pureEmpty(R) && !wantSlice) {  // [] == xs, [] + xs: el vacío toma el tipo de la derecha
+        rt = ex(R);
+        Type g = valueOf(rt);
+        lt = ex(L, g.k == TK::Slice ? &g : nullptr);
+    } else {
+        lt = ex(L, (arith && want && (want->numeric() || want->k == TK::Slice)) ? want : nullptr);
+        if (op == "+" && lt.k == TK::Stream && lt.width == 1) lt = valueOf(lt);
+        // El tipo de la izquierda guía a la derecha: literales (x * 2), slices y la
+        // versión de un genérico (Elegido != Nada).
+        Type lg = valueOf(lt);
+        rt = ex(R, (lt.numeric() || lg.k == TK::Slice || lt.k == TK::Enum || lt.k == TK::Struct) ? &lg : nullptr);
+    }
     if (lt.numeric() && rt.numeric() && lt != rt && retypeLiteral(L, rt)) lt = rt;
+    if (speculating && lt.err() != rt.err()) {  // revisando a modo de prueba: ERR es un comodín
+        bool cmp = op == "==" || op == "!=" || op == "<" || op == ">" || op == "<=" || op == ">=";
+        return cmp || logic ? BOOL : valueOf(lt.err() ? rt : lt);
+    }
     if (lt.err() || rt.err()) return ERR;
     if (lt.k == TK::RawPtr || rt.k == TK::RawPtr) {  // p + n, p - n, p - q, p == q
         bool cmp = op == "==" || op == "!=";
@@ -1630,7 +1712,10 @@ Type Sema::ifE(Expr* e, const Type* want) {
     // En init, una arena cargada en una sola rama no cuenta como cargada después del if.
     std::set<Arena*> before = initLoaded;
     pendingAllow = allow;
-    Type t1 = ex(e->a[1].get(), want);
+    // if c { [] } else { xs }: sin tipo esperado, la rama vacía toma el de la otra.
+    bool late = e->a.size() == 3 && pureEmpty(e->a[1].get()) && !pureEmpty(e->a[2].get()) &&
+                !(want && want->base().k == TK::Slice);
+    Type t1 = late ? ERR : ex(e->a[1].get(), want);
     std::set<Arena*> after1 = initLoaded;
     initLoaded = before;
     if (e->a.size() < 3) {
@@ -1639,7 +1724,13 @@ Type Sema::ifE(Expr* e, const Type* want) {
         return VOID;
     }
     pendingAllow = allow;
-    Type t2 = ex(e->a[2].get(), want ? want : (t1.numeric() ? &t1 : nullptr));
+    Type v1 = valueOf(t1);
+    Type t2 = ex(e->a[2].get(), want ? want : (t1.numeric() || v1.k == TK::Slice ? &v1 : nullptr));
+    if (late) {
+        Type v2 = valueOf(t2);
+        pendingAllow = allow;
+        t1 = ex(e->a[1].get(), v2.k == TK::Slice ? &v2 : nullptr);
+    }
     std::set<Arena*> both;
     for (Arena* a : initLoaded)
         if (after1.count(a)) both.insert(a);
@@ -1648,6 +1739,7 @@ Type Sema::ifE(Expr* e, const Type* want) {
     if (isNever(e->a[1].get()) && !t2.isVoid()) t1 = t2;
     if (isNever(e->a[2].get()) && !t1.isVoid()) t2 = t1;
     if (t1.isVoid() || t2.isVoid()) return VOID;
+    if (speculating && t1.err() != t2.err()) return t1.err() ? t2 : t1;
     if (t1.err() || t2.err()) return ERR;
     if (t1 != t2) {
         if (t1.base() == t2.base()) {
@@ -1680,6 +1772,7 @@ Type Sema::matchE(Expr* e, const Type* want) {
     Type res;
     std::set<Arena*> before = initLoaded, common;
     bool firstArm = true;
+    std::vector<size_t> later;  // casos [] o [:] sin tipo esperado: se revisan al final con el de los demás
     for (size_t i = 0; i < e->pats.size(); i++) {
         Pattern& pt = e->pats[i];
         if (hasElse) diag.error(pt.loc, M("este caso nunca se usa: else ya cubre todo"), M("pon else al final"));
@@ -1764,15 +1857,18 @@ Type Sema::matchE(Expr* e, const Type* want) {
         }
         initLoaded = before;
         pendingAllow = allow;
-        Type at = ex(e->a[i + 1].get(), want ? want : (have && res.numeric() ? &res : nullptr));
+        Type guide = valueOf(res);
+        bool guided = have && (res.numeric() || guide.k == TK::Slice);
+        if (!want && !guided && pureEmpty(e->a[i + 1].get())) later.push_back(i);
+        Type at = later.size() && later.back() == i ? ERR : ex(e->a[i + 1].get(), want ? want : guided ? &guide : nullptr);
         C().scopes.pop_back();
         if (firstArm) common = initLoaded;
         else
             for (auto it = common.begin(); it != common.end();) it = initLoaded.count(*it) ? std::next(it) : common.erase(it);
         firstArm = false;
-        if (isNever(e->a[i + 1].get())) continue;
+        if (isNever(e->a[i + 1].get()) || (later.size() && later.back() == i)) continue;
         if (at.err()) {
-            bad = true;
+            if (!speculating) bad = true;
             continue;
         }
         if (!have) {
@@ -1787,6 +1883,19 @@ Type Sema::matchE(Expr* e, const Type* want) {
             } else {
                 res = VOID;
             }
+        }
+    }
+    for (size_t i : later) {
+        Type guide = valueOf(res);
+        Type at = ex(e->a[i + 1].get(), have && guide.k == TK::Slice ? &guide : nullptr);
+        if (at.err()) bad = true;
+        else if (!have) {
+            res = at;
+            have = true;
+        } else if (at != res) {
+            diag.error(e->a[i + 1]->loc, M("los casos del match producen tipos distintos: ") + typeName(res) + M(" y ") +
+                                              typeName(at));
+            bad = true;
         }
     }
     initLoaded = firstArm ? before : common;
@@ -1852,6 +1961,7 @@ Type Sema::elseE(Expr* e, const Type* want) {
     Type T = lt.err() ? ERR : lt.base();
     pendingAllow = allow;
     Type rt = ex(R, lt.err() ? nullptr : &T);
+    if (speculating && lt.err() && !rt.err()) return rt.base();  // acc[k] else 0
     if (lt.err() || rt.err()) return ERR;
     if (rt.fallible && rt.base() == T) return lt;  // a else b, donde b también puede fallar
     if (!isNever(R) && !assignable(rt, T)) {
@@ -2040,7 +2150,7 @@ Type Sema::call(Expr* e, const Type* want) {
         // Un extern fn propio con el nombre de un builtin (extern fn exp de libm, de
         // antes de que exp fuera builtin) tiene prioridad.
         auto x = fns.find(k);
-        if (x == fns.end() || !x->second->isExtern) return builtin(e);
+        if (x == fns.end() || !x->second->isExtern) return builtin(e, want);
     }
     auto it = fns.find(k);
     if (it == fns.end()) {
@@ -2253,18 +2363,18 @@ Type Sema::fnArg(Expr* f, const std::vector<Type>& params, const std::string& wh
     return ERR;
 }
 
-Type Sema::builtin(Expr* e) {
+Type Sema::builtin(Expr* e, const Type* want) {
     auto& A = e->a;
     const std::string& n = e->s;
     Loc l = e->loc;
     auto arity = [&](size_t lo, size_t hi) {
         if (A.size() >= lo && A.size() <= hi) return true;
-        std::string want = lo == hi ? plural(lo, M("argumento"), M("argumentos"))
+        std::string need = lo == hi ? plural(lo, M("argumento"), M("argumentos"))
                                     : M("entre ") + std::to_string(lo) + M(" y ") + std::to_string(hi) + M(" argumentos");
         std::string hint;
         if (n == "map" || n == "filter" || n == "sum" || n == "count" || n == "fold")
             hint = M("con |> el valor de la izquierda es el primer argumento: xs |> ") + n + "(...)";
-        diag.error(l, "'" + n + M("' recibe ") + want + M(", pero le pasaste ") + std::to_string(A.size()), hint);
+        diag.error(l, "'" + n + M("' recibe ") + need + M(", pero le pasaste ") + std::to_string(A.size()), hint);
         return false;
     };
 
@@ -2726,7 +2836,22 @@ Type Sema::builtin(Expr* e) {
     if (n == "fold") {
         if (!arity(3, 3)) return ERR;
         Type s = asStream(A[0].get(), n);
-        Type init = ex(A[1].get());
+        Type init;
+        if (pureEmpty(A[1].get())) {  // fold([], ...): el tipo sale del contexto o de la función
+            bool isM = emptyIsMap(A[1].get());
+            int errs = diag.errors;
+            Type g = want && want->base().k == TK::Slice && isMap(want->base()) == isM ? want->base() : s.err() ? ERR : guessAcc(isM ? 1 : 0, A[2].get(), elems(s));
+            if (g.err() && diag.errors > errs) return ERR;
+            if (g.err() && !s.err()) {
+                diag.error(A[1]->loc, isM ? M("no puedo saber de qué tipo es este diccionario vacío")
+                                              : M("no puedo saber de qué tipo es este slice vacío"),
+                           isM ? M("anota el tipo, por ejemplo: let m: [string: int] = [:]")
+                                   : M("anota el tipo, por ejemplo: let xs: []int = []"));
+                return ERR;
+            }
+            init = ex(A[1].get(), g.err() ? nullptr : &g);
+        } else init = ex(A[1].get());
+        if (speculating && init.err() && !s.err()) return guessAcc(2, A[2].get(), elems(s));  // fold(acc, ...) en la prueba
         if (s.err() || init.err()) return ERR;
         if (!init.element() && init.k != TK::Slice) {  // un slice o un diccionario también
             diag.error(A[1]->loc, M("el valor inicial de fold debe ser int, float, bool, string, un struct o un slice"));
@@ -2743,6 +2868,56 @@ Type Sema::builtin(Expr* e) {
         return init;
     }
     return ERR;
+}
+
+// fold([], (acc, x) => acc + [x]): revisa una copia de la función con acc como
+// comodín (ERR) y los avisos callados. Sirve el tipo que da la función o el que el
+// contexto le pide a acc (un parámetro, un let anotado...).
+Type Sema::guessAcc(int kind, Expr* f, const std::vector<Type>& elemTs) {
+    auto fits = [&](const Type& t) { return t.k == TK::Slice && (kind == 2 || isMap(t) == (kind == 1)); };
+    if (f->k == EK::Name && f->qual.empty()) {  // fold([], junta) con junta un parámetro fn
+        if (Param* fp = fnParam(f->s))
+            return !fp->sigParams.empty() && fits(fp->sigParams[0]) ? fp->sigParams[0] : ERR;
+    }
+    if (f->k == EK::Name) {  // una fn con nombre: su primer parámetro
+        auto it = fns.find(key(f->s, f->qual, f->loc));
+        if (it == fns.end() || it->second->isGeneric() || it->second->params.empty()) return ERR;
+        Type t = it->second->params[0].ty;
+        return fits(t) ? t : ERR;
+    }
+    if (f->k != EK::Lambda || f->params.size() != elemTs.size() + 1 || ctxs.empty()) return ERR;
+    ExprP body = cloneExpr(f->a[0].get());
+    std::string savedName = holeName;
+    int savedKind = holeKind;
+    Type savedHint = holeHint;
+    holeName = f->params[0];
+    holeKind = kind;
+    holeHint = ERR;
+    std::vector<Diagnostics::Record> quiet;
+    auto* savedSink = diag.sink;
+    int errs = diag.errors, warns = diag.warnings;
+    auto savedLoaded = initLoaded;
+    diag.sink = &quiet;
+    speculating++;
+    C().scopes.emplace_back();
+    C().scopes.back()[f->params[0]] = ERR;
+    for (size_t i = 0; i < elemTs.size(); i++) C().scopes.back()[f->params[i + 1]] = elemTs[i];
+    Type t = valueOf(ex(body.get()));
+    C().scopes.pop_back();
+    speculating--;
+    diag.sink = savedSink;
+    diag.errors = errs;
+    diag.warnings = warns;
+    initLoaded = savedLoaded;
+    Type r = holeFits(t) ? t : holeHint;
+    // Sin tipo, los errores de la prueba suelen ser los de verdad (acc + [x * 1.5]): se muestran.
+    if (r.err())
+        for (auto& q : quiet)
+            if (q.isErr) diag.report(true, q.loc, q.msg, q.hint);
+    holeName = savedName;
+    holeKind = savedKind;
+    holeHint = savedHint;
+    return r;
 }
 
 // ---------------------------------------------------------------- instrucciones

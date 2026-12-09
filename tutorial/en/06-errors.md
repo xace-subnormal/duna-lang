@@ -184,8 +184,9 @@ init {
 ["bread: 4", "milk: 2"]
 ```
 
-An empty dictionary is written `[:]`, and since it has no elements to infer the
-type from, it has to be annotated: `let m: [string: int] = [:]`. Keys can be `int`
+An empty dictionary is written `[:]`, and like `[]`, it takes its type from the
+context (`fold([:], (m, w) => m with [w: 1])` builds a `[string: int]` if `w` is
+a `string`); if nothing tells, annotate it: `let m: [string: int] = [:]`. Keys can be `int`
 or `string` (or tuples of them, chapter 5); values, of any type, even structs.
 
 ## Exercises
