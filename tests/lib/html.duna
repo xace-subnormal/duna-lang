@@ -1,0 +1,15 @@
+// lib/html: escape. Los valores esperados son los de html.escape de Python.
+use html
+
+init {
+    print(html.escape(""))
+    print(html.escape("sin nada raro, ñandú 🦩"))
+    print(html.escape("<script>alert('hola & \"adiós\"')</script>"))
+    print(html.escape("&amp; ya escapado"))
+    print(html.escape("a<b>c&d\"e'f"))
+    let n = 100000
+    let largo = html.escape(text_repeat("<&>", n))
+    print(len(largo) == n * 13, largo[:13])
+}
+
+fn text_repeat(s: string, n: int) string = join(range(n) |> map(_ => s), "")

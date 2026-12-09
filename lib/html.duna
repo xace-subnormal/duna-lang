@@ -1,0 +1,7 @@
+// Biblioteca estándar de Duna: html.  Uso: use html
+// escape vuelve un texto seguro para ponerlo dentro de HTML, como contenido o como
+// valor de un atributo entre comillas (simples o dobles): cambia & < > " ' por sus
+// entidades. & va primero, para no volver a escapar las entidades que agrega.
+
+fn escape(s: string) string =
+    replace(replace(replace(replace(replace(s, "&", "&amp;"), "<", "&lt;"), ">", "&gt;"), "\"", "&quot;"), "'", "&#x27;")

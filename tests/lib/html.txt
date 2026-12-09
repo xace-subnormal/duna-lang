@@ -1,0 +1,6 @@
+
+sin nada raro, ñandú 🦩
+&lt;script&gt;alert(&#x27;hola &amp; &quot;adiós&quot;&#x27;)&lt;/script&gt;
+&amp;amp; ya escapado
+a&lt;b&gt;c&amp;d&quot;e&#x27;f
+true &lt;&amp;&gt;
