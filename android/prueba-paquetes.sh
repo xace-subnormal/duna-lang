@@ -68,6 +68,28 @@ out=$(java sync 2>&1) || falla "sync del IDE con el lock de dunac" "$out"
 out=$(java remove ejemplo.com/beto/util 2>&1) || falla "remove" "$out"
 [ "$out" = "ejemplo.com/beto/util v0.2.0 -> v0.1.0" ] || falla "remove: salida" "$out"
 
+# Versiones mayores: otro v1.0.0 pide util v1.0.0 y saludo pide util v0.1.0. Sin
+# elegir en duna.toml es un error; elegida, un aviso. Lo mismo que dunac.
+echo 'fn doble(x: int) int = x + x' > "$u/util.duna"
+publicar ejemplo.com/beto/util v1.0.0
+o="$t/repos/ejemplo.com/caro/otro"
+mkdir -p "$o" && git init -q "$o"
+printf '[package]\nname = "otro"\n\n[deps]\n"ejemplo.com/beto/util" = "v1.0.0"\n' > "$o/duna.toml"
+echo 'fn nada() int = 0' > "$o/otro.duna"
+publicar ejemplo.com/caro/otro v1.0.0
+out=$(java add ejemplo.com/caro/otro@v1.0.0 2>&1) && falla "mayores: debió fallar" "$out"
+case "$out" in *"different major versions are required of ejemplo.com/beto/util"*"v0.1.0 is required by ejemplo.com/ana/saludo@v1.0.0"*"v1.0.0 is required by ejemplo.com/caro/otro@v1.0.0"*) ;;
+    *) falla "mayores: mensaje" "$out" ;; esac
+java add ejemplo.com/beto/util@v1.0.0 > /dev/null 2>&1 || falla "mayores: elegir util"
+out=$(java add ejemplo.com/caro/otro@v1.0.0 2>&1) || falla "mayores: con util elegido" "$out"
+case "$out" in *"warning: ejemplo.com/beto/util stays at major version v1"*"v0.1.0 is required by ejemplo.com/ana/saludo@v1.0.0"*"+ ejemplo.com/caro/otro v1.0.0"*) ;;
+    *) falla "mayores: aviso" "$out" ;; esac
+out=$(DUNA_CACHE="$t/cache-dunac" DUNA_REPOS="file://$t/repos" "$DUNAC" pkg sync 2>&1) || falla "mayores: dunac sync" "$out"
+case "$out" in *"stays at major version v1"*) ;; *) falla "mayores: aviso de dunac" "$out" ;; esac
+java remove ejemplo.com/caro/otro > /dev/null 2>&1 || falla "mayores: quitar otro"
+out=$(java remove ejemplo.com/beto/util 2>&1) || falla "mayores: quitar util" "$out"
+[ "$out" = "ejemplo.com/beto/util v1.0.0 -> v0.1.0 (another major version: it may not be compatible)" ] || falla "mayores: vuelta" "$out"
+
 # Un tarball distinto del lock: el IDE no lo usa.
 rm -rf "$t/cache-ide"
 echo 'fn otra() int = 2' >> "$s/saludo.duna"

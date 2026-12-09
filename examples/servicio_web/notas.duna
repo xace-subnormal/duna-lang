@@ -53,55 +53,53 @@ fn listo(r: Resultado, estado: int, cuerpo: string) Resultado =
 // El índice de la nota con ese id, o -1.
 fn buscar(ns: []Nota, id: int) int = range(len(ns)) |> fold(-1, (a, i) => if ns[i].id == id { i } else { a })
 
+// Las rutas, en el formato de http.router: "MÉTODO patrón".
+fn rutas() []string = [
+    "GET /salud",              // estado del servicio
+    "GET /notas",              // todas, o las que cumplen el filtro (?q=&hecha=)
+    "POST /notas",             // crea una (201)
+    "GET /notas/:id",          // una
+    "PUT /notas/:id",          // cambia los campos que vengan
+    "DELETE /notas/:id",       // la borra (204)
+    "POST /apagar"             // contesta y apaga el servidor
+]
+
 // Atiende una petición: qué contestar y cómo quedan las notas.
-//   GET    /salud              estado del servicio
-//   GET    /notas[?q=&hecha=]  todas, o las que cumplen el filtro
-//   POST   /notas              crea una (201)
-//   GET    /notas/:id          una
-//   PUT    /notas/:id          cambia los campos que vengan
-//   DELETE /notas/:id          la borra (204)
-//   POST   /apagar             contesta y apaga el servidor
 fn atender(notas: []Nota, siguiente: int, metodo: string, ruta: string, consulta: string, cuerpo: string) Resultado = {
     let r = Resultado(estado: 200, cuerpo: "", notas: notas, siguiente: siguiente, apagar: false)
-    let una = http.route("/notas/:id", ruta) else [:]
-    if ruta == "/salud" {
-        if metodo != "GET" { listo(r, 405, error_json("usa GET")) }
-            else { listo(r, 200, json.format(json.Obj(["ok": json.Bool(true), "notas": json.Int(len(notas))]))) }
-    } else if ruta == "/notas" {
-        if metodo == "GET" {
-            listo(r, 200, lista_json(filtrar(notas, consulta)))
-        } else if metodo == "POST" {
-            let n = leer_nota(cuerpo, Nota(id: siguiente, titulo: "", texto: "", hecha: false)) else Nota(id: -1, titulo: "", texto: "", hecha: false)
-            if n.id < 0 {
-                listo(r, 400, error_json("nota inválida: hace falta un objeto JSON con \"titulo\""))
-            } else {
-                Resultado(estado: 201, cuerpo: json.format(nota_json(n)), notas: notas + [n], siguiente: siguiente + 1, apagar: false)
-            }
-        } else {
-            listo(r, 405, error_json("usa GET o POST"))
-        }
-    } else if contains(una, "id") {
-        let id = int(una["id"] else "") else -1
-        let i = buscar(notas, id)
-        if i < 0 {
-            listo(r, 404, error_json("no hay una nota {una["id"] else ""}"))
-        } else if metodo == "GET" {
-            listo(r, 200, json.format(nota_json(notas[i])))
-        } else if metodo == "PUT" {
-            let n = leer_nota(cuerpo, notas[i]) else Nota(id: -1, titulo: "", texto: "", hecha: false)
-            if n.id < 0 {
-                listo(r, 400, error_json("nota inválida"))
-            } else {
-                Resultado(estado: 200, cuerpo: json.format(nota_json(n)), notas: notas |> map(x => if x.id == id { n } else { x }), siguiente: siguiente, apagar: false)
-            }
-        } else if metodo == "DELETE" {
-            Resultado(estado: 204, cuerpo: "", notas: notas |> filter(x => x.id != id), siguiente: siguiente, apagar: false)
-        } else {
-            listo(r, 405, error_json("usa GET, PUT o DELETE"))
-        }
-    } else if ruta == "/apagar" and metodo == "POST" {
-        Resultado(estado: 200, cuerpo: json.format(json.Obj(["adios": json.Bool(true)])), notas: notas, siguiente: siguiente, apagar: true)
-    } else {
+    let e = http.router(rutas(), metodo, ruta)
+    let id = int(e.params["id"] else "") else -1
+    let i = buscar(notas, id)
+    if e.status == 404 {
         listo(r, 404, error_json("no existe la ruta {ruta}"))
+    } else if e.status == 405 {
+        listo(r, 405, error_json("usa {e.allow}"))
+    } else if contains(e.params, "id") and i < 0 {
+        listo(r, 404, error_json("no hay una nota {e.params["id"] else ""}"))
+    } else {
+        match e.route {
+            "GET /salud" => listo(r, 200, json.format(json.Obj(["ok": json.Bool(true), "notas": json.Int(len(notas))])))
+            "GET /notas" => listo(r, 200, lista_json(filtrar(notas, consulta)))
+            "POST /notas" => {
+                let n = leer_nota(cuerpo, Nota(id: siguiente, titulo: "", texto: "", hecha: false)) else Nota(id: -1, titulo: "", texto: "", hecha: false)
+                if n.id < 0 {
+                    listo(r, 400, error_json("nota inválida: hace falta un objeto JSON con \"titulo\""))
+                } else {
+                    Resultado(estado: 201, cuerpo: json.format(nota_json(n)), notas: notas + [n], siguiente: siguiente + 1, apagar: false)
+                }
+            }
+            "GET /notas/:id" => listo(r, 200, json.format(nota_json(notas[i])))
+            "PUT /notas/:id" => {
+                let n = leer_nota(cuerpo, notas[i]) else Nota(id: -1, titulo: "", texto: "", hecha: false)
+                if n.id < 0 {
+                    listo(r, 400, error_json("nota inválida"))
+                } else {
+                    Resultado(estado: 200, cuerpo: json.format(nota_json(n)), notas: notas |> map(x => if x.id == id { n } else { x }), siguiente: siguiente, apagar: false)
+                }
+            }
+            "DELETE /notas/:id" => Resultado(estado: 204, cuerpo: "", notas: notas |> filter(x => x.id != id), siguiente: siguiente, apagar: false)
+            "POST /apagar" => Resultado(estado: 200, cuerpo: json.format(json.Obj(["adios": json.Bool(true)])), notas: notas, siguiente: siguiente, apagar: true)
+            else => listo(r, 500, error_json("ruta sin atender: {e.route}"))
+        }
     }
 }

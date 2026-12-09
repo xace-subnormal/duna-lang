@@ -1,4 +1,4 @@
-// lib/http.duna: url_encode, url_decode, form_decode, query, status_text y route.
+// lib/http.duna: url_encode, url_decode, form_decode, query, status_text, route y router.
 use http
 
 init {
@@ -10,4 +10,14 @@ init {
     print(http.route("/a/:x/b/:y", "/a/1/b/dos") else ["?": "?"])
     print(http.route("/usuarios/:id", "/usuarios") else ["no": "coincide"], http.route("/u/:id", "/u/") else ["vacío": "no"])
     print(http.route("/", "/") else ["?": "?"], http.route("/x", "/y") else ["no": "coincide"])
+    print(http.route("/archivos/*resto", "/archivos/a/b.txt") else ["?": "?"], http.route("/archivos/*resto", "/archivos") else ["?": "?"])
+    print(http.route("/archivos/*resto", "/otros/a") else ["no": "coincide"])
+
+    // router: la primera ruta que calza y acepta el método; 405 con allow; 404.
+    let rs = ["GET /notas", "POST /notas", "GET /notas/nueva", "GET /notas/:id", "DELETE /notas/:id", "/eco/*resto"]
+    print(http.router(rs, "GET", "/notas/7"))
+    print(http.router(rs, "GET", "/notas/nueva").route, http.router(rs, "HEAD", "/notas").route)
+    print(http.router(rs, "PUT", "/notas/7"))
+    print(http.router(rs, "GET", "/nada"))
+    print(http.router(rs, "PATCH", "/eco/a/b").params, http.router([], "GET", "/").status)
 }

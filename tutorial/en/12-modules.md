@@ -198,21 +198,25 @@ version = "v0.1.0"
 `dunac pkg add` downloads the package only once, to a folder shared by all your
 projects, and writes down in **`duna.lock`** the exact version and a fingerprint
 of its files. If somebody changed that version later (by moving the tag, for
-example), the fingerprint would no longer match and `dunac` wouldn't use it.
-Compiling downloads nothing: if another computer is missing a package,
-`dunac pkg sync` downloads it.
+example), the fingerprint would no longer match and `dunac pkg` wouldn't use it.
+Compiling neither downloads anything nor checks the fingerprints: if another
+computer is missing a package, `dunac pkg sync` downloads it, and
+`dunac pkg verify` checks that nobody touched the files in the shared folder.
 
 | Command | Does |
 |---|---|
 | `dunac pkg add path@v1.2.3` | adds a given version |
 | `dunac pkg update` | moves packages to their latest version, without jumping from `v1` to `v2` |
 | `dunac pkg remove path` | removes it |
-| `dunac pkg list` | shows the packages, also those your packages ask for |
+| `dunac pkg list` | shows the packages, also those your packages ask for and the `[replace]` ones |
 | `dunac pkg vendor` | copies the packages into `vendor/`, inside the project |
 
 A package can also use other packages. If two ask for different versions of the
 same one, the higher one is used: a new version of the same series (`v1.x`) has to
-keep working for whoever asked for an older one.
+keep working for whoever asked for an older one. If they ask for different series
+(`v1` and `v2`), they are not mixed without a warning: it is an error until you
+choose one with `dunac pkg add path@v2.0.0`, and then `dunac pkg` warns you which
+package asked for the other one.
 
 To publish your own package: a repository with a `duna.toml` whose `name` says the
 name of the module, a file `<name>.duna` with what is used, and a tag `v1.0.0`. In

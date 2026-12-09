@@ -6,3 +6,10 @@ dos tres+ ["a": "2", "b": "dos tres", "c": "", "ñ": "ñ"]
 ["x": "1", "y": "dos"]
 ["no": "coincide"] ["vacío": "no"]
 [:] ["no": "coincide"]
+["resto": "a/b.txt"] ["resto": ""]
+["no": "coincide"]
+http.Routed(status: 200, route: "GET /notas/:id", params: ["id": "7"], allow: "")
+GET /notas/nueva GET /notas
+http.Routed(status: 405, route: "", params: [:], allow: "GET, DELETE")
+http.Routed(status: 404, route: "", params: [:], allow: "")
+["resto": "a/b"] 404

@@ -198,21 +198,25 @@ version = "v0.1.0"
 `dunac pkg add` baja el paquete una sola vez a una carpeta compartida por todos
 tus proyectos, y anota en **`duna.lock`** la versión exacta y una huella de sus
 archivos. Si alguien cambiara esa versión después (moviendo el tag, por
-ejemplo), la huella ya no coincidiría y `dunac` no la usaría. Compilar no
-descarga nada: si a otra computadora le falta un paquete, `dunac pkg sync` lo
-baja.
+ejemplo), la huella ya no coincidiría y `dunac pkg` no la usaría. Compilar no
+descarga nada ni revisa las huellas: si a otra computadora le falta un paquete,
+`dunac pkg sync` lo baja, y `dunac pkg verify` revisa que nadie haya tocado los
+archivos de la carpeta compartida.
 
 | Comando | Hace |
 |---|---|
 | `dunac pkg add ruta@v1.2.3` | agrega una versión dada |
 | `dunac pkg update` | sube los paquetes a su última versión, sin saltar de `v1` a `v2` |
 | `dunac pkg remove ruta` | lo quita |
-| `dunac pkg list` | muestra los paquetes, también los que piden tus paquetes |
+| `dunac pkg list` | muestra los paquetes, también los que piden tus paquetes y los de `[replace]` |
 | `dunac pkg vendor` | copia los paquetes en `vendor/`, dentro del proyecto |
 
 Un paquete también puede usar otros paquetes. Si dos piden versiones distintas
 del mismo, se usa la mayor: una versión nueva de la misma serie (`v1.x`) tiene
-que seguir sirviendo a quien pedía una más vieja.
+que seguir sirviendo a quien pedía una más vieja. Si piden series distintas
+(`v1` y `v2`), no se mezclan sin aviso: es un error hasta que elijas una con
+`dunac pkg add ruta@v2.0.0`, y entonces `dunac pkg` te avisa a qué paquete le
+pidieron la otra.
 
 Para publicar tu propio paquete: un repositorio con un `duna.toml` cuyo `name`
 diga el nombre del módulo, un archivo `<name>.duna` con lo que se usa, y un tag

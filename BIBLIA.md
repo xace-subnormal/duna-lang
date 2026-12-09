@@ -305,10 +305,25 @@ de desarrollo), se enlaza con esa.
 Cada versión de `[deps]` es la **mínima** que se pide: de cada paquete (también
 de los que piden los paquetes) se elige la mayor de las versiones pedidas, como
 en Go. Lo elegido queda en `duna.lock`, con el hash de los archivos de cada
-paquete: si una versión cambia (un tag movido o un archivo tocado en la caché),
-`dunac` lo detecta y no la usa. Los paquetes se descargan una sola vez en la
-caché (`DUNA_CACHE`, o `~/.cache/duna/pkg`), compartida entre proyectos; compilar
-no descarga nada.
+paquete. Los paquetes se descargan una sola vez en la caché (`DUNA_CACHE`, o
+`~/.cache/duna/pkg`), compartida entre proyectos; compilar no descarga nada.
+
+El hash se comprueba en los comandos de `dunac pkg` que eligen versiones (`add`,
+`remove`, `update`, `sync` y `vendor`): una versión que cambió (un tag movido, o un
+archivo tocado en la caché) da un error y no se usa. `dunac pkg verify` compara
+toda la caché (y `vendor/`) con `duna.lock`. **Compilar no recalcula los hashes**:
+usa lo que haya en la caché, así que un archivo cambiado ahí a mano se compila
+hasta que un `dunac pkg` lo note.
+
+**Versiones mayores.** `v1` y `v2` de un paquete no son compatibles (un cambio de
+mayor puede romper a quien lo usa), y en un programa hay una sola copia de cada
+paquete. Por eso no se mezclan sin aviso: si dos paquetes piden mayores distintas
+del mismo (`util` `v0.1.0` y `v1.0.0`), es un error que dice quién pide cuál. Lo
+resuelve el proyecto eligiendo una en su `[deps]` (`dunac pkg add
+ejemplo.com/beto/util@v1.0.0`): se usa la mayor versión pedida de esa serie y cada
+`dunac pkg` avisa a qué paquetes les pidieron otra, que quizá no compilen. Pasar
+un paquete del proyecto a otra mayor también se marca (`v1.0.0 -> v2.0.0 (otra
+versión mayor...)`). Con `[replace]` se usa la copia local y no se comprueba.
 
 | Comando | Qué hace |
 |---|---|
@@ -317,7 +332,7 @@ no descarga nada.
 | `dunac pkg remove <ruta>` | lo quita |
 | `dunac pkg update [ruta...]` | sube a la última versión de la misma mayor (`v1.x`, no `v2`) |
 | `dunac pkg sync` | descarga lo que falta y rehace `duna.lock` (tras editar `duna.toml` a mano) |
-| `dunac pkg list` | los paquetes elegidos, con los indirectos marcados |
+| `dunac pkg list` | los paquetes elegidos, con los indirectos marcados, y los de `[replace]` con su carpeta (`ruta v1.2.0 => ../json`; marca si no se usa o si la carpeta no existe) |
 | `dunac pkg verify` | compara los archivos de la caché con `duna.lock` |
 | `dunac pkg vendor` | copia los paquetes en `vendor/`, dentro del proyecto: se compila con ellos, sin la caché ni la red (así viajan en un zip, como al IDE de Android) |
 
@@ -336,7 +351,7 @@ Descarga con `git` (`https://<ruta>`; `DUNA_REPOS` cambia la base, por ejemplo
 | `random` | números al azar con semilla (PCG32): ver [Biblioteca estándar](#biblioteca-estándar) |
 | `time` | fechas y calendario en UTC: ver [Biblioteca estándar](#biblioteca-estándar) |
 | `html` | `escape(s)`: cambia `& < > " '` por `&amp; &lt; &gt; &quot; &#x27;`, para poner un texto dentro de HTML (como contenido o en un atributo entre comillas). Da lo mismo que `html.escape` de Python |
-| `http` | lo puro de HTTP: `url_encode`, `url_decode`, `form_decode` (con `+` como espacio), `query` (`"a=1&b=2"` a `["a": "1", "b": "2"]`), `status_text(404)` y `route("/usuarios/:id", ruta)` (`!["id": "7"]`, o un error si no coincide). Ver [HTTP](#http) |
+| `http` | lo puro de HTTP: `url_encode`, `url_decode`, `form_decode` (con `+` como espacio), `query` (`"a=1&b=2"` a `["a": "1", "b": "2"]`), `status_text(404)`, `route("/usuarios/:id", ruta)` (`!["id": "7"]`, o un error si no coincide; `*resto` al final toma el resto) y `router(rutas, método, ruta)` (qué ruta de una lista coincidió, con sus parámetros, o 404/405). Ver [HTTP](#http) |
 | `path` | rutas, sin tocar el disco: `join` (`path.join("datos", "a.txt")` es `"datos/a.txt"`; si la segunda es absoluta, gana), `join_all`, `base` (`"a.txt"`), `dir` (`"datos"`, o `"."` si no hay carpeta), `ext` (`".txt"`, con el punto; `".bashrc"` no tiene), `stem` (`"a"`), `is_abs`. Une con `/` y acepta `\` al leer |
 
 **Constantes:** `const nombre = valor` o `const nombre: tipo = valor`, fuera de
@@ -1398,6 +1413,49 @@ init {
     start api
 }
 ```
+
+**Enrutador.** Con varias rutas, `http.router(rutas, método, ruta)` dice cuál
+coincidió y con qué parámetros. Cada ruta es `"MÉTODO patrón"` (o solo el patrón,
+para cualquier método); gana la primera de la lista que calza con el camino (como
+`route`: `:id` toma un segmento, `*resto` al final toma lo que queda, con sus `/`)
+y acepta el método (`HEAD` usa las rutas `GET`). Devuelve un
+`http.Routed { status: int, route: string, params: [string: string], allow: string }`:
+
+- `status` 200: `route` es la ruta que coincidió, tal como está en la lista (sirve
+  para un `match`), y `params` sus parámetros.
+- `status` 404: ninguna ruta tiene ese camino.
+- `status` 405: alguna lo tiene, pero con otro método; `allow` dice cuáles sirven
+  (`"GET, DELETE"`), para la cabecera `Allow`.
+
+```
+use http
+
+fn rutas() []string = ["GET /usuarios", "GET /usuarios/:id", "DELETE /usuarios/:id", "GET /archivos/*resto"]
+
+process api
+    on each(Request)
+    read Request
+= {
+    let r = Request
+    let e = http.router(rutas(), r.method, r.path)
+    let cuerpo = match e.route {
+        "GET /usuarios" => "todos"
+        "GET /usuarios/:id" => "usuario {e.params["id"] else ""}"
+        "DELETE /usuarios/:id" => "borrado {e.params["id"] else ""}"
+        "GET /archivos/*resto" => "archivo {e.params["resto"] else ""}"
+        else => http.status_text(e.status)
+    }
+    let cabeceras: [string: string] = if e.status == 405 { ["allow": e.allow] } else { [:] }
+    respond(r.id, e.status, cabeceras, cuerpo)
+}
+
+init {
+    http_listen(8080)
+    start api
+}
+```
+
+`examples/servicio_web/notas.duna` atiende así todas sus rutas.
 
 **Cliente.** `http_get(url)`, `http_post(url, tipo, cuerpo)` y
 `http_request(método, url, cabeceras, cuerpo)` devuelven `!HttpResponse { status: int,

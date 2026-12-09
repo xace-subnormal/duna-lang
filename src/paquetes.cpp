@@ -519,28 +519,36 @@ std::string replaceDir(const Project& p, const std::string& path) {
 // La selección de versión mínima de Go: recorre lo que piden el proyecto y cada
 // versión alcanzada, y de cada paquete se queda con la mayor. Descarga lo que
 // falte y arma el lock nuevo.
-bool selectVersions(const Project& p, Lock& out, std::string& err) {
-    std::map<std::string, Ver> sel;
+//
+// Versiones mayores: v1 y v2 de un paquete no son compatibles, y en un programa
+// hay una sola copia de cada paquete. Si se piden dos mayores distintas, solo se
+// elige una cuando el proyecto la pide en su [deps] (con un aviso que nombra a quién
+// le cambió); si no, es un error.
+bool selectVersions(const Project& p, Lock& out, std::vector<std::string>& warnings, std::string& err) {
     std::map<std::string, std::string> hashes;  // ruta@versión → hash
     std::set<std::string> seen;
-    std::vector<std::pair<std::string, std::string>> todo(p.man.deps.rbegin(), p.man.deps.rend());
-    std::string from = "duna.toml";
-    std::map<std::string, std::string> who;  // ruta@versión → quién la pidió
+    struct Req {
+        std::string path, ver, from;  // from: "duna.toml" o ruta@versión de quien la pide
+    };
+    std::vector<Req> todo;
+    for (auto it = p.man.deps.rbegin(); it != p.man.deps.rend(); ++it) todo.push_back({it->first, it->second, "duna.toml"});
+    std::map<std::string, std::vector<std::pair<Ver, std::string>>> reqs;  // ruta → (versión, quién)
     while (!todo.empty()) {
-        auto [path, vs] = todo.back();
+        Req r = todo.back();
         todo.pop_back();
-        Ver v = parseVer(vs);
+        const std::string& path = r.path;
+        Ver v = parseVer(r.ver);
         if (!validPath(path)) {
             err = M("ruta de paquete no válida: ") + path;
             return false;
         }
         if (!v.ok()) {
-            err = M("versión no válida para ") + path + ": '" + vs + M("' (se escribe v1.2.3)");
+            err = M("versión no válida para ") + path + ": '" + r.ver + M("' (se escribe v1.2.3)");
             return false;
         }
+        reqs[path].emplace_back(v, r.from);
         std::string key = path + "@" + v.str();
         if (!seen.insert(key).second) continue;
-        if (!sel.count(path) || sel[path] < v) sel[path] = v;
         std::string dir = replaceDir(p, path);
         if (!dir.empty()) {
             std::error_code ec;
@@ -561,8 +569,34 @@ bool selectVersions(const Project& p, Lock& out, std::string& err) {
         if (fs::exists(fs::path(dir) / "duna.toml", ec)) {
             Manifest dm;
             if (!readManifest(fs::path(dir) / "duna.toml", dm, err)) return false;
-            for (auto it = dm.deps.rbegin(); it != dm.deps.rend(); ++it) todo.push_back(*it);
+            for (auto it = dm.deps.rbegin(); it != dm.deps.rend(); ++it) todo.push_back({it->first, it->second, key});
         }
+    }
+    std::map<std::string, Ver> sel;
+    for (auto& [path, rs] : reqs) {
+        std::set<long> majors;
+        for (auto& [v, from] : rs) majors.insert(v.a);
+        long major = rs[0].first.a;
+        if (majors.size() > 1 && replaceDir(p, path).empty()) {  // con [replace] se usa la copia local
+            // Quién pide qué, en orden de versión, sin repetir.
+            std::set<std::pair<Ver, std::string>> who(rs.begin(), rs.end());
+            std::string list;
+            for (auto& [v, from] : who) list += "\n    " + v.str() + M(" la pide ") + from;
+            Ver mine = parseVer(get(p.man.deps, path));
+            if (!mine.ok()) {
+                err = M("se piden versiones mayores distintas de ") + path + M(" (no son compatibles):") + list +
+                      M("\n  elige una en tu [deps], por ejemplo: dunac pkg add ") + path + "@" + who.rbegin()->first.str();
+                return false;
+            }
+            major = mine.a;
+            std::string others;
+            for (auto& [v, from] : who)
+                if (v.a != major) others += "\n    " + v.str() + M(" la pide ") + from;
+            warnings.push_back(M("aviso: ") + path + M(" queda en la versión mayor v") + std::to_string(major) +
+                               M(" (la de duna.toml), pero otros paquetes piden otra; pueden no compilar:") + others);
+        }
+        for (auto& [v, from] : rs)
+            if (v.a == major && (!sel.count(path) || sel[path] < v)) sel[path] = v;
     }
     out.mods.clear();
     for (auto& [path, v] : sel)
@@ -730,7 +764,7 @@ static int usagePkg() {
             "  remove <ruta>          lo quita\n"
             "  update [ruta...]       sube los paquetes a su última versión (de la misma mayor)\n"
             "  sync                   descarga lo que falte y rehace duna.lock\n"
-            "  list                   muestra los paquetes elegidos\n"
+            "  list                   muestra los paquetes elegidos y los [replace]\n"
             "  verify                 comprueba los archivos de la caché contra duna.lock\n"
             "  vendor                 copia los paquetes en vendor/, para compilar sin la caché\n"
             "\n"
@@ -751,12 +785,15 @@ static int fail(const std::string& msg, const std::string& hint = "") {
 static int save(Project& p, bool manifestChanged) {
     Lock nl;
     std::string err;
-    if (!selectVersions(p, nl, err)) return fail(err);
+    std::vector<std::string> warnings;
+    if (!selectVersions(p, nl, warnings, err)) return fail(err);
+    for (auto& w : warnings) fprintf(stderr, "dunac pkg: %s\n", w.c_str());
     for (auto& [path, vh] : nl.mods) {
         auto o = p.lock.mods.find(path);
         if (o == p.lock.mods.end()) printf("  + %s %s\n", path.c_str(), vh.first.c_str());
         else if (o->second.first != vh.first)
-            printf("  %s %s -> %s\n", path.c_str(), o->second.first.c_str(), vh.first.c_str());
+            printf("  %s %s -> %s%s\n", path.c_str(), o->second.first.c_str(), vh.first.c_str(),
+                   parseVer(o->second.first).a != parseVer(vh.first).a ? M(" (otra versión mayor: puede no ser compatible)") : "");
     }
     for (auto& [path, vh] : p.lock.mods)
         if (!nl.mods.count(path)) printf("  - %s %s\n", path.c_str(), vh.first.c_str());
@@ -854,9 +891,34 @@ int command(const std::vector<std::string>& args) {
         return save(p, false);
     }
     if (sub == "list") {
-        for (auto& [path, vh] : p.lock.mods)
-            printf("%s %s%s\n", path.c_str(), vh.first.c_str(), has(p.man.deps, path) ? "" : M(" (indirecto)"));
-        for (auto& [path, d] : p.man.replace) printf("%s => %s (local)\n", path.c_str(), d.c_str());
+        // Los de duna.lock y los de [replace], juntos y en orden: un reemplazado se
+        // muestra con su carpeta (y la versión que reemplaza, si es directo).
+        std::set<std::string> all;
+        for (auto& e : p.lock.mods) all.insert(e.first);
+        for (auto& e : p.man.replace) all.insert(e.first);
+        // Quién pide cada paquete, según los duna.toml que hay en disco (sin red).
+        std::set<std::string> wanted;
+        auto wants = [&](const std::string& dir) {
+            Manifest dm;
+            std::string e;
+            if (fs::exists(fs::path(dir) / "duna.toml", ec) && readManifest(fs::path(dir) / "duna.toml", dm, e))
+                for (auto& d : dm.deps) wanted.insert(d.first);
+        };
+        for (auto& [path, vh] : p.lock.mods) {
+            wants(modDir(path, vh.first));
+            if (p.vendored) wants((fs::path(root) / "vendor" / path).string());
+        }
+        for (auto& e : p.man.replace) wants(replaceDir(p, e.first));
+        for (auto& path : all) {
+            const char* ind = has(p.man.deps, path) ? "" : wanted.count(path) ? M(" (indirecto)") : M(" (no se usa)");
+            if (std::string d = get(p.man.replace, path); !d.empty()) {
+                std::string ver = get(p.man.deps, path);
+                printf("%s%s%s => %s%s%s\n", path.c_str(), ver.empty() ? "" : " ", ver.c_str(), d.c_str(), ind,
+                       fs::is_directory(replaceDir(p, path), ec) ? "" : M(" (no existe la carpeta)"));
+            } else {
+                printf("%s %s%s\n", path.c_str(), p.lock.mods[path].first.c_str(), ind);
+            }
+        }
         return 0;
     }
     if (sub == "vendor") {

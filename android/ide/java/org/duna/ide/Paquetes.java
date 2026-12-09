@@ -112,7 +112,10 @@ public class Paquetes {
             String[] viejo = lock.get(e.getKey());
             if (viejo == null) salida.append("+ ").append(e.getKey()).append(' ').append(e.getValue()[0]).append('\n');
             else if (!viejo[0].equals(e.getValue()[0]))
-                salida.append(e.getKey()).append(' ').append(viejo[0]).append(" -> ").append(e.getValue()[0]).append('\n');
+                salida.append(e.getKey()).append(' ').append(viejo[0]).append(" -> ").append(e.getValue()[0])
+                        .append(version(viejo[0])[0] != version(e.getValue()[0])[0]
+                                ? tr(" (otra versión mayor: puede no ser compatible)", " (another major version: it may not be compatible)") : "")
+                        .append('\n');
         }
         for (Map.Entry<String, String[]> e : lock.entrySet())
             if (!nuevo.containsKey(e.getKey())) salida.append("- ").append(e.getKey()).append(' ').append(e.getValue()[0]).append('\n');
@@ -145,7 +148,8 @@ public class Paquetes {
         Map<String, String> hashes = new HashMap<>();
         Set<String> vistos = new HashSet<>();
         List<String[]> pendientes = new ArrayList<>();
-        for (Map.Entry<String, String> d : m.deps.entrySet()) pendientes.add(new String[] {d.getKey(), d.getValue()});
+        for (Map.Entry<String, String> d : m.deps.entrySet()) pendientes.add(new String[] {d.getKey(), d.getValue(), "duna.toml"});
+        Map<String, List<String[]>> pedidos = new TreeMap<>();  // ruta → (versión, quién la pide)
         while (!pendientes.isEmpty()) {
             String[] x = pendientes.remove(pendientes.size() - 1);
             String ruta = x[0];
@@ -154,8 +158,8 @@ public class Paquetes {
             if (v == null)
                 throw new IOException(tr("versión no válida para ", "invalid version for ") + ruta + ": '" + x[1] + tr("' (se escribe v1.2.3)", "' (it is written v1.2.3)"));
             String clave = ruta + "@" + texto(v);
+            pedidos.computeIfAbsent(ruta, k -> new ArrayList<>()).add(new String[] {texto(v), x[2]});
             if (!vistos.add(clave)) continue;
-            if (!sel.containsKey(ruta) || comparar(sel.get(ruta), v) < 0) sel.put(ruta, v);
             File dir;
             if (m.replace.containsKey(ruta)) {
                 throw new IOException(tr("[replace] no se puede usar en el IDE: ", "[replace] cannot be used in the IDE: ") + ruta);
@@ -168,7 +172,43 @@ public class Paquetes {
             File toml = new File(dir, "duna.toml");
             if (toml.exists()) {
                 Manifiesto dm = leerManifiesto(toml, false);
-                for (Map.Entry<String, String> d : dm.deps.entrySet()) pendientes.add(new String[] {d.getKey(), d.getValue()});
+                for (Map.Entry<String, String> d : dm.deps.entrySet()) pendientes.add(new String[] {d.getKey(), d.getValue(), clave});
+            }
+        }
+        // Versiones mayores (como en paquetes.cpp): si se piden dos distintas, vale la
+        // del duna.toml del proyecto, con un aviso; si no hay una ahí, es un error.
+        for (Map.Entry<String, List<String[]>> e : pedidos.entrySet()) {
+            String ruta = e.getKey();
+            TreeMap<String, String> quien = new TreeMap<>((a, b) -> {  // "versión quién", en orden de versión
+                int c = comparar(version(a.split(" ")[0]), version(b.split(" ")[0]));
+                return c != 0 ? c : a.compareTo(b);
+            });
+            Set<Long> mayores = new HashSet<>();
+            for (String[] r : e.getValue()) {
+                quien.put(r[0] + " " + r[1], r[0]);
+                mayores.add(version(r[0])[0]);
+            }
+            long mayor = version(e.getValue().get(0)[0])[0];
+            if (mayores.size() > 1) {
+                long[] mia = m.deps.containsKey(ruta) ? version(m.deps.get(ruta)) : null;
+                StringBuilder lista = new StringBuilder();
+                for (String q : quien.keySet()) {
+                    String[] vq = q.split(" ", 2);
+                    if (mia == null || version(vq[0])[0] != mia[0])
+                        lista.append("\n    ").append(vq[0]).append(tr(" la pide ", " is required by ")).append(vq[1]);
+                }
+                if (mia == null)
+                    throw new IOException(tr("se piden versiones mayores distintas de ", "different major versions are required of ") + ruta
+                            + tr(" (no son compatibles):", " (they are not compatible):") + lista
+                            + tr("\n  elige una agregándola, por ejemplo: ", "\n  choose one by adding it, for example: ") + ruta + "@" + quien.lastEntry().getValue());
+                mayor = mia[0];
+                salida.append(tr("aviso: ", "warning: ")).append(ruta).append(tr(" queda en la versión mayor v", " stays at major version v")).append(mayor)
+                        .append(tr(" (la de duna.toml), pero otros paquetes piden otra; pueden no compilar:", " (the one in duna.toml), but other packages require another; they may not build:"))
+                        .append(lista).append('\n');
+            }
+            for (String[] r : e.getValue()) {
+                long[] v = version(r[0]);
+                if (v[0] == mayor && (!sel.containsKey(ruta) || comparar(sel.get(ruta), v) < 0)) sel.put(ruta, v);
             }
         }
         Map<String, String[]> r = new TreeMap<>();

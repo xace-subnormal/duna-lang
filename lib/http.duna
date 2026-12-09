@@ -1,6 +1,7 @@
 // Biblioteca estándar de Duna: lo puro de HTTP.  Uso: use http
 // Codificar y decodificar URLs, leer la consulta (lo que va después de '?'), el
-// texto de cada estado y rutas con parámetros ("/usuarios/:id"). Los efectos
+// texto de cada estado y rutas con parámetros ("/usuarios/:id", y router para una
+// lista de rutas). Los efectos
 // (http_listen, respond, http_get...) son funciones incluidas.
 
 private fn es_hex(b: int) bool = (b >= 48 and b <= 57) or (b >= 65 and b <= 70) or (b >= 97 and b <= 102)
@@ -75,19 +76,73 @@ fn status_text(code: int) string = match code {
     else => ""
 }
 
+// ---- rutas
+
+// Si los trozos de una ruta calzan con los de un patrón: los que empiezan con ':'
+// toman un segmento entero (no vacío); uno con '*' al final toma el resto (puede
+// estar vacío); los demás tienen que ser iguales.
+private fn con_resto(ps: []string) bool = len(ps) > 0 and starts_with(ps[len(ps) - 1], "*")
+
+private fn calza(ps: []string, xs: []string) bool = {
+    let fijos = if con_resto(ps) { len(ps) - 1 } else { len(ps) }
+    let largo = if con_resto(ps) { len(xs) >= fijos } else { len(xs) == fijos }
+    largo and (range(fijos) |> filter(i => if starts_with(ps[i], ":") { len(xs[i]) == 0 } else { ps[i] != xs[i] }) |> count) == 0
+}
+
+// Los parámetros de una ruta que calza.
+private fn parametros(ps: []string, xs: []string) [string: string] = {
+    let vacio: [string: string] = [:]
+    let m = range(len(ps)) |> filter(i => starts_with(ps[i], ":")) |> fold(vacio, (m, i) => m with [ps[i][1:]: xs[i]])
+    if con_resto(ps) {
+        let n = len(ps) - 1
+        m with [ps[n][1:]: if len(xs) > n { join(xs[n:], "/") } else { "" }]
+    } else {
+        m
+    }
+}
+
 // route("/usuarios/:id", "/usuarios/7") es ["id": "7"]; si la ruta no coincide con
 // el patrón, es un error: route(p, Request.path) else ... Los trozos con ':' toman
-// un segmento entero (no vacío); los demás tienen que ser iguales.
+// un segmento entero (no vacío); un '*' al final toma el resto, con sus '/'
+// (route("/archivos/*resto", "/archivos/a/b.txt") es ["resto": "a/b.txt"]); los
+// demás tienen que ser iguales.
 fn route(pattern: string, path: string) ![string: string] = {
     let ps = split(pattern, "/")
     let xs = split(path, "/")
-    let malos = if len(ps) != len(xs) { 1 } else {
-        range(len(ps)) |> filter(i => if starts_with(ps[i], ":") { len(xs[i]) == 0 } else { ps[i] != xs[i] }) |> count
-    }
-    let vacio: [string: string] = [:]
-    if malos > 0 {
-        error("'{path}' no coincide con '{pattern}'")
+    if calza(ps, xs) { parametros(ps, xs) } else { error("'{path}' no coincide con '{pattern}'") }
+}
+
+// Lo que encontró router:
+//   status 200: coincidió route (la ruta tal como está en la lista), con params;
+//   status 404: ninguna ruta tiene ese camino;
+//   status 405: alguna lo tiene, pero con otro método; allow dice cuáles sirven
+//               ("GET, POST"), para la cabecera Allow.
+type Routed { status: int, route: string, params: [string: string], allow: string }
+
+// "GET /notas/:id" es ("GET", "/notas/:id"); "/notas" (sin método) acepta cualquiera.
+private fn partes(r: string) []string = split(trim(r), " ") |> filter(s => s != "")
+private fn metodo_de(r: string) string = if len(partes(r)) > 1 { partes(r)[0] } else { "" }
+private fn patron_de(r: string) string = if len(partes(r)) > 1 { partes(r)[1] } else { trim(r) }
+
+// HEAD usa las rutas GET (el runtime le manda solo la cabecera).
+private fn acepta(m: string, method: string) bool = m == "" or m == method or (method == "HEAD" and m == "GET")
+
+// router(rutas, metodo, camino) dice qué ruta coincide: la primera de la lista que
+// calza con el camino (como en route) y acepta el método. Las rutas son "MÉTODO
+// patrón", o solo el patrón para cualquier método:
+//   let r = http.router(["GET /notas", "POST /notas", "GET /notas/:id"], "GET", "/notas/7")
+//   r.status es 200, r.route es "GET /notas/:id" y r.params es ["id": "7"]
+fn router(routes: []string, method: string, path: string) Routed = {
+    let xs = split(path, "/")
+    let caminos = range(len(routes)) |> filter(i => calza(split(patron_de(routes[i]), "/"), xs))
+    let buenos = caminos |> filter(i => acepta(metodo_de(routes[i]), method))
+    let ninguno: [string: string] = [:]
+    if len(buenos) > 0 {
+        let r = routes[buenos[0]]
+        Routed(status: 200, route: r, params: parametros(split(patron_de(r), "/"), xs), allow: "")
+    } else if len(caminos) > 0 {
+        Routed(status: 405, route: "", params: ninguno, allow: unique(caminos |> map(i => metodo_de(routes[i]))) |> join(", "))
     } else {
-        range(len(ps)) |> filter(i => starts_with(ps[i], ":")) |> fold(vacio, (m, i) => m with [ps[i][1:]: xs[i]])
+        Routed(status: 404, route: "", params: ninguno, allow: "")
     }
 }

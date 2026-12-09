@@ -122,6 +122,15 @@ mkdir -p "$d/local" && printf '[package]\nname = "saludo"\n' > "$d/local/duna.to
 echo 'fn hola(n: string) string = "local {n}"' > "$d/local/saludo.duna"
 printf '\n[replace]\n"ejemplo.com/ana/saludo-duna" = "../local"\n' >> duna.toml
 [ "$($DUNAC run main.duna 2>&1)" = "local mundo" ] || falla "replace" "$($DUNAC run main.duna 2>&1)"
+out=$($DUNAC pkg list 2>&1)
+[ "$out" = "ejemplo.com/ana/saludo-duna v1.1.0 => ../local
+ejemplo.com/beto/util v0.2.0" ] || falla "list con replace" "$out"
+printf '"ejemplo.com/nadie/nada" = "../no-existe"\n' >> duna.toml
+out=$($DUNAC pkg list 2>&1)
+[ "$out" = "ejemplo.com/ana/saludo-duna v1.1.0 => ../local
+ejemplo.com/beto/util v0.2.0
+ejemplo.com/nadie/nada => ../no-existe (unused) (the folder does not exist)" ] || falla "list con replace sin carpeta" "$out"
+sed -i '/no-existe/d' duna.toml
 
 # libs: un paquete pide una biblioteca de C (libm), con run y con jit; un nombre
 # que parece una opción del enlazador se rechaza.
@@ -136,6 +145,31 @@ printf 'use "saludo.duna"\ninit { print(saludo.hola("adentro")) }\n' > "$d/local
 printf '[package]\nname = "saludo"\nlibs = "-Wl,-x"\n' > "$d/local/duna.toml"
 out=$($DUNAC run main.duna 2>&1) && falla "libs con opción" "$out"
 case "$out" in *"invalid name"*) ;; *) falla "libs con opción" "$out" ;; esac
+
+# Versiones mayores: saludo v1.1.0 pide util v0.1.0 y otro v1.0.0 pide util v1.0.0.
+# Sin elegir una en [deps] es un error; elegida, un aviso que nombra a quién no le sirve.
+echo 'fn doble(x: int) int = x + x' > "$u/util.duna"
+publicar ejemplo.com/beto/util v1.0.0
+o="$d/repos/ejemplo.com/caro/otro"
+mkdir -p "$o" && git init -q "$o"
+printf '[package]\nname = "otro"\n\n[deps]\n"ejemplo.com/beto/util" = "v1.0.0"\n' > "$o/duna.toml"
+echo 'fn nada() int = 0' > "$o/otro.duna"
+publicar ejemplo.com/caro/otro v1.0.0
+mkdir -p "$d/mayores" && cd "$d/mayores" || exit 1
+$DUNAC pkg init > /dev/null 2>&1 || falla "init mayores"
+$DUNAC pkg add ejemplo.com/ana/saludo-duna@v1.1.0 > /dev/null 2>&1 || falla "add saludo (mayores)"
+out=$($DUNAC pkg add ejemplo.com/caro/otro@v1.0.0 2>&1) && falla "mayores: debió fallar" "$out"
+case "$out" in *"different major versions are required of ejemplo.com/beto/util"*"v0.1.0 is required by ejemplo.com/ana/saludo-duna@v1.1.0"*"v1.0.0 is required by ejemplo.com/caro/otro@v1.0.0"*"dunac pkg add ejemplo.com/beto/util@v1.0.0"*) ;;
+    *) falla "mayores: mensaje" "$out" ;; esac
+grep -q otro duna.toml && falla "mayores: no debió escribir duna.toml" "$(cat duna.toml)"
+out=$($DUNAC pkg add ejemplo.com/caro/otro@v1.0.0 ejemplo.com/beto/util@v1.0.0 2>&1) || falla "mayores: elegida" "$out"
+case "$out" in *"warning: ejemplo.com/beto/util stays at major version v1"*"v0.1.0 is required by ejemplo.com/ana/saludo-duna@v1.1.0"*) ;;
+    *) falla "mayores: aviso" "$out" ;; esac
+grep -q 'beto/util v1.0.0' duna.lock || falla "mayores: lock" "$(cat duna.lock)"
+out=$($DUNAC pkg add ejemplo.com/beto/util@v0.2.0 2>&1) || falla "mayores: volver a v0" "$out"
+case "$out" in *"v1.0.0 is required by ejemplo.com/caro/otro@v1.0.0"*"ejemplo.com/beto/util v1.0.0 -> v0.2.0 (another major version"*) ;;
+    *) falla "mayores: cambio de mayor" "$out" ;; esac
+cd "$p" || exit 1
 
 # Rutas y versiones no válidas.
 out=$($DUNAC pkg add ejemplo.com/../x 2>&1) && falla "ruta mala" "$out"
