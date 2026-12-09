@@ -698,55 +698,66 @@ y FNV-1a). `crc32` y FNV-1a no sirven para seguridad.
 
 ### json
 
-JSON según el RFC 8259. Un documento leído es **plano**: un `json.Doc` con sus valores
-(nodos) en el orden en que aparecen, y cada nodo se nombra por su número; la raíz es
-`json.root(doc)`, el 0. Las funciones de consulta reciben el documento y el nodo.
+JSON según el RFC 8259. Un valor es un `json.Json`, un enum recursivo:
+
+```
+type Json {
+    Null
+    Bool(b: bool)
+    Int(n: int)                    // un número sin decimales ni exponente que cabe en 64 bits
+    Num(v: float)                  // los demás números
+    Str(s: string)
+    Arr(items: []Json)
+    Obj(fields: [string: Json])
+}
+```
 
 ```
 use json
-let doc = try json.parse(read_file("config.json") else "")
-let r = json.root(doc)
-let nombre = try json.get_str(doc, r, "nombre")
-let puerto = json.get_int(doc, r, "puerto") else 8080
-let notas = try json.get(doc, r, "notas")
-let total = json.items(doc, notas) |> map(n => json.as_num(doc, n) else 0.0) |> sum
-let calle = try json.as_str(doc, try json.find(doc, r, ["dir", "calle"]))
+let cfg = try json.parse(read_file("config.json") else "")
+let nombre = try json.get_str(cfg, "nombre")
+let puerto = json.get_int(cfg, "puerto") else 8080
+let total = json.items(try json.get(cfg, "notas")) |> map(n => json.as_num(n) else 0.0) |> sum
+let calle = try json.as_str(try json.find(cfg, ["dir", "calle"]))
+let n = match cfg {
+    Obj(campos) => len(campos)         // en un match, las variantes van sin prefijo
+    else => 0
+}
 
-let v = json.object([("nombre", json.text("Ana")), ("notas", json.numbers([7.5, 6.0]))])
-write_file("salida.json", v.json)              // {"nombre":"Ana","notas":[7.5,6.0]}
-print(json.pretty(doc))                        // con sangría de 2 espacios
+let v = json.Obj(["nombre": json.Str("Ana"), "notas": json.numbers([7.5, 6.0])])
+write_file("salida.json", json.format(v))     // {"nombre":"Ana","notas":[7.5,6.0]}
+print(json.pretty(cfg))                        // con sangría de 2 espacios
 ```
 
 | Función | Resultado |
 |---|---|
-| `parse(texto)` | `!Doc`. Los errores dicen qué se esperaba y dónde: «json: se esperaba , o ], pero hay '2' en la línea 1, columna 4» |
-| `root(d)`, `kind(d, n)`, `kind_name(k)`, `is_null(d, n)` | la raíz (0); la clase del nodo, `json.Kind`: `Null`, `Bool`, `Num`, `Str`, `Arr` u `Obj`; su nombre (`"array"`...) |
-| `length(d, n)` | cuántos hijos tiene un arreglo u objeto (0 en los demás) |
-| `at(d, n, i)`, `items(d, n)` | `!int`: el hijo `i` (en O(1)); todos los hijos, en orden (una vista, sin copiar) |
-| `get(d, n, clave)`, `has(d, n, clave)`, `keys(d, n)` | `!int`: el valor de una clave (si se repite, el último); si está; las claves en el orden del texto |
-| `find(d, n, camino)` | `!int`: sigue claves y posiciones, `find(d, r, ["items", "0", "id"])` |
-| `as_str`, `as_num`, `as_int`, `as_bool` | `!T` del nodo; fallan si es de otra clase. `as_int` no pierde precisión si el número está escrito sin decimales (64 bits) |
-| `get_str`, `get_num`, `get_int`, `get_bool` | `(d, n, clave)`: `get` y `as_` juntos |
-| `format(d)`, `format_node(d, n)` | el texto compacto del documento o de un nodo |
-| `pretty(d)`, `pretty_node(d, n)` | con saltos de línea y sangría de 2 espacios, como `json.dumps(x, indent=2)` de Python |
-| `null()`, `boolean(b)`, `number(x)`, `integer(n)`, `text(s)` | un `json.Value` (texto JSON ya armado, en `.json`); `number` escribe NaN e infinito como `null` |
-| `array(vs)`, `object([(clave, v)...])`, `object_map(m)` | arreglos y objetos de `Value`; `object_map` toma un `[string: Value]` (claves ordenadas) |
-| `texts(xs)`, `numbers(xs)`, `integers(xs)`, `value(d, n)` | arreglos de una vez; un nodo de un `Doc` como `Value` |
+| `parse(texto)` | `!Json`. Los errores dicen qué se esperaba y dónde: «json: se esperaba , o ], pero hay '2' en la línea 1, columna 4» |
+| `format(j)`, `pretty(j)` | el texto compacto; con saltos de línea y sangría de 2 espacios, como `json.dumps(x, indent=2)` de Python |
+| `kind_name(j)`, `is_null(j)` | `"null"`, `"bool"`, `"int"`, `"number"`, `"string"`, `"array"` u `"object"`; si es `Null` |
+| `length(j)`, `items(j)`, `keys(j)` | elementos de un arreglo o claves de un objeto (0 en los demás); los elementos (o los valores de un objeto, en el orden de sus claves); las claves |
+| `at(j, i)`, `get(j, clave)`, `has(j, clave)` | `!Json`: el elemento `i` de un arreglo; el valor de una clave; si está |
+| `find(j, camino)` | `!Json`: sigue claves y posiciones, `find(j, ["items", "0", "id"])` |
+| `as_str`, `as_num`, `as_int`, `as_bool` | `!T`; fallan si es de otra clase. `as_num` acepta `Int` y `Num`; `as_int`, un `Int` o un `Num` sin parte decimal |
+| `get_str`, `get_num`, `get_int`, `get_bool` | `(j, clave)`: `get` y `as_` juntos |
+| `texts(xs)`, `numbers(xs)`, `integers(xs)` | un `Arr` de una vez |
 | `quote(s)` | un texto entre comillas con lo que haga falta escapado |
 
-Los números guardan además su texto original (`d.nodes[n].text`), así que `format`
-los escribe tal como venían. Los textos se decodifican al leer (`\n`, `\u00f1`, pares
-sustitutos). `parse` es estricto: rechaza comas de más, `NaN`, `01`, `.5` y
-caracteres de control sin escapar, y un número fuera de rango (`1e400`) es un error.
+Los objetos son diccionarios: se escriben con las claves en orden alfabético, y si
+una clave se repite al leer, vale la última. Un `Int` no pierde precisión
+(`9007199254740993` queda igual); un `Num` se escribe como cualquier float de Duna
+(`1E5` vuelve como `100000.0`), y NaN e infinito, como `null`. Los textos se
+decodifican al leer (`\n`, `\u00f1`, pares sustitutos). `parse` es estricto: rechaza
+comas de más, `NaN`, `01`, `.5` y caracteres de control sin escapar; un número fuera
+de rango (`1e400`) y más de `json.max_depth` (1000) niveles de anidamiento son errores.
 
 Lee sin recursión y en tiempo lineal: parte el texto por las comillas y separa los
 tokens con `split`, `replace` y `join` (como `csv`); la gramática y la pila de
 contenedores las lleva un `fold` que agrega un registro por token (un slice que crece
 en su lugar), y cada registro recuerda el contenedor abierto, al que se vuelve al
-cerrar. `format` y `pretty` tampoco usan recursión: miles de niveles de anidamiento no
-son un problema. 11 MB (650 000 valores) se leen y se vuelven a escribir en ~1,7 s;
-el `json` de Python, en C, tarda ~0,5 s. Leer y escribir directo a structs necesita
-al compilador y vendrá después.
+cerrar. Con esa lista plana se arma el `Json` al final; armarlo y escribirlo sí usan
+recursión, de ahí el límite de niveles. 11 MB (715 000 valores, la mitad floats al
+azar) se leen y se vuelven a escribir en ~2,5 s; el `json` de Python, en C, tarda
+~0,4 s. Leer y escribir directo a structs necesita al compilador y vendrá después.
 
 ### random
 

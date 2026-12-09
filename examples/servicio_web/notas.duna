@@ -11,26 +11,25 @@ type Resultado { estado: int, cuerpo: string, notas: []Nota, siguiente: int, apa
 
 // ---- JSON
 
-fn nota_json(n: Nota) json.Value = json.object([
-        ("id", json.integer(n.id)),
-        ("titulo", json.text(n.titulo)),
-        ("texto", json.text(n.texto)),
-        ("hecha", json.boolean(n.hecha))
+fn nota_json(n: Nota) json.Json = json.Obj([
+        "id": json.Int(n.id),
+        "titulo": json.Str(n.titulo),
+        "texto": json.Str(n.texto),
+        "hecha": json.Bool(n.hecha)
 ])
 
-fn lista_json(ns: []Nota) string = json.object([("total", json.integer(len(ns))), ("notas", json.array(ns |> map(nota_json)))]).json
+fn lista_json(ns: []Nota) string = json.format(json.Obj(["total": json.Int(len(ns)), "notas": json.Arr(ns |> map(nota_json))]))
 
-fn error_json(mensaje: string) string = json.object([("error", json.text(mensaje))]).json
+fn error_json(mensaje: string) string = json.format(json.Obj(["error": json.Str(mensaje)]))
 
 // Los campos de una nota que trae un cuerpo JSON, sobre los de otra (para PUT, que
 // cambia solo los que vienen). El título no puede quedar vacío.
 fn leer_nota(cuerpo: string, base: Nota) !Nota = {
-    let d = try json.parse(cuerpo)
-    let r = json.root(d)
-    if json.kind(d, r) != json.Obj { error("el cuerpo tiene que ser un objeto JSON") }
-    let titulo = if json.has(d, r, "titulo") { try json.get_str(d, r, "titulo") } else { base.titulo }
-    let texto = if json.has(d, r, "texto") { try json.get_str(d, r, "texto") } else { base.texto }
-    let hecha = if json.has(d, r, "hecha") { try json.get_bool(d, r, "hecha") } else { base.hecha }
+    let j = try json.parse(cuerpo)
+    if json.kind_name(j) != "object" { error("el cuerpo tiene que ser un objeto JSON") }
+    let titulo = if json.has(j, "titulo") { try json.get_str(j, "titulo") } else { base.titulo }
+    let texto = if json.has(j, "texto") { try json.get_str(j, "texto") } else { base.texto }
+    let hecha = if json.has(j, "hecha") { try json.get_bool(j, "hecha") } else { base.hecha }
     if trim(titulo) == "" { error("falta el título") }
     Nota(id: base.id, titulo: trim(titulo), texto: texto, hecha: hecha)
 }
@@ -67,7 +66,7 @@ fn atender(notas: []Nota, siguiente: int, metodo: string, ruta: string, consulta
     let una = http.route("/notas/:id", ruta) else [:]
     if ruta == "/salud" {
         if metodo != "GET" { listo(r, 405, error_json("usa GET")) }
-            else { listo(r, 200, json.object([("ok", json.boolean(true)), ("notas", json.integer(len(notas)))]).json) }
+            else { listo(r, 200, json.format(json.Obj(["ok": json.Bool(true), "notas": json.Int(len(notas))]))) }
     } else if ruta == "/notas" {
         if metodo == "GET" {
             listo(r, 200, lista_json(filtrar(notas, consulta)))
@@ -76,7 +75,7 @@ fn atender(notas: []Nota, siguiente: int, metodo: string, ruta: string, consulta
             if n.id < 0 {
                 listo(r, 400, error_json("nota inválida: hace falta un objeto JSON con \"titulo\""))
             } else {
-                Resultado(estado: 201, cuerpo: nota_json(n).json, notas: notas + [n], siguiente: siguiente + 1, apagar: false)
+                Resultado(estado: 201, cuerpo: json.format(nota_json(n)), notas: notas + [n], siguiente: siguiente + 1, apagar: false)
             }
         } else {
             listo(r, 405, error_json("usa GET o POST"))
@@ -87,13 +86,13 @@ fn atender(notas: []Nota, siguiente: int, metodo: string, ruta: string, consulta
         if i < 0 {
             listo(r, 404, error_json("no hay una nota {una["id"] else ""}"))
         } else if metodo == "GET" {
-            listo(r, 200, nota_json(notas[i]).json)
+            listo(r, 200, json.format(nota_json(notas[i])))
         } else if metodo == "PUT" {
             let n = leer_nota(cuerpo, notas[i]) else Nota(id: -1, titulo: "", texto: "", hecha: false)
             if n.id < 0 {
                 listo(r, 400, error_json("nota inválida"))
             } else {
-                Resultado(estado: 200, cuerpo: nota_json(n).json, notas: notas |> map(x => if x.id == id { n } else { x }), siguiente: siguiente, apagar: false)
+                Resultado(estado: 200, cuerpo: json.format(nota_json(n)), notas: notas |> map(x => if x.id == id { n } else { x }), siguiente: siguiente, apagar: false)
             }
         } else if metodo == "DELETE" {
             Resultado(estado: 204, cuerpo: "", notas: notas |> filter(x => x.id != id), siguiente: siguiente, apagar: false)
@@ -101,7 +100,7 @@ fn atender(notas: []Nota, siguiente: int, metodo: string, ruta: string, consulta
             listo(r, 405, error_json("usa GET, PUT o DELETE"))
         }
     } else if ruta == "/apagar" and metodo == "POST" {
-        Resultado(estado: 200, cuerpo: json.object([("adios", json.boolean(true))]).json, notas: notas, siguiente: siguiente, apagar: true)
+        Resultado(estado: 200, cuerpo: json.format(json.Obj(["adios": json.Bool(true)])), notas: notas, siguiente: siguiente, apagar: true)
     } else {
         listo(r, 404, error_json("no existe la ruta {ruta}"))
     }

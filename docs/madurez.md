@@ -134,15 +134,25 @@ sesiones de trabajo como las de este proyecto.
 - ~~**Slices anidados (`[][]T`)**~~: hechos, con `chunks(xs, n)`. Falta
   `csv.rows() ![][]string` y pasar a ellos lo que hoy usa un struct con un campo
   slice (`csv.Row { fields }`).
-- ~~**Tipos recursivos a través de slices y diccionarios**~~ (hecho:
-  `type Json { ..., Arr(items: []Json) }`). Falta pasar `json` de su
-  representación plana (nodos con índices) a un enum recursivo.
+- ~~**Tipos recursivos a través de slices y diccionarios**~~: hechos, y `json`
+  ya es un enum recursivo (`json.Json`).
 - **Varios slices que crecen a la vez:** `acc + [x]` crece en su lugar solo si es
   lo último que se reservó. Un `fold` o una recursión de cola con *un* acumulador
-  slice o texto son lineales, pero con dos o más alternados se copia. Hace falta
-  capacidad propia por slice.
+  slice o texto son lineales, pero con dos o más alternados se copia: con
+  `(pares, impares)` y 80 000 elementos, 13,5 s contra 0,004 s con uno solo. Hace
+  falta capacidad propia por slice. Grande y riesgoso (cambia la representación de
+  los slices en el codegen, el runtime, MLIR y soa): una etapa propia antes de 1.0.
+  Mientras, se esquiva con `group_by` o dos `filter`.
 - **Leer JSON directo a un struct**, generado por el compilador, como el guardado
-  de las arenas.
+  de las arenas: `let n: Nota = try json.decode(texto)` y `json.encode(n)`.
+  Mediano (una o dos sesiones): un lector de JSON en el runtime guiado por el
+  descriptor del tipo (como `rd_value`), la escritura en el codegen, y decidir cómo
+  va un enum en JSON. Falta también la sintaxis `f[T](...)` si se quiere
+  `json.decode[Nota](texto)`.
+- **Convertir floats a texto más rápido:** `str(x)` y `print` buscan el texto más
+  corto con `snprintf`/`strtod` (búsqueda binaria, ~1,7 µs por número en musl). Un
+  algoritmo como Ryu lo haría unas 10 veces más rápido; es lo que más pesa en
+  `json.format` con muchos floats.
 - `tests/windows.sh` no aplica la línea `// entorno:` de las pruebas como
   `run.sh`: dos pruebas de oleadas fallan en Windows por eso.
 

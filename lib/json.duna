@@ -1,17 +1,21 @@
 // Biblioteca estándar de Duna: JSON (RFC 8259).  Uso: use json
 //
-// Un documento leído es plano: un Doc con sus nodos (valores) en el orden en que
-// aparecen, y cada nodo se nombra por su número; la raíz es el 0.
+// Un valor JSON es un Json, un enum recursivo:
 //
-//     let doc = try json.parse(texto)
-//     let nombre = try json.get_str(doc, json.root(doc), "nombre")
-//     let items = try json.get(doc, json.root(doc), "items")
-//     json.items(doc, items) |> map(n => json.as_num(doc, n) else 0.0)
+//     let j = try json.parse(texto)
+//     let nombre = try json.get_str(j, "nombre")
+//     let notas = json.items(try json.get(j, "notas")) |> map(n => json.as_num(n) else 0.0)
+//     match j { Obj(campos) => ..., else => ... }   // en un match, sin prefijo
 //
-// Para escribir, json.Value es un texto JSON ya armado: se construye con null, boolean,
-// number, text, array, object... y se combina, o sale de un Doc con value.
+// y se escribe con format o pretty:
 //
-// Cómo lee (todo lineal):
+//     json.format(json.Obj(["id": json.Int(3), "tags": json.Arr([json.Str("a")])]))
+//
+// Los objetos son diccionarios: se escriben con las claves en orden alfabético y, si
+// una clave se repite al leer, vale la última. Un número sin decimales ni exponente
+// que cabe en 64 bits es un Int (sin pérdida); los demás, Num.
+//
+// Cómo lee (todo lineal y sin recursión; recién al final se arma el árbol):
 //  1. Se marcan las barras dobles (\\) y las comillas escapadas (\"), y se parte el texto
 //     por las comillas que quedan: los trozos impares son los textos.
 //  2. Cada texto se cambia por "k (su número de trozo), se separan los signos ({ } [ ] , :)
@@ -24,22 +28,39 @@
 //     de atrás hacia adelante, empareja cada [ o { con su cierre.
 //  5. Los hijos de cada contenedor quedan juntos en un slice (kids) que arma un tercer
 //     fold saltando de un hermano al siguiente.
+//  6. Con esa lista plana de nodos se arma el Json, de las hojas hacia arriba.
 
-type Kind { Null, Bool, Num, Str, Arr, Obj }
+type Json {
+    Null
+    Bool(b: bool)
+    Int(n: int)
+    Num(v: float)
+    Str(s: string)
+    Arr(items: []Json)
+    Obj(fields: [string: Json])
+}
+
+// Más niveles que esto es un error al leer: armar y escribir el árbol usan la pila.
+const max_depth = 1000
+
+// ---- la lista plana que arma el lector ----
+
+private type Kind { KNull, KBool, KNum, KStr, KArr, KObj }
 
 // Un valor: su clase, el número (en Num, y 1 o 0 en Bool), el texto (en Str; en Num, el
 // número tal como estaba escrito), su clave si está en un objeto (o ""), cuántos hijos
 // tiene y dónde empiezan en kids (en Arr y Obj), su padre (-1 en la raíz) y el primer
 // nodo después de todo lo que tiene adentro
-type Node { kind: Kind, num: float, text: string, key: string, count: int, first: int, parent: int, end: int }
+private type Node { kind: Kind, num: float, text: string, key: string, count: int, first: int, parent: int, end: int }
 
-// kids: los hijos de cada contenedor, juntos y en orden; fields: (n, clave) es el valor
-// de esa clave en el objeto n (si se repite, el último)
-type Doc { nodes: []Node, kids: []int, fields: [(int, string): int] }
+// kids: los hijos de cada contenedor, juntos y en orden
+private type Doc { nodes: []Node, kids: []int }
 
 // ---- leer ----
 
-fn parse(texto: string) !Doc = {
+fn parse(texto: string) !Json = arbol(try leer(texto))
+
+private fn leer(texto: string) !Doc = {
     let b = bytes(texto)
     let control = primero(range(len(b)) |> filter(i => int(b[i]) < 32 and int(b[i]) != 9 and int(b[i]) != 10 and int(b[i]) != 13))
     if control >= 0 { error("json: carácter de control (byte {int(b[control])}) {lugar(b, control)}") } else {
@@ -201,24 +222,22 @@ private fn armar(t: []string, vals: []int, clave_tok: []int, regs: []Reg, piezas
     }
     let kids = hijos |> map(h => h.nodo)
     let nodos = range(n) |> map(j => nodo(t[vals[j]], clave_tok[j], t, piezas, cuenta[j], primeros[j]) with { parent: padre(regs, vals[j]), end: despues[j] })
-    let fuera = primero(range(n) |> filter(j => nodos[j].kind == Num and nodos[j].num != nodos[j].num))
+    let fuera = primero(range(n) |> filter(j => nodos[j].kind == KNum and nodos[j].num != nodos[j].num))
     if fuera >= 0 { error("json: número fuera de rango '{nodos[fuera].text}' {lugar(b, desplazamiento(piezas, toks, sig[vals[fuera]]))}") } else {
-        let vacio: [(int, string): int] = [:]
-        let campos = fold(range(n) |> filter(j => clave_tok[j] >= 0), vacio, (m, j) => m with [(nodos[j].parent, nodos[j].key): j])
-        Doc(nodos, kids, campos)
+        Doc(nodos, kids)
     }
 }
 
 private fn nodo(x: string, kt: int, t: []string, piezas: []string, hijos: int, primero_hijo: int) Node = {
     let clave = if kt < 0 { "" } else { decodificar(piezas[num_pieza(t[kt])]) }
-    let base = Node(Null, 0.0, "", clave, 0, 0, -1, 0)
-    if x == "{{" { base with { kind: Obj, count: hijos, first: primero_hijo } } else if x == "[" { base with { kind: Arr, count: hijos, first: primero_hijo } } else if x == "true" {
-        base with { kind: Bool, num: 1.0 }
-    } else if x == "false" { base with { kind: Bool } } else if x == "null" { base } else if starts_with(x, "\"") {
-        base with { kind: Str, text: decodificar(piezas[num_pieza(x)]) }
+    let base = Node(KNull, 0.0, "", clave, 0, 0, -1, 0)
+    if x == "{{" { base with { kind: KObj, count: hijos, first: primero_hijo } } else if x == "[" { base with { kind: KArr, count: hijos, first: primero_hijo } } else if x == "true" {
+        base with { kind: KBool, num: 1.0 }
+    } else if x == "false" { base with { kind: KBool } } else if x == "null" { base } else if starts_with(x, "\"") {
+        base with { kind: KStr, text: decodificar(piezas[num_pieza(x)]) }
     } else {
         // float falla con números fuera de rango (1e400): queda NaN y se avisa
-        base with { kind: Num, num: float(x) else 0.0 / 0.0, text: x }
+        base with { kind: KNum, num: float(x) else 0.0 / 0.0, text: x }
     }
 }
 
@@ -331,88 +350,154 @@ private fn lugar(b: []u8, p: int) string = {
     "en la línea {linea}, columna {columna}"
 }
 
-// ---- consultar ----
+// ---- armar el árbol ----
 
-fn root(d: Doc) int = 0
-fn kind(d: Doc, n: int) Kind = d.nodes[n].kind
-fn kind_name(k: Kind) string = match k {
-    Null => "null"
-    Bool => "bool"
-    Num => "number"
-    Str => "string"
-    Arr => "array"
-    Obj => "object"
-}
-fn is_null(d: Doc, n: int) bool = d.nodes[n].kind == Null
-
-// Cuántos hijos tiene un arreglo u objeto (0 en los demás)
-fn length(d: Doc, n: int) int = d.nodes[n].count
-
-// El hijo i de un arreglo u objeto
-fn at(d: Doc, n: int, i: int) !int = {
-    if d.nodes[n].kind != Arr and d.nodes[n].kind != Obj { error("json: el valor es {kind_name(d.nodes[n].kind)}, no un arreglo") } else if i < 0 or i >= d.nodes[n].count {
-        error("json: posición {i} fuera de rango (el arreglo tiene {d.nodes[n].count})")
-    } else { d.kids[d.nodes[n].first + i] }
+private fn arbol(d: Doc) !Json = {
+    // La profundidad de cada nodo (su padre siempre está antes)
+    let prof = fold(range(1, len(d.nodes)), [0], (acc, j) => acc + [acc[d.nodes[j].parent] + 1])
+    let hondo = fold(prof, 0, (m, p) => max(m, p))
+    if hondo >= max_depth { error("json: más de {max_depth} niveles de anidamiento") } else { armar_nodo(d, 0) }
 }
 
-// El valor de una clave de un objeto (si se repite, el último)
-fn get(d: Doc, n: int, clave: string) !int = {
-    if d.nodes[n].kind != Obj { error("json: el valor es {kind_name(d.nodes[n].kind)}, no un objeto") } else {
-        d.fields[(n, clave)] else error("json: no hay \"{clave}\" en el objeto")
+private fn armar_nodo(d: Doc, n: int) Json = {
+    let x = d.nodes[n]
+    let hijos = d.kids[x.first:x.first + x.count]
+    match x.kind {
+        KNull => Null
+        KBool => Bool(x.num == 1.0)
+        KNum => entero(x.text, x.num)
+        KStr => Str(x.text)
+        KArr => Arr(hijos |> map(c => armar_nodo(d, c)))
+        KObj => {
+            let vacio: [string: Json] = [:]
+            Obj(fold(hijos, vacio, (m, c) => m with [d.nodes[c].key: armar_nodo(d, c)]))
+        }
     }
 }
 
-fn has(d: Doc, n: int, clave: string) bool = contains(d.fields, (n, clave))
-
-// Los hijos, en orden
-fn items(d: Doc, n: int) []int = d.kids[d.nodes[n].first:d.nodes[n].first + d.nodes[n].count]
-// Las claves de un objeto, en orden
-fn keys(d: Doc, n: int) []string = items(d, n) |> map(c => d.nodes[c].key)
-
-fn as_str(d: Doc, n: int) !string = if d.nodes[n].kind == Str { d.nodes[n].text } else { error(no_es(d, n, "un texto")) }
-fn as_num(d: Doc, n: int) !float = if d.nodes[n].kind == Num { d.nodes[n].num } else { error(no_es(d, n, "un número")) }
-fn as_bool(d: Doc, n: int) !bool = if d.nodes[n].kind == Bool { d.nodes[n].num == 1.0 } else { error(no_es(d, n, "true ni false")) }
-// Un número entero: sin pérdida hasta 64 bits si está escrito sin decimales
-fn as_int(d: Doc, n: int) !int = {
-    let x = try as_num(d, n)
-    let t = d.nodes[n].text
-    if not contains(t, ".") and not contains(t, "e") and not contains(t, "E") { int(t) else error("json: {t} no cabe en un int") } else if x == floor(x) and abs(x) < 9.2e18 {
-        int(x)
-    } else { error("json: {t} no es un número entero") }
+// Int si está escrito sin decimales ni exponente y cabe en 64 bits; si no, Num
+private fn entero(t: string, x: float) Json = {
+    let n = int(t) else 0
+    if str(n) == t { Int(n) } else { Num(x) }  // con . o e, -0 o fuera de 64 bits no coincide
 }
-private fn no_es(d: Doc, n: int, que: string) string = "json: el valor es {kind_name(d.nodes[n].kind)}, no {que}"
 
-fn get_str(d: Doc, n: int, clave: string) !string = as_str(d, try get(d, n, clave))
-fn get_num(d: Doc, n: int, clave: string) !float = as_num(d, try get(d, n, clave))
-fn get_int(d: Doc, n: int, clave: string) !int = as_int(d, try get(d, n, clave))
-fn get_bool(d: Doc, n: int, clave: string) !bool = as_bool(d, try get(d, n, clave))
+// ---- consultar ----
 
-// Sigue un camino de claves (en objetos) y posiciones (en arreglos): find(d, 0, ["a", "2", "b"])
-fn find(d: Doc, n: int, camino: []string) !int = buscar(d, n, camino)
-private fn buscar(d: Doc, n: int, camino: []string) !int = {
-    if len(camino) == 0 { n } else if d.nodes[n].kind == Arr {
-        let i = int(camino[0]) else error("json: \"{camino[0]}\" no es una posición del arreglo")
-        buscar(d, try at(d, n, i), camino[1:])
-    } else { buscar(d, try get(d, n, camino[0]), camino[1:]) }
+// "null", "bool", "int", "number", "string", "array" u "object"
+fn kind_name(j: Json) string = match j {
+    Null => "null"
+    Bool(b) => "bool"
+    Int(n) => "int"
+    Num(v) => "number"
+    Str(s) => "string"
+    Arr(items) => "array"
+    Obj(fields) => "object"
+}
+fn is_null(j: Json) bool = j == Null
+
+// Cuántos elementos tiene un arreglo, o claves un objeto (0 en los demás)
+fn length(j: Json) int = match j {
+    Arr(items) => len(items)
+    Obj(fields) => len(fields)
+    else => 0
+}
+
+// Los elementos de un arreglo, o los valores de un objeto en el orden de sus claves
+fn items(j: Json) []Json = match j {
+    Arr(items) => items
+    Obj(fields) => values(fields)
+    else => []
+}
+// Las claves de un objeto, en orden alfabético
+fn keys(j: Json) []string = match j {
+    Obj(fields) => keys(fields)
+    else => []
+}
+
+// El elemento i de un arreglo
+fn at(j: Json, i: int) !Json = match j {
+    Arr(items) => if i < 0 or i >= len(items) { error("json: posición {i} fuera de rango (el arreglo tiene {len(items)})") } else { items[i] }
+    else => error(no_es(j, "un arreglo"))
+}
+
+// El valor de una clave de un objeto
+fn get(j: Json, clave: string) !Json = match j {
+    Obj(fields) => fields[clave] else error("json: no hay \"{clave}\" en el objeto")
+    else => error(no_es(j, "un objeto"))
+}
+
+fn has(j: Json, clave: string) bool = match j {
+    Obj(fields) => contains(fields, clave)
+    else => false
+}
+
+fn as_str(j: Json) !string = match j {
+    Str(s) => s
+    else => error(no_es(j, "un texto"))
+}
+// Un número: Int o Num
+fn as_num(j: Json) !float = match j {
+    Num(v) => v
+    Int(n) => float(n)
+    else => error(no_es(j, "un número"))
+}
+// Un número entero: un Int, o un Num sin parte decimal
+fn as_int(j: Json) !int = match j {
+    Int(n) => n
+    Num(v) => if v == floor(v) and abs(v) < 9.2e18 { int(v) } else { error("json: {v} no es un número entero") }
+    else => error(no_es(j, "un número"))
+}
+fn as_bool(j: Json) !bool = match j {
+    Bool(b) => b
+    else => error(no_es(j, "true ni false"))
+}
+private fn no_es(j: Json, que: string) string = "json: el valor es {kind_name(j)}, no {que}"
+
+fn get_str(j: Json, clave: string) !string = as_str(try get(j, clave))
+fn get_num(j: Json, clave: string) !float = as_num(try get(j, clave))
+fn get_int(j: Json, clave: string) !int = as_int(try get(j, clave))
+fn get_bool(j: Json, clave: string) !bool = as_bool(try get(j, clave))
+
+// Sigue un camino de claves (en objetos) y posiciones (en arreglos): find(j, ["a", "2", "b"])
+fn find(j: Json, camino: []string) !Json = buscar(j, camino)
+private fn buscar(j: Json, camino: []string) !Json = {
+    if len(camino) == 0 { j } else {
+        let sig = match j {
+            Arr(items) => try at(j, int(camino[0]) else error("json: \"{camino[0]}\" no es una posición del arreglo"))
+            else => try get(j, camino[0])
+        }
+        buscar(sig, camino[1:])
+    }
 }
 
 // ---- escribir ----
 
-// Un valor JSON ya escrito (compacto)
-type Value { json: string }
+// Arreglos de textos y de números, ya armados
+fn texts(xs: []string) Json = Arr(xs |> map(s => Str(s)))
+fn numbers(xs: []float) Json = Arr(xs |> map(x => Num(x)))
+fn integers(xs: []int) Json = Arr(xs |> map(n => Int(n)))
 
-fn null() Value = Value("null")
-fn boolean(b: bool) Value = Value(if b { "true" } else { "false" })
-// NaN y los infinitos no existen en JSON: se escriben null
-fn number(x: float) Value = Value(if x - x != 0.0 { "null" } else { str(x) })
-fn integer(n: int) Value = Value(str(n))
-fn text(s: string) Value = Value(quote(s))
-fn array(vs: []Value) Value = Value("[" + (vs |> map(v => v.json) |> join(",")) + "]")
-fn object(campos: [](string, Value)) Value = Value("{{" + (campos |> map(c => quote(c.0) + ":" + c.1.json) |> join(",")) + "}}")
-fn object_map(m: [string: Value]) Value = Value("{{" + (m |> map(e => quote(e.key) + ":" + e.value.json) |> join(",")) + "}}")
-fn texts(xs: []string) Value = array(xs |> map(s => text(s)))
-fn numbers(xs: []float) Value = array(xs |> map(x => number(x)))
-fn integers(xs: []int) Value = array(xs |> map(x => integer(x)))
+// Compacto, en una línea. NaN y los infinitos no existen en JSON: se escriben null
+fn format(j: Json) string = escribir(j, false, 0)
+// Con saltos de línea y sangría de 2 espacios
+fn pretty(j: Json) string = escribir(j, true, 0)
+
+private fn escribir(j: Json, bonito: bool, k: int) string = match j {
+    Null => "null"
+    Bool(b) => if b { "true" } else { "false" }
+    Int(n) => str(n)
+    Num(v) => if v - v != 0.0 { "null" } else { str(v) }
+    Str(s) => quote(s)
+    Arr(items) => if len(items) == 0 { "[]" } else {
+        "[" + (items |> map(x => salto(bonito, k + 1) + escribir(x, bonito, k + 1)) |> join(",")) + salto(bonito, k) + "]"
+    }
+    Obj(fields) => if len(fields) == 0 { "{{}}" } else {
+        let sep = if bonito { ": " } else { ":" }
+        "{{" + (fields |> map(e => salto(bonito, k + 1) + quote(e.key) + sep + escribir(e.value, bonito, k + 1)) |> join(",")) + salto(bonito, k) + "}}"
+    }
+}
+
+private fn salto(bonito: bool, k: int) string = if bonito { "\n" + (range(k) |> map(i => "  ") |> join("")) } else { "" }
 
 // Un texto entre comillas, con lo que haga falta escapado
 fn quote(s: string) string = {
@@ -429,57 +514,4 @@ fn quote(s: string) string = {
 private fn hex2(n: int) string = {
     let d = "0123456789abcdef"
     d[n / 16] + d[n % 16]
-}
-
-// El valor del nodo n (con todo lo que tiene adentro)
-fn value(d: Doc, n: int) Value = Value(format_node(d, n))
-
-fn format(d: Doc) string = format_node(d, 0)
-fn format_node(d: Doc, n: int) string = escribir(d, n, false)
-
-// Con saltos de línea y sangría de 2 espacios
-fn pretty(d: Doc) string = pretty_node(d, 0)
-fn pretty_node(d: Doc, n: int) string = escribir(d, n, true)
-
-// Sin recursión, para que no importe la profundidad: cada nodo del subárbol de n da su
-// trozo (coma, salto, clave y el valor o la apertura) y, si es el último de uno o más
-// contenedores, sus cierres.
-private fn escribir(d: Doc, n: int, bonito: bool) string = {
-    let fin = d.nodes[n].end
-    // La profundidad de cada nodo, contada desde n
-    let prof = if bonito { fold(range(n + 1, fin), [0], (acc, j) => acc + [acc[d.nodes[j].parent - n] + 1]) } else { [0] }
-    range(n, fin) |> map(j => trozo(d, n, j, bonito, prof)) |> join("")
-}
-
-private fn sangria(k: int) string = range(k) |> map(i => "  ") |> join("")
-
-private fn trozo(d: Doc, n: int, j: int, bonito: bool, prof: []int) string = {
-    let x = d.nodes[j]
-    let p = x.parent
-    let antes = if j == n { "" } else {
-        let coma = if j == p + 1 { "" } else { "," }
-        let salto = if bonito { "\n" + sangria(prof[j - n]) } else { "" }
-        let clave = if d.nodes[p].kind != Obj { "" } else if bonito { quote(x.key) + ": " } else { quote(x.key) + ":" }
-        coma + salto + clave
-    }
-    let lleno = x.count > 0
-    let cuerpo = match x.kind {
-        Null => "null"
-        Bool => if x.num == 1.0 { "true" } else { "false" }
-        Num => x.text
-        Str => quote(x.text)
-        Arr => if lleno { "[" } else { "[]" }
-        Obj => if lleno { "{{" } else { "{{}}" }
-    }
-    if lleno { antes + cuerpo } else { cerrar(d, n, j, bonito, prof, antes + cuerpo) }
-}
-
-// Agrega los cierres de los contenedores que terminan con el nodo q
-private fn cerrar(d: Doc, n: int, q: int, bonito: bool, prof: []int, acc: string) string = {
-    let p = d.nodes[q].parent
-    if q == n or d.nodes[p].end != d.nodes[q].end { acc } else {
-        let salto = if bonito { "\n" + sangria(prof[p - n]) } else { "" }
-        let signo = if d.nodes[p].kind == Obj { "}}" } else { "]" }
-        cerrar(d, n, p, bonito, prof, acc + salto + signo)
-    }
 }

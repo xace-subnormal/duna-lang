@@ -1,28 +1,28 @@
-GET /salud → 200 {"ok":true,"notas":0}
-POST /notas → 201 {"id":1,"titulo":"Comprar pan","texto":"integral, de la panadería","hecha":false}
-POST /notas → 201 {"id":2,"titulo":"Llamar a Ana","texto":"por lo del viaje","hecha":false}
-POST /notas → 201 {"id":3,"titulo":"Leer","texto":"el capítulo 3","hecha":false}
+GET /salud → 200 {"notas":0,"ok":true}
+POST /notas → 201 {"hecha":false,"id":1,"texto":"integral, de la panadería","titulo":"Comprar pan"}
+POST /notas → 201 {"hecha":false,"id":2,"texto":"por lo del viaje","titulo":"Llamar a Ana"}
+POST /notas → 201 {"hecha":false,"id":3,"texto":"el capítulo 3","titulo":"Leer"}
 títulos: ["Comprar pan", "Llamar a Ana", "Leer"]
-GET /notas?q=pan → 200 {"total":1,"notas":[{"id":1,"titulo":"Comprar pan","texto":"integral, de la panadería","hecha":false}]}
-PUT /notas/2 → 200 {"id":2,"titulo":"Llamar a Ana","texto":"por lo del viaje","hecha":true}
-GET /notas?hecha=true → 200 {"total":1,"notas":[{"id":2,"titulo":"Llamar a Ana","texto":"por lo del viaje","hecha":true}]}
+GET /notas?q=pan → 200 {"notas":[{"hecha":false,"id":1,"texto":"integral, de la panadería","titulo":"Comprar pan"}],"total":1}
+PUT /notas/2 → 200 {"hecha":true,"id":2,"texto":"por lo del viaje","titulo":"Llamar a Ana"}
+GET /notas?hecha=true → 200 {"notas":[{"hecha":true,"id":2,"texto":"por lo del viaje","titulo":"Llamar a Ana"}],"total":1}
 DELETE /notas/1 → 204
 GET /notas/1 → 404 {"error":"no hay una nota 1"}
 POST /notas → 400 {"error":"nota inválida: hace falta un objeto JSON con \"titulo\""}
-GET /salud → 200 {"ok":true,"notas":2}
+GET /salud → 200 {"notas":2,"ok":true}
 POST /apagar → 200 {"adios":true}
 apagado con 2 notas
-GET /salud → 200 {"ok":true,"notas":2}
-POST /notas → 201 {"id":4,"titulo":"Comprar pan","texto":"integral, de la panadería","hecha":false}
-POST /notas → 201 {"id":5,"titulo":"Llamar a Ana","texto":"por lo del viaje","hecha":false}
-POST /notas → 201 {"id":6,"titulo":"Leer","texto":"el capítulo 3","hecha":false}
+GET /salud → 200 {"notas":2,"ok":true}
+POST /notas → 201 {"hecha":false,"id":4,"texto":"integral, de la panadería","titulo":"Comprar pan"}
+POST /notas → 201 {"hecha":false,"id":5,"texto":"por lo del viaje","titulo":"Llamar a Ana"}
+POST /notas → 201 {"hecha":false,"id":6,"texto":"el capítulo 3","titulo":"Leer"}
 títulos: ["Llamar a Ana", "Leer", "Comprar pan", "Llamar a Ana", "Leer"]
-GET /notas?q=pan → 200 {"total":1,"notas":[{"id":4,"titulo":"Comprar pan","texto":"integral, de la panadería","hecha":false}]}
-PUT /notas/2 → 200 {"id":2,"titulo":"Llamar a Ana","texto":"por lo del viaje","hecha":true}
-GET /notas?hecha=true → 200 {"total":1,"notas":[{"id":2,"titulo":"Llamar a Ana","texto":"por lo del viaje","hecha":true}]}
+GET /notas?q=pan → 200 {"notas":[{"hecha":false,"id":4,"texto":"integral, de la panadería","titulo":"Comprar pan"}],"total":1}
+PUT /notas/2 → 200 {"hecha":true,"id":2,"texto":"por lo del viaje","titulo":"Llamar a Ana"}
+GET /notas?hecha=true → 200 {"notas":[{"hecha":true,"id":2,"texto":"por lo del viaje","titulo":"Llamar a Ana"}],"total":1}
 DELETE /notas/1 → 404 {"error":"no hay una nota 1"}
 GET /notas/1 → 404 {"error":"no hay una nota 1"}
 POST /notas → 400 {"error":"nota inválida: hace falta un objeto JSON con \"titulo\""}
-GET /salud → 200 {"ok":true,"notas":5}
+GET /salud → 200 {"notas":5,"ok":true}
 POST /apagar → 200 {"adios":true}
 apagado con 5 notas

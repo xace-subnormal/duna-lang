@@ -21,9 +21,8 @@ fn linea(metodo: string, ruta: string, r: HttpResponse) string = if r.body == ""
 
 // Los títulos de una lista de notas (lo que devuelve GET /notas).
 fn titulos(cuerpo: string) ![]string = {
-    let d = try json.parse(cuerpo)
-    let ns = try json.get(d, json.root(d), "notas")
-    json.items(d, ns) |> map(n => json.get_str(d, n, "titulo") else "?")
+    let ns = try json.get(try json.parse(cuerpo), "notas")
+    json.items(ns) |> map(n => json.get_str(n, "titulo") else "?")
 }
 
 process consultar

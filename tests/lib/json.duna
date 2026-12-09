@@ -26,32 +26,34 @@ process leer
 process api
     on start
 = {
-    let d = try json.parse(`{"nombre": "Ana", "edad": 30, "notas": [7.5, 6, 9.25], "activa": true, "jefe": null,
+    let j = try json.parse(`{"nombre": "Ana", "edad": 30, "notas": [7.5, 6, 9.25], "activa": true, "jefe": null,
         "dir": {"calle": "Sol 1", "piso": 2}, "grande": 9007199254740993, "vacio": {}}`)
-    let r = json.root(d)
-    print(json.kind(d, r), json.length(d, r), json.keys(d, r))
-    print(try json.get_str(d, r, "nombre"), try json.get_int(d, r, "edad"), try json.get_bool(d, r, "activa"), json.is_null(d, try json.get(d, r, "jefe")))
-    let notas = try json.get(d, r, "notas")
-    print(json.items(d, notas) |> map(n => json.as_num(d, n) else 0.0), json.as_num(d, try json.at(d, notas, 1)) else 0.0, json.length(d, notas))
-    print(try json.as_str(d, try json.find(d, r, ["dir", "calle"])), json.as_int(d, try json.get(d, r, "grande")) else 0, json.as_int(d, try json.at(d, notas, 0)) else -1)
-    print(json.has(d, r, "edad"), json.has(d, r, "peso"), json.get(d, r, "peso") else -1, json.at(d, notas, 3) else -1, json.at(d, r, 0) else -1)
-    print(json.get_str(d, r, "edad") else "no es texto", json.find(d, r, ["notas", "x"]) else -1, json.kind_name(json.kind(d, try json.get(d, r, "vacio"))))
-    print(json.format(d) == json.format(try json.parse(json.pretty(d))))
-    print(json.pretty_node(d, try json.get(d, r, "dir")))
+    print(json.kind_name(j), json.length(j), json.keys(j))
+    print(try json.get_str(j, "nombre"), try json.get_int(j, "edad"), try json.get_bool(j, "activa"), json.is_null(try json.get(j, "jefe")))
+    let notas = try json.get(j, "notas")
+    print(json.items(notas) |> map(n => json.as_num(n) else 0.0), json.as_num(try json.at(notas, 1)) else 0.0, json.length(notas))
+    print(try json.as_str(try json.find(j, ["dir", "calle"])), try json.get_int(j, "grande"), json.as_int(try json.at(notas, 0)) else -1, json.as_int(try json.at(notas, 1)) else -1)
+    print(json.has(j, "edad"), json.has(j, "peso"), json.kind_name(json.get(j, "peso") else json.Null), json.kind_name(json.at(notas, 3) else json.Null), json.at(j, 0) else json.Int(-1))
+    print(json.get_str(j, "edad") else "no es texto", json.kind_name(json.find(j, ["notas", "x"]) else json.Null), json.kind_name(try json.get(j, "vacio")))
+    // Con match: las variantes van sin prefijo
+    let total = match notas {
+        Arr(items) => fold(items, 0.0, (acc, n) => acc + (json.as_num(n) else 0.0))
+        else => 0.0
+    }
+    print(total, j == (try json.parse(json.pretty(j))), j == (try json.parse(json.format(j))))
+    print(json.pretty(try json.get(j, "dir")))
     let e = try json.parse(`{"a": [[], {}, [[1]], {"b": {"c": []}}], "z": {}}`)
     print(json.pretty(e))
-    print(json.format_node(e, try json.find(e, 0, ["a", "3"])), json.pretty_node(e, try json.find(e, 0, ["a", "2", "0"])))
-    // 10000 niveles: ni leer ni escribir usan recursión
-    let abre = range(10000) |> map(i => "[") |> join("")
-    let cierra = range(10000) |> map(i => "]") |> join("")
-    let hondo = try json.parse(abre + cierra)
-    print(len(hondo.nodes), len(json.format(hondo)))
-    let v = json.object([("nombre", json.text("Luis \"el\"\n")), ("edad", json.integer(12)), ("altura", json.number(1.5)),
-            ("nada", json.null()), ("si", json.boolean(true)), ("lista", json.integers([1, 2])), ("nan", json.number(0.0 / 0.0)),
-            ("dir", json.value(d, try json.get(d, r, "dir"))), ("tags", json.texts(["a", "b"])), ("m", json.object_map(["z": json.number(2.0), "a": json.array([])]))])
-    print(v.json)
-    let d2 = try json.parse(v.json)
-    print(try json.get_str(d2, 0, "nombre"), json.quote("tab\t" + char(8) + char(1) + "fin"))
+    print(json.format(try json.find(e, ["a", "3"])), json.pretty(try json.find(e, ["a", "2", "0"])))
+    // 1000 niveles se leen; más, no: armar y escribir el árbol usan la pila
+    let abre = range(1000) |> map(i => "[") |> join("")
+    let cierra = range(1000) |> map(i => "]") |> join("")
+    print(len(json.format(try json.parse(abre + cierra))), json.format(json.parse("[" + abre + cierra + "]") else json.Str("muy hondo")))
+    let v = json.Obj(["nombre": json.Str("Luis \"el\"\n"), "edad": json.Int(12), "altura": json.Num(1.5), "nada": json.Null,
+            "si": json.Bool(true), "lista": json.integers([1, 2]), "nan": json.Num(0.0 / 0.0), "dir": try json.get(j, "dir"),
+            "tags": json.texts(["a", "b"]), "notas": json.numbers([1.0, 2.5])])
+    print(json.format(v))
+    print(try json.get_str(try json.parse(json.format(v)), "nombre"), json.quote("tab\t" + char(8) + char(1) + "fin"))
 }
 
 init {

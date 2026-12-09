@@ -1,10 +1,10 @@
-json.Obj 8 ["nombre", "edad", "notas", "activa", "jefe", "dir", "grande", "vacio"]
+object 8 ["activa", "dir", "edad", "grande", "jefe", "nombre", "notas", "vacio"]
 Ana 30 true true
 [7.5, 6.0, 9.25] 6.0 3
-Sol 1 9007199254740993 -1
-true false -1 -1 1
-no es texto -1 object
-true
+Sol 1 9007199254740993 -1 6
+true false null null json.Int(n: -1)
+no es texto null object
+22.75 true true
 {
   "calle": "Sol 1",
   "piso": 2
@@ -29,46 +29,46 @@ true
 {"b":{"c":[]}} [
   1
 ]
-10000 20000
-{"nombre":"Luis \"el\"\n","edad":12,"altura":1.5,"nada":null,"si":true,"lista":[1,2],"nan":null,"dir":{"calle":"Sol 1","piso":2},"tags":["a","b"],"m":{"a":[],"z":2.0}}
+2000 "muy hondo"
+{"altura":1.5,"dir":{"calle":"Sol 1","piso":2},"edad":12,"lista":[1,2],"nada":null,"nan":null,"nombre":"Luis \"el\"\n","notas":[1.0,2.5],"si":true,"tags":["a","b"]}
 Luis "el"
  "tab\t\b\u0001fin"
 {}
 []
 0
--0.5e+10
+-5000000000.0
 "solo un texto"
 true
 null
 [1,[2,[3,[4,[]]]],{"a":{"b":{}}}]
-{"x":1,"x":2,"y":[true,false,null]}
+{"x":2,"y":[true,false,null]}
 {"esc":"\"\\/\b\f\n\r\tAé€😀","raro":"a\\\"b\\\\"}
 ["\\","\\\\","\"","\\\"","a\\"]
-{"n":[0,-0,1E5,1e-5,123456789012345678,3.141592653589793,2.5E-3]}
-runtime error (process 'leer'): line 160: json: se esperaba un valor, pero hay ']' en la línea 1, columna 4; the process keeps running
-runtime error (process 'leer'): line 160: json: se esperaba , o ], pero hay '2' en la línea 1, columna 4; the process keeps running
-runtime error (process 'leer'): line 160: json: se esperaba :, pero hay '1' en la línea 1, columna 6; the process keeps running
-runtime error (process 'leer'): line 160: json: se esperaba una clave entre comillas, pero hay '}' en la línea 1, columna 9; the process keeps running
-runtime error (process 'leer'): line 160: json: se esperaba una clave entre comillas o }, pero hay '1' en la línea 1, columna 2; the process keeps running
-runtime error (process 'leer'): line 160: json: se esperaba ] para cerrar el arreglo, pero hay '}' en la línea 1, columna 3; the process keeps running
-runtime error (process 'leer'): line 160: json: se esperaba un valor o ], pero hay '}' en la línea 1, columna 8; the process keeps running
-runtime error (process 'leer'): line 172: json: valor inválido '01' en la línea 1, columna 2; the process keeps running
-runtime error (process 'leer'): line 172: json: valor inválido '1.' en la línea 1, columna 2; the process keeps running
-runtime error (process 'leer'): line 172: json: valor inválido '.5' en la línea 1, columna 2; the process keeps running
-runtime error (process 'leer'): line 172: json: valor inválido '-' en la línea 1, columna 2; the process keeps running
-runtime error (process 'leer'): line 172: json: valor inválido '+1' en la línea 1, columna 2; the process keeps running
-runtime error (process 'leer'): line 172: json: valor inválido '0x10' en la línea 1, columna 2; the process keeps running
-runtime error (process 'leer'): line 172: json: valor inválido 'NaN' en la línea 1, columna 2; the process keeps running
-runtime error (process 'leer'): line 172: json: valor inválido 'tru' en la línea 1, columna 2; the process keeps running
-runtime error (process 'leer'): line 49: json: texto sin cerrar en la línea 1, columna 2; the process keeps running
-runtime error (process 'leer'): line 172: json: texto mal escrito (salto de línea o tabulador sin escapar) en la línea 1, columna 2; the process keeps running
-runtime error (process 'leer'): line 172: json: texto mal escrito (escape inválido \x) en la línea 1, columna 2; the process keeps running
-runtime error (process 'leer'): line 172: json: texto mal escrito (escape inválido \u12) en la línea 1, columna 2; the process keeps running
-runtime error (process 'leer'): line 205: json: número fuera de rango '1e400' en la línea 1, columna 2; the process keeps running
-runtime error (process 'leer'): line 160: json: sobra 'x' después del valor en la línea 1, columna 10; the process keeps running
-runtime error (process 'leer'): line 160: json: se esperaba un valor, pero hay ',' en la línea 3, columna 6; the process keeps running
-runtime error (process 'leer'): line 163: json: el texto termina antes de cerrar todo en la línea 3, columna 1; the process keeps running
-{"nombre":"Ana","edad":30}
-runtime error (process 'leer'): line 45: json: carácter de control (byte 1) en la línea 1, columna 10; the process keeps running
-runtime error (process 'leer'): line 160: json: sobra ']' después del valor en la línea 1, columna 8; the process keeps running
-runtime error (process 'leer'): line 160: json: se esperaba ] para cerrar el arreglo, pero hay '}' en la línea 1, columna 8; the process keeps running
+{"n":[0,-0.0,100000.0,1e-05,123456789012345678,3.141592653589793,0.0025]}
+runtime error (process 'leer'): line 181: json: se esperaba un valor, pero hay ']' en la línea 1, columna 4; the process keeps running
+runtime error (process 'leer'): line 181: json: se esperaba , o ], pero hay '2' en la línea 1, columna 4; the process keeps running
+runtime error (process 'leer'): line 181: json: se esperaba :, pero hay '1' en la línea 1, columna 6; the process keeps running
+runtime error (process 'leer'): line 181: json: se esperaba una clave entre comillas, pero hay '}' en la línea 1, columna 9; the process keeps running
+runtime error (process 'leer'): line 181: json: se esperaba una clave entre comillas o }, pero hay '1' en la línea 1, columna 2; the process keeps running
+runtime error (process 'leer'): line 181: json: se esperaba ] para cerrar el arreglo, pero hay '}' en la línea 1, columna 3; the process keeps running
+runtime error (process 'leer'): line 181: json: se esperaba un valor o ], pero hay '}' en la línea 1, columna 8; the process keeps running
+runtime error (process 'leer'): line 193: json: valor inválido '01' en la línea 1, columna 2; the process keeps running
+runtime error (process 'leer'): line 193: json: valor inválido '1.' en la línea 1, columna 2; the process keeps running
+runtime error (process 'leer'): line 193: json: valor inválido '.5' en la línea 1, columna 2; the process keeps running
+runtime error (process 'leer'): line 193: json: valor inválido '-' en la línea 1, columna 2; the process keeps running
+runtime error (process 'leer'): line 193: json: valor inválido '+1' en la línea 1, columna 2; the process keeps running
+runtime error (process 'leer'): line 193: json: valor inválido '0x10' en la línea 1, columna 2; the process keeps running
+runtime error (process 'leer'): line 193: json: valor inválido 'NaN' en la línea 1, columna 2; the process keeps running
+runtime error (process 'leer'): line 193: json: valor inválido 'tru' en la línea 1, columna 2; the process keeps running
+runtime error (process 'leer'): line 70: json: texto sin cerrar en la línea 1, columna 2; the process keeps running
+runtime error (process 'leer'): line 193: json: texto mal escrito (salto de línea o tabulador sin escapar) en la línea 1, columna 2; the process keeps running
+runtime error (process 'leer'): line 193: json: texto mal escrito (escape inválido \x) en la línea 1, columna 2; the process keeps running
+runtime error (process 'leer'): line 193: json: texto mal escrito (escape inválido \u12) en la línea 1, columna 2; the process keeps running
+runtime error (process 'leer'): line 226: json: número fuera de rango '1e400' en la línea 1, columna 2; the process keeps running
+runtime error (process 'leer'): line 181: json: sobra 'x' después del valor en la línea 1, columna 10; the process keeps running
+runtime error (process 'leer'): line 181: json: se esperaba un valor, pero hay ',' en la línea 3, columna 6; the process keeps running
+runtime error (process 'leer'): line 184: json: el texto termina antes de cerrar todo en la línea 3, columna 1; the process keeps running
+{"edad":30,"nombre":"Ana"}
+runtime error (process 'leer'): line 66: json: carácter de control (byte 1) en la línea 1, columna 10; the process keeps running
+runtime error (process 'leer'): line 181: json: sobra ']' después del valor en la línea 1, columna 8; the process keeps running
+runtime error (process 'leer'): line 181: json: se esperaba ] para cerrar el arreglo, pero hay '}' en la línea 1, columna 8; the process keeps running
