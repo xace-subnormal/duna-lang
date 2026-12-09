@@ -1664,7 +1664,8 @@ test "doble" {
   del programa.
 - `dunac fmt programa.duna` muestra el código formateado; con `-w` reescribe el
   archivo. Ajusta la sangría (4 espacios por bloque, corchete abierto o línea que
-  continúa la anterior), quita los espacios del final y deja como mucho una línea
+  continúa la anterior; si una línea deja abiertos varios, como `map(x => {`, su
+  contenido va un solo nivel adentro y el `})` cierra en la columna de esa línea), quita los espacios del final y deja como mucho una línea
   en blanco seguida. No cambia nada dentro de las líneas.
 - El parser se recupera de los errores de sintaxis: descarta la instrucción o la
   declaración con el error y sigue, así se ven varios errores de una vez.
