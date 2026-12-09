@@ -3886,14 +3886,38 @@ void duna_print_ptr(const void *p) {
 }
 
 // f32: el texto más corto que vuelve al mismo f32.
+// El texto con la menor precisión (decimales en plain, cifras si no) que vuelve a d al
+// leerlo. Con más precisión el texto queda igual o más cerca de d, y como el redondeo
+// es simétrico alrededor de d, también vuelve: se busca en forma binaria (unas 5
+// pruebas en vez de hasta 17). En una potencia de dos el valor de abajo está más
+// cerca que el de arriba (el redondeo no es simétrico): ahí se prueba una por una.
+static void float_corto(char *buf, size_t sz, double d, bool f32, bool plain) {
+    int lo = plain ? 0 : 1, hi = plain ? 24 : (f32 ? 9 : 17);
+    const char *fmt = plain ? "%.*f" : "%.*g";
+    int e;
+    bool vuelve_igual = !(isfinite(d) && d != 0 && frexp(fabs(d), &e) == 0.5);
+#define FLOAT_VUELVE(p) (snprintf(buf, sz, fmt, (p), d), f32 ? strtof(buf, NULL) == (float)d : strtod(buf, NULL) == d)
+    if (!vuelve_igual) {
+        for (int p = lo; p <= hi; p++)
+            if (FLOAT_VUELVE(p)) return;
+        return;
+    }
+    if (FLOAT_VUELVE(lo)) return;  // un entero (2.0) o un número corto: el caso común
+    lo++;
+    while (lo < hi) {  // la menor en [lo, hi] que vuelve (hi si ninguna)
+        int m = (lo + hi) / 2;
+        if (FLOAT_VUELVE(m)) hi = m;
+        else lo = m + 1;
+    }
+#undef FLOAT_VUELVE
+    snprintf(buf, sz, fmt, lo, d);
+}
+
 void duna_print_f32(float f) {
     char buf[64];
     double a = fabs((double)f);
     bool plain = isfinite(f) && (a == 0 || (a >= 1e-4 && a < 1e15));
-    for (int prec = plain ? 0 : 1; prec <= (plain ? 24 : 9); prec++) {
-        snprintf(buf, sizeof buf, plain ? "%.*f" : "%.*g", prec, (double)f);
-        if (strtof(buf, NULL) == f) break;
-    }
+    float_corto(buf, sizeof buf, (double)f, true, plain);
     if (plain && strchr(buf, '.')) {
         size_t n = strlen(buf);
         while (n > 2 && buf[n - 1] == '0' && buf[n - 2] != '.') buf[--n] = 0;
@@ -3906,10 +3930,7 @@ void duna_print_float(double d) {
     char buf[400];
     double a = fabs(d);
     bool plain = isfinite(d) && (a == 0 || (a >= 1e-4 && a < 1e15));
-    for (int prec = plain ? 0 : 1; prec <= (plain ? 24 : 17); prec++) {
-        snprintf(buf, sizeof buf, plain ? "%.*f" : "%.*g", prec, d);
-        if (strtod(buf, NULL) == d) break;
-    }
+    float_corto(buf, sizeof buf, d, false, plain);
     if (plain && strchr(buf, '.')) {  // sin ceros sobrantes al final
         size_t n = strlen(buf);
         while (n > 2 && buf[n - 1] == '0' && buf[n - 2] != '.') buf[--n] = 0;
