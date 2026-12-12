@@ -1,0 +1,110 @@
+// packages/sqlite: abrir, consultas con parámetros, los cinco tipos, errores y bordes.
+use "github.com/xace-subnormal/duna-sqlite"
+
+// Un !T no puede ser parámetro: cada envoltorio hace su propio match
+fn consulta(db: sqlite.Db, sql: string, ps: []sqlite.Value) string = match sqlite.query(db, sql, ps) {
+    ok(rs) => "{rs.columns} {rs.rows}"
+    error(e) => e
+}
+
+fn ejecutar(db: sqlite.Db, sql: string, ps: []sqlite.Value) string = match sqlite.exec(db, sql, ps) {
+    ok(n) => "{n} cambios"
+    error(e) => e
+}
+
+fn guion(db: sqlite.Db, sql: string) string = match sqlite.script(db, sql) {
+    ok(n) => "{n} cambios"
+    error(e) => e
+}
+
+init {
+    let db = sqlite.open(":memory:") else sqlite.Db(0, "")
+    print("abierta:", sqlite.is_open(db), len(split(sqlite.version(), ".")) == 3)
+
+    // Un esquema: varias sentencias de una vez
+    print(guion(db, `
+        create table gente(id integer primary key, nombre text not null unique, nota real, foto blob);
+        -- un comentario
+        insert into gente(nombre, nota) values ('Ana', 7.5), ('Beto', 5.0);
+    `))
+
+    // Los cinco tipos, de ida y vuelta, también los bordes
+    print(ejecutar(db, "insert into gente(nombre, nota, foto) values (?, ?, ?)",
+        [sqlite.Text("ñandú 🦩"), sqlite.Real(-0.25), sqlite.Blob([u8(0), u8(255), u8(10)])]))
+    print("último id:", sqlite.last_insert_id(db))
+    print(ejecutar(db, "insert into gente(nombre, nota, foto) values (?, ?, ?)", [sqlite.Text(""), sqlite.Null, sqlite.Blob([])]))
+    print(consulta(db, "select ?, ?, ?, ?, ?, ?", [sqlite.Int(9223372036854775807), sqlite.Int(-9223372036854775807 - 1),
+        sqlite.Real(1e300), sqlite.Text("ñ"), sqlite.Null, sqlite.Blob(bytes("hola"))]))
+    let cero = sqlite.query_row(db, "select ?, length(?)", [sqlite.Text("a\x00b"), sqlite.Text("a\x00b")]) else []
+    print(bytes(sqlite.as_text(cero[0]) else ""), cero[1])
+    print(consulta(db, "select nombre, typeof(foto), length(foto) from gente where nombre = ?", [sqlite.Text("")]))
+    print(consulta(db, "select nombre, foto from gente where id = 3", []))
+    print(consulta(db, "select cast(x'ff00' as text)", []))
+
+    // Los parámetros nunca se interpretan como SQL
+    let malo = "x'); drop table gente; --"
+    print(ejecutar(db, "insert into gente(nombre) values (?)", [sqlite.Text(malo)]))
+    let fila = sqlite.query_row(db, "select nombre from gente where id = ?", [sqlite.Int(sqlite.last_insert_id(db))]) else []
+    print(fila, (sqlite.as_text(fila[0]) else "") == malo)
+
+    // Consultas
+    let rs = sqlite.query(db, "select id, nombre, nota from gente where nota > ? order by nota desc", [sqlite.Real(-1.0)]) else sqlite.Rows([], [])
+    print(rs.columns, len(rs.rows))
+    print(rs.rows |> map(f => sqlite.as_text(sqlite.get(rs, f, "nombre") else sqlite.Null) else "?"))
+    let notas: []sqlite.Value = sqlite.column(rs, "nota") else []
+    print(notas |> map(v => sqlite.as_float(v) else 0.0) |> sum)
+    print(consulta(db, "select * from gente where id < 0", []))
+    print(consulta(db, "select count(*) as n, sum(nota) from gente", []))
+
+    // Transacciones: lo que se deshace no queda
+    print(ejecutar(db, "begin", []))
+    print(ejecutar(db, "delete from gente", []))
+    print(ejecutar(db, "rollback", []))
+    print(consulta(db, "select count(*) from gente", []))
+
+    // Muchas filas (leerlas es un bucle: la recursión de cola no crece)
+    print(guion(db, `
+        create table n(x integer);
+        with recursive c(x) as (select 1 union all select x + 1 from c where x < 50000) insert into n(x) select x from c;`))
+    let ns = sqlite.query(db, "select x from n", []) else sqlite.Rows([], [])
+    print(len(ns.rows), ns.rows |> map(f => sqlite.as_int(f[0]) else 0) |> sum)
+
+    // Errores
+    print(consulta(db, "select * from nada", []))
+    print(consulta(db, "selec 1", []))
+    print(consulta(db, "select ?", []))
+    print(consulta(db, "select 1", [sqlite.Int(1)]))
+    print(consulta(db, "", []))
+    print(consulta(db, "  -- solo un comentario", []))
+    print(consulta(db, "select 1; drop table gente", []))
+    print(consulta(db, "select count(*) from gente", []))
+    print(consulta(db, "select 1;", []))
+    print(ejecutar(db, "insert into gente(nombre) values (?)", [sqlite.Text("Ana")]))
+    print(ejecutar(db, "insert into gente(nombre) values (?)", [sqlite.Null]))
+    print(guion(db, "insert into gente(nombre) values ('Caro'); insert into nada values (1); insert into gente(nombre) values ('Dani')"))
+    print(consulta(db, "select nombre from gente where nombre in ('Caro', 'Dani')", []))
+    print(match sqlite.query_row(db, "select 1 where 0", []) { ok(f) => "{f}", error(e) => e })
+    print(sqlite.as_int(sqlite.Real(2.0)) else -1, sqlite.as_int(sqlite.Real(2.5)) else -1, sqlite.as_float(sqlite.Int(3)) else -1.0)
+    print(match sqlite.as_text(sqlite.Int(3)) { ok(s) => s, error(e) => e })
+    print(match sqlite.as_blob(sqlite.Null) { ok(b) => "{b}", error(e) => e }, sqlite.as_blob(sqlite.Text("ñ")) else [])
+    print(match sqlite.get(rs, rs.rows[0], "edad") { ok(v) => "{v}", error(e) => e })
+    print(sqlite.is_null(sqlite.Null), sqlite.is_null(sqlite.Int(0)), sqlite.kind_name(sqlite.Blob([])))
+    print(match sqlite.open("/no/existe/x.db") { ok(_) => "abrió", error(e) => e })
+
+    // Cerrada: no se usa más
+    let cerrada = sqlite.close(db)
+    print("abierta:", sqlite.is_open(cerrada))
+    print(consulta(cerrada, "select 1", []))
+    print(guion(cerrada, "select 1"))
+    print(sqlite.is_open(sqlite.close(cerrada)))
+
+    // En un archivo: lo escrito sigue ahí al abrirla de nuevo
+    let ruta = "{Env["TMPDIR"] else "/tmp"}/duna_sqlite_{int(Now * 1000000.0)}.db"
+    let a = sqlite.open(ruta) else sqlite.Db(0, "")
+    print(guion(a, "create table k(v text); insert into k values ('guardado');"))
+    let b = sqlite.open(ruta) else sqlite.Db(0, "")
+    print(consulta(b, "select v from k", []))
+    print(sqlite.is_open(sqlite.close(a)), sqlite.is_open(sqlite.close(b)))
+    remove_file(ruta)
+    print(file_exists(ruta))
+}

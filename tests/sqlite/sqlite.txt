@@ -1,0 +1,51 @@
+abierta: true true
+2 cambios
+1 cambios
+último id: 3
+1 cambios
+["?", "?", "?", "?", "?", "?"] [[sqlite.Int(n: 9223372036854775807), sqlite.Int(n: -9223372036854775808), sqlite.Real(x: 1e+300), sqlite.Text(s: "ñ"), sqlite.Null, sqlite.Blob(b: [104, 111, 108, 97])]]
+[97, 0, 98] sqlite.Int(n: 1)
+["nombre", "typeof(foto)", "length(foto)"] [[sqlite.Text(s: ""), sqlite.Text(s: "blob"), sqlite.Int(n: 0)]]
+["nombre", "foto"] [[sqlite.Text(s: "ñandú 🦩"), sqlite.Blob(b: [0, 255, 10])]]
+["cast(x'ff00' as text)"] [[sqlite.Blob(b: [255, 0])]]
+1 cambios
+[sqlite.Text(s: "x'); drop table gente; --")] true
+["id", "nombre", "nota"] 3
+["Ana", "Beto", "ñandú 🦩"]
+12.25
+["id", "nombre", "nota", "foto"] []
+["n", "sum(nota)"] [[sqlite.Int(n: 5), sqlite.Real(x: 12.25)]]
+0 cambios
+5 cambios
+0 cambios
+["count(*)"] [[sqlite.Int(n: 5)]]
+50000 cambios
+50000 1250025000
+sqlite: no such table: nada
+sqlite: near "selec": syntax error
+sqlite: la sentencia pide 1 parámetro y se pasaron 0
+sqlite: la sentencia pide 0 parámetros y se pasaron 1
+sqlite: no hay ninguna sentencia en el texto
+sqlite: no hay ninguna sentencia en el texto
+sqlite: hay más de una sentencia; para eso está sqlite.script (sin parámetros)
+["count(*)"] [[sqlite.Int(n: 5)]]
+["1"] [[sqlite.Int(n: 1)]]
+sqlite: UNIQUE constraint failed: gente.nombre
+sqlite: NOT NULL constraint failed: gente.nombre
+sqlite: no such table: nada
+["nombre"] [[sqlite.Text(s: "Caro")]]
+sqlite: la consulta no devolvió filas
+2 -1 3.0
+sqlite: se esperaba un texto, pero es integer
+sqlite: se esperaban bytes, pero es null [195, 177]
+sqlite: no hay una columna 'edad'
+true false blob
+sqlite: no se pudo abrir '/no/existe/x.db': unable to open database file
+abierta: false
+sqlite: la base está cerrada
+sqlite: la base está cerrada
+false
+1 cambios
+["v"] [[sqlite.Text(s: "guardado")]]
+false false
+false

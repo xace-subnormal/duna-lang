@@ -223,6 +223,46 @@ diga el nombre del módulo, un archivo `<name>.duna` con lo que se usa, y un tag
 `v1.0.0`. En el IDE de Android, los paquetes se agregan desde el menú ⋯ del
 proyecto, en **Paquetes…**.
 
+### Un paquete que usa C: sqlite
+
+Un paquete puede llamar a una biblioteca de C (capítulo 13) y declararla en su
+`duna.toml`, con `libs = "sqlite3"`: quien lo usa no tiene que hacer nada más. El
+repositorio de Duna trae uno así en `packages/sqlite`, para guardar datos en una
+base SQLite. Desde una copia del repositorio se usa con `[replace]`, que apunta a
+la carpeta en vez de descargar:
+
+```text
+[deps]
+"github.com/xace-subnormal/duna-sqlite" = "v0.1.0"
+
+[replace]
+"github.com/xace-subnormal/duna-sqlite" = "../duna/packages/sqlite"
+```
+
+Lo importante de una base de datos es **no armar el SQL con los datos**: si el
+nombre viene del usuario y se pega en el texto, un nombre como
+`x'); drop table gente; --` cambia lo que hace la sentencia. Por eso las
+sentencias llevan `?` y los valores van aparte, en una lista:
+
+```text
+use "github.com/xace-subnormal/duna-sqlite"
+
+init {
+    let db = sqlite.open(":memory:") else sqlite.Db(0, "")
+    let _ = sqlite.script(db, "create table gente(nombre text, nota real)") else 0
+    let _ = sqlite.exec(db, "insert into gente values (?, ?)", [sqlite.Text("Ana"), sqlite.Real(7.5)]) else 0
+    let rs = sqlite.query(db, "select nombre from gente where nota > ?", [sqlite.Real(5.0)]) else sqlite.Rows([], [])
+    print(rs.rows |> map(f => sqlite.as_text(f[0]) else ""))     // ["Ana"]
+    let cerrada = sqlite.close(db)
+}
+```
+
+Cada valor es un `sqlite.Value` (`Null`, `Int`, `Real`, `Text` o `Blob`), y
+`sqlite.as_text`, `as_int`... lo leen, con un error si es de otra clase. La base
+abierta es un valor más (`sqlite.Db`), así que puede ir en un dato de una arena y
+usarse desde varios procesos; como llaman a C, esos procesos corren solos.
+`examples/agenda/` es una agenda completa en unas 60 líneas.
+
 ## Pruebas: dunac test
 
 Un bloque `test "nombre" { ... }` comprueba que tu código hace lo que debe. Adentro

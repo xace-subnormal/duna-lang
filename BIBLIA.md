@@ -14,6 +14,7 @@ Este documento está en español, con los mensajes en español.
 - [Comandos](#comandos)
 - [El lenguaje en una página](#el-lenguaje-en-una-página)
 - [Biblioteca estándar](#biblioteca-estándar)
+- [Paquetes con C](#paquetes-con-c)
 - [Gráficos](#gráficos)
 - [GPU: sandstorm](#gpu-sandstorm)
 - [Recarga en caliente (experimental)](#recarga-en-caliente-experimental)
@@ -871,6 +872,75 @@ let f = try time.parse_iso("2026-12-07T10:05:30+02:00")   // queda en UTC: 08:05
 
 Las zonas horarias con nombre (`America/Santiago`) y la hora del reloj (`Now`)
 no son parte del módulo.
+
+## Paquetes con C
+
+Paquetes que vienen en el repositorio, en `packages/`, para lo que necesita una
+biblioteca de C. Cada uno es un paquete normal (su `duna.toml` declara la biblioteca
+con `libs`, así que quien lo usa no pasa `-l`), escrito en Duna con `extern fn`. Se
+usan como cualquier paquete; desde una copia del repositorio, con `[replace]`:
+
+```toml
+[deps]
+"github.com/xace-subnormal/duna-sqlite" = "v0.1.0"
+
+[replace]
+"github.com/xace-subnormal/duna-sqlite" = "../duna/packages/sqlite"
+```
+
+Como llaman a C, un proceso que los usa corre solo, en su oleada, y no puede ser
+de fondo (ver [unsafe](#unsafe)).
+
+### sqlite
+
+SQLite 3 (`libsqlite3`; en Linux basta la biblioteca sin el paquete de desarrollo).
+Las sentencias llevan `?` donde van los datos, y los datos van aparte, en una lista
+de `sqlite.Value`: el texto del SQL nunca se arma con ellos, así que un nombre
+como `x'); drop table gente; --` se guarda tal cual.
+
+```
+type Value { Null, Int(n: int), Real(x: float), Text(s: string), Blob(b: []u8) }
+type Rows { columns: []string, rows: [][]Value }
+```
+
+```
+use "github.com/xace-subnormal/duna-sqlite"
+
+let db = try sqlite.open("agenda.db")                 // o ":memory:"
+let _ = try sqlite.script(db, "create table if not exists gente(nombre text primary key, nota real)")
+let n = try sqlite.exec(db, "insert into gente values (?, ?)", [sqlite.Text("Ana"), sqlite.Real(7.5)])
+let rs = try sqlite.query(db, "select nombre, nota from gente where nota > ?", [sqlite.Real(5.0)])
+let nombres = rs.rows |> map(f => sqlite.as_text(f[0]) else "")
+let nota = try sqlite.as_float(try sqlite.get(rs, rs.rows[0], "nota"))
+let cerrada = sqlite.close(db)
+```
+
+| Función | Resultado |
+|---|---|
+| `open(ruta)` | `!Db`: abre o crea la base (`":memory:"`, una en memoria). El error trae el motivo de SQLite |
+| `close(db)` | la base cerrada (`handle` 0), para guardarla en lugar de la abierta: `Base = sqlite.close(Base)`. Una copia de la abierta usada después es memoria liberada, como en C |
+| `is_open(db)`, `version()` | si está abierta; la versión de la biblioteca (`"3.45.1"`) |
+| `exec(db, sql, params)` | `!int`: una sentencia sin filas (`insert`, `update`, `create`...), y cuántas filas cambió |
+| `query(db, sql, params)` | `!Rows`: todas las filas, con los nombres de las columnas |
+| `query_row(db, sql, params)` | `![]Value`: la primera fila, o un error si no hay |
+| `script(db, sql)` | `!int`: varias sentencias separadas por `;`, sin parámetros (un esquema); se detiene en la primera que falla |
+| `last_insert_id(db)` | el `rowid` de la última fila insertada |
+| `as_int`, `as_float`, `as_text`, `as_blob`, `is_null` | leen un `Value`; `as_int` acepta un `Real` sin decimales, `as_float` un `Int`, `as_blob` un `Text` (sus bytes) |
+| `kind_name(v)` | `"null"`, `"integer"`, `"real"`, `"text"` o `"blob"`, como `typeof()` |
+| `get(rs, fila, columna)`, `column(rs, columna)`, `column_index(rs, columna)` | un valor por el nombre de su columna, una columna entera, su posición (o -1) |
+
+Errores: los de SQLite llevan su mensaje (`sqlite: no such table: nada`,
+`sqlite: UNIQUE constraint failed: gente.nombre`); también es un error pasar otra
+cantidad de parámetros que los `?` de la sentencia, darle a `exec` o `query` un
+texto con más de una sentencia (para eso está `script`; la segunda no se ejecuta)
+y usar una base cerrada. Un texto de la base que no es UTF-8 llega como `Blob`.
+Las transacciones son sentencias: `exec(db, "begin", [])` ... `"commit"`.
+
+Las filas se leen en tandas de 64, 128, 256... (cada una con un `map`) que se juntan
+al final: crear y leer un millón de filas con un número y un texto toma menos de un
+segundo. La base es un `int` con el
+puntero de C (`Db { handle, path }`), así que puede ir en un dato. Ver
+`examples/agenda/` y `tests/sqlite/`.
 
 ## Gráficos
 

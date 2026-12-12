@@ -64,6 +64,20 @@ for f in tests/programas/*.duna tests/lib/*.duna; do
     if [ "$out" = "$(cat "${f%.duna}.txt")" ]; then pass; else bad "$f" "$out"; fi
 done
 
+# Paquetes con bibliotecas de C (packages/): sus pruebas en tests/<paquete>/ (cada
+# una con un duna.toml que usa el paquete con [replace]) y sus ejemplos, con run y con
+# jit. Si falta la biblioteca de C (libsqlite3, libz), se omiten.
+for f in tests/sqlite/*.duna tests/png/*.duna examples/agenda/agenda.duna; do
+    [ -f "$f" ] || continue
+    case "$f" in examples/*) base="tests/sqlite/$(basename "$f" .duna)" ;; *) base="${f%.duna}" ;; esac
+    in="$base.entrada"; [ -f "$in" ] || in=/dev/null
+    for modo in run jit; do
+        out=$($DUNAC $modo "$f" < "$in" 2>&1)
+        case "$out" in *"cannot find -l"*|*"C library '"*) echo "(sin su biblioteca de C: se omite $f)"; break ;; esac
+        if [ "$out" = "$(cat "$base.txt")" ]; then pass; else bad "$modo $f" "$out"; fi
+    done
+done
+
 # Las tuberías que llaman a C (extern o unsafe, también a través de otras fn) no se
 # reparten entre hilos; la pura del mismo programa, sí: exactamente un reparto en el IR.
 n=$($DUNAC ir tests/programas/paralelo_extern.duna 2>&1 | grep -c 'call void @duna_parallel_for')
@@ -202,7 +216,7 @@ if [ "$(./build/dunac run -march=native tests/programas/soa_paralelo.duna 2>&1)"
 # Formateador: el código ya formateado no cambia, y sin sangría se reconstruye.
 # (Con textos crudos `...` de varias líneas solo se prueba lo primero: su contenido
 # va tal cual y no se puede reconstruir.)
-for f in examples/*.duna examples/*/*.duna lib/*.duna tests/programas/*.duna tests/lib/*.duna tests/ventana/*.duna tests/gpu/*.duna tests/vivo/*.duna tutorial/*/*.duna tutorial/*/*/*.duna tutorial/*/*/*/*.duna; do
+for f in examples/*.duna examples/*/*.duna lib/*.duna packages/*/*.duna tests/sqlite/*.duna tests/png/*.duna tests/programas/*.duna tests/lib/*.duna tests/ventana/*.duna tests/gpu/*.duna tests/vivo/*.duna tutorial/*/*.duna tutorial/*/*/*.duna tutorial/*/*/*/*.duna; do
     [ -f "$f" ] || continue
     t=$(mktemp)
     sed -e 's/^[ \t]*//' "$f" > "$t"

@@ -222,6 +222,46 @@ To publish your own package: a repository with a `duna.toml` whose `name` says t
 name of the module, a file `<name>.duna` with what is used, and a tag `v1.0.0`. In
 the Android IDE, packages are added from the project's ⋯ menu, in **Packages…**.
 
+### A package that uses C: sqlite
+
+A package can call a C library (chapter 13) and declare it in its `duna.toml`,
+with `libs = "sqlite3"`: whoever uses it has nothing else to do. The Duna
+repository ships one like that in `packages/sqlite`, to keep data in an SQLite
+database. From a copy of the repository you use it with `[replace]`, which points
+to the folder instead of downloading:
+
+```text
+[deps]
+"github.com/xace-subnormal/duna-sqlite" = "v0.1.0"
+
+[replace]
+"github.com/xace-subnormal/duna-sqlite" = "../duna/packages/sqlite"
+```
+
+The important thing with a database is **never building the SQL out of the
+data**: if a name comes from the user and is pasted into the text, a name like
+`x'); drop table people; --` changes what the statement does. That is why
+statements carry `?` and the values go separately, in a list:
+
+```text
+use "github.com/xace-subnormal/duna-sqlite"
+
+init {
+    let db = sqlite.open(":memory:") else sqlite.Db(0, "")
+    let _ = sqlite.script(db, "create table people(name text, grade real)") else 0
+    let _ = sqlite.exec(db, "insert into people values (?, ?)", [sqlite.Text("Ana"), sqlite.Real(7.5)]) else 0
+    let rs = sqlite.query(db, "select name from people where grade > ?", [sqlite.Real(5.0)]) else sqlite.Rows([], [])
+    print(rs.rows |> map(r => sqlite.as_text(r[0]) else ""))     // ["Ana"]
+    let closed = sqlite.close(db)
+}
+```
+
+Each value is an `sqlite.Value` (`Null`, `Int`, `Real`, `Text` or `Blob`), and
+`sqlite.as_text`, `as_int`... read it, with an error if it is of another kind. The
+open database is just another value (`sqlite.Db`), so it can live in an arena's
+data and be used from several processes; since they call C, those processes run
+alone. `examples/agenda/` is a complete address book in about 60 lines.
+
 ## Tests: dunac test
 
 A `test "name" { ... }` block checks that your code does what it should. Inside, you

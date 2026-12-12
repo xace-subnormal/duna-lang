@@ -1,0 +1,4 @@
+[package]
+name = "sqlite"
+version = "v0.1.0"
+libs = "sqlite3"

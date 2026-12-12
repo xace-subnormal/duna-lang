@@ -1,0 +1,9 @@
+guardado (1)
+guardado (1)
+guardado (1)
+Ana: 555-0000
+Ana: 555-0000
+Beto: 555-9876
+no conozco 'borrar'
+uso: agregar <nombre> <teléfono>
+(nadie)
