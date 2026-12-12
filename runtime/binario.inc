@@ -7,6 +7,12 @@
 // largo delante: 4 bytes big-endian y los datos. Cada mensaje completo llega por el
 // dato del sistema Packet (un NetPacket { client, bytes }). Uno de más de 16 MB
 // cierra la conexión.
+//
+// Las de flujo (listen_stream, listen_stream_public, connect_stream) son binarias
+// sin el largo: lo que llega se publica en Packet tal cual, en los trozos en que lo
+// entrega la red, y send_bytes escribe los bytes sin agregar nada. Sirven para
+// protocolos que tienen su propio formato (RESP de Redis, WebSocket). Al cerrarse,
+// publican un Packet vacío: el fin del flujo.
 
 #define BIN_MAX (16 * 1024 * 1024)
 
@@ -19,9 +25,9 @@ static void escuchar_binario(int64_t port, int64_t line, bool publico) {
 void duna_escuchar_binario(int64_t port, int64_t line) { escuchar_binario(port, line, false); }
 void duna_escuchar_binario_publico(int64_t port, int64_t line) { escuchar_binario(port, line, true); }
 
-static void aceptar_binario(void) {
+static void aceptar_conexion(sock_t lfd, bool flujo) {
     for (;;) {
-        sock_t fd = accept(listen_bin_fd, NULL, NULL);
+        sock_t fd = accept(lfd, NULL, NULL);
         if (fd == BAD_SOCK) return;
         if (nclients == MAX_CLIENTS) {
             sock_close(fd);
@@ -39,9 +45,30 @@ static void aceptar_binario(void) {
         clients[nclients].cerrar = false;
         clients[nclients].tls = NULL;
         clients[nclients].binario = true;
+        clients[nclients].flujo = flujo;
         nclients++;
         publicar_conexiones();
     }
+}
+
+static void aceptar_binario(void) { aceptar_conexion(listen_bin_fd, false); }
+static void aceptar_flujo(void) { aceptar_conexion(listen_flujo_fd, true); }
+
+static void escuchar_flujo(int64_t port, int64_t line, bool publico) {
+    if (listen_flujo_fd == BAD_SOCK) listen_flujo_fd = abrir_puerto(port, line, publico);
+}
+
+void duna_escuchar_flujo(int64_t port, int64_t line) { escuchar_flujo(port, line, false); }
+void duna_escuchar_flujo_publico(int64_t port, int64_t line) { escuchar_flujo(port, line, true); }
+
+void *duna_conectar_flujo(const char *hp, int64_t hn, int64_t port, int64_t line, int64_t *id) {
+    void *e = conectar(hp, hn, port, line, id, false);
+    if (!e) {
+        int i = find_client(*id);
+        clients[i].binario = true;
+        clients[i].flujo = true;
+    }
+    return e;
 }
 
 void *duna_conectar_binario(const char *hp, int64_t hn, int64_t port, int64_t line, int64_t *id) {
@@ -87,6 +114,15 @@ static void leer_binario(int i) {
     if (r < 0 && http_bloquearia()) return;
     int64_t id = clients[i].id;
     bool cerrar = r <= 0;
+    if (clients[i].flujo) {
+        // Tal cual, en el trozo en que llegó; al cerrarse, un Packet vacío
+        if (!clients[i].cerrar) publicar_paquete(id, buf, cerrar ? 0 : (size_t)r);
+        if (cerrar) {
+            quitar_cliente(find_client(id));
+            publicar_conexiones();
+        }
+        return;
+    }
     if (!cerrar) {
         buf_add(&clients[i].in, buf, (size_t)r);
         size_t pos = 0;
@@ -117,19 +153,20 @@ static void leer_binario(int i) {
     }
 }
 
-static void enviar_binario(sock_t fd, const char *p, int64_t n) {
+// Con flujo, sin el largo delante
+static void enviar_binario(sock_t fd, const char *p, int64_t n, bool flujo) {
     unsigned char h[4] = {(unsigned char)(n >> 24), (unsigned char)(n >> 16), (unsigned char)(n >> 8), (unsigned char)n};
 #ifdef _WIN32
     WSABUF v[2] = {{4, (char *)h}, {(ULONG)n, (char *)p}};
     DWORD sent;
-    (void)WSASend(fd, v, 2, &sent, 0, NULL, NULL);
+    (void)WSASend(fd, flujo ? v + 1 : v, flujo ? 1 : 2, &sent, 0, NULL, NULL);
 #else
     struct iovec v[2] = {{h, 4}, {(void *)p, (size_t)n}};
     struct msghdr mh = {0};
-    mh.msg_iov = v;
-    mh.msg_iovlen = 2;
+    mh.msg_iov = flujo ? v + 1 : v;
+    mh.msg_iovlen = flujo ? 1 : 2;
     // Un socket con bloqueo puede mandar menos de lo pedido si llega una señal: se sigue.
-    size_t total = 4 + (size_t)n, hecho = 0;
+    size_t total = (flujo ? 0 : 4) + (size_t)n, hecho = 0;
     while (hecho < total) {
         ssize_t k = sendmsg(fd, &mh, DUNA_NOSIGNAL);
         if (k < 0 && errno == EINTR) continue;
@@ -163,7 +200,7 @@ void duna_enviar_bytes(int64_t id, const char *p, int64_t n, int64_t line) {
         snprintf(m, sizeof m, M("línea %lld: la conexión %lld es de líneas: usa send"), (long long)line, (long long)id);
         failure(m);
     }
-    enviar_binario(clients[i].fd, p, n);
+    enviar_binario(clients[i].fd, p, n, clients[i].flujo);
 }
 
 void duna_difundir_bytes(const char *p, int64_t n, int64_t line) {
@@ -174,5 +211,5 @@ void duna_difundir_bytes(const char *p, int64_t n, int64_t line) {
         failure(m);
     }
     for (int i = 0; i < nclients; i++)
-        if (clients[i].binario && !clients[i].saliente && !clients[i].cerrar) enviar_binario(clients[i].fd, p, n);
+        if (clients[i].binario && !clients[i].saliente && !clients[i].cerrar) enviar_binario(clients[i].fd, p, n, clients[i].flujo);
 }

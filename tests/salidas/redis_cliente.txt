@@ -1,0 +1,25 @@
+1 resp.Str(s: "PONG")
+2 resp.Str(s: "OK")
+3 resp.Bulk(s: "Ana con ñ\r\nsegunda línea\n")
+4 resp.Str(s: "OK")
+5 resp.Int(n: 11)
+6 resp.Int(n: 12)
+7 resp.Bulk(s: "12")
+8 resp.Int(n: 3)
+9 resp.Arr(items: [resp.Bulk(s: "a"), resp.Bulk(s: ""), resp.Bulk(s: "c")])
+10 resp.Arr(items: [resp.Bulk(s: "Ana con ñ\nsegunda línea\n"), resp.Nil, resp.Bulk(s: "12")])
+11 resp.Err(msg: "WRONGTYPE Operation against a key holding the wrong kind of value")
+12 resp.Err(msg: "ERR value is not an integer or out of range")
+13 resp.Arr(items: [resp.Arr(items: [resp.Bulk(s: "a"), resp.Arr(items: [])]), resp.Nil, resp.Int(n: -7), resp.Arr(items: [resp.Arr(items: [resp.Arr(items: [resp.Bulk(s: "hondo")])])])])
+14 resp.Map(items: [resp.Str(s: "uno"), resp.Int(n: 1), resp.Str(s: "dos"), resp.Double(x: 2.5)])
+15 resp.Bool(b: true)
+16 resp.Nil
+17 resp.Push(items: [resp.Str(s: "mensaje"), resp.Bulk(s: "hola")])
+18 resp.Err(msg: "ERR unknown command 'NOEXISTE'")
+19 resp.Str(s: "OK")
+20 resp.Bytes(b: [0, 255, 13, 10])
+21 resp.Str(s: "OK")
+22 Bulk de 100000 caracteres, empieza con 0123456789
+23 resp.Str(s: "OK")
+el servidor cerró la conexión
+7 12 sin valor

@@ -168,3 +168,90 @@ punto (`m.start`), donde una palabra clave no es ambigua.
 
 **Qué ayudaría:** aceptar palabras clave como nombres de `fn` de módulo y de campos,
 que siempre se usan con prefijo o después de `.`.
+
+## 9. Un módulo con procesos obliga a cargar su arena, y no reexporta tipos
+
+`lib/redis.duna` tiene una arena (`Client`) y procesos. Un programa que solo quiere
+armar un comando o leer bytes de RESP, sin red, no puede usarlo:
+
+```duna
+use redis
+init { print(redis.command(["PING"])) }
+```
+
+```
+error: el proceso 'redis.deliver' usa datos de la arena 'redis.Client', pero esa
+arena nunca se carga, así que el proceso nunca correría
+```
+
+**Cómo se esquivó:** lo puro quedó en otro módulo, `lib/resp.duna`, y `redis` lo
+usa. Pero un módulo no puede reexportar los tipos de otro, así que quien nombra
+`resp.Value` (en una firma o en un `match` con prefijo) tiene que escribir
+`use redis` **y** `use resp`. `redis` repite a mano las funciones más usadas
+(`fn as_int(v: resp.Value) !int = resp.as_int(v)`).
+
+**Qué ayudaría:** que un proceso de un módulo cuya arena no se carga sea un aviso
+(o nada) en lugar de un error, cuando el programa tampoco lo inicia; y alguna forma
+de reexportar (`pub use resp`).
+
+## 10. Las conexiones de líneas no sirven para protocolos binarios
+
+RESP (Redis) y WebSocket son protocolos de bytes con su propio formato. Con lo que
+había:
+
+- `connect` (líneas): quita el `\r` antes de cada `\n` y `send` agrega un `\n`. Un
+  valor de Redis con `\r\n` adentro (`SET k "a\r\nb"`), o los bytes de un frame de
+  WebSocket, se corrompen.
+- `connect_binary`: pone 4 bytes de largo delante de cada mensaje y los espera al
+  leer. Ningún servidor Redis ni WebSocket habla así.
+
+**Cómo se resolvió:** este sí era un cambio imprescindible en el runtime y el
+compilador, el único de la rama: conexiones **de flujo** (`listen_stream`,
+`listen_stream_public`, `connect_stream`), binarias sin el largo. Lo que llega se
+publica en `Packet` tal cual y `send_bytes` escribe tal cual; un `Packet` vacío es
+el fin del flujo. Son unas 60 líneas en `runtime/binario.inc` (que reutilizan todo
+lo de las binarias) y las tres entradas en `sema.cpp`/`codegen.cpp`.
+
+## 11. Un evento por activación: publicar varios necesita una cola
+
+Un trozo de red puede traer varias respuestas de Redis. `on each(redis.Reply)`
+debería ver cada una, pero un proceso publica un solo valor por dato en cada
+activación: si `receive` asigna `Reply` tres veces, `each` solo ve la última.
+Tampoco sirve que el proceso se active a sí mismo (escribir un dato que él mismo
+lee con `on changed`): no se repite.
+
+```duna
+process publicar
+    on    each(Packet)
+    write Reply
+= {
+    Reply = 1
+    Reply = 2   // on each(Reply) ve solo el 2
+}
+```
+
+**Cómo se esquivó:** `receive` encola las respuestas en un dato privado y hace
+`start deliver`; `deliver` es `on next`, publica una por oleada y se detiene con
+`stop deliver` cuando la cola queda vacía. Funciona, y el orden se conserva, pero
+son dos procesos y una cola para algo que se dice en una línea.
+
+**Qué ayudaría:** una forma de publicar varios eventos de una vez (por ejemplo,
+asignar un slice a un dato `event` y que cada elemento sea una activación de
+`each`).
+
+## 12. print no escapa \r dentro de un texto en un struct
+
+`print(resp.Bulk("a\r\nb"))` muestra `resp.Bulk(s: "a` + un retorno de carro real +
+`\nb")`: el `\n` sale escapado, pero el `\r` sale crudo. En una terminal la línea
+se pisa, y en un archivo de salida esperada queda un byte invisible.
+
+**Cómo se esquivó:** `tests/redis_cliente.duna` cambia `"\r"` por `"\\r"` antes de
+imprimir.
+
+**Qué ayudaría:** escapar `\r` y `\t` (y los demás controles) igual que `\n`.
+
+Una nota más sobre la 3: en `lib/resp.duna`, `saltar` leía el largo de cada valor
+con `parse_int(from_bytes(...))`, que arma un texto. Con eso el acumulador de
+`posiciones` dejaba de crecer en su lugar y leer 200 000 respuestas tardaba 50 s; leer
+el número directamente de los bytes (sin reservar nada) lo bajó a 0,3 s. Nada avisa
+que una función llamada en el paso cambió la complejidad del todo.

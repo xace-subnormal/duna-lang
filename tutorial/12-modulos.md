@@ -20,6 +20,7 @@ nombre:
 | `three` | 3D por software: vectores, cámara, cajas y `draw3d` (capítulo 14) |
 | `sandstorm` | 3D en la tarjeta gráfica: mallas, texturas, sombreadores y matrices (capítulo 14) |
 | `regex` | expresiones regulares: `compile`, `matches`, `find`, `find_all`, `replace`, `split` |
+| `redis`, `resp` | cliente de Redis (las respuestas llegan como eventos) y su protocolo, RESP |
 
 ```duna
 use math
@@ -71,6 +72,45 @@ del 12/12/2026 al 05/01/2027
 `matches` pide que coincida el texto entero; `find` da la primera coincidencia
 (`!regex.Match`, con su posición y sus grupos) y `find_all`, todas. No retrocede:
 el tiempo crece en línea con el largo del texto, sin importar el patrón.
+
+### Redis: respuestas como eventos
+
+`use redis` habla con un servidor Redis. Los comandos se mandan con `send_bytes` por
+una conexión de flujo (`connect_stream`, que deja pasar los bytes tal cual) y cada
+respuesta llega como un evento en el dato `redis.Reply`, una por oleada, así que se
+leen con `on each`:
+
+```
+use redis
+
+process conectar
+    on    start
+    write redis.Conn
+= {
+    let c = try connect_stream("127.0.0.1", 6379)
+    send_bytes(c, redis.command(["INCR", "visitas"]))
+    c
+}
+
+process respuesta
+    on   each(redis.Reply)
+    read redis.Reply
+= if redis.Reply.n > 0 { print("visita número", redis.as_int(redis.Reply.value) else 0) }
+
+init {
+    load redis.Client
+    start redis.receive
+    start conectar
+    start respuesta
+}
+```
+
+(La respuesta `n = 0` es el valor inicial, que `each` ve al cargar la arena.) El
+módulo trae su arena (`redis.Client`) y su proceso (`redis.receive`, que junta
+los trozos que llegan por la red); el programa los carga e inicia como los suyos.
+Un error de Redis no corta nada: llega como el valor `resp.Err(...)` de esa
+respuesta. Lo que no usa la red (armar comandos, leer respuestas de unos bytes)
+está en `use resp`. Más en la BIBLIA, en «redis y resp».
 
 ## Tus propios módulos
 

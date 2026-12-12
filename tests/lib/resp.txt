@@ -1,0 +1,37 @@
+[42, 51, 13, 10, 36, 51, 13, 10, 83, 69, 84, 13, 10, 36, 50, 13, 10, 195, 177, 13, 10, 36, 48, 13, 10, 13, 10]
+*3
+$3
+SET
+$5
+clave
+$12
+dos
+líneas
+
+[42, 50, 13, 10, 36, 51, 13, 10, 71, 69, 84, 13, 10, 36, 50, 13, 10, 0, 255, 13, 10]
+true true 16
+resp.Str(s: "OK")
+resp.Err(msg: "ERR malo")
+resp.Int(n: -42)
+resp.Int(n: 9223372036854775807)
+resp.Bulk(s: "h\r\nl\n")
+resp.Bulk(s: "")
+resp.Nil
+resp.Nil
+resp.Arr(items: [])
+resp.Arr(items: [resp.Int(n: 1), resp.Arr(items: [resp.Bulk(s: "ab")]), resp.Nil])
+resp.Map(items: [resp.Str(s: "k"), resp.Double(x: -1.5)])
+resp.Bool(b: false)
+resp.Arr(items: [resp.Str(s: "12345678901234567890")])
+resp.Push(items: [resp.Bulk(s: "hey")])
+resp.Err(msg: "mal")
+resp.Double(x: inf)
+cortes en dos que fallan: 0 de 175
+de a un byte: true
+resp.Batch(values: [], used: 0, error: "") resp.Batch(values: [], used: 0, error: "") resp.Batch(values: [], used: 0, error: "") resp.Batch(values: [], used: 0, error: "")
+resp.Batch(values: [resp.Str(s: "OK")], used: 5, error: "tipo desconocido 'h' en el byte 5")
+valor mal formado en el byte 0 | valor mal formado en el byte 0 | valor mal formado en el byte 0 | valor mal formado en el byte 0
+valor mal formado en el byte 0 1
+3 -8 -1
+redis: ERR algo true []
+1 200000 resp.Int(n: 199999)

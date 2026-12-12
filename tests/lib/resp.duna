@@ -1,0 +1,52 @@
+// lib/resp: armar comandos y leer respuestas de a trozos, sin red.
+use resp
+
+fn b(s: string) []u8 = bytes(s)
+
+// Lee los trozos uno tras otro como lo hace redis.receive: junta lo pendiente, lee lo
+// completo y guarda el resto
+fn de_a_trozos(trozos: [][]u8) []resp.Value = {
+    let inicio: ([]resp.Value, []u8) = ([], [])    // ([], []) solo no deduce su tipo (docs/friccion.md, 4)
+    fold(trozos, inicio, (acc, t) => {
+        let pendiente = acc.1 + t
+        let r = resp.parse(pendiente)
+        (acc.0 + r.values, pendiente[r.used:])
+    }).0
+}
+
+const tanda = "+OK\r\n-ERR malo\r\n:-42\r\n:9223372036854775807\r\n$5\r\nh\r\nl\n\r\n$0\r\n\r\n$-1\r\n*-1\r\n*0\r\n*3\r\n:1\r\n*1\r\n$2\r\nab\r\n_\r\n%1\r\n+k\r\n,-1.5\r\n#f\r\n~1\r\n(12345678901234567890\r\n>1\r\n=7\r\ntxt:hey\r\n!3\r\nmal\r\n,inf\r\n"
+
+init {
+    print(resp.command(["SET", "ñ", ""]))
+    print(from_bytes(resp.command(["SET", "clave", "dos\r\nlíneas"])) else "")
+    print(resp.command_bytes([b("GET"), [u8(0), u8(255)]]))
+
+    let todo = resp.parse(b(tanda))
+    print(todo.used == len(b(tanda)), todo.error == "", len(todo.values))
+    print(join(todo.values |> map(v => replace(replace("{v}", "\r", "\\r"), "\n", "\\n")), "\n"))
+
+    // Cortada en cada lugar posible: siempre lo mismo
+    let n = len(b(tanda))
+    let cortes = range(1, n) |> filter(k => de_a_trozos([b(tanda)[:k], b(tanda)[k:]]) != todo.values) |> count
+    print("cortes en dos que fallan:", cortes, "de", n - 1)
+    print("de a un byte:", de_a_trozos(range(n) |> map(k => b(tanda)[k:k + 1])) == todo.values)
+
+    // A medias: no lee nada y no usa nada
+    print(resp.parse(b("$10\r\nhola")), resp.parse(b("*2\r\n:1\r\n")), resp.parse(b("+OK")), resp.parse([]))
+
+    // Errores de protocolo
+    print(resp.parse(b("+OK\r\nhola\r\n")))
+    print(resp.parse(b(":12a\r\n")).error, "|", resp.parse(b("$3\r\nabcd\r\n")).error, "|", resp.parse(b("$-2\r\n")).error, "|", resp.parse(b("*x\r\n")).error)
+    let hondo = join(range(150) |> map(_ => "*1\r\n"), "") + ":1\r\n"
+    print(resp.parse(b(hondo)).error, len(resp.parse(b(join(range(90) |> map(_ => "*1\r\n"), "") + ":1\r\n")).values))
+
+    // Lectores
+    print(resp.as_text(resp.Int(3)) else "", resp.as_int(resp.Bulk("-8")) else 0, resp.as_int(resp.Bulk("x")) else -1)
+    print(match resp.as_text(resp.Err("ERR algo")) { ok(s) => s, error(e) => e }, resp.is_error(resp.Err("x")), resp.items(resp.Int(1)))
+
+    // Un arreglo grande: se arma sin agregar uno a uno
+    let k = 200000
+    let grande = b("*{k}\r\n") + b(join(range(k) |> map(i => ":{i}\r\n"), ""))
+    let r = resp.parse(grande)
+    print(len(r.values), len(resp.items(r.values[0])), resp.items(r.values[0])[k - 1])
+}

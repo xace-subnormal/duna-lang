@@ -20,6 +20,7 @@ name:
 | `three` | software 3D: vectors, camera, boxes and `draw3d` (chapter 14) |
 | `sandstorm` | 3D on the graphics card: meshes, textures, shaders and matrices (chapter 14) |
 | `regex` | regular expressions: `compile`, `matches`, `find`, `find_all`, `replace`, `split` |
+| `redis`, `resp` | Redis client (replies arrive as events) and its protocol, RESP |
 
 ```duna
 use math
@@ -72,6 +73,46 @@ from 12/12/2026 to 05/01/2027
 (`!regex.Match`, with its position and groups) and `find_all`, all of them. It never
 backtracks: the time grows in line with the length of the text, whatever the
 pattern.
+
+### Redis: replies as events
+
+`use redis` talks to a Redis server. Commands are sent with `send_bytes` over a
+stream connection (`connect_stream`, which lets bytes through untouched) and each
+reply arrives as an event in the data `redis.Reply`, one per wave, so you read them
+with `on each`:
+
+```
+use redis
+
+process connect_to_redis
+    on    start
+    write redis.Conn
+= {
+    let c = try connect_stream("127.0.0.1", 6379)
+    send_bytes(c, redis.command(["INCR", "visits"]))
+    c
+}
+
+process reply
+    on   each(redis.Reply)
+    read redis.Reply
+= if redis.Reply.n > 0 { print("visit number", redis.as_int(redis.Reply.value) else 0) }
+
+init {
+    load redis.Client
+    start redis.receive
+    start connect_to_redis
+    start reply
+}
+```
+
+(Reply `n = 0` is the initial value, which `each` sees when the arena loads.) The
+module brings its own arena (`redis.Client`) and process (`redis.receive`,
+which joins the pieces arriving from the network); the program loads and starts
+them like its own. A Redis error stops nothing: it arrives as the value
+`resp.Err(...)` of that reply. What doesn't use the network (building commands,
+reading replies from some bytes) lives in `use resp`. More in the BIBLIA, under
+"redis y resp".
 
 ## Your own modules
 

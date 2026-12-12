@@ -358,6 +358,7 @@ Descarga con `git` (`https://<ruta>`; `DUNA_REPOS` cambia la base, por ejemplo
 | `json` | leer, consultar y escribir JSON: ver [Biblioteca estándar](#biblioteca-estándar) |
 | `random` | números al azar con semilla (PCG32): ver [Biblioteca estándar](#biblioteca-estándar) |
 | `regex` | expresiones regulares en tiempo lineal: `matches`, `find`, `find_all`, `replace`, `split`... ver [Biblioteca estándar](#biblioteca-estándar) |
+| `redis`, `resp` | cliente de Redis con las respuestas como eventos, y el protocolo RESP aparte: ver [Biblioteca estándar](#redis-y-resp) |
 | `time` | fechas y calendario en UTC: ver [Biblioteca estándar](#biblioteca-estándar) |
 | `html` | `escape(s)`: cambia `& < > " '` por `&amp; &lt; &gt; &quot; &#x27;`, para poner un texto dentro de HTML (como contenido o en un atributo entre comillas). Da lo mismo que `html.escape` de Python |
 | `http` | lo puro de HTTP: `url_encode`, `url_decode`, `form_decode` (con `+` como espacio), `query` (`"a=1&b=2"` a `["a": "1", "b": "2"]`), `status_text(404)`, `route("/usuarios/:id", ruta)` (`!["id": "7"]`, o un error si no coincide; `*resto` al final toma el resto) y `router(rutas, método, ruta)` (qué ruta de una lista coincidió, con sus parámetros, o 404/405). Ver [HTTP](#http) |
@@ -640,6 +641,17 @@ conexión binaria, o `send_bytes` en una de líneas, es un fallo que lo dice. Si
 TLS. Para armar los bytes: `bytes(texto)`, `from_bytes`, `xs + ys` y `u8(n)`. Ver
 `tests/programas/binario_propio.duna`.
 
+**Red de flujo** (para protocolos que ya tienen su formato, como RESP de Redis o
+WebSocket): `listen_stream(puerto)`, `listen_stream_public(puerto)` y
+`connect_stream(host, puerto)` abren conexiones binarias **sin** el largo delante.
+Lo que llega se publica en `Packet` tal cual, en los trozos en que lo entrega la
+red (un trozo puede traer media respuesta o varias: juntarlos es cosa del
+programa), y `send_bytes` escribe los bytes sin agregar nada; `broadcast_bytes`
+también les llega a los clientes de flujo aceptados. Cuando la otra punta cierra,
+llega un `Packet` con `bytes` vacío: el fin del flujo. Por lo demás son como las
+binarias (número, `Connections`, `disconnect`, sin TLS). Ver
+[redis](#redis-y-resp), que las usa.
+
 Con `Key`, la terminal pasa a modo raw y se restaura al terminar. Ver
 `examples/chat.duna` y `examples/pong.duna` (un pong en la terminal: teclado,
 física por ticks y dibujo con códigos ANSI, cada uno en su proceso).
@@ -648,7 +660,7 @@ Otras funciones: `print(...)`, `exit(código?)`, `error("...")`, `len`, `abs`, `
 `sin`, `cos`, `tan`, `atan2(y, x)`, `floor`, `ceil`, `round` (al más cercano; los medios, lejos del cero: `round(-2.5)` es `-3.0`), `exp`, `log`, `log10`, `pow(x, y)` (con `y` `int` o `float`), `hypot(x, y)`, las constantes `PI` y `E` (una variable o constante propia con ese nombre las tapa), `min(a, b)`, `max(a, b)`, `int`, `float`,
 `i32`, `u8`, `f32`, `listen`, `listen_public`, `connect`, `connect_tls`, `send`, `broadcast`,
 `listen_binary`, `listen_binary_public`, `connect_binary`, `send_bytes`, `broadcast_bytes`,
-`disconnect`, `window`, `capture_mouse`, `exec`, las de [HTTP](#http), las de [archivos](#archivos) y las de
+`listen_stream`, `listen_stream_public`, `connect_stream`, `disconnect`, `window`, `capture_mouse`, `exec`, las de [HTTP](#http), las de [archivos](#archivos) y las de
 [sonido](#sonido).
 
 **Bits:** en enteros (`int`, `i32` y `u8`) hay funciones en lugar de operadores
@@ -897,6 +909,66 @@ aquí son lineales. Si el patrón empieza con un carácter fijo, se salta hasta 
 800 KB de texto, `id-\d+` tarda ~0,01 s y `(\w+)@(\w+)\.com` ~1,3 s (ahí cada letra
 empieza un camino). `tests/lib/regex.duna` compara 49 casos con el `re` de Python, y
 `examples/registros.duna` lee un registro de un servidor web.
+
+### redis y resp
+
+`use redis` es un cliente de Redis en Duna, sobre una conexión de flujo
+(`connect_stream`). Los comandos se mandan con `send_bytes(redis.Conn,
+redis.command([...]))` y las respuestas llegan como **eventos**: cada una se publica
+en el dato `redis.Reply` (un `redis.Response { n, value }`), una por oleada y en
+orden, así que se leen con `on each(redis.Reply)`. Redis contesta en el orden de los
+comandos: la respuesta `n` es la del comando `n` (la primera es la 1). Como con
+todo dato, al cargar la arena `each` ve una vez el valor inicial, `n = 0`: sáltalo.
+
+```duna
+use redis
+
+process conectar
+    on    start
+    write redis.Conn
+= {
+    let c = try connect_stream("127.0.0.1", 6379)
+    send_bytes(c, redis.command(["SET", "visitas", "0"]))
+    send_bytes(c, redis.command(["INCR", "visitas"]))
+    c
+}
+
+process respuesta
+    on   each(redis.Reply)
+    read redis.Reply
+= if redis.Reply.n > 0 { print(redis.Reply.n, redis.Reply.value) }   // 1 resp.Str(s: "OK"), 2 resp.Int(n: 1)
+
+init {
+    load redis.Client         // la arena con Conn, Reply y Closed
+    start redis.receive       // junta los trozos y publica las respuestas
+    start conectar
+    start respuesta
+}
+```
+
+| Nombre | Qué es |
+|---|---|
+| `redis.Client` | la arena: `Conn` (la conexión, la escribe el programa), `Reply` (cada respuesta), `Closed` (`true` cuando el servidor cierra: `on when(redis.Closed)`) |
+| `redis.receive` | el proceso que lee `Packet`; hay que iniciarlo |
+| `command(args)`, `command_bytes(args)` | los bytes de un comando (arreglo de textos, o de bytes para valores binarios) |
+| `as_text(v)`, `as_int(v)` | `!string` y `!int` de un valor; `Err` y `Nil` dan un error de Duna con el mensaje de Redis |
+| `items(v)`, `is_error(v)` | los elementos de un arreglo (o `[]`), si es un `Err` |
+
+Un comando que falla en Redis (`WRONGTYPE`, un comando que no existe) **no** es un
+error de Duna: llega como un valor `resp.Err(msg)` en su turno, así el número de
+respuesta sigue coincidiendo con el del comando. Si los bytes que llegan no son RESP,
+se publica un `Err` que empieza con `"redis: protocolo:"` y se cierra la conexión.
+
+Lo que no necesita red está en `use resp` (puro, se prueba sin servidor):
+`resp.command`, `resp.parse(bytes)` (un `resp.Batch { values, used, error }`: las
+respuestas completas, cuántos bytes usaron y, si el protocolo está roto, el motivo;
+lo que sobra es una respuesta a medias) y el tipo `resp.Value`: `Str`, `Err`, `Int`,
+`Bulk` (texto), `Bytes` (un `$` que no es UTF-8), `Nil`, `Arr`, y los de RESP3
+`Bool`, `Double`, `Map` (claves y valores alternados), `Push`. Los conjuntos (`~`)
+llegan como `Arr`, los números grandes (`(`) como `Str` y los textos verbatim
+(`=`) como `Bulk`. Para nombrar `resp.Value` en un programa hay que escribir también
+`use resp`. Ver `tests/redis_cliente.duna` (contra un Redis falso en Python que
+parte las respuestas al azar), `tests/lib/resp.duna` y `examples/redis/contador.duna`.
 
 ### time
 

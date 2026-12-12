@@ -35,7 +35,7 @@ const std::set<std::string> BUILTINS = {"print", "exit", "len",   "int",   "floa
                                         "http_listen", "http_listen_public", "respond", "http_get", "http_post", "http_request",
                                         // red binaria
                                         "listen_binary", "listen_binary_public", "connect_binary", "send_bytes",
-                                        "broadcast_bytes"};
+                                        "broadcast_bytes", "listen_stream", "listen_stream_public", "connect_stream"};
 const std::set<std::string> SCALARS = {"int", "i64", "float", "f64", "bool", "string", "i32", "u8", "f32"};
 const Type STR = Type::of(TK::Str);
 
@@ -2474,6 +2474,9 @@ Type Sema::builtin(Expr* e, const Type* want) {
         {"connect_binary", {{STR, INT}, INT.orError()}},
         {"send_bytes", {{INT, U8S}, VOID}},
         {"broadcast_bytes", {{U8S}, VOID}},
+        {"listen_stream", {{INT}, VOID}},
+        {"listen_stream_public", {{INT}, VOID}},
+        {"connect_stream", {{STR, INT}, INT.orError()}},
     };
     if (auto io = IO_BUILTINS.find(n); io != IO_BUILTINS.end()) {
         effects(l, n);

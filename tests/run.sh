@@ -277,6 +277,17 @@ $cli"
     else bad "red binaria (tests/binario_cliente.duna)" "$out$(cat "$tmp/duna_bin.$$")"; fi
     rm -f "$tmp/duna_bin.$$"
 
+    # lib/redis con connect_stream contra un Redis falso en Python, que parte las
+    # respuestas en trozos al azar (con run y con jit).
+    for modo in run jit; do
+        python3 -I tests/redis_servidor.py > "$tmp/duna_redis.$$" 2>&1 &
+        py=$!
+        out=$($DUNAC $modo tests/redis_cliente.duna -- "$(listo "$tmp/duna_redis.$$")" 2>&1 < /dev/null)
+        wait $py
+        rm -f "$tmp/duna_redis.$$"
+        if [ "$out" = "$(cat tests/salidas/redis_cliente.txt)" ]; then pass; else bad "redis $modo (tests/redis_cliente.duna)" "$out"; fi
+    done
+
     # connect_tls contra un servidor TLS en Python (si Python tiene ssl y hay OpenSSL 3):
     # con el certificado de prueba como confiable, y sin él (tiene que rechazarlo).
     if python3 -I -c "import ssl" 2>/dev/null; then
