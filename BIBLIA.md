@@ -876,7 +876,7 @@ no son parte del módulo.
 ## Paquetes con C
 
 Paquetes que vienen en el repositorio, en `packages/`, para lo que necesita una
-biblioteca de C. Cada uno es un paquete normal (su `duna.toml` declara la biblioteca
+biblioteca de C: `sqlite` (bases de datos) y `png` (imágenes). Cada uno es un paquete normal (su `duna.toml` declara la biblioteca
 con `libs`, así que quien lo usa no pasa `-l`), escrito en Duna con `extern fn`. Se
 usan como cualquier paquete; desde una copia del repositorio, con `[replace]`:
 
@@ -941,6 +941,51 @@ al final: crear y leer un millón de filas con un número y un texto toma menos 
 segundo. La base es un `int` con el
 puntero de C (`Db { handle, path }`), así que puede ir en un dato. Ver
 `examples/agenda/` y `tests/sqlite/`.
+
+### png
+
+Lee imágenes PNG a una `graphics.Image` (`{ width, height, px: []i32 }`), la que
+usan `graphics` (`sample`, `texel`), `three` (en un sombreador) y `sandstorm`
+(`sandstorm.texture_of(img, true)`). Descomprimir lo hace zlib (`libs = "z"`); el
+resto es Duna: separar los chunks y revisar su CRC, deshacer los filtros de cada
+fila y armar los colores.
+
+```
+use "github.com/xace-subnormal/duna-png"
+
+let img = try png.decode(try read_bytes("pasto.png"))
+let tex = sandstorm.texture_of(img, true)
+let i = try png.info(try read_bytes("pasto.png"))    // solo la cabecera: png.Info
+```
+
+| Función | Resultado |
+|---|---|
+| `decode(bytes)` | `!graphics.Image` |
+| `info(bytes)` | `!Info { width, height, depth, color, interlaced }`: la cabecera, sin leer la imagen |
+| `alpha(c)` | la opacidad de un píxel, de 0 (invisible) a 255 (opaco) |
+| `color_name(color)` | `"gray"`, `"rgb"`, `"palette"`, `"gray+alpha"` o `"rgba"` |
+
+Lee todo el estándar: gris, RGB, paleta, gris con alfa y RGBA, de 1, 2, 4, 8 y 16
+bits, con o sin entrelazado (Adam7), y la transparencia de `tRNS` (por entrada de la
+paleta, o el color transparente en gris y RGB). Los píxeles son `0xRRGGBB` con la
+transparencia en el byte alto, como los colores de `sandstorm` (0 opaco, 255
+invisible): un píxel opaco es el mismo número que `graphics.rgb(r, g, b)`. Con 16
+bits por canal se toma el byte alto. Los chunks auxiliares que no conoce (`tEXt`,
+`gAMA`...) se saltan; la corrección de gama y los perfiles de color no se aplican.
+
+Errores (`png: ...`): no es un PNG, archivo cortado, CRC que no coincide, chunk
+obligatorio desconocido, profundidad que no vale con el tipo de color, paleta que
+falta o índice fuera de ella, filtro desconocido, datos comprimidos dañados,
+datos de más o de menos, y más de `png.max_pixels` (100 millones) píxeles, que se
+rechaza antes de reservar memoria.
+
+Deshacer los filtros es un `fold` que agrega un byte a la vez y lee los que ya armó
+(el de la izquierda, el de arriba): el acumulador crece en su lugar, así que es
+lineal. Una imagen RGBA de 2048 × 2048 con el filtro más caro (Paeth) en todas las
+filas se lee en ~0,6 s. `tests/png/generar.py` arma las imágenes de prueba (todos
+los tipos, filtros y archivos dañados) y calcula los píxeles esperados sin pasar
+por este paquete. Ejemplo: `examples/cubo_png/` (un cubo que gira con la imagen en
+sus caras, con transparencia).
 
 ## Gráficos
 

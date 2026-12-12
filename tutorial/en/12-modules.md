@@ -222,7 +222,7 @@ To publish your own package: a repository with a `duna.toml` whose `name` says t
 name of the module, a file `<name>.duna` with what is used, and a tag `v1.0.0`. In
 the Android IDE, packages are added from the project's ⋯ menu, in **Packages…**.
 
-### A package that uses C: sqlite
+### Packages that use C: sqlite and png
 
 A package can call a C library (chapter 13) and declare it in its `duna.toml`,
 with `libs = "sqlite3"`: whoever uses it has nothing else to do. The Duna
@@ -261,6 +261,18 @@ Each value is an `sqlite.Value` (`Null`, `Int`, `Real`, `Text` or `Blob`), and
 open database is just another value (`sqlite.Db`), so it can live in an arena's
 data and be used from several processes; since they call C, those processes run
 alone. `examples/agenda/` is a complete address book in about 60 lines.
+
+Another package in the repository, `packages/png`, reads PNG images (with zlib,
+another C library) into a `graphics.Image`, the same one `graphics`, `three` and
+`sandstorm` use (chapter 14):
+
+```text
+use "github.com/xace-subnormal/duna-png"
+
+let img = try png.decode(try read_bytes("grass.png"))
+```
+
+`examples/cubo_png/` puts an image on the faces of a spinning cube.
 
 ## Tests: dunac test
 

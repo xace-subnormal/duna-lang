@@ -223,7 +223,7 @@ diga el nombre del módulo, un archivo `<name>.duna` con lo que se usa, y un tag
 `v1.0.0`. En el IDE de Android, los paquetes se agregan desde el menú ⋯ del
 proyecto, en **Paquetes…**.
 
-### Un paquete que usa C: sqlite
+### Paquetes que usan C: sqlite y png
 
 Un paquete puede llamar a una biblioteca de C (capítulo 13) y declararla en su
 `duna.toml`, con `libs = "sqlite3"`: quien lo usa no tiene que hacer nada más. El
@@ -262,6 +262,18 @@ Cada valor es un `sqlite.Value` (`Null`, `Int`, `Real`, `Text` o `Blob`), y
 abierta es un valor más (`sqlite.Db`), así que puede ir en un dato de una arena y
 usarse desde varios procesos; como llaman a C, esos procesos corren solos.
 `examples/agenda/` es una agenda completa en unas 60 líneas.
+
+Otro paquete del repositorio, `packages/png`, lee imágenes PNG (con zlib, otra
+biblioteca de C) a una `graphics.Image`, la misma que usan `graphics`, `three` y
+`sandstorm` (capítulo 14):
+
+```text
+use "github.com/xace-subnormal/duna-png"
+
+let img = try png.decode(try read_bytes("pasto.png"))
+```
+
+`examples/cubo_png/` pone una imagen en las caras de un cubo que gira.
 
 ## Pruebas: dunac test
 

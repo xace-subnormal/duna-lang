@@ -1,0 +1,74 @@
+// Un cubo que gira con una imagen PNG en cada cara: png.decode da una
+// graphics.Image, y el sombreador de three la muestrea con graphics.sample. Donde
+// la imagen es transparente se ve el fondo.
+//
+//   dunac run examples/cubo_png/cubo.duna -- foto.png      (necesita SDL3; Esc sale)
+//
+// Sin argumentos usa tests/png/grande_512.png (desde la raíz del repositorio).
+use "github.com/xace-subnormal/duna-png"
+use graphics
+use three
+
+const ancho = 320
+const alto = 240
+
+arena Escena {
+    data Textura: graphics.Image = graphics.Image(1, 1, [graphics.white])
+    data Giro: float = 0.0
+}
+
+process cargar
+    on    start
+    read  Args
+    write Textura
+= {
+    let ruta = if len(Args) > 0 { Args[0] } else { "tests/png/grande_512.png" }
+    let img = try png.decode(try read_bytes(ruta))
+    print("{ruta}: {img.width}×{img.height}")
+    img
+}
+
+process girar
+    on     changed(Frame)
+    read   Frame
+    update Giro
+= Giro + Frame.dt * 0.6
+
+process salir
+    on   each(Key)
+    read Key
+= if Key == "esc" { exit() }
+
+fn camara(giro: float) three.Camera = {
+    let c = three.Camera(three.v3(0.0, 0.0, 0.0), giro, -0.4, 1.1)
+    c with { pos: three.sub(three.v3(0.5, 0.5, 0.5), three.mul(three.forward(c), 2.6)) }
+}
+
+// Fondo a cuadros: así se nota lo transparente
+fn fondo(x: int, y: int) i32 = if (x / 16 + y / 16) % 2 == 0 { graphics.rgb(40, 40, 60) } else { graphics.rgb(70, 70, 90) }
+
+fn sombrear(f: three.Fragment, img: graphics.Image) i32 =
+    if f.tri < 0 { fondo(f.x, f.y) } else {
+        let c = graphics.sample(img, f.u, f.v)
+        let luz = 0.55 + 0.45 * abs(three.dot(f.normal, three.normalize(three.v3(0.4, 0.9, -0.3))))
+        let k = float(png.alpha(c)) / 255.0
+        graphics.mix_color(fondo(f.x, f.y), graphics.scale_color(band(c, 0xFF_FFFF), luz), k)
+    }
+
+process dibujar
+    on    changed(Giro)
+    read  Giro, Textura
+    write Screen
+= {
+    let cubo = three.box_triangles([three.Box(three.v3(0.0, 0.0, 0.0), three.v3(1.0, 1.0, 1.0), 0, 1.0)])
+    three.draw3d(cubo |> map(t => t with { double_sided: true }), camara(Giro), ancho, alto, f => sombrear(f, Textura))
+}
+
+init {
+    window("Duna: cubo con PNG", ancho, alto)
+    load Escena
+    start cargar
+    start girar
+    start salir
+    start dibujar
+}

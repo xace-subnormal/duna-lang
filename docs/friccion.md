@@ -109,3 +109,26 @@ biblioteca de C se puede llamar desde un hilo de fondo».
 
 **Qué ayudaría:** una marca para `extern fn` seguras entre hilos (o por paquete,
 en `duna.toml`), que permita usarlas en procesos de fondo.
+
+## 6. `else` atrapa la tubería que sigue
+
+```duna
+fn xs() ![]int = [3, 1, 2]
+init {
+    print(xs() else [] |> map(x => x * 2))
+}
+```
+
+```text
+error: no puedo saber de qué tipo es este slice vacío
+```
+
+Se lee como `xs() else ([] |> map(...))`: el valor alternativo se lleva la tubería
+entera, y la tubería no se aplica al resultado bueno. Con un valor alternativo que
+no es `[]` compila, y entonces el error pasa en silencio: `nums() else [0] |>
+map(f)` aplica `f` solo cuando falla. Se esquivó con paréntesis:
+`(list_dir(carpeta) else []) |> filter(...)` (`tests/png/png.duna`), y en
+`tests/sqlite` con un `let` anotado.
+
+**Qué ayudaría:** que `|>` ate más fuerte que `else` del lado derecho, o un aviso
+cuando el valor alternativo de un `else` empieza una tubería.
