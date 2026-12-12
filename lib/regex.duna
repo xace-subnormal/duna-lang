@@ -1,0 +1,606 @@
+// Biblioteca estándar de Duna: expresiones regulares.  Uso: use regex
+//
+//     let re = try regex.compile("(\\w+)@(\\w+)\\.com")
+//     regex.matches(re, "ana@duna.com")           // true: el texto entero coincide
+//     let m = try regex.find(re, "escribe a ana@duna.com")
+//     m.text, m.groups[0], m.begin                // "ana@duna.com", "ana", 10
+//     regex.find_all(re, texto) |> map(m => m.groups[1])
+//     regex.replace(re, texto, "$2: $1")
+//
+// Sintaxis (como la de Python y Go, sin retroceso): literales, . (cualquier carácter
+// menos \n), clases [abc] [a-z] [^0-9] con \d \w \s adentro, \d \D \w \W \s \S,
+// anclas ^ $ \b \B, cuantificadores * + ? {n} {n,} {n,m} (perezosos con ? detrás:
+// *? +? ?? {n,m}?), alternativas a|b, grupos (...) que capturan, (?:...) que no, y
+// (?<nombre>...) con nombre. Escapes: \n \t \r \f \v \0 \xHH \u{HHHH} y cualquier
+// signo con \ delante (\. \* \( \\ ...).
+//
+// Las posiciones cuentan caracteres, como s[a:b]. \w es [A-Za-z0-9_] más las letras
+// fuera de ASCII (las que tienen mayúscula y minúscula: ñ, é, ж, ω...).
+//
+// Cómo funciona (una máquina de Pike, como RE2): el patrón se compila a una lista de
+// instrucciones (un carácter, una clase, Split con dos caminos, Jmp, Save de una
+// posición de grupo, una ancla, Match). Desde cada instrucción se calcula una vez su
+// "cierre": las instrucciones que consumen un carácter a las que se llega sin
+// consumir nada, en orden de preferencia, con los Save y las anclas del camino. Luego
+// se recorre el texto una sola vez llevando todos los caminos vivos a la vez (a lo
+// sumo uno por instrucción), así que el tiempo es lineal en el texto por el tamaño del
+// patrón: (a*)*b sobre "aaaa...a" no se cuelga. Gana el camino preferido, como en Perl.
+
+// Un patrón compilado
+type Regex {
+    pattern: string
+    groups: int                 // cuántos grupos que capturan
+    names: [string: int]        // los grupos con nombre y su número
+    prog: []Inst
+    closures: [][]Entry         // el cierre de cada instrucción (vacío si no se usa)
+    first: int                  // el carácter con que empieza toda coincidencia, o -1
+}
+
+// Una coincidencia: dónde empieza y termina (en caracteres, end sin incluir), su
+// texto, y el texto y la posición de cada grupo (el grupo 1 es groups[0]). Un grupo
+// que no participó tiene "" y (-1, -1).
+type Match {
+    begin: int
+    end: int
+    text: string
+    groups: []string
+    spans: [](int, int)
+}
+
+// Compila un patrón; el error dice qué falta y en qué carácter
+fn compile(pattern: string) !Regex = {
+    let cs = chars(pattern) |> map(c => code(c))
+    let (n, st) = try parse_alt(cs, St(0, 0, [:]))
+    if st.pos < len(cs) {
+        error("regex: ')' sin abrir en la posición {st.pos} de \"{pattern}\"")
+    } else {
+        let cuerpo = gen(n, 1)
+        let prog = [inst(op_save, 0)] + cuerpo + [inst(op_save, 1), inst(op_match, 0)]
+        if len(prog) > max_inst {
+            error("regex: el patrón es demasiado grande ({len(prog)} instrucciones; el máximo es {max_inst})")
+        } else {
+            let cierres = range(len(prog)) |> map(pc => cierre_si_hace_falta(prog, pc))
+            Regex(pattern, st.groups, st.names, prog, cierres, primer_caracter(prog, cierres[0]))
+        }
+    }
+}
+
+// Si el texto entero coincide con el patrón
+fn matches(re: Regex, s: string) bool = {
+    let t = Texto(chars(s), chars(s) |> map(c => code(c)))
+    len(correr(re, t, 0, true)) > 0
+}
+
+// Si el patrón aparece en alguna parte del texto
+fn contains(re: Regex, s: string) bool = {
+    let t = Texto(chars(s), chars(s) |> map(c => code(c)))
+    len(correr(re, t, 0, false)) > 0
+}
+
+// La primera coincidencia (la que empieza antes; si hay varias ahí, la preferida
+// por el patrón). Si no hay ninguna, un error: find(re, s) else ..., o match.
+fn find(re: Regex, s: string) !Match = primera(re, s)
+
+private fn primera(re: Regex, s: string) !Match = {
+    let t = Texto(chars(s), chars(s) |> map(c => code(c)))
+    let caps = correr(re, t, 0, false)
+    if len(caps) == 0 { error("regex: no hay coincidencia con \"{re.pattern}\"") } else { armar(t, caps) }
+}
+
+// La coincidencia que empieza justo al principio del texto (como re.match de Python)
+fn find_prefix(re: Regex, s: string) !Match = {
+    let m = try primera(re, s)
+    if m.begin == 0 { m } else { error("regex: el texto no empieza con \"{re.pattern}\"") }
+}
+
+// Todas las coincidencias, sin solaparse, de izquierda a derecha. Después de una
+// vacía se sigue un carácter más adelante (como Python: find_all("x*", "ab") da
+// tres vacías).
+fn find_all(re: Regex, s: string) []Match = {
+    let t = Texto(chars(s), chars(s) |> map(c => code(c)))
+    todas(re, t, 0, []) |> map(caps => armar(t, caps))
+}
+
+// Cambia cada coincidencia por repl, donde $0 es toda la coincidencia, $1 a $9 (o
+// ${12}) los grupos, ${nombre} un grupo con nombre y $$ un $. Un grupo que no
+// participó pone "".
+fn replace(re: Regex, s: string, repl: string) string = replace_fn(re, s, m => expandir(re, m, repl))
+
+// Cambia cada coincidencia por lo que devuelve f
+fn replace_fn(re: Regex, s: string, f: fn(Match) string) string = {
+    let t = Texto(chars(s), chars(s) |> map(c => code(c)))
+    let ms = todas(re, t, 0, []) |> map(caps => armar(t, caps))
+    let trozos = range(len(ms)) |> map(k => {
+        let desde = if k == 0 { 0 } else { ms[k - 1].end }
+        join(t.ch[desde:ms[k].begin], "") + f(ms[k])
+    })
+    let resto = if len(ms) == 0 { s } else { join(t.ch[ms[len(ms) - 1].end:], "") }
+    join(trozos, "") + resto
+}
+
+// Parte el texto en cada coincidencia (los grupos no se agregan)
+fn split(re: Regex, s: string) []string = {
+    let t = Texto(chars(s), chars(s) |> map(c => code(c)))
+    let ms = todas(re, t, 0, []) |> map(caps => (caps[0], caps[1]))
+    let bordes = [(0, 0)] + ms + [(len(t.ch), len(t.ch))]
+    range(len(bordes) - 1) |> map(k => join(t.ch[bordes[k].1:bordes[k + 1].0], ""))
+}
+
+// El texto de un grupo con nombre
+fn named(re: Regex, m: Match, nombre: string) !string = {
+    let n = try re.names[nombre]
+    m.groups[n - 1]
+}
+
+// Un texto con los signos especiales escapados, para buscarlo tal cual
+fn escape(s: string) string = join(chars(s) |> map(c => if contains(".^$*+?()[]{{}}|\\/", c) { "\\" + c } else { c }), "")
+
+// ---- por dentro: el árbol del patrón
+
+private type Node {
+    Lit(c: int)
+    Dot
+    Set(items: [](int, int), neg: bool)
+    Anchor(k: int)
+    Cat(xs: []Node)
+    Alt(xs: []Node)
+    Rep(x: []Node, min: int, max: int, greedy: bool)   // max -1: sin límite
+    Group(n: int, x: []Node)                           // n 0: no captura
+}
+
+// El estado del lector: dónde va, cuántos grupos abrió y sus nombres
+private type St { pos: int, groups: int, names: [string: int] }
+
+private const max_rep = 1000
+private const max_inst = 20000
+
+// Las clases: (desde, hasta) en códigos; (-1, -1) son las letras fuera de ASCII y
+// (-2, -2) lo demás fuera de ASCII (lo que no es letra)
+private const digitos: [](int, int) = [(48, 57)]
+private const no_digitos: [](int, int) = [(0, 47), (58, 1114111)]
+private const palabra: [](int, int) = [(48, 57), (65, 90), (95, 95), (97, 122), (-1, -1)]
+private const no_palabra: [](int, int) = [(0, 47), (58, 64), (91, 94), (96, 96), (123, 127), (-2, -2)]
+private const espacios: [](int, int) = [(9, 13), (32, 32)]
+private const no_espacios: [](int, int) = [(0, 8), (14, 31), (33, 1114111)]
+
+private fn mostrar(c: int) string = if c < 0 { "el final" } else { "'{char(c)}'" }
+
+private fn en(cs: []int, i: int) int = if i < len(cs) { cs[i] } else { -1 }
+
+// alt := cat ('|' cat)*
+private fn parse_alt(cs: []int, st: St) !(Node, St) = {
+    let (a, st1) = try parse_cat(cs, st, [])
+    alt_resto(cs, st1, [a])
+}
+
+private fn alt_resto(cs: []int, st: St, acc: []Node) !(Node, St) =
+    if en(cs, st.pos) != 124 {
+        if len(acc) == 1 { (acc[0], st) } else { (Alt(acc), st) }
+    } else {
+        let (b, st1) = try parse_cat(cs, st with { pos: st.pos + 1 }, [])
+        alt_resto(cs, st1, acc + [b])
+    }
+
+// cat := rep*, hasta | o ) o el final
+private fn parse_cat(cs: []int, st: St, acc: []Node) !(Node, St) = {
+    let c = en(cs, st.pos)
+    if c == -1 or c == 124 or c == 41 {
+        if len(acc) == 1 { (acc[0], st) } else { (Cat(acc), st) }
+    } else {
+        let (n, st1) = try parse_rep(cs, st)
+        parse_cat(cs, st1, acc + [n])
+    }
+}
+
+// rep := atom cuantificador?
+private fn parse_rep(cs: []int, st: St) !(Node, St) = {
+    let (a, st1) = try parse_atom(cs, st)
+    let (q, st2) = try cuantificador(cs, st1)
+    if q.0 < 0 { (a, st1) } else {
+        let perezoso = en(cs, st2.pos) == 63
+        let st3 = if perezoso { st2 with { pos: st2.pos + 1 } } else { st2 }
+        let c = en(cs, st3.pos)
+        if c == 42 or c == 43 or c == 63 or (c == 123 and es_llave(cs, st3.pos)) {
+            error("regex: dos cuantificadores seguidos en la posición {st3.pos}")
+        } else {
+            match a {
+                Anchor(_) => error("regex: no se puede repetir una ancla (posición {st1.pos})")
+                else => (Rep([a], q.0, q.1, not perezoso), st3)
+            }
+        }
+    }
+}
+
+// Si en i empieza un {n}, {n,} o {n,m} (si no, la llave es un carácter más)
+private fn es_llave(cs: []int, i: int) bool = {
+    let fin = hasta(cs, i, 125)
+    fin > i + 1 and range(i + 1, fin) |> filter(k => not (es_digito(cs[k]) or cs[k] == 44)) |> count == 0 and es_digito(cs[i + 1])
+}
+
+private fn es_digito(c: int) bool = c >= 48 and c <= 57
+
+// La posición del primer c desde i, o -1
+private fn hasta(cs: []int, i: int, c: int) int = if i >= len(cs) { -1 } else if cs[i] == c { i } else { hasta(cs, i + 1, c) }
+
+private fn numero(cs: []int, a: int, b: int) int = fold(range(a, b), 0, (n, k) => min(n * 10 + cs[k] - 48, 1_000_000))
+
+// (min, max), o (-1, 0) si no hay cuantificador
+private fn cuantificador(cs: []int, st: St) !((int, int), St) = {
+    let c = en(cs, st.pos)
+    let sig = st with { pos: st.pos + 1 }
+    if c == 42 { ((0, -1), sig) } else if c == 43 { ((1, -1), sig) } else if c == 63 { ((0, 1), sig) } else if c == 123 and es_llave(cs, st.pos) {
+        let fin = hasta(cs, st.pos, 125)
+        let coma = hasta(cs[:fin], st.pos, 44)
+        let a = numero(cs, st.pos + 1, if coma < 0 { fin } else { coma })
+        let b = if coma < 0 { a } else if coma + 1 == fin { -1 } else { numero(cs, coma + 1, fin) }
+        if b >= 0 and b < a {
+            error("regex: en {{{a},{b}}} el máximo es menor que el mínimo")
+        } else if a > max_rep or b > max_rep {
+            error("regex: una repetición puede llegar a {max_rep}")
+        } else { ((a, b), st with { pos: fin + 1 }) }
+    } else { ((-1, 0), st) }
+}
+
+private fn parse_atom(cs: []int, st: St) !(Node, St) = {
+    let c = en(cs, st.pos)
+    let sig = st with { pos: st.pos + 1 }
+    match c {
+        40 => grupo(cs, sig)
+        91 => clase(cs, sig)
+        46 => (Dot, sig)
+        94 => (Anchor(0), sig)
+        36 => (Anchor(1), sig)
+        92 => escape_fuera(cs, sig)
+        42 => error("regex: '*' sin nada que repetir en la posición {st.pos}")
+        43 => error("regex: '+' sin nada que repetir en la posición {st.pos}")
+        63 => error("regex: '?' sin nada que repetir en la posición {st.pos}")
+        else => (Lit(c), sig)
+    }
+}
+
+// Después de (: (?:...), (?<nombre>...), (?P<nombre>...) o un grupo que captura
+private fn grupo(cs: []int, st: St) !(Node, St) =
+    if en(cs, st.pos) == 63 {
+        let c = en(cs, st.pos + 1)
+        if c == 58 {
+            let (x, st1) = try parse_alt(cs, st with { pos: st.pos + 2 })
+            let st2 = try cerrar(cs, st1, st.pos - 1)
+            (Group(0, [x]), st2)
+        } else if c == 60 or (c == 80 and en(cs, st.pos + 2) == 60) {
+            let ini = if c == 60 { st.pos + 2 } else { st.pos + 3 }
+            let fin = hasta(cs, ini, 62)
+            let nombre = if fin < 0 { "" } else { join(cs[ini:fin] |> map(k => char(k)), "") }
+            if fin < 0 or nombre == "" {
+                error("regex: el nombre del grupo en la posición {st.pos - 1} no se cierra con >")
+            } else if contains(st.names, nombre) {
+                error("regex: el grupo '{nombre}' está dos veces")
+            } else {
+                let n = st.groups + 1
+                let (x, st1) = try parse_alt(cs, st with { pos: fin + 1, groups: n, names: st.names with [nombre: n] })
+                let st2 = try cerrar(cs, st1, st.pos - 1)
+                (Group(n, [x]), st2)
+            }
+        } else {
+            error("regex: no conozco (?{if c < 0 { "" } else { char(c) }} en la posición {st.pos - 1} (sí (?: y (?<nombre>)")
+        }
+    } else {
+        let n = st.groups + 1
+        let (x, st1) = try parse_alt(cs, st with { groups: n })
+        let st2 = try cerrar(cs, st1, st.pos - 1)
+        (Group(n, [x]), st2)
+    }
+
+private fn cerrar(cs: []int, st: St, abre: int) !St =
+    if en(cs, st.pos) == 41 { st with { pos: st.pos + 1 } } else { error("regex: falta ')' para el '(' de la posición {abre}") }
+
+// Un escape fuera de una clase
+private fn escape_fuera(cs: []int, st: St) !(Node, St) = {
+    let c = en(cs, st.pos)
+    let sig = st with { pos: st.pos + 1 }
+    match c {
+        98 => (Anchor(2), sig)
+        66 => (Anchor(3), sig)
+        65 => (Anchor(0), sig)
+        122 => (Anchor(1), sig)
+        else => {
+            let (items, st1) = try escape_clase(cs, st)
+            if len(items) == 1 and items[0].0 == items[0].1 and items[0].0 >= 0 { (Lit(items[0].0), st1) } else { (Set(items, false), st1) }
+        }
+    }
+}
+
+// Un escape (después de \) como rangos: \d, \w, \s, sus contrarios, o un carácter
+private fn escape_clase(cs: []int, st: St) !([](int, int), St) = {
+    let c = en(cs, st.pos)
+    let sig = st with { pos: st.pos + 1 }
+    match c {
+        -1 => error("regex: '\\' al final del patrón")
+        100 => (digitos, sig)
+        68 => (no_digitos, sig)
+        119 => (palabra, sig)
+        87 => (no_palabra, sig)
+        115 => (espacios, sig)
+        83 => (no_espacios, sig)
+        110 => ([(10, 10)], sig)
+        116 => ([(9, 9)], sig)
+        114 => ([(13, 13)], sig)
+        102 => ([(12, 12)], sig)
+        118 => ([(11, 11)], sig)
+        48 => ([(0, 0)], sig)
+        120 => {
+            let h = if st.pos + 2 < len(cs) { parse_int(join(cs[st.pos + 1:st.pos + 3] |> map(k => char(k)), ""), 16) else -1 } else { -1 }
+            if h < 0 { error("regex: \\x lleva dos dígitos hexadecimales (posición {st.pos - 1})") } else { ([(h, h)], st with { pos: st.pos + 3 }) }
+        }
+        117 => {
+            let fin = hasta(cs, st.pos, 125)
+            let h = if en(cs, st.pos + 1) == 123 and fin > st.pos + 2 { parse_int(join(cs[st.pos + 2:fin] |> map(k => char(k)), ""), 16) else -1 } else { -1 }
+            if h < 0 or h > 1114111 { error("regex: \\u se escribe \\u{{HHHH}} (posición {st.pos - 1})") } else { ([(h, h)], st with { pos: fin + 1 }) }
+        }
+        else => if (c >= 48 and c <= 57) or (c >= 65 and c <= 90) or (c >= 97 and c <= 122) {
+            error("regex: no conozco el escape \\{char(c)} (posición {st.pos - 1})")
+        } else { ([(c, c)], sig) }
+    }
+}
+
+// Después de [: los elementos hasta ], con ^ al principio para negar
+private fn clase(cs: []int, st: St) !(Node, St) = {
+    let neg = en(cs, st.pos) == 94
+    let ini = if neg { st.pos + 1 } else { st.pos }
+    // Un ] justo al principio es un carácter
+    let (items, fin) = try elementos(cs, ini, ini, [])
+    if len(items) == 0 { error("regex: clase vacía en la posición {st.pos - 1}") } else { (Set(items, neg), st with { pos: fin + 1 }) }
+}
+
+private fn elementos(cs: []int, i: int, ini: int, acc: [](int, int)) !([](int, int), int) = {
+    let c = en(cs, i)
+    if c == -1 {
+        error("regex: falta ']' para el '[' de la posición {ini - 1}")
+    } else if c == 93 and i > ini {
+        (acc, i)
+    } else {
+        let (a, j) = try un_elemento(cs, i)
+        // a-b: un rango (si a es un carácter y - no es el último antes de ])
+        if len(a) == 1 and a[0].0 == a[0].1 and en(cs, j) == 45 and en(cs, j + 1) != 93 and en(cs, j + 1) != -1 {
+            let (b, k) = try un_elemento(cs, j + 1)
+            if len(b) != 1 or b[0].0 != b[0].1 {
+                error("regex: un rango termina en una clase (posición {j})")
+            } else if b[0].0 < a[0].0 {
+                error("regex: el rango {char(a[0].0)}-{char(b[0].0)} está al revés")
+            } else { elementos(cs, k, ini, acc + [(a[0].0, b[0].0)]) }
+        } else { elementos(cs, j, ini, acc + a) }
+    }
+}
+
+private fn un_elemento(cs: []int, i: int) !([](int, int), int) =
+    if cs[i] == 92 {
+        let (items, st) = try escape_clase(cs, St(i + 1, 0, [:]))
+        (items, st.pos)
+    } else { ([(cs[i], cs[i])], i + 1) }
+
+// ---- el programa
+
+// op: qué hace; a, b: sus argumentos (el carácter, los destinos de Split, la
+// posición de Save, la clase de ancla); set y neg: la clase de caracteres
+private type Inst { op: int, a: int, b: int, set: [](int, int), neg: bool }
+
+private const op_char = 0
+private const op_any = 1
+private const op_set = 2
+private const op_split = 3
+private const op_jmp = 4
+private const op_save = 5
+private const op_anchor = 6
+private const op_match = 7
+
+private fn inst(op: int, a: int) Inst = Inst(op, a, 0, [], false)
+
+private fn consume(op: int) bool = op <= op_set
+
+// Las instrucciones de un nodo, si empiezan en pc
+private fn gen(n: Node, pc: int) []Inst = match n {
+    Lit(c) => [inst(op_char, c)]
+    Dot => [inst(op_any, 0)]
+    Set(items, neg) => [Inst(op_set, 0, 0, items, neg)]
+    Anchor(k) => [inst(op_anchor, k)]
+    Cat(xs) => gen_cat(xs, pc, [])
+    Alt(xs) => gen_alt(xs, pc)
+    Group(g, x) => if g == 0 { gen(x[0], pc) } else {
+        let cuerpo = gen(x[0], pc + 1)
+        [inst(op_save, 2 * g)] + cuerpo + [inst(op_save, 2 * g + 1)]
+    }
+    Rep(x, lo, hi, greedy) => gen_rep(x[0], lo, hi, greedy, pc, [])
+}
+
+private fn gen_cat(xs: []Node, pc: int, acc: []Inst) []Inst =
+    if len(xs) == 0 { acc } else { gen_cat(xs[1:], pc, acc + gen(xs[0], pc + len(acc))) }
+
+// a|b|c: Split(a, resto) a Jmp(fin) resto...
+private fn gen_alt(xs: []Node, pc: int) []Inst =
+    if len(xs) == 1 { gen(xs[0], pc) } else {
+        let a = gen(xs[0], pc + 1)
+        let resto = gen_alt(xs[1:], pc + 2 + len(a))
+        [Inst(op_split, pc + 1, pc + 2 + len(a), [], false)] + a + [inst(op_jmp, pc + 2 + len(a) + len(resto))] + resto
+    }
+
+// x{lo,hi}: lo copias de x, y después x* o (hi - lo) copias de x?
+private fn gen_rep(x: Node, lo: int, hi: int, greedy: bool, pc: int, acc: []Inst) []Inst =
+    if lo > 0 {
+        gen_rep(x, lo - 1, if hi > 0 { hi - 1 } else { hi }, greedy, pc, acc + gen(x, pc + len(acc)))
+    } else if hi == 0 {
+        acc
+    } else if hi < 0 {
+        // L: Split(L+1, fin) x Jmp(L)
+        let l = pc + len(acc)
+        let cuerpo = gen(x, l + 1)
+        let fin = l + 2 + len(cuerpo)
+        acc + [opcion(l + 1, fin, greedy)] + cuerpo + [inst(op_jmp, l)]
+    } else {
+        // Split(L+1, fin) x, hi veces
+        let l = pc + len(acc)
+        let cuerpo = gen(x, l + 1)
+        gen_rep(x, 0, hi - 1, greedy, pc, acc + [opcion(l + 1, l + 1 + len(cuerpo), greedy)] + cuerpo)
+    }
+
+private fn opcion(seguir: int, saltar: int, greedy: bool) Inst =
+    if greedy { Inst(op_split, seguir, saltar, [], false) } else { Inst(op_split, saltar, seguir, [], false) }
+
+// ---- cierres
+
+// Una instrucción que consume (o Match) a la que se llega sin consumir, con los Save
+// y las anclas del camino
+private type Entry { pc: int, saves: []int, anchors: []int }
+
+// Solo hace falta el cierre del principio y el de después de cada instrucción que consume
+private fn cierre_si_hace_falta(prog: []Inst, pc: int) []Entry =
+    if pc == 0 or consume(prog[pc - 1].op) {
+        let (es, _) = cierre(prog, pc, [], [], [:])
+        es
+    } else { [] }
+
+// Recorre en orden de preferencia; visto evita volver a una instrucción (los ciclos
+// que no consumen, como (a*)*)
+private fn cierre(prog: []Inst, pc: int, saves: []int, anclas: []int, visto: [int: bool]) ([]Entry, [int: bool]) =
+    if contains(visto, pc) { ([], visto) } else {
+        let v = visto with [pc: true]
+        let i = prog[pc]
+        if i.op == op_split {
+            let (a, v1) = cierre(prog, i.a, saves, anclas, v)
+            let (b, v2) = cierre(prog, i.b, saves, anclas, v1)
+            (a + b, v2)
+        } else if i.op == op_jmp {
+            cierre(prog, i.a, saves, anclas, v)
+        } else if i.op == op_save {
+            cierre(prog, pc + 1, saves + [i.a], anclas, v)
+        } else if i.op == op_anchor {
+            cierre(prog, pc + 1, saves, anclas + [i.a], v)
+        } else { ([Entry(pc, saves, anclas)], v) }
+    }
+
+// ---- la búsqueda
+
+// El texto: sus caracteres (para armar los trozos) y sus códigos
+private type Texto { ch: []string, cs: []int }
+
+// Un camino vivo: en qué instrucción está y las posiciones de sus grupos
+private type Hilo { pc: int, caps: []int }
+
+private fn es_palabra(c: int) bool =
+    (c >= 48 and c <= 57) or (c >= 65 and c <= 90) or c == 95 or (c >= 97 and c <= 122) or (c > 127 and es_letra(c))
+
+private fn es_letra(c: int) bool = upper(char(c)) != lower(char(c))
+
+private fn en_rango(r: (int, int), c: int) bool =
+    if r.0 == -1 { c > 127 and es_letra(c) } else if r.0 == -2 { c > 127 and not es_letra(c) } else { c >= r.0 and c <= r.1 }
+
+private fn acepta(i: Inst, c: int) bool =
+    if i.op == op_char { c == i.a } else if i.op == op_any { c != 10 } else {
+        (i.set |> filter(r => en_rango(r, c)) |> count > 0) != i.neg
+    }
+
+private fn ancla_ok(t: Texto, k: int, p: int) bool = {
+    let n = len(t.cs)
+    if k == 0 { p == 0 } else if k == 1 { p == n } else {
+        let antes = p > 0 and es_palabra(t.cs[p - 1])
+        let despues = p < n and es_palabra(t.cs[p])
+        if k == 2 { antes != despues } else { antes == despues }
+    }
+}
+
+// Los hilos que salen de pc al estar en la posición p
+private fn expandir_en(re: Regex, t: Texto, pc: int, caps: []int, p: int) []Hilo =
+    re.closures[pc] |> filter(e => e.anchors |> filter(k => not ancla_ok(t, k, p)) |> count == 0)
+    |> map(e => Hilo(e.pc, fold(e.saves, caps, (cs, s) => cs with [s: p])))
+
+// Deja el primero de cada instrucción (el preferido)
+private fn sin_repetir(hs: []Hilo) []Hilo =
+    if len(hs) < 2 { hs } else { sort(values(group_by(range(len(hs)), k => hs[k].pc)) |> map(g => g[0])) |> map(k => hs[k]) }
+
+private fn hilos_iniciales(re: Regex, t: Texto, p: int) []Hilo =
+    sin_repetir(expandir_en(re, t, 0, range(2 * re.groups + 2) |> map(_ => -1), p))
+
+// Las posiciones de los grupos de la primera coincidencia desde 'desde' ([] si no
+// hay). Con entero, solo vale una que va del principio al final.
+private fn correr(re: Regex, t: Texto, desde: int, entero: bool) []int =
+    pasos(re, t, desde, hilos_iniciales(re, t, desde), [], entero)
+
+private fn pasos(re: Regex, t: Texto, i: int, hs: []Hilo, mejor: []int, entero: bool) []int = {
+    let n = len(t.cs)
+    // El primer hilo en Match corta a los que prefiere menos
+    let k = primero_en_match(re, hs, 0, i == n or not entero)
+    let mejor2 = if k < len(hs) { hs[k].caps } else { mejor }
+    if i >= n { mejor2 } else {
+        let c = t.cs[i]
+        let vivos = hs[:k] |> filter(h => acepta(re.prog[h.pc], c))
+        let siguen = vivos |> map(h => expandir_en(re, t, h.pc + 1, h.caps, i + 1)) |> fold([], (acc, x) => acc + x)
+        if len(siguen) == 0 and (len(mejor2) > 0 or entero) {
+            mejor2
+        } else if len(siguen) == 0 {
+            // Nada vivo: la próxima coincidencia empieza más adelante
+            let j = siguiente(re, t, i + 1)
+            pasos(re, t, j, hilos_iniciales(re, t, j), mejor2, entero)
+        } else {
+            let nuevos = if len(mejor2) == 0 and not entero { siguen + hilos_iniciales(re, t, i + 1) } else { siguen }
+            pasos(re, t, i + 1, sin_repetir(nuevos), mejor2, entero)
+        }
+    }
+}
+
+// Sin hilos vivos ni coincidencia: el próximo lugar donde puede empezar una. Si el
+// patrón empieza siempre con el mismo carácter, se salta hasta él.
+private fn siguiente(re: Regex, t: Texto, i: int) int =
+    if re.first < 0 or i >= len(t.cs) or t.cs[i] == re.first { i } else { siguiente(re, t, i + 1) }
+
+// El carácter con que empieza toda coincidencia, si el cierre del principio es un
+// solo carácter fijo sin anclas
+private fn primer_caracter(prog: []Inst, es: []Entry) int =
+    if len(es) == 1 and len(es[0].anchors) == 0 and prog[es[0].pc].op == op_char { prog[es[0].pc].a } else { -1 }
+
+private fn primero_en_match(re: Regex, hs: []Hilo, k: int, vale: bool) int =
+    if k >= len(hs) { k } else if vale and re.prog[hs[k].pc].op == op_match { k } else { primero_en_match(re, hs, k + 1, vale) }
+
+// Todas, sin solaparse
+private fn todas(re: Regex, t: Texto, desde: int, acc: [][]int) [][]int =
+    if desde > len(t.cs) { acc } else {
+        let caps = correr(re, t, desde, false)
+        if len(caps) == 0 { acc } else {
+            let sig = if caps[1] == caps[0] { caps[1] + 1 } else { caps[1] }
+            todas(re, t, sig, acc + [caps])
+        }
+    }
+
+private fn armar(t: Texto, caps: []int) Match = {
+    let ng = len(caps) / 2 - 1
+    let spans = range(ng) |> map(g => (caps[2 * g + 2], caps[2 * g + 3]))
+    let textos = spans |> map(s => if s.0 < 0 or s.1 < 0 { "" } else { join(t.ch[s.0:s.1], "") })
+    Match(caps[0], caps[1], join(t.ch[caps[0]:caps[1]], ""), textos, spans |> map(s => if s.0 < 0 or s.1 < 0 { (-1, -1) } else { s }))
+}
+
+// $0, $1..$9, ${n}, ${nombre}, $$
+private fn expandir(re: Regex, m: Match, repl: string) string = {
+    let ps = split_text(repl, "$")
+    if len(ps) == 1 { repl } else { ps[0] + expandir_trozos(re, m, ps, 1, "") }
+}
+
+private fn split_text(s: string, sep: string) []string = split(s, sep)
+
+// Cada trozo después de un $ empieza con lo que lo sigue
+private fn expandir_trozos(re: Regex, m: Match, ps: []string, i: int, acc: string) string =
+    if i >= len(ps) { acc } else {
+        let p = ps[i]
+        if p == "" {
+            // $$: un $ y el trozo de después va tal cual
+            if i + 1 < len(ps) { expandir_trozos(re, m, ps, i + 2, acc + "$" + ps[i + 1]) } else { acc + "$" }
+        } else if starts_with(p, "{{") and contains(p, "}}") {
+            let fin = find(p, "}}")
+            expandir_trozos(re, m, ps, i + 1, acc + grupo_por_nombre(re, m, p[1:fin]) + p[fin + 1:])
+        } else if code(p) >= 48 and code(p) <= 57 {
+            expandir_trozos(re, m, ps, i + 1, acc + grupo_n(m, code(p) - 48) + p[1:])
+        } else { expandir_trozos(re, m, ps, i + 1, acc + "$" + p) }
+    }
+
+private fn grupo_n(m: Match, n: int) string = if n == 0 { m.text } else if n <= len(m.groups) { m.groups[n - 1] } else { "" }
+
+private fn grupo_por_nombre(re: Regex, m: Match, s: string) string = {
+    let n = parse_int(s, 10) else (re.names[s] else -1)
+    if n < 0 { "" } else { grupo_n(m, n) }
+}

@@ -19,6 +19,7 @@ name:
 | `graphics` | colors (`rgb`, `mix_color`...), images and text for drawing (chapter 14) |
 | `three` | software 3D: vectors, camera, boxes and `draw3d` (chapter 14) |
 | `sandstorm` | 3D on the graphics card: meshes, textures, shaders and matrices (chapter 14) |
+| `regex` | regular expressions: `compile`, `matches`, `find`, `find_all`, `replace`, `split` |
 
 ```duna
 use math
@@ -42,6 +43,35 @@ ababab 007 Élan
 The library is written in Duna, in the project's `lib/` folder (or wherever the
 `DUNA_LIB` variable says). Reading it is a good way to see idiomatic code: almost
 everything is tail recursion and pipelines.
+
+### Regular expressions: regex
+
+`use regex` finds and changes pieces of text with patterns. You compile the pattern
+once and use it many times; it is best written as a raw text, between `` ` ``,
+because in a normal text the braces of `\d{4}` would be interpolated:
+
+```duna
+use regex
+
+init {
+    let date = try regex.compile(`(\d{4})-(\d\d)-(\d\d)`)
+    print(regex.matches(date, "2026-12-12"), regex.matches(date, "yesterday"))
+    let text = "from 2026-12-12 to 2027-01-05"
+    print(regex.find_all(date, text) |> map(m => m.groups[0]))
+    print(regex.replace(date, text, `$3/$2/$1`))
+}
+```
+
+```output
+true false
+["2026", "2027"]
+from 12/12/2026 to 05/01/2027
+```
+
+`matches` asks for the whole text to match; `find` gives the first match
+(`!regex.Match`, with its position and groups) and `find_all`, all of them. It never
+backtracks: the time grows in line with the length of the text, whatever the
+pattern.
 
 ## Your own modules
 

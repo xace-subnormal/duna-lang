@@ -357,6 +357,7 @@ Descarga con `git` (`https://<ruta>`; `DUNA_REPOS` cambia la base, por ejemplo
 | `hash` | `crc32`, FNV-1a y SHA-256: ver [Biblioteca estándar](#biblioteca-estándar) |
 | `json` | leer, consultar y escribir JSON: ver [Biblioteca estándar](#biblioteca-estándar) |
 | `random` | números al azar con semilla (PCG32): ver [Biblioteca estándar](#biblioteca-estándar) |
+| `regex` | expresiones regulares en tiempo lineal: `matches`, `find`, `find_all`, `replace`, `split`... ver [Biblioteca estándar](#biblioteca-estándar) |
 | `time` | fechas y calendario en UTC: ver [Biblioteca estándar](#biblioteca-estándar) |
 | `html` | `escape(s)`: cambia `& < > " '` por `&amp; &lt; &gt; &quot; &#x27;`, para poner un texto dentro de HTML (como contenido o en un atributo entre comillas). Da lo mismo que `html.escape` de Python |
 | `http` | lo puro de HTTP: `url_encode`, `url_decode`, `form_decode` (con `+` como espacio), `query` (`"a=1&b=2"` a `["a": "1", "b": "2"]`), `status_text(404)`, `route("/usuarios/:id", ruta)` (`!["id": "7"]`, o un error si no coincide; `*resto` al final toma el resto) y `router(rutas, método, ruta)` (qué ruta de una lista coincidió, con sus parámetros, o 404/405). Ver [HTTP](#http) |
@@ -837,6 +838,65 @@ let (tiradas, r6) = random.ints(r5, 1000, 1, 6)    // 1000 dados, en paralelo
 | `advance(r, k)` | salta `k` pasos en O(log k) |
 
 La semilla del sistema (distinta en cada corrida) será un dato del sistema, `Random`.
+
+### regex
+
+Expresiones regulares escritas en Duna, con la sintaxis de Python y Go (sin
+retroceso, así que en tiempo lineal). Los patrones van mejor en **textos crudos**
+`` `...` ``: en un texto normal, `{4}` se interpolaría (el número 4) y `\\d`
+necesitaría dos barras.
+
+```
+use regex
+let re = try regex.compile(`(?<año>\d{4})-(\d\d)`)
+regex.matches(re, "2026-12")                     // true: el texto entero coincide
+let m = try regex.find(re, "hoy es 2026-12-12")   // la primera: m.begin 7, m.end 14
+m.text, m.groups, m.spans                         // "2026-12", ["2026", "12"], [(7, 11), (12, 14)]
+regex.named(re, m, "año")                         // !string: "2026"
+regex.find_all(re, texto) |> map(m => m.groups[1])
+regex.replace(re, "2026-12", `$2/${año}`)         // "12/2026"
+regex.split(try regex.compile(` *, *`), "a , b,c")  // ["a", "b", "c"]
+```
+
+| Función | Resultado |
+|---|---|
+| `compile(patrón)` | `!Regex`; el error dice qué falta y dónde: «regex: falta ')' para el '(' de la posición 0» |
+| `matches(re, s)` | si el texto **entero** coincide (`match` es palabra clave) |
+| `contains(re, s)` | si aparece en alguna parte |
+| `find(re, s)` | `!Match`: la primera coincidencia; si no hay, un error (como `m[k]` en un diccionario) |
+| `find_prefix(re, s)` | `!Match`: una que empiece al principio del texto |
+| `find_all(re, s)` | `[]Match`, sin solaparse; después de una vacía se sigue un carácter más allá (como Python: `x*` en `"abxd"` da 5) |
+| `replace(re, s, repl)` | cambia cada una: `$0` toda, `$1`...`$9` o `${12}` los grupos, `${nombre}`, `$$` un `$` |
+| `replace_fn(re, s, f)` | cambia cada una por `f(m)` |
+| `split(re, s)` | los trozos entre coincidencias |
+| `named(re, m, nombre)` | `!string`: un grupo con nombre |
+| `escape(s)` | `s` con los signos especiales escapados, para buscarlo tal cual |
+
+`Match { begin, end, text, groups: []string, spans: [](int, int) }`: posiciones en
+caracteres, como `s[a:b]` (`end` sin incluir); el grupo 1 es `groups[0]`, y un grupo
+que no participó tiene `""` y `(-1, -1)`.
+
+**Sintaxis:** literales; `.` (todo menos `\n`); clases `[abc]`, `[a-z]`, `[^0-9]` (con
+`\d \w \s` y escapes adentro; un `]` al principio o un `-` al final son literales);
+`\d \D \w \W \s \S`; anclas `^` y `$` (principio y final del texto, como en Go:
+`$` no acepta un `\n` final), `\A`, `\z`, `\b`, `\B`; `*`, `+`, `?`, `{n}`, `{n,}`,
+`{n,m}` (hasta 1000), perezosos con `?` detrás; `a|b`; grupos `(...)`, `(?:...)`,
+`(?<nombre>...)` o `(?P<nombre>...)`; escapes `\n \t \r \f \v \0 \xHH \u{HHHH}` y
+cualquier signo con `\` delante. `\w` son `[A-Za-z0-9_]` y las letras fuera de ASCII
+que tienen mayúscula y minúscula (`ñ`, `é`, `ж`); `\d` y `\s`, solo ASCII. No hay
+retroreferencias (`\1`), miradas adelante o atrás (`(?=...)`) ni banderas (`(?i)`):
+no se pueden hacer en tiempo lineal, o todavía no están.
+
+Por dentro es una máquina de Pike, como RE2: el patrón se compila a instrucciones
+(un carácter, una clase, `Split`, `Jmp`, `Save`, una ancla, `Match`), el cierre de
+cada una (adónde se llega sin consumir, en orden de preferencia) se calcula al
+compilar, y el texto se recorre una sola vez con todos los caminos vivos a la vez, a
+lo sumo uno por instrucción. Gana el camino preferido (el resultado es el de Python
+y Perl), pero `(x+x+)+y` o `(a?){30}a{30}`, que con retroceso tardan una eternidad,
+aquí son lineales. Si el patrón empieza con un carácter fijo, se salta hasta él. En
+800 KB de texto, `id-\d+` tarda ~0,01 s y `(\w+)@(\w+)\.com` ~1,3 s (ahí cada letra
+empieza un camino). `tests/lib/regex.duna` compara 49 casos con el `re` de Python, y
+`examples/registros.duna` lee un registro de un servidor web.
 
 ### time
 

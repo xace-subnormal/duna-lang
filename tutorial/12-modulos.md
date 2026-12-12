@@ -19,6 +19,7 @@ nombre:
 | `graphics` | colores (`rgb`, `mix_color`...), imágenes y texto para dibujar (capítulo 14) |
 | `three` | 3D por software: vectores, cámara, cajas y `draw3d` (capítulo 14) |
 | `sandstorm` | 3D en la tarjeta gráfica: mallas, texturas, sombreadores y matrices (capítulo 14) |
+| `regex` | expresiones regulares: `compile`, `matches`, `find`, `find_all`, `replace`, `split` |
 
 ```duna
 use math
@@ -42,6 +43,34 @@ ababab 007 Árbol
 La biblioteca está escrita en Duna, en la carpeta `lib/` del proyecto (o donde
 diga la variable `DUNA_LIB`). Leerla es una buena forma de ver código idiomático:
 casi todo es recursión de cola y tuberías.
+
+### Expresiones regulares: regex
+
+`use regex` busca y cambia trozos de texto con patrones. Se compila el patrón una
+vez y se usa muchas; conviene escribirlo como texto crudo, entre `` ` ``, porque en
+un texto normal las llaves de `\d{4}` se interpolarían:
+
+```duna
+use regex
+
+init {
+    let fecha = try regex.compile(`(\d{4})-(\d\d)-(\d\d)`)
+    print(regex.matches(fecha, "2026-12-12"), regex.matches(fecha, "ayer"))
+    let texto = "del 2026-12-12 al 2027-01-05"
+    print(regex.find_all(fecha, texto) |> map(m => m.groups[0]))
+    print(regex.replace(fecha, texto, `$3/$2/$1`))
+}
+```
+
+```salida
+true false
+["2026", "2027"]
+del 12/12/2026 al 05/01/2027
+```
+
+`matches` pide que coincida el texto entero; `find` da la primera coincidencia
+(`!regex.Match`, con su posición y sus grupos) y `find_all`, todas. No retrocede:
+el tiempo crece en línea con el largo del texto, sin importar el patrón.
 
 ## Tus propios módulos
 

@@ -132,3 +132,39 @@ map(f)` aplica `f` solo cuando falla. Se esquivó con paréntesis:
 
 **Qué ayudaría:** que `|>` ate más fuerte que `else` del lado derecho, o un aviso
 cuando el valor alternativo de un `else` empieza una tubería.
+
+## 7. Las llaves de un patrón se interpolan en silencio
+
+```duna
+init {
+    print("\\d{4}-\\d{2}")      // imprime \d4-\d2
+}
+```
+
+Una expresión regular usa llaves para repetir (`\d{4}`), y en un texto normal
+`{4}` es una interpolación válida: el número 4. El patrón cambia sin ningún aviso
+y busca otra cosa (`\d4` es «un dígito y después un 4»). Pasó en la primera
+versión de `tests/lib/regex.duna`. Con `{n,m}` sí hay error (`{3,1}` no es una
+expresión), pero con `{n}` no. Además cada `\` del patrón va doble.
+
+**Cómo se esquivó:** los patrones van en textos crudos `` `\d{4}` ``, sin escapes ni
+interpolación; la BIBLIA y el tutorial lo recomiendan. Pero un patrón que necesita
+interpolar algo (`"^{prefijo}\\d+"`) vuelve a tener el problema: hay que escribir
+`{{4}}`.
+
+**Qué ayudaría:** un aviso cuando lo interpolado es solo un literal (`{4}`,
+`{"x"}`), que casi nunca es lo que se quiso.
+
+## 8. Una palabra reservada no puede ser nombre de función ni de campo
+
+`regex.match(re, s)` era el nombre natural (el pedido decía `match`), pero `match`
+es palabra clave: `fn match(...)` da «'match' es una palabra reservada». Lo mismo
+con un campo `start` (`Match { start, end }`, como en Python): `start` también es
+palabra clave, y `m.start` no se puede escribir. En `packages/png` pasó con
+`Chunk { start }`. Quedaron `regex.matches` y `Match { begin, end }`.
+
+Dentro de un módulo, el nombre siempre va con prefijo (`regex.match`) o detrás de un
+punto (`m.start`), donde una palabra clave no es ambigua.
+
+**Qué ayudaría:** aceptar palabras clave como nombres de `fn` de módulo y de campos,
+que siempre se usan con prefijo o después de `.`.
