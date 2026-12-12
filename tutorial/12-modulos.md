@@ -21,6 +21,7 @@ nombre:
 | `sandstorm` | 3D en la tarjeta gráfica: mallas, texturas, sombreadores y matrices (capítulo 14) |
 | `regex` | expresiones regulares: `compile`, `matches`, `find`, `find_all`, `replace`, `split` |
 | `redis`, `resp` | cliente de Redis (las respuestas llegan como eventos) y su protocolo, RESP |
+| `websocket` | WebSocket, cliente y servidor (los mensajes llegan como eventos) |
 
 ```duna
 use math
@@ -111,6 +112,58 @@ los trozos que llegan por la red); el programa los carga e inicia como los suyos
 Un error de Redis no corta nada: llega como el valor `resp.Err(...)` de esa
 respuesta. Lo que no usa la red (armar comandos, leer respuestas de unos bytes)
 está en `use resp`. Más en la BIBLIA, en «redis y resp».
+
+### WebSocket: un chat
+
+`use websocket` habla WebSocket, el protocolo que usa el navegador para mantener una
+conexión abierta con un servidor. Como `redis`, trae una arena y procesos: los
+mensajes llegan como eventos en `websocket.Incoming` y se mandan escribiendo un
+slice en `websocket.Send`, así que reenviarle un mensaje a todos es un `map`:
+
+```
+use websocket
+
+arena Sala {
+    data Gente: []int = []
+}
+
+process charla
+    on     each(websocket.Incoming)
+    read   websocket.Incoming
+    update Gente
+    write  websocket.Send
+= match websocket.Incoming {
+    Open(c, _) => {
+        Gente = Gente + [c]
+    }
+    Text(c, s) => {
+        websocket.Send = Gente |> map(g => websocket.text(g, "{c}: {s}"))
+    }
+    else => {}
+}
+
+process abrir
+    on    start
+    write websocket.Serve
+= {
+    listen_stream(8001)
+    true
+}
+
+init {
+    load websocket.Sockets
+    load Sala
+    start websocket.receive
+    start websocket.dial
+    start websocket.transmit
+    start charla
+    start abrir
+}
+```
+
+`examples/websocket/chat.duna` es este chat completo, con la página para el
+navegador. Un cliente se conecta con `connect_stream` y escribe
+`websocket.Connect`. Más en la BIBLIA, en «websocket».
 
 ## Tus propios módulos
 

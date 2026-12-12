@@ -1,0 +1,32 @@
+1 abierta: /prueba/1
+1 texto: bienvenida, ñandú
+1 texto: partido
+1 binario: 70000 bytes
+1 texto: uno
+1 texto: dos
+1 cerrada: 1001 me voy
+2 cerrada: 1002 websocket: Sec-WebSocket-Accept no coincide con la clave
+3 cerrada: 1002 websocket: el servidor no aceptó: 'HTTP/1.1 404 Not Found'
+4 abierta: /prueba/4
+4 texto: junto con el saludo
+4 cerrada: 1000 
+5 abierta: /prueba/5
+5 cerrada: 1002 un frame del servidor con máscara
+-- servidor
+pedido: GET /prueba/1 HTTP/1.1 | cabecera bien: True
+texto 'recibí: bienvenida, ñandú'
+op 10 b'hola?'
+texto 'recibí: partido'
+binario de 70000 bytes | iguales: True
+texto 'recibí: uno'
+texto 'recibí: dos'
+close 1001 '' | cortó: True
+pedido: GET /prueba/2 HTTP/1.1 | cabecera bien: True
+cortó: True
+pedido: GET /prueba/3 HTTP/1.1 | cabecera bien: True
+cortó: True
+pedido: GET /prueba/4 HTTP/1.1 | cabecera bien: True
+close 1000 'listo'
+cortó: True
+pedido: GET /prueba/5 HTTP/1.1 | cabecera bien: True
+close 1002 '' | cortó: True

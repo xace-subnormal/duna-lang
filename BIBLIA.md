@@ -354,11 +354,12 @@ Descarga con `git` (`https://<ruta>`; `DUNA_REPOS` cambia la base, por ejemplo
 | `text` | `repeat`, `pad_left`, `pad_right`, `capitalize`, `count_of`, `reverse_text`, `words` |
 | `base64`, `hex` | codificar y decodificar bytes y textos: ver [Biblioteca estándar](#biblioteca-estándar) |
 | `csv` | leer y escribir CSV: ver [Biblioteca estándar](#biblioteca-estándar) |
-| `hash` | `crc32`, FNV-1a y SHA-256: ver [Biblioteca estándar](#biblioteca-estándar) |
+| `hash` | `crc32`, FNV-1a, SHA-1 y SHA-256: ver [Biblioteca estándar](#biblioteca-estándar) |
 | `json` | leer, consultar y escribir JSON: ver [Biblioteca estándar](#biblioteca-estándar) |
 | `random` | números al azar con semilla (PCG32): ver [Biblioteca estándar](#biblioteca-estándar) |
 | `regex` | expresiones regulares en tiempo lineal: `matches`, `find`, `find_all`, `replace`, `split`... ver [Biblioteca estándar](#biblioteca-estándar) |
 | `redis`, `resp` | cliente de Redis con las respuestas como eventos, y el protocolo RESP aparte: ver [Biblioteca estándar](#redis-y-resp) |
+| `websocket` | WebSocket (RFC 6455), cliente y servidor, con los mensajes como eventos: ver [Biblioteca estándar](#websocket) |
 | `time` | fechas y calendario en UTC: ver [Biblioteca estándar](#biblioteca-estándar) |
 | `html` | `escape(s)`: cambia `& < > " '` por `&amp; &lt; &gt; &quot; &#x27;`, para poner un texto dentro de HTML (como contenido o en un atributo entre comillas). Da lo mismo que `html.escape` de Python |
 | `http` | lo puro de HTTP: `url_encode`, `url_decode`, `form_decode` (con `+` como espacio), `query` (`"a=1&b=2"` a `["a": "1", "b": "2"]`), `status_text(404)`, `route("/usuarios/:id", ruta)` (`!["id": "7"]`, o un error si no coincide; `*resto` al final toma el resto) y `router(rutas, método, ruta)` (qué ruta de una lista coincidió, con sus parámetros, o 404/405). Ver [HTTP](#http) |
@@ -750,8 +751,9 @@ el módulo `csv` de Python.
 | `fnv1a32(b)`, `fnv1a64(b)` (y `_str`) | FNV-1a de 32 y 64 bits (el de 64 puede ser negativo: son sus 64 bits) |
 | `sha256(b)`, `sha256_str(s)` | los 32 bytes del SHA-256 |
 | `sha256_hex(b)`, `sha256_hex_str(s)` | en hexadecimal, como `sha256sum` |
+| `sha1(b)`, `sha1_str(s)`, `sha1_hex(b)`, `sha1_hex_str(s)` | lo mismo con SHA-1 (20 bytes). Ya no sirve para seguridad (se fabrican colisiones): está porque lo piden protocolos como WebSocket |
 
-Dan lo mismo que `zlib.crc32` y `hashlib.sha256` de Python. SHA-256 lleva el estado
+Dan lo mismo que `zlib.crc32`, `hashlib.sha1` y `hashlib.sha256` de Python. SHA-256 lleva el estado
 y la ventana de 16 palabras en structs, sin slices: 10 MB en unos 0,1 s (con crc32
 y FNV-1a). `crc32` y FNV-1a no sirven para seguridad.
 
@@ -969,6 +971,86 @@ llegan como `Arr`, los números grandes (`(`) como `Str` y los textos verbatim
 (`=`) como `Bulk`. Para nombrar `resp.Value` en un programa hay que escribir también
 `use resp`. Ver `tests/redis_cliente.duna` (contra un Redis falso en Python que
 parte las respuestas al azar), `tests/lib/resp.duna` y `examples/redis/contador.duna`.
+
+### websocket
+
+`use websocket` es WebSocket (RFC 6455) en Duna, cliente y servidor, sobre las
+conexiones de flujo (`listen_stream`, `connect_stream`). El módulo arma y lee el
+saludo HTTP (el `GET` con `Upgrade: websocket` y la respuesta `101`) y los frames;
+los mensajes llegan como **eventos** en el dato `websocket.Incoming`, uno por
+oleada, y se mandan escribiendo un slice de mensajes en `websocket.Send`.
+
+```duna
+use websocket
+
+process abrir
+    on    start
+    write websocket.Serve
+= {
+    listen_stream(8001)
+    true                      // Serve: atender a quien pida WebSocket
+}
+
+process eco
+    on    each(websocket.Incoming)
+    read  websocket.Incoming
+    write websocket.Send
+= match websocket.Incoming {
+    Text(c, s) => [websocket.text(c, "eco: {s}")]
+    else => []
+}
+
+init {
+    load websocket.Sockets
+    start websocket.receive    // lee lo que llega (y los saludos)
+    start websocket.dial       // manda el saludo de los clientes
+    start websocket.transmit   // manda lo que se escribe en Send
+    start abrir
+    start eco
+}
+```
+
+Un cliente se conecta con `connect_stream` y escribe `websocket.Connect` con un
+`websocket.Dial(conexión, host, ruta)`; cuando el servidor acepta, llega
+`Open(c, ruta)`:
+
+```duna
+process conectar
+    on    start
+    write websocket.Connect
+= websocket.Dial(try connect_stream("127.0.0.1", 8001), "127.0.0.1:8001", "/chat")
+```
+
+| Nombre | Qué es |
+|---|---|
+| `websocket.Sockets` | la arena: `Serve` (`bool`: si atiende conexiones entrantes), `Connect` (cada cliente nuevo), `Send` (cada tanda para mandar, `[]Out`) e `Incoming` (cada evento) |
+| `Event` | lo que llega: `Open(conn, path)`, `Text(conn, text)`, `Binary(conn, bytes)`, `Closed(conn, code, reason)` |
+| `text(c, s)`, `binary(c, b)`, `ping(c, b)` | un `Out` para `Send` |
+| `close(c, code, reason)` | pide cerrar; llega `Closed` cuando la otra punta contesta |
+| `conn_of(e)` | la conexión de un evento |
+| `accept_key(k)`, `encode(op, payload, mask)`, `parse(b, masked)` | lo puro, para probar o para armar frames a mano: el `Sec-WebSocket-Accept` de una clave, los bytes de un frame y los frames completos de un trozo (`Frames { frames, used, code, reason }`) |
+
+Lo que hace solo: contesta los `ping`, junta los mensajes partidos (fragmentados),
+enmascara lo que manda un cliente (con una máscara nueva por frame), contesta el
+`close` de la otra punta con el mismo código y corta. Si la otra punta no respeta el
+protocolo, le manda `close` con el código que corresponde (1002 protocolo, 1007 texto
+que no es UTF-8, 1009 más de 16 MB) y llega `Closed` con ese código y el motivo. Si
+la conexión se corta sin `close`, llega `Closed(c, 1006, ...)`. Un servidor contesta
+un saludo malo con un error HTTP (400, 426 si la versión no es 13, 431 si la
+cabecera pasa de 16 KB) y corta; un cliente cuyo servidor no acepta (un `404`, un
+`Sec-WebSocket-Accept` equivocado) recibe `Closed(c, 1002, motivo)`.
+
+Detalles: `Serve` atiende solo las conexiones de flujo entrantes que empiezan con
+`GET `, así que puede convivir con otras (como `redis`). Los mensajes a una
+conexión que no está abierta se descartan. Al cargar la arena, `each` ve una vez el
+valor inicial de `Incoming`, `Closed(0, 0, "")`: la conexión 0 no existe. La página
+y el WebSocket van en puertos distintos: `http_listen` no le pasa una conexión a
+otro protocolo. Sin TLS (`wss://`) ni extensiones (`permessage-deflate`), y las
+máscaras salen de un generador sembrado con la hora (no hay una fuente de azar del
+sistema; ver docs/friccion.md). Ver `examples/websocket/chat.duna` (un chat para el
+navegador), `tests/websocket_servidor.duna` y `tests/websocket_cliente.duna`
+(contra un cliente y un servidor escritos a mano en Python) y
+`tests/lib/websocket.duna`.
 
 ### time
 

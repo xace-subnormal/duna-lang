@@ -161,7 +161,9 @@ interpolar algo (`"^{prefijo}\\d+"`) vuelve a tener el problema: hay que escribi
 es palabra clave: `fn match(...)` da «'match' es una palabra reservada». Lo mismo
 con un campo `start` (`Match { start, end }`, como en Python): `start` también es
 palabra clave, y `m.start` no se puede escribir. En `packages/png` pasó con
-`Chunk { start }`. Quedaron `regex.matches` y `Match { begin, end }`.
+`Chunk { start }`. Quedaron `regex.matches` y `Match { begin, end }`. En
+`lib/websocket.duna`, la variante `Binary(conn, data)` tampoco se pudo escribir
+(`data` es palabra clave): quedó `Binary(conn, bytes)`.
 
 Dentro de un módulo, el nombre siempre va con prefijo (`regex.match`) o detrás de un
 punto (`m.start`), donde una palabra clave no es ambigua.
@@ -255,3 +257,76 @@ con `parse_int(from_bytes(...))`, que arma un texto. Con eso el acumulador de
 `posiciones` dejaba de crecer en su lugar y leer 200 000 respuestas tardaba 50 s; leer
 el número directamente de los bytes (sin reservar nada) lo bajó a 0,3 s. Nada avisa
 que una función llamada en el paso cambió la complejidad del todo.
+
+## 13. `each` ve el valor inicial al cargar la arena
+
+Un dato que se usa como evento (`redis.Reply`, `websocket.Incoming`) dispara
+`on each` una vez al cargar la arena, con su valor inicial, aunque nadie lo haya
+publicado:
+
+```duna
+arena A { data Evento: int = 5 }
+process ver
+    on   each(Evento)
+    read Evento
+= print("llegó", Evento)    // imprime "llegó 5" sin que nadie escriba Evento
+init {
+    load A
+    start ver
+}
+```
+
+**Cómo se esquivó:** los valores iniciales son reconocibles (`Response(0, Nil)`,
+`Closed(0, 0, "")`: la conexión 0 no existe) y los programas los saltan
+(`if redis.Reply.n > 0`). La documentación lo avisa, pero es fácil de olvidar.
+
+**Qué ayudaría:** una forma de declarar un dato como evento (`event Reply:
+Response`), que no tenga valor hasta que alguien lo publique.
+
+## 14. No hay una fuente de azar del sistema
+
+Un cliente WebSocket tiene que enmascarar cada frame con 4 bytes impredecibles, y la
+clave del saludo también tendría que serlo. `lib/random` es un PCG32 que necesita
+una semilla, y la BIBLIA anuncia un dato del sistema `Random` que todavía no existe.
+`read_bytes("/dev/urandom")` lee el archivo entero (no termina), y no sirve en
+Windows.
+
+**Cómo se esquivó:** `websocket.dial` siembra un generador con `Now` (en
+microsegundos) y el número de la conexión, y cada frame usa los siguientes 4 bytes.
+Para lo que protege la máscara (que un script hostil en un navegador no controle los
+bytes que ve un proxy) alcanza en un cliente que no corre código ajeno, pero no es
+azar del sistema; así quedó documentado en la BIBLIA.
+
+**Qué ayudaría:** el dato `Random` (o una función `random_bytes(n)` en procesos), del
+generador del sistema operativo.
+
+## 15. Un `if` sin `else` como brazo de `match`, antes de `else =>`
+
+```duna
+match e {
+    Closed(c) => if c != 0 { print(c) }
+    else => {}           // error: se esperaba '{' o 'if' después de else
+}
+```
+
+El `else =>` del último brazo se lee como el `else` del `if` de arriba. También: un
+brazo que es una asignación (`Text(c, s) => Send = [...]`) da «se esperaba ',' o un
+salto de línea entre casos»; necesita llaves.
+
+**Cómo se esquivó:** llaves alrededor del brazo (`Closed(c) => { if ... }`), con un
+comentario en `examples/websocket/chat.duna`.
+
+**Qué ayudaría:** que el parser no tome `else` como continuación de un `if` cuando
+lo sigue `=>`.
+
+## 16. Detalles más chicos
+
+- `contains(xs, x)` con un slice no existe (solo textos y diccionarios): quedó
+  `xs |> filter(g => g == c) |> count > 0`. Ya existe `lists.has`, pero hay que
+  usar otro módulo para algo tan básico, y el mensaje de error no lo sugiere.
+- `b == range(n) |> map(f)` da «no se puede comparar []u8 con flujo de u8»: el
+  resultado de una tubería todavía no es un slice. Hay que guardarlo antes en un
+  `let x: []u8 = ...`.
+- Una `fn` no puede llamar a `connect_stream` (es un efecto), así que un ayudante
+  para «conectar y armar el `Dial`» no se puede escribir: el `connect_stream` se
+  repite en cada proceso que conecta (`tests/websocket_cliente.duna`).

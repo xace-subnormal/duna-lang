@@ -1,0 +1,480 @@
+// Biblioteca estándar de Duna: WebSocket (RFC 6455), cliente y servidor.  Uso: use websocket
+//
+// Va sobre las conexiones de flujo (listen_stream, connect_stream), que dejan pasar
+// los bytes tal cual: el saludo HTTP (GET con Upgrade y la respuesta 101) y los
+// frames los arma y los lee este módulo. Los mensajes llegan como eventos en el dato
+// websocket.Incoming, uno por oleada (on each), y se mandan escribiendo un slice en
+// websocket.Send.
+//
+// Servidor:
+//
+//     process conversar
+//         on    each(websocket.Incoming)
+//         read  websocket.Incoming
+//         write websocket.Send
+//     = match websocket.Incoming {
+//         Text(c, s) => [websocket.text(c, "eco: {s}")]
+//         else => []
+//     }
+//
+//     init {
+//         listen_stream(8080)
+//         load websocket.Sockets
+//         websocket.Serve = true          // o un proceso que escriba Serve
+//         start websocket.receive
+//         start websocket.transmit
+//         start conversar
+//     }
+//
+// Cliente: después de connect_stream, escribir websocket.Connect con la conexión, el
+// host y la ruta; cuando el servidor acepta llega Open(c, ruta):
+//
+//     process conectar
+//         on    start
+//         write websocket.Connect
+//     = websocket.Dial(try connect_stream("127.0.0.1", 8080), "127.0.0.1:8080", "/chat")
+//
+// Los ping se contestan solos, los mensajes partidos (fragmentados) se juntan, y el
+// cierre se contesta como pide el protocolo. Un error de protocolo de la otra punta
+// cierra la conexión con su código (1002, 1007, 1009) y llega como Closed. Sin TLS
+// (wss://) y sin extensiones (permessage-deflate).
+
+use base64
+use hash
+use random
+
+// Lo que llega
+type Event {
+    Open(conn: int, path: string)                   // el saludo terminó: ya se puede mandar
+    Text(conn: int, text: string)                   // un mensaje de texto (UTF-8 válido)
+    Binary(conn: int, bytes: []u8)                  // un mensaje binario
+    Closed(conn: int, code: int, reason: string)    // se cerró: 1000 normal, 1006 se cortó...
+}
+
+// Un mensaje para mandar: se arma con text, binary, close o ping
+type Out { conn: int, op: int, payload: []u8 }
+
+// Un cliente que se conecta: la conexión de connect_stream, el host (va en la
+// cabecera Host) y la ruta, como "/chat?sala=1"
+type Dial { conn: int, host: string, path: string }
+
+// Un frame, como viaja (ya sin máscara)
+type Frame { fin: bool, op: int, payload: []u8 }
+
+// Lo que se leyó de un trozo de bytes: los frames completos, cuántos bytes usaron y,
+// si la otra punta no respeta el protocolo, el código de cierre y el motivo (si no, 0)
+type Frames { frames: []Frame, used: int, code: int, reason: string }
+
+// El mensaje más grande que se acepta (más: se cierra con 1009)
+const max_message = 16777216
+
+const op_continuation = 0
+const op_text = 1
+const op_binary = 2
+const op_close = 8
+const op_ping = 9
+const op_pong = 10
+
+arena Sockets {
+    data Serve: bool = false                    // atender a quien pida WebSocket por listen_stream
+    data Connect: Dial = Dial(0, "", "")        // cada cliente nuevo (el programa lo escribe)
+    data Send: []Out = []                       // cada tanda de mensajes para mandar
+    data Incoming: Event = Closed(0, 0, "")     // cada evento, uno por oleada; al cargar, conn 0
+    private data Peers: [int: Peer] = [:]
+    private data Queue: []Event = []
+}
+
+fn text(conn: int, s: string) Out = Out(conn, op_text, bytes(s))
+fn binary(conn: int, b: []u8) Out = Out(conn, op_binary, b)
+fn ping(conn: int, b: []u8) Out = Out(conn, op_ping, b)
+// Pide cerrar: llega Closed cuando la otra punta contesta
+fn close(conn: int, code: int, reason: string) Out = Out(conn, op_close, cuerpo_de_cierre(code, reason))
+
+// La conexión del evento
+fn conn_of(e: Event) int = match e {
+    Open(c, _) => c
+    Text(c, _) => c
+    Binary(c, _) => c
+    Closed(c, _, _) => c
+}
+
+// Sec-WebSocket-Accept para una Sec-WebSocket-Key
+fn accept_key(key: string) string = base64.encode(hash.sha1_str(key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"))
+
+// Los bytes de un frame con fin = true; mask son 4 bytes (los clientes enmascaran
+// todo) o [] (los servidores no)
+fn encode(op: int, payload: []u8, mask: []u8) []u8 = {
+    let n = len(payload)
+    let m = if len(mask) == 4 { 128 } else { 0 }
+    let largo = if n < 126 { [u8(n + m)] } else if n < 65536 { [u8(126 + m)] + be(n, 2) } else { [u8(127 + m)] + be(n, 8) }
+    let datos = if len(mask) == 4 { range(n) |> map(k => bxor(payload[k], mask[k % 4])) } else { payload }
+    [u8(128 + op)] + largo + mask + datos
+}
+
+// Los frames completos que hay en b. masked: si tienen que venir enmascarados (los
+// que recibe un servidor) o no (los que recibe un cliente).
+fn parse(b: []u8, masked: bool) Frames = {
+    let ps = posiciones(b, 0, masked, [])
+    let ultimo = ps[len(ps) - 1]
+    let frames = ps[:len(ps) - 1] |> map(p => frame(b, p))
+    let error = if ultimo < len(b) { problema(b, ultimo, masked) } else { 0 }
+    if error > 0 { Frames(frames, ultimo, error, motivo(b, ultimo, masked)) } else { Frames(frames, ultimo, 0, "") }
+}
+
+// ---- los procesos
+
+// Lee lo que llega por las conexiones WebSocket (y los saludos nuevos si Serve)
+process receive
+    on     each(Packet)
+    read   Packet, Serve
+    update Peers, Queue
+= {
+    let c = Packet.client
+    let conocido = contains(Peers, c)
+    if conocido or (Serve and pide_websocket(Packet.bytes)) {
+        let p = Peers[c] else servidor_nuevo()
+        let r = if len(Packet.bytes) == 0 { cortada(p, c) } else { recibir(p, c, Packet.bytes) }
+        if len(r.out) > 0 { send_bytes(c, r.out) }
+        Peers = if r.cerrar { remove(Peers, c) } else { Peers with [c: r.peer] }
+        if r.cerrar and len(Packet.bytes) > 0 { disconnect(c) }
+        if len(r.events) > 0 {
+            Queue = Queue + r.events
+            start deliver
+        }
+    }
+}
+
+// Manda el saludo de cada cliente nuevo
+process dial
+    on     each(Connect)
+    read   Connect, Now
+    update Peers
+= if Connect.conn != 0 {
+    let r0 = random.seed_stream(int(Now * 1000000.0), Connect.conn)
+    let (clave, r) = bytes_al_azar(r0, 16)
+    let key = base64.encode(clave)
+    send_bytes(Connect.conn, bytes(
+        "GET {Connect.path} HTTP/1.1\r\nHost: {Connect.host}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n" +
+            "Sec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n\r\n"))
+    Peers = Peers with [Connect.conn: Peer(true, esperando, [], accept_key(key), [], 0, Connect.path, r)]
+}
+
+// Manda los mensajes de Send, en orden (a una conexión que no está abierta, nada)
+process transmit
+    on     each(Send)
+    read   Send
+    update Peers
+= {
+    let r = fold(Send, (Peers, envios_vacios()), (acc, o) => mandar(acc.0, acc.1, o))
+    let mandados = r.1 |> map(e => {
+        send_bytes(e.0, e.1)
+        0
+    })
+    Peers = r.0
+}
+
+// Publica un evento por oleada, hasta vaciar la cola
+process deliver
+    on     next
+    update Queue
+    write  Incoming
+= if len(Queue) == 0 { stop deliver } else {
+    Incoming = Queue[0]
+    Queue = Queue[1:]
+    if len(Queue) == 0 { stop deliver }
+}
+
+// ---- por dentro: cada conexión
+
+private const esperando = 0     // el saludo HTTP todavía no terminó
+private const abierta = 1
+private const cerrando = 2      // mandamos un close y esperamos el de la otra punta
+
+private type Peer {
+    client: bool        // nosotros nos conectamos (enmascaramos lo que mandamos)
+    state: int
+    pending: []u8       // lo recibido que todavía no es un frame (o el saludo a medias)
+    accept: string      // cliente: el Sec-WebSocket-Accept que tiene que contestar el servidor
+    frag: []u8          // un mensaje partido, a medias
+    frag_op: int        // su tipo (0: no hay ninguno)
+    path: string
+    rng: random.Rng     // cliente: para las máscaras
+}
+
+// Lo que pasa al recibir: el nuevo estado, los eventos, lo que hay que contestar y si
+// hay que cerrar la conexión
+private type Paso { peer: Peer, events: []Event, out: []u8, cerrar: bool }
+
+private fn servidor_nuevo() Peer = Peer(false, esperando, [], "", [], 0, "", random.seed(0))
+
+private fn envios_vacios() [](int, []u8) = []
+
+// La primera petición de una conexión entrante empieza con "GET "
+private fn pide_websocket(b: []u8) bool =
+    len(b) > 0 and range(min(4, len(b))) |> filter(k => b[k] != bytes("GET ")[k]) |> count == 0
+
+private fn cortada(p: Peer, c: int) Paso =
+    Paso(p, if p.state == esperando and not p.client { [] } else { [Closed(c, 1006, "la conexión se cortó")] }, [], true)
+
+private fn recibir(p: Peer, c: int, b: []u8) Paso = {
+    let q = p with { pending: p.pending + b }
+    if q.state == esperando { saludo(q, c) } else { frames_de(q, c, Paso(q, [], [], false)) }
+}
+
+// ---- el saludo
+
+private const max_cabecera = 16384
+
+// Dónde termina la cabecera (después de \r\n\r\n), o -1
+private fn fin_cabecera(b: []u8, i: int) int =
+    if i + 3 >= len(b) { -1 } else if b[i] == u8(13) and b[i + 1] == u8(10) and b[i + 2] == u8(13) and b[i + 3] == u8(10) { i + 4 } else {
+        fin_cabecera(b, i + 1)
+    }
+
+private fn saludo(p: Peer, c: int) Paso = {
+    let fin = fin_cabecera(p.pending, 0)
+    if fin < 0 {
+        if len(p.pending) > max_cabecera { rechazo(p, c, 431, "la cabecera pasa de 16 KB") } else { Paso(p, [], [], false) }
+    } else {
+        let cabecera = from_bytes(p.pending[:fin]) else ""
+        let resto = p.pending[fin:]
+        let lineas = split(cabecera, "\r\n") |> filter(l => l != "")
+        let primera = if len(lineas) > 0 { lineas[0] } else { "" }
+        let campos = cabeceras(lineas)
+        if p.client { respuesta_del_servidor(p, c, primera, campos, resto) } else { pedido_del_cliente(p, c, primera, campos, resto) }
+    }
+}
+
+// Los campos de la cabecera, con el nombre en minúsculas (los repetidos, unidos con ", ")
+private fn cabeceras(lineas: []string) [string: string] =
+    fold(lineas[1:], [:], (m, l) => {
+        let i = find(l, ":")
+        if i <= 0 { m } else {
+            let k = lower(trim(l[:i]))
+            let v = trim(l[i + 1:])
+            m with [k: if contains(m, k) { (m[k] else "") + ", " + v } else { v }]
+        }
+    })
+
+// Si el campo, separado por comas, tiene la palabra (sin importar mayúsculas)
+private fn tiene(campos: [string: string], k: string, palabra: string) bool =
+    split(campos[k] else "", ",") |> filter(t => lower(trim(t)) == palabra) |> count > 0
+
+private fn pedido_del_cliente(p: Peer, c: int, primera: string, campos: [string: string], resto: []u8) Paso = {
+    let partes = split(primera, " ")
+    let key = campos["sec-websocket-key"] else ""
+    let clave_ok = match base64.decode(key) {
+        ok(b) => len(b) == 16
+        error(_) => false
+    }
+    if len(partes) != 3 or partes[0] != "GET" or partes[2] != "HTTP/1.1" {
+        rechazo(p, c, 400, "se esperaba GET ... HTTP/1.1")
+    } else if not tiene(campos, "upgrade", "websocket") {
+        rechazo(p, c, 400, "falta Upgrade: websocket")
+    } else if not tiene(campos, "connection", "upgrade") {
+        rechazo(p, c, 400, "falta Connection: Upgrade")
+    } else if (campos["sec-websocket-version"] else "") != "13" {
+        rechazo(p, c, 426, "solo la versión 13")
+    } else if not clave_ok {
+        rechazo(p, c, 400, "Sec-WebSocket-Key tiene que ser 16 bytes en base64")
+    } else {
+        let respuesta = "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {accept_key(key)}\r\n\r\n"
+        let q = p with { state: abierta, pending: resto, path: partes[1] }
+        frames_de(q, c, Paso(q, [Open(c, partes[1])], bytes(respuesta), false))
+    }
+}
+
+// El servidor contesta un pedido que no es WebSocket con un error HTTP y cierra
+private fn rechazo(p: Peer, c: int, estado: int, motivo: string) Paso = {
+    if p.client { Paso(p, [Closed(c, 1002, "websocket: {motivo}")], [], true) } else {
+        let nombre = if estado == 426 { "Upgrade Required" } else if estado == 431 { "Request Header Fields Too Large" } else { "Bad Request" }
+        let extra = if estado == 426 { "Sec-WebSocket-Version: 13\r\n" } else { "" }
+        let cuerpo = "websocket: {motivo}\n"
+        let r = "HTTP/1.1 {estado} {nombre}\r\n{extra}Content-Type: text/plain; charset=utf-8\r\nContent-Length: {len(bytes(cuerpo))}\r\nConnection: close\r\n\r\n{cuerpo}"
+        Paso(p, [], bytes(r), true)
+    }
+}
+
+private fn respuesta_del_servidor(p: Peer, c: int, primera: string, campos: [string: string], resto: []u8) Paso = {
+    let partes = split(primera, " ")
+    if len(partes) < 2 or partes[1] != "101" {
+        rechazo(p, c, 0, "el servidor no aceptó: '{primera}'")
+    } else if not tiene(campos, "upgrade", "websocket") or not tiene(campos, "connection", "upgrade") {
+        rechazo(p, c, 0, "la respuesta 101 no trae Upgrade: websocket y Connection: Upgrade")
+    } else if (campos["sec-websocket-accept"] else "") != p.accept {
+        rechazo(p, c, 0, "Sec-WebSocket-Accept no coincide con la clave")
+    } else if contains(campos, "sec-websocket-extensions") {
+        rechazo(p, c, 0, "el servidor pidió una extensión que no se pidió")
+    } else {
+        let q = p with { state: abierta, pending: resto }
+        frames_de(q, c, Paso(q, [Open(c, p.path)], [], false))
+    }
+}
+
+// ---- los frames recibidos
+
+// Lee los frames completos de p.pending y los procesa en orden
+private fn frames_de(p: Peer, c: int, antes: Paso) Paso = {
+    let f = parse(p.pending, not p.client)
+    let q = p with { pending: p.pending[f.used:] }
+    let r = fold(f.frames, antes with { peer: q }, (paso, fr) => if paso.cerrar { paso } else { un_frame(paso, c, fr) })
+    if f.code > 0 and not r.cerrar { fallo(r, c, f.code, f.reason) } else { r }
+}
+
+// La otra punta no respetó el protocolo: se le manda close con el código y se corta
+private fn fallo(r: Paso, c: int, code: int, motivo: string) Paso = {
+    let (mask, rng) = mascara(r.peer)
+    Paso(r.peer with { rng: rng }, r.events + [Closed(c, code, motivo)], r.out + encode(op_close, cuerpo_de_cierre(code, ""), mask), true)
+}
+
+private fn un_frame(r: Paso, c: int, f: Frame) Paso = {
+    let p = r.peer
+    if f.op == op_ping {
+        let (mask, rng) = mascara(p)
+        r with { peer: p with { rng: rng }, out: r.out + encode(op_pong, f.payload, mask) }
+    } else if f.op == op_pong {
+        r
+    } else if f.op == op_close {
+        cierre(r, c, f.payload)
+    } else if f.op == op_continuation {
+        if p.frag_op == 0 { fallo(r, c, 1002, "un frame de continuación sin mensaje partido") } else {
+            let junto = p.frag + f.payload
+            if len(junto) > max_message { fallo(r, c, 1009, "el mensaje pasa de 16 MB") } else if f.fin {
+                mensaje(r with { peer: p with { frag: [], frag_op: 0 } }, c, p.frag_op, junto)
+            } else { r with { peer: p with { frag: junto } } }
+        }
+    } else if p.frag_op != 0 {
+        fallo(r, c, 1002, "un mensaje nuevo antes de terminar el partido")
+    } else if f.fin {
+        mensaje(r, c, f.op, f.payload)
+    } else { r with { peer: p with { frag: f.payload, frag_op: f.op } } }
+}
+
+private fn mensaje(r: Paso, c: int, op: int, datos: []u8) Paso =
+    if op == op_binary { r with { events: r.events + [Binary(c, datos)] } } else {
+        match from_bytes(datos) {
+            ok(s) => r with { events: r.events + [Text(c, s)] }
+            error(_) => fallo(r, c, 1007, "un mensaje de texto que no es UTF-8")
+        }
+    }
+
+// Llegó un close: si lo pedimos nosotros, es la respuesta; si no, se contesta
+private fn cierre(r: Paso, c: int, cuerpo: []u8) Paso = {
+    let code = if len(cuerpo) >= 2 { int(cuerpo[0]) * 256 + int(cuerpo[1]) } else { 1005 }
+    let razon_ok = len(cuerpo) <= 2 or match from_bytes(cuerpo[2:]) {
+        ok(_) => true
+        error(_) => false
+    }
+    let razon = if len(cuerpo) > 2 { from_bytes(cuerpo[2:]) else "" } else { "" }
+    if len(cuerpo) == 1 { fallo(r, c, 1002, "un close de 1 byte") } else if len(cuerpo) >= 2 and not codigo_valido(code) {
+        fallo(r, c, 1002, "código de cierre inválido: {code}")
+    } else if not razon_ok {
+        fallo(r, c, 1007, "el motivo del cierre no es UTF-8")
+    } else if r.peer.state == cerrando {
+        r with { events: r.events + [Closed(c, code, razon)], cerrar: true }
+    } else {
+        let (mask, rng) = mascara(r.peer)
+        let eco = if len(cuerpo) >= 2 { cuerpo[:2] } else { [] }
+        Paso(r.peer with { rng: rng }, r.events + [Closed(c, code, razon)], r.out + encode(op_close, eco, mask), true)
+    }
+}
+
+private fn codigo_valido(c: int) bool =
+    (c >= 1000 and c <= 1003) or (c >= 1007 and c <= 1014) or (c >= 3000 and c <= 4999)
+
+private fn cuerpo_de_cierre(code: int, reason: string) []u8 = be(code, 2) + bytes(reason)
+
+// ---- mandar
+
+// Lo que se manda por un Out: cada uno a su conexión, si está abierta
+private fn mandar(ps: [int: Peer], envios: [](int, []u8), o: Out) ([int: Peer], [](int, []u8)) = {
+    match ps[o.conn] {
+        ok(p) => {
+            if p.state != abierta { (ps, envios) } else {
+                let (mask, rng) = mascara(p)
+                let estado = if o.op == op_close { cerrando } else { abierta }
+                (ps with [o.conn: p with { rng: rng, state: estado }], envios + [(o.conn, encode(o.op, o.payload, mask))])
+            }
+        }
+        error(_) => (ps, envios)
+    }
+}
+
+// Una máscara nueva si somos el cliente; [] si somos el servidor
+private fn mascara(p: Peer) ([]u8, random.Rng) = if p.client { bytes_al_azar(p.rng, 4) } else { ([], p.rng) }
+
+private fn bytes_al_azar(r: random.Rng, n: int) ([]u8, random.Rng) =
+    (range(n) |> map(i => u8(band(random.next(random.split(r, i)).0, 255))), random.advance(r, 1))
+
+// n en k bytes, big-endian
+private fn be(n: int, k: int) []u8 = range(k) |> map(i => u8(band(ushr(n, 8 * (k - 1 - i)), 255)))
+
+// ---- leer frames
+// Como en resp: primero las posiciones (sin reservar memoria), después cada frame con map
+
+private const incompleto = -1
+private const roto = -2
+
+// Dónde termina el frame que empieza en i, incompleto o roto
+private fn fin_de_frame(b: []u8, i: int, masked: bool) int =
+    if i + 2 > len(b) { incompleto } else if problema_cabecera(b, i, masked) > 0 { roto } else {
+        let l7 = band(int(b[i + 1]), 127)
+        let ext = if l7 == 126 { 2 } else if l7 == 127 { 8 } else { 0 }
+        let m = if band(int(b[i + 1]), 128) != 0 { 4 } else { 0 }
+        if i + 2 + ext > len(b) { incompleto } else {
+            let n = largo_de(b, i)
+            if n > max_message { roto } else if i + 2 + ext + m + n > len(b) { incompleto } else { i + 2 + ext + m + n }
+        }
+    }
+
+private fn largo_de(b: []u8, i: int) int = {
+    let l7 = band(int(b[i + 1]), 127)
+    if l7 < 126 { l7 } else if l7 == 126 { int(b[i + 2]) * 256 + int(b[i + 3]) } else {
+        fold(range(8), 0, (n, k) => n * 256 + int(b[i + 2 + k]))
+    }
+}
+
+// El código del problema de la cabecera (los primeros 2 bytes), o 0
+private fn problema_cabecera(b: []u8, i: int, masked: bool) int = {
+    let b0 = int(b[i])
+    let op = band(b0, 15)
+    let fin = band(b0, 128) != 0
+    let l7 = band(int(b[i + 1]), 127)
+    let enmascarado = band(int(b[i + 1]), 128) != 0
+    if band(b0, 112) != 0 { 1002 } else if not (op <= 2 or (op >= 8 and op <= 10)) { 1002 } else if op >= 8 and (not fin or l7 > 125) {
+        1002
+    } else if enmascarado != masked { 1002 } else { 0 }
+}
+
+private fn problema(b: []u8, i: int, masked: bool) int =
+    if fin_de_frame(b, i, masked) != roto { 0 } else if problema_cabecera(b, i, masked) > 0 { problema_cabecera(b, i, masked) } else { 1009 }
+
+private fn motivo(b: []u8, i: int, masked: bool) string = {
+    let b0 = int(b[i])
+    let op = band(b0, 15)
+    let enmascarado = band(int(b[i + 1]), 128) != 0
+    if band(b0, 112) != 0 { "bits RSV sin una extensión que los use" } else if not (op <= 2 or (op >= 8 and op <= 10)) { "opcode desconocido: {op}" } else if op >= 8 and band(b0, 128) == 0 {
+        "un frame de control partido"
+    } else if op >= 8 and band(int(b[i + 1]), 127) > 125 { "un frame de control de más de 125 bytes" } else if enmascarado != masked {
+        if masked { "un frame del cliente sin máscara" } else { "un frame del servidor con máscara" }
+    } else { "el mensaje pasa de 16 MB" }
+}
+
+// Las posiciones de los frames completos desde i, y al final la del que quedó a medias
+// (o el roto, o len(b))
+private fn posiciones(b: []u8, i: int, masked: bool, acc: []int) []int = {
+    let f = fin_de_frame(b, i, masked)
+    if f < 0 { acc + [i] } else { posiciones(b, f, masked, acc + [i]) }
+}
+
+private fn frame(b: []u8, i: int) Frame = {
+    let l7 = band(int(b[i + 1]), 127)
+    let ext = if l7 == 126 { 2 } else if l7 == 127 { 8 } else { 0 }
+    let n = largo_de(b, i)
+    let inicio = i + 2 + ext
+    let datos = if band(int(b[i + 1]), 128) != 0 {
+        let k = b[inicio:inicio + 4]
+        range(n) |> map(j => bxor(b[inicio + 4 + j], k[j % 4]))
+    } else { b[inicio:inicio + n] }
+    Frame(band(int(b[i]), 128) != 0, band(int(b[i]), 15), datos)
+}

@@ -1,0 +1,49 @@
+// lib/websocket como cliente, contra tests/websocket_servidor.py (un servidor escrito
+// a mano). Cinco conexiones seguidas: cada una empieza cuando se cerró la anterior.
+// Contesta "recibí: ..." a cada texto y devuelve cada binario.
+// Argumento: el puerto.
+use websocket
+
+arena Prueba {
+    data Intento: int = 1
+}
+
+process empezar
+    on    start
+    read  Args
+    write websocket.Connect
+= websocket.Dial(try connect_stream("127.0.0.1", int(Args[0]) else 0), "127.0.0.1:{Args[0]}", "/prueba/1")
+
+process atender
+    on     each(websocket.Incoming)
+    read   websocket.Incoming, Args
+    update Intento
+    write  websocket.Send, websocket.Connect
+= match websocket.Incoming {
+    Open(c, ruta) => print(c, "abierta:", ruta)
+    Text(c, s) => {
+        print(c, "texto:", s)
+        websocket.Send = if s == "junto con el saludo" { [websocket.close(c, 1000, "listo")] } else { [websocket.text(c, "recibí: {s}")] }
+    }
+    Binary(c, b) => {
+        print(c, "binario:", len(b), "bytes")
+        websocket.Send = [websocket.binary(c, b)]
+    }
+    Closed(c, code, motivo) => if c != 0 {
+        print(c, "cerrada:", code, motivo)
+        if Intento == 5 { exit() }
+        Intento = Intento + 1
+        let c2 = try connect_stream("127.0.0.1", int(Args[0]) else 0)
+        websocket.Connect = websocket.Dial(c2, "127.0.0.1:{Args[0]}", "/prueba/{Intento}")
+    }
+}
+
+init {
+    load websocket.Sockets
+    load Prueba
+    start websocket.receive
+    start websocket.dial
+    start websocket.transmit
+    start empezar
+    start atender
+}

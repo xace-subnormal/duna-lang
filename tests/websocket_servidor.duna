@@ -1,0 +1,48 @@
+// lib/websocket como servidor, contra tests/websocket_cliente.py (un cliente escrito a
+// mano que prueba saludos buenos y malos, frames partidos, ping, cierres y errores).
+// Contesta "eco: ..." a cada texto y devuelve cada binario; "cerrar" pide cerrar y
+// "salir" termina. Argumento: el puerto.
+use websocket
+
+process abrir
+    on    start
+    read  Args
+    write websocket.Serve
+= {
+    listen_stream(int(Args[0]) else 0)
+    print("listo")
+    true
+}
+
+process atender
+    on    each(websocket.Incoming)
+    read  websocket.Incoming
+    write websocket.Send
+= match websocket.Incoming {
+    Open(c, ruta) => {
+        print(c, "abierta:", ruta)
+        []
+    }
+    Text(c, s) => {
+        print(c, "texto:", if len(s) > 40 { "{len(s)} caracteres" } else { s })
+        if s == "salir" { exit() }
+        if s == "cerrar" { [websocket.close(c, 1000, "adiós")] } else { [websocket.text(c, "eco: {s}")] }
+    }
+    Binary(c, b) => {
+        print(c, "binario:", len(b), "bytes")
+        [websocket.binary(c, b)]
+    }
+    Closed(c, code, motivo) => {
+        if c != 0 { print(c, "cerrada:", code, motivo) }
+        []
+    }
+}
+
+init {
+    load websocket.Sockets
+    start websocket.receive
+    start websocket.dial
+    start websocket.transmit
+    start abrir
+    start atender
+}

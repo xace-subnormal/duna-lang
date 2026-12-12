@@ -21,6 +21,7 @@ name:
 | `sandstorm` | 3D on the graphics card: meshes, textures, shaders and matrices (chapter 14) |
 | `regex` | regular expressions: `compile`, `matches`, `find`, `find_all`, `replace`, `split` |
 | `redis`, `resp` | Redis client (replies arrive as events) and its protocol, RESP |
+| `websocket` | WebSocket, client and server (messages arrive as events) |
 
 ```duna
 use math
@@ -113,6 +114,58 @@ them like its own. A Redis error stops nothing: it arrives as the value
 `resp.Err(...)` of that reply. What doesn't use the network (building commands,
 reading replies from some bytes) lives in `use resp`. More in the BIBLIA, under
 "redis y resp".
+
+### WebSocket: a chat
+
+`use websocket` speaks WebSocket, the protocol browsers use to keep a connection
+open with a server. Like `redis`, it brings an arena and processes: messages arrive
+as events in `websocket.Incoming` and are sent by writing a slice to
+`websocket.Send`, so forwarding a message to everyone is a `map`:
+
+```
+use websocket
+
+arena Room {
+    data People: []int = []
+}
+
+process chat
+    on     each(websocket.Incoming)
+    read   websocket.Incoming
+    update People
+    write  websocket.Send
+= match websocket.Incoming {
+    Open(c, _) => {
+        People = People + [c]
+    }
+    Text(c, s) => {
+        websocket.Send = People |> map(p => websocket.text(p, "{c}: {s}"))
+    }
+    else => {}
+}
+
+process open_port
+    on    start
+    write websocket.Serve
+= {
+    listen_stream(8001)
+    true
+}
+
+init {
+    load websocket.Sockets
+    load Room
+    start websocket.receive
+    start websocket.dial
+    start websocket.transmit
+    start chat
+    start open_port
+}
+```
+
+`examples/websocket/chat.duna` is this chat in full, with the page for the
+browser. A client connects with `connect_stream` and writes `websocket.Connect`.
+More in the BIBLIA, under "websocket".
 
 ## Your own modules
 

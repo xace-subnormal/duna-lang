@@ -288,6 +288,31 @@ $cli"
         if [ "$out" = "$(cat tests/salidas/redis_cliente.txt)" ]; then pass; else bad "redis $modo (tests/redis_cliente.duna)" "$out"; fi
     done
 
+    # lib/websocket en los dos papeles, con run y con jit: como servidor, contra un
+    # cliente escrito a mano en Python (tests/websocket_cliente.py), y como cliente,
+    # contra un servidor escrito a mano (tests/websocket_servidor.py). Cada lado
+    # escribe lo que vio, y se comparan los dos.
+    for modo in run jit; do
+        p=$(python3 tests/puerto_libre.py)
+        $DUNAC $modo tests/websocket_servidor.duna -- "$p" > "$tmp/duna_ws.$$" 2>&1 < /dev/null &
+        dn=$!
+        py=$(python3 -I tests/websocket_cliente.py "$p" 2>&1)
+        wait $dn
+        out="$(cat "$tmp/duna_ws.$$")
+-- cliente
+$py"
+        if [ "$out" = "$(cat tests/salidas/websocket_servidor.txt)" ]; then pass; else bad "websocket servidor $modo (tests/websocket_servidor.duna)" "$out"; fi
+        python3 -I tests/websocket_servidor.py > "$tmp/duna_ws.$$" 2>&1 &
+        py=$!
+        out=$($DUNAC $modo tests/websocket_cliente.duna -- "$(listo "$tmp/duna_ws.$$")" 2>&1 < /dev/null)
+        wait $py
+        out="$out
+-- servidor
+$(sed 1d "$tmp/duna_ws.$$")"
+        rm -f "$tmp/duna_ws.$$"
+        if [ "$out" = "$(cat tests/salidas/websocket_cliente.txt)" ]; then pass; else bad "websocket cliente $modo (tests/websocket_cliente.duna)" "$out"; fi
+    done
+
     # connect_tls contra un servidor TLS en Python (si Python tiene ssl y hay OpenSSL 3):
     # con el certificado de prueba como confiable, y sin él (tiene que rechazarlo).
     if python3 -I -c "import ssl" 2>/dev/null; then
