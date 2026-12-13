@@ -1,7 +1,8 @@
 # Un servidor Redis falso para tests/redis_cliente.duna (no hace falta redis-server):
 # entiende RESP y unos pocos comandos, y manda cada tanda de respuestas en trozos de
 # tamaño al azar (con semilla fija), así el cliente tiene que juntar respuestas
-# partidas y separar varias que llegan juntas. Atiende una conexión y termina.
+# partidas y separar varias que llegan juntas. La tanda que trae QUIT se contesta
+# en un solo envío y se cierra la conexión. Atiende una conexión y termina.
 import random, socket, sys, time
 
 rnd = random.Random(7)
@@ -105,6 +106,11 @@ while not fin:
         if args[0].upper() == b"QUIT":
             fin = True
             break
+    if fin:
+        # La última tanda (varias respuestas y el +OK de QUIT) va en un solo paquete,
+        # y enseguida se cierra: el cliente tiene que entregar todas antes de Closed
+        c.sendall(salida)
+        break
     k = 0
     while k < len(salida):
         n = rnd.choice([1, 2, 3, 7, 50, 4096])

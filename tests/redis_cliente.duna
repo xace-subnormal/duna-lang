@@ -16,7 +16,9 @@ fn pasos() [][][]u8 = [
     [redis.command(["NIVELES"]), redis.command(["RESP3"]), redis.command(["NOEXISTE", "x"])],
     [redis.command_bytes([bytes("SET"), bytes("bin"), [u8(0), u8(255), u8(13), u8(10)]]), redis.command(["GET", "bin"])],
     [redis.command(["SET", "grande", join(range(grande) |> map(i => "{i % 10}"), "")]), redis.command(["GET", "grande"])],
-    [redis.command(["QUIT"])],
+    // Varias respuestas y el cierre en el mismo paquete: todas llegan antes de Closed
+    [redis.command(["GET", "n"]), redis.command(["DEL", "n", "lista"]), redis.command(["GET", "n"]), redis.command(["PING", "último"]),
+        redis.command(["QUIT"])],
 ]
 
 // Cuántas respuestas hay hasta el final del paso k

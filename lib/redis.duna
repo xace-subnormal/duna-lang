@@ -40,12 +40,13 @@ use resp
 type Response { n: int, value: resp.Value }
 
 arena Client {
-    data Conn: int = 0                      // la conexión, de connect_stream (0: ninguna)
+    data Conn: int = 0                           // la conexión, de connect_stream (0: ninguna)
     data Reply: Response = Response(0, resp.Nil) // cada respuesta, una por oleada: on each(redis.Reply)
-    data Closed: bool = false               // el servidor cerró la conexión: on when(redis.Closed)
-    private data Pending: []u8 = []         // lo recibido que todavía no es una respuesta
+    data Closed: bool = false                    // se cerró, y ya llegaron todas las respuestas: on when(redis.Closed)
+    private data Pending: []u8 = []              // lo recibido que todavía no es una respuesta
     private data Queue: []resp.Value = []        // respuestas que esperan su oleada
     private data Count: int = 0
+    private data Ended: bool = false             // el flujo terminó (pero puede quedar algo en Queue)
 }
 
 // Lo de resp que más se usa, para no tener que usarlo aparte
@@ -58,15 +59,17 @@ fn is_error(v: resp.Value) bool = resp.is_error(v)
 
 // ---- los procesos
 
-// Junta lo que llega por Conn, lee las respuestas completas y las encola
+// Junta lo que llega por Conn, lee las respuestas completas y las encola. El fin del
+// flujo no publica Closed: lo publica deliver cuando entregó todo lo encolado (el
+// servidor puede mandar varias respuestas y cerrar en el mismo paquete).
 process receive
     on     each(Packet)
     read   Packet, Conn
-    update Pending, Queue
-    write  Closed
-= if Packet.client == Conn and Conn != 0 {
+    update Pending, Queue, Ended
+= if Packet.client == Conn and Conn != 0 and not Ended {
     if len(Packet.bytes) == 0 {
-        Closed = true
+        Ended = true
+        start deliver
     } else {
         Pending = Pending + Packet.bytes
         let r = resp.parse(Pending)
@@ -76,19 +79,27 @@ process receive
             Queue = Queue + r.values + fallo
             start deliver
         }
-        if r.error != "" { disconnect(Conn) }
+        if r.error != "" {
+            // disconnect no publica el fin del flujo: se anota aquí
+            disconnect(Conn)
+            Ended = true
+        }
     }
 }
 
-// Publica una respuesta por oleada, hasta vaciar la cola
+// Publica una respuesta por oleada, hasta vaciar la cola; si el flujo terminó,
+// publica Closed en la oleada siguiente a la última respuesta
 process deliver
     on     next
+    read   Ended
     update Queue, Count
-    write  Reply
-= if len(Queue) == 0 { stop deliver } else {
+    write  Reply, Closed
+= if len(Queue) == 0 {
+    if Ended { Closed = true }
+    stop deliver
+} else {
     Count = Count + 1
     Reply = Response(Count, Queue[0])
     Queue = Queue[1:]
-    if len(Queue) == 0 { stop deliver }
+    if len(Queue) == 0 and not Ended { stop deliver }
 }
-

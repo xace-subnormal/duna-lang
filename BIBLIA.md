@@ -950,7 +950,7 @@ init {
 
 | Nombre | Qué es |
 |---|---|
-| `redis.Client` | la arena: `Conn` (la conexión, la escribe el programa), `Reply` (cada respuesta), `Closed` (`true` cuando el servidor cierra: `on when(redis.Closed)`) |
+| `redis.Client` | la arena: `Conn` (la conexión, la escribe el programa), `Reply` (cada respuesta), `Closed` (`true` cuando la conexión terminó **y** ya se publicaron todas las respuestas que llegaron antes: `on when(redis.Closed)`) |
 | `redis.receive` | el proceso que lee `Packet`; hay que iniciarlo |
 | `command(args)`, `command_bytes(args)` | los bytes de un comando (arreglo de textos, o de bytes para valores binarios) |
 | `as_text(v)`, `as_int(v)` | `!string` y `!int` de un valor; `Err` y `Nil` dan un error de Duna con el mensaje de Redis |

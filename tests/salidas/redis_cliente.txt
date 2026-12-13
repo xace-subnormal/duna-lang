@@ -20,6 +20,10 @@
 20 resp.Bytes(b: [0, 255, 13, 10])
 21 resp.Str(s: "OK")
 22 Bulk de 100000 caracteres, empieza con 0123456789
-23 resp.Str(s: "OK")
+23 resp.Bulk(s: "12")
+24 resp.Int(n: 2)
+25 resp.Nil
+26 resp.Bulk(s: "último")
+27 resp.Str(s: "OK")
 el servidor cerró la conexión
 7 12 sin valor
