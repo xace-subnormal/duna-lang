@@ -1,6 +1,7 @@
 # Revisa lo que el driver disk de SDL escribió (reales de 32 bits, estéreo, 44 100 Hz).
 #   revisar.py continuo archivo.raw hz   un tono de hz sin silencios ni saltos
-#   revisar.py lados archivo.raw         la primera mitad suena a la izquierda y la segunda a la derecha
+#   revisar.py lados archivo.raw         la primera mitad suena a la izquierda y la segunda a la derecha,
+#                                        con 1/3 del volumen (con tolerancia: 0,11 a 0,12)
 import sys
 import numpy as np
 
@@ -36,4 +37,7 @@ else:
     def energia(seg): return np.sqrt(np.mean(seg ** 2, axis=0))
     i1, d1 = energia(x[a:m])
     i2, d2 = energia(x[m:b])
-    print(f'primera mitad: izquierda {i1:.3f}, derecha {d1:.3f}; segunda mitad: izquierda {i2:.3f}, derecha {d2:.3f}')
+    # un tono de amplitud 0,5 a 1/3 del volumen: 0,5 / 3 / √2 ≈ 0,118 de energía
+    def nivel(e): return '≈ 1/3' if 0.11 <= e <= 0.12 else '0' if e < 0.005 else f'{e:.3f} (fuera de lo esperado)'
+    print(f'primera mitad: izquierda {nivel(i1)}, derecha {nivel(d1)}; '
+          f'segunda mitad: izquierda {nivel(i2)}, derecha {nivel(d2)}')
