@@ -26,6 +26,7 @@ datos nuevos:
 | `Keys: []string` | las teclas apretadas en este momento |
 | `Mouse: MouseState` | `{ x, y, dx, dy: float, left, right, middle: bool, wheel: int }` |
 | `Touches: []Touch` | los dedos sobre una pantalla táctil, cada uno `{ id: int, x, y: float }` |
+| `Pads: []Pad` | los mandos conectados: palancas, gatillos y los botones apretados (ver BIBLIA.md) |
 
 Este programa pinta un degradé que se mueve con el tiempo y se aclara cerca del
 ratón:

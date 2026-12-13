@@ -28,7 +28,7 @@ const std::set<std::string> BUILTINS = {"print", "exit", "len",   "int",   "floa
                                         // archivos, sonido y red (ver IO_BUILTINS)
                                         "read_file", "read_bytes", "write_file", "write_bytes", "append_file",
                                         "file_exists", "list_dir", "make_dir", "play_sound", "stop_sounds", "load_sound",
-                                        "listen_public", "connect", "connect_tls", "disconnect",
+                                        "rumble", "listen_public", "connect", "connect_tls", "disconnect",
                                         // sistema
                                         "exec", "remove_file", "rename", "file_info",
                                         // HTTP
@@ -2459,6 +2459,7 @@ Type Sema::builtin(Expr* e, const Type* want) {
         {"make_dir", {{STR}, VOID}},
         {"play_sound", {{F32S}, VOID}},
         {"stop_sounds", {{}, VOID}},
+        {"rumble", {{INT, FLOAT, FLOAT, FLOAT}, VOID}},
         {"load_sound", {{STR}, F32S.orError()}},
         {"listen_public", {{INT}, VOID}},
         {"connect", {{STR, INT}, INT.orError()}},
@@ -3721,6 +3722,27 @@ static void addSystem(Program& P) {
     tipo("HttpResponse", {{"status", "int"}, {"headers", "[string:string]"}, {"body", "string"}});
     tipo("FrameInfo", {{"number", "int"}, {"dt", "float"}});
     tipo("Touch", {{"id", "int"}, {"x", "float"}, {"y", "float"}});
+    tipo("Pad", {{"id", "int"},
+                 {"name", "string"},
+                 {"left_x", "float"},
+                 {"left_y", "float"},
+                 {"right_x", "float"},
+                 {"right_y", "float"},
+                 {"left_trigger", "float"},
+                 {"right_trigger", "float"},
+                 {"buttons", "[]string"}});
+    // El mezclador. Mix primero, por lo mismo que Canvas.
+    tipo("Mix", {{"voices", "[]Voice"}, {"streams", "[]AudioStream"}});
+    tipo("Voice", {{"id", "int"}, {"sound", "int"}, {"volume", "float"}, {"pan", "float"}, {"pitch", "float"}, {"loop", "bool"}});
+    tipo("AudioStream", {{"id", "int"},
+                         {"part", "int"},
+                         {"volume", "float"},
+                         {"pan", "float"},
+                         {"samples", "[]f32"},
+                         {"channels", "int"},
+                         {"rate", "int"}});
+    tipo("AudioClip", {{"samples", "[]f32"}, {"channels", "int"}, {"rate", "int"}});
+    tipo("Playback", {{"id", "int"}, {"time", "float"}, {"remaining", "float"}, {"ended", "bool"}});
     tipo("MouseState", {{"x", "float"},
                          {"y", "float"},
                          {"dx", "float"},
@@ -3763,7 +3785,7 @@ static void addSystem(Program& P) {
             s->ann.args = {str, str};
         }
         s->arena = a.get();
-        s->sysOut = i == SYS_PANTALLA || i == SYS_GPU || i == SYS_DIBUJO;
+        s->sysOut = i == SYS_PANTALLA || i == SYS_GPU || i == SYS_DIBUJO || i == SYS_SONIDOS || i == SYS_MEZCLA;
         a->slots.push_back(std::move(s));
     }
     P.arenas.push_back(std::move(a));

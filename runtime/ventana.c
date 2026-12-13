@@ -8,7 +8,9 @@
 #include "idioma.h"
 #include "ventana.h"
 
+#include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #ifdef _WIN32
@@ -34,6 +36,7 @@ static const char *const LIBS[] = {"libSDL3.so.0", "libSDL3.so", NULL};
 enum {
     SDL_INIT_VIDEO = 0x20,
     SDL_INIT_AUDIO = 0x10,
+    SDL_INIT_GAMEPAD = 0x2000,
     SDL_AUDIO_F32 = 0x8120,  // reales de 32 bits (little endian, como todas las plataformas de Duna)
     SDL_WINDOW_RESIZABLE = 0x20,
     SDL_PIXELFORMAT_XRGB8888 = 0x16161804,
@@ -47,6 +50,8 @@ enum {
     SDL_EVENT_FINGER_UP = 0x701,
     SDL_EVENT_FINGER_MOTION = 0x702,
     SDL_EVENT_FINGER_CANCELED = 0x703,
+    SDL_EVENT_GAMEPAD_ADDED = 0x653,
+    SDL_EVENT_GAMEPAD_REMOVED = 0x654,
     SDL_WINDOW_OPENGL = 0x2,
     SDL_WINDOW_HIGH_PIXEL_DENSITY = 0x2000,
     SDL_GL_DOUBLEBUFFER = 5,
@@ -123,6 +128,17 @@ typedef struct {
     F(bool, SDL_LoadWAV, (const char *, EspecAudio *, uint8_t **, uint32_t *))             \
     F(bool, SDL_ConvertAudioSamples,                                                       \
       (const EspecAudio *, const uint8_t *, int, const EspecAudio *, uint8_t **, int *))   \
+    F(bool, SDL_SetAudioStreamGetCallback, (void *, void (*)(void *, void *, int, int), void *)) \
+    F(bool, SDL_LockAudioStream, (void *))                                                 \
+    F(bool, SDL_UnlockAudioStream, (void *))                                               \
+    F(uint32_t *, SDL_GetGamepads, (int *))                                                \
+    F(void *, SDL_OpenGamepad, (uint32_t))                                                 \
+    F(void, SDL_CloseGamepad, (void *))                                                    \
+    F(bool, SDL_GamepadConnected, (void *))                                                \
+    F(const char *, SDL_GetGamepadName, (void *))                                          \
+    F(int16_t, SDL_GetGamepadAxis, (void *, int))                                          \
+    F(bool, SDL_GetGamepadButton, (void *, int))                                           \
+    F(bool, SDL_RumbleGamepad, (void *, uint16_t, uint16_t, uint32_t))                     \
     F(void, SDL_free, (void *))
 
 #define DECLARAR(r, n, a) static r(*n) a;
@@ -157,6 +173,10 @@ static char error[300];
 const char *vt_error(void) { return error; }
 bool vt_abierta(void) { return ventana != NULL; }
 double vt_hz(void) { return hz; }
+
+static void olvidar_mandos(void);
+static bool buscar_mandos = true;  // se conectó o desconectó un mando
+static void *mezclador;  // el SDL_AudioStream del mezclador (NULL: no se abrió)
 
 static bool cargar(void) {
     for (int i = 0; LIBS[i] && !lib; i++) lib = abrir_lib(LIBS[i]);
@@ -264,6 +284,8 @@ void vt_cerrar(void) {
     SDL_Quit();  // destruye la ventana, el renderizador y la textura (y el sonido)
     ventana = render = textura = contexto_gl = NULL;
     dispositivo = 0;
+    olvidar_mandos();
+    mezclador = NULL;
     if (habia) avisar_ventana(0);
 }
 
@@ -366,6 +388,8 @@ bool vt_eventos(void (*al_pulsar)(const char *)) {
                 if (i == ndedos) ndedos++;
                 dedos[i] = (Dedo){id, x, y};
             }
+        } else if (e.type == SDL_EVENT_GAMEPAD_ADDED || e.type == SDL_EVENT_GAMEPAD_REMOVED) {
+            buscar_mandos = true;
         } else if (e.type == SDL_EVENT_MOUSE_WHEEL) {
             float y;  // SDL_MouseWheelEvent: ..., x (24), y (28)
             memcpy(&y, e.bytes + 28, 4);
@@ -439,6 +463,89 @@ void vt_capturar(bool si) {
     if (ventana) SDL_SetWindowRelativeMouseMode(ventana, si);
 }
 
+// ---------------------------------------------------------------- mandos
+// SDL ubica los botones por posición: "a" es el de abajo (como en los mandos de
+// Xbox), "b" el de la derecha, "x" el de la izquierda e "y" el de arriba. Las
+// palancas dan de -32768 a 32767, con y positiva hacia abajo.
+
+static const char *const BOTONES[VT_BOTONES] = {
+    "a",          "b",          "x",           "y",    "back", "guide", "start", "left_stick",
+    "right_stick", "left_shoulder", "right_shoulder", "up", "down", "left",  "right"};
+
+typedef struct {
+    uint32_t id;
+    void *m;
+} Mando;
+static Mando mandos[VT_MANDOS];
+static int nmandos;
+static int estado_mandos;  // 0 sin iniciar, 1 listos, 2 SDL no los puede usar
+
+static void olvidar_mandos(void) {
+    nmandos = 0;
+    estado_mandos = 0;
+    buscar_mandos = true;
+}
+
+static void revisar_mandos(void) {
+    buscar_mandos = false;
+    int k = 0;
+    for (int i = 0; i < nmandos; i++)
+        if (SDL_GamepadConnected(mandos[i].m)) mandos[k++] = mandos[i];
+        else SDL_CloseGamepad(mandos[i].m);
+    nmandos = k;
+    int n = 0;
+    uint32_t *ids = SDL_GetGamepads(&n);
+    for (int i = 0; ids && i < n && nmandos < VT_MANDOS; i++) {
+        bool ya = false;
+        for (int j = 0; j < nmandos && !ya; j++) ya = mandos[j].id == ids[i];
+        if (ya) continue;
+        void *m = SDL_OpenGamepad(ids[i]);
+        if (m) mandos[nmandos++] = (Mando){ids[i], m};
+    }
+    if (ids) SDL_free(ids);
+}
+
+static double eje(void *m, int k) {
+    int v = SDL_GetGamepadAxis(m, k);
+    return v < 0 ? v / 32768.0 : v / 32767.0;
+}
+
+int vt_mandos(VtMando *ms, int max) {
+    if (!ventana) return 0;
+    if (estado_mandos == 0) estado_mandos = SDL_InitSubSystem(SDL_INIT_GAMEPAD) ? 1 : 2;
+    if (estado_mandos != 1) return 0;  // sin mandos no es un error
+    if (buscar_mandos) revisar_mandos();
+    int n = 0;
+    for (int i = 0; i < nmandos && n < max; i++) {
+        void *m = mandos[i].m;
+        VtMando *o = &ms[n++];
+        o->id = mandos[i].id;
+        o->nombre = SDL_GetGamepadName(m);
+        if (!o->nombre) o->nombre = "";
+        o->ix = eje(m, 0);
+        o->iy = -eje(m, 1);
+        o->dx = eje(m, 2);
+        o->dy = -eje(m, 3);
+        o->gi = eje(m, 4);
+        o->gd = eje(m, 5);
+        o->nbotones = 0;
+        for (int b = 0; b < VT_BOTONES; b++)
+            if (SDL_GetGamepadButton(m, b)) o->botones[o->nbotones++] = BOTONES[b];
+    }
+    return n;
+}
+
+void vt_vibrar(int64_t id, double grave, double agudo, int64_t ms) {
+    for (int i = 0; i < nmandos; i++) {
+        if (mandos[i].id != id) continue;
+        grave = grave < 0 ? 0 : grave > 1 ? 1 : grave;
+        agudo = agudo < 0 ? 0 : agudo > 1 ? 1 : agudo;
+        if (ms < 0) ms = 0;
+        if (ms > 60000) ms = 60000;
+        SDL_RumbleGamepad(mandos[i].m, (uint16_t)(grave * 65535), (uint16_t)(agudo * 65535), (uint32_t)ms);
+    }
+}
+
 void vt_presentar(const int32_t *px) {
     if (!ventana) return;
     SDL_UpdateTexture(textura, NULL, px, ancho * 4);
@@ -483,6 +590,7 @@ void vt_gl_mostrar(void) {
 #define CANALES 16
 static void *canales[CANALES];
 static const EspecAudio ESPEC = {SDL_AUDIO_F32, 1, VT_HZ_SONIDO};
+static bool mezclador_suena(void);
 
 static bool abrir_audio(void) {
     if (dispositivo) return true;
@@ -492,7 +600,9 @@ static bool abrir_audio(void) {
         snprintf(error, sizeof error, M("no se pudo iniciar el sonido: %s"), SDL_GetError());
         return false;
     }
-    dispositivo = SDL_OpenAudioDevice(0xFFFFFFFFu, &ESPEC);  // el de salida por omisión
+    // El de salida por omisión, en estéreo (los canales mono se copian a los dos lados).
+    static const EspecAudio DOS = {SDL_AUDIO_F32, 2, VT_HZ_SONIDO};
+    dispositivo = SDL_OpenAudioDevice(0xFFFFFFFFu, &DOS);
     if (!dispositivo) {
         snprintf(error, sizeof error, M("no se pudo abrir el dispositivo de sonido: %s"), SDL_GetError());
         return false;
@@ -544,7 +654,378 @@ double vt_sonando(void) {
         int q = SDL_GetAudioStreamQueued(canales[i]);
         if (q > mas) mas = q;
     }
-    return mas / 4.0 / VT_HZ_SONIDO;
+    double t = mas / 4.0 / VT_HZ_SONIDO;
+    return t > 0 ? t : mezclador_suena() ? 0.05 : 0;
+}
+
+// ---------------------------------------------------------------- mezclador
+// Un SDL_AudioStream estéreo más, que SDL llena llamando a mezclar() desde su hilo
+// de sonido con el lock del stream tomado; quien cambia las voces toma el mismo lock.
+// Los cambios de volumen y balance se reparten a lo largo de cada pedazo, para que
+// no hagan clic.
+
+static const EspecAudio ESTEREO = {SDL_AUDIO_F32, 2, VT_HZ_SONIDO};
+
+typedef struct {
+    float *m;
+    int64_t cuadros;
+    int canales;
+    double paso;  // hz / VT_HZ_SONIDO
+    uint64_t hash;
+} Son;
+typedef struct {
+    int64_t id, sonido;
+    double pos;                 // en cuadros del sonido
+    double volumen, balance, tono;
+    float izq, der;             // la ganancia de cada lado con que terminó el pedazo anterior
+    bool repetir, termino, viva;
+} Voz;
+typedef struct {
+    float *m;
+    int64_t cuadros;
+    int canales;
+    double paso;
+} Parte;
+typedef struct {
+    int64_t id, ultima;
+    double volumen, balance;
+    float izq, der;
+    Parte *cola;
+    int ncola, capcola;
+    double pos;  // en cuadros de la primera parte de la cola
+    double sonados;  // segundos
+    bool viva;
+} Flujo;
+
+static Son *sons;
+static int64_t nsons;
+static Voz *voces;
+static int64_t nvoces, capvoces;
+static Flujo *flujos;
+static int64_t nflujos, capflujos;
+
+static void ganancias(double volumen, double balance, float *izq, float *der) {
+    if (balance < -1) balance = -1;
+    if (balance > 1) balance = 1;
+    *izq = (float)(volumen * (balance > 0 ? 1 - balance : 1));
+    *der = (float)(volumen * (balance < 0 ? 1 + balance : 1));
+}
+
+// Suma el sonido de una voz a out (n cuadros estéreo).
+static void mezclar_voz(Voz *v, float *out, int n) {
+    if (v->termino || v->sonido < 0 || v->sonido >= nsons) return;
+    const Son *s = &sons[v->sonido];
+    float i1, d1;
+    ganancias(v->volumen, v->balance, &i1, &d1);
+    float i0 = v->izq, d0 = v->der;
+    v->izq = i1;
+    v->der = d1;
+    double tono = (v->tono > 0 ? v->tono : 0) * s->paso;
+    if (s->cuadros == 0) {
+        v->termino = !v->repetir;
+        return;
+    }
+    for (int k = 0; k < n; k++) {
+        if (v->pos >= (double)s->cuadros) {
+            if (!v->repetir) {
+                v->termino = true;
+                return;
+            }
+            v->pos = fmod(v->pos, (double)s->cuadros);
+        }
+        int64_t a = (int64_t)v->pos, b = a + 1;
+        if (b >= s->cuadros) b = v->repetir ? 0 : a;
+        float f = (float)(v->pos - (double)a), t = (float)k / (float)n;
+        float gi = i0 + (i1 - i0) * t, gd = d0 + (d1 - d0) * t, l, r;
+        if (s->canales == 1) l = r = s->m[a] + (s->m[b] - s->m[a]) * f;
+        else {
+            l = s->m[2 * a] + (s->m[2 * b] - s->m[2 * a]) * f;
+            r = s->m[2 * a + 1] + (s->m[2 * b + 1] - s->m[2 * a + 1]) * f;
+        }
+        out[2 * k] += l * gi;
+        out[2 * k + 1] += r * gd;
+        v->pos += tono;
+    }
+}
+
+// La muestra del canal c (0 izquierda, 1 derecha) en el cuadro k de una parte.
+static float muestra(const Parte *p, int64_t k, int c) { return p->canales == 1 ? p->m[k] : p->m[2 * k + c]; }
+
+static void mezclar_flujo(Flujo *fl, float *out, int n) {
+    float i1, d1;
+    ganancias(fl->volumen, fl->balance, &i1, &d1);
+    float i0 = fl->izq, d0 = fl->der;
+    fl->izq = i1;
+    fl->der = d1;
+    for (int k = 0; k < n && fl->ncola > 0; k++) {
+        Parte *p = &fl->cola[0];
+        int64_t a = (int64_t)fl->pos;
+        float f = (float)(fl->pos - (double)a), t = (float)k / (float)n, l, r;
+        // La muestra siguiente puede estar en la parte que sigue.
+        const Parte *q = p;
+        int64_t b = a + 1;
+        if (b >= p->cuadros) {
+            if (fl->ncola > 1) q = &fl->cola[1], b = 0;
+            else b = a;
+        }
+        l = muestra(p, a, 0) + (muestra(q, b, 0) - muestra(p, a, 0)) * f;
+        r = muestra(p, a, 1) + (muestra(q, b, 1) - muestra(p, a, 1)) * f;
+        out[2 * k] += l * (i0 + (i1 - i0) * t);
+        out[2 * k + 1] += r * (d0 + (d1 - d0) * t);
+        fl->pos += p->paso;
+        fl->sonados += 1.0 / VT_HZ_SONIDO;
+        if (fl->pos >= (double)p->cuadros) {
+            fl->pos -= (double)p->cuadros;
+            free(p->m);
+            memmove(fl->cola, fl->cola + 1, (size_t)(fl->ncola - 1) * sizeof *fl->cola);
+            fl->ncola--;
+            if (fl->ncola > 0 && fl->pos >= (double)fl->cola[0].cuadros) fl->pos = 0;
+        }
+    }
+}
+
+static void mezclar(void *u, void *stream, int adicional, int total) {
+    (void)u;
+    (void)total;
+    float buf[2 * 512];
+    for (int falta = adicional / 8; falta > 0;) {
+        int n = falta < 512 ? falta : 512;
+        memset(buf, 0, (size_t)n * 8);
+        for (int64_t i = 0; i < nvoces; i++) mezclar_voz(&voces[i], buf, n);
+        for (int64_t i = 0; i < nflujos; i++) mezclar_flujo(&flujos[i], buf, n);
+        SDL_PutAudioStreamData(stream, buf, n * 8);
+        falta -= n;
+    }
+}
+
+static bool abrir_mezclador(void) {
+    if (mezclador) return true;
+    if (!abrir_audio()) return false;
+    mezclador = SDL_CreateAudioStream(&ESTEREO, &ESTEREO);
+    if (!mezclador || !SDL_SetAudioStreamGetCallback(mezclador, mezclar, NULL) ||
+        !SDL_BindAudioStream(dispositivo, mezclador)) {
+        snprintf(error, sizeof error, M("no se pudo preparar el sonido: %s"), SDL_GetError());
+        mezclador = NULL;
+        return false;
+    }
+    return true;
+}
+
+static uint64_t hash_muestras(const float *m, int64_t n, int canales) {
+    uint64_t h = 1469598103934665603ull ^ (uint64_t)canales;
+    const unsigned char *b = (const unsigned char *)m;
+    for (int64_t i = 0; i < n * 4; i++) h = (h ^ b[i]) * 1099511628211ull;
+    return h ^ (uint64_t)n << 1;
+}
+
+static bool canales_ok(int64_t canales, int64_t n, int64_t hz, const char *que, int64_t i) {
+    if (hz < 1000 || hz > 384000) {
+        snprintf(error, sizeof error, M("%s %lld: rate es %lld, pero debe estar entre 1000 y 384000"), que,
+                 (long long)i, (long long)hz);
+        return false;
+    }
+    if (canales == 1 || canales == 2) {
+        if (n % canales == 0) return true;
+        snprintf(error, sizeof error, M("%s %lld: %lld muestras no es un número par, y tiene 2 canales"), que,
+                 (long long)i, (long long)n);
+        return false;
+    }
+    snprintf(error, sizeof error, M("%s %lld: channels es %lld, pero debe ser 1 o 2"), que, (long long)i,
+             (long long)canales);
+    return false;
+}
+
+bool vt_mezcla_sonidos(const VtSonido *ss, int64_t n) {
+    for (int64_t i = 0; i < n; i++)
+        if (!canales_ok(ss[i].canales, ss[i].n, ss[i].hz, M("el sonido"), i)) return false;
+    if (n == 0 && nsons == 0) return true;
+    if (!abrir_mezclador()) return false;
+    // Los que no cambiaron se conservan; los demás se copian.
+    Son *nuevos = calloc((size_t)(n ? n : 1), sizeof *nuevos);
+    bool *usado = calloc((size_t)(nsons ? nsons : 1), 1);
+    if (!nuevos || !usado) {
+        snprintf(error, sizeof error, "%s", M("no hay memoria para los sonidos"));
+        free(nuevos);
+        free(usado);
+        return false;
+    }
+    for (int64_t i = 0; i < n; i++) {
+        uint64_t h = hash_muestras(ss[i].muestras, ss[i].n, ss[i].canales) ^ (uint64_t)ss[i].hz * 0x9E3779B97F4A7C15ull;
+        int64_t j = -1;
+        if (i < nsons && !usado[i] && sons[i].hash == h) j = i;
+        for (int64_t k = 0; k < nsons && j < 0; k++)
+            if (!usado[k] && sons[k].hash == h) j = k;
+        if (j >= 0) {
+            usado[j] = true;
+            nuevos[i] = sons[j];
+            continue;
+        }
+        float *m = malloc((size_t)(ss[i].n ? ss[i].n : 1) * 4);
+        if (!m) {
+            snprintf(error, sizeof error, "%s", M("no hay memoria para los sonidos"));
+            for (int64_t k = 0; k < i; k++) {
+                bool propio = true;
+                for (int64_t q = 0; q < nsons && propio; q++) propio = nuevos[k].m != sons[q].m;
+                if (propio) free(nuevos[k].m);
+            }
+            free(nuevos);
+            free(usado);
+            return false;
+        }
+        if (ss[i].n) memcpy(m, ss[i].muestras, (size_t)ss[i].n * 4);
+        nuevos[i] = (Son){m, ss[i].n / ss[i].canales, ss[i].canales, (double)ss[i].hz / VT_HZ_SONIDO, h};
+    }
+    SDL_LockAudioStream(mezclador);
+    Son *viejos = sons;
+    int64_t nviejos = nsons;
+    sons = nuevos;
+    nsons = n;
+    SDL_UnlockAudioStream(mezclador);
+    for (int64_t k = 0; k < nviejos; k++)
+        if (!usado[k]) free(viejos[k].m);
+    free(viejos);
+    free(usado);
+    return true;
+}
+
+static bool crecer(void **p, int64_t *cap, int64_t n, size_t tam) {
+    if (n <= *cap) return true;
+    int64_t c = *cap ? *cap : 8;
+    while (c < n) c *= 2;
+    void *q = realloc(*p, (size_t)c * tam);
+    if (!q) return false;
+    *p = q;
+    *cap = c;
+    return true;
+}
+
+bool vt_mezcla(const VtVoz *vs, int64_t nv, const VtFlujo *fs, int64_t nf) {
+    for (int64_t i = 0; i < nf; i++)
+        if (fs[i].n && !canales_ok(fs[i].canales, fs[i].n, fs[i].hz, M("el flujo"), i)) return false;
+    if (nv == 0 && nf == 0 && nvoces == 0 && nflujos == 0) return true;
+    if (!abrir_mezclador()) return false;
+    // Las partes nuevas se copian antes de tomar el lock.
+    float **copias = calloc((size_t)(nf ? nf : 1), sizeof *copias);
+    if (!copias) goto sin_memoria;
+    SDL_LockAudioStream(mezclador);
+    for (int64_t i = 0; i < nf; i++) {
+        int64_t ultima = INT64_MIN;
+        for (int64_t k = 0; k < nflujos; k++)
+            if (flujos[k].id == fs[i].id) ultima = flujos[k].ultima;
+        if (fs[i].parte > ultima && fs[i].n > 0) copias[i] = (float *)1;  // marca: hay que copiarla
+    }
+    SDL_UnlockAudioStream(mezclador);
+    for (int64_t i = 0; i < nf; i++) {
+        if (!copias[i]) continue;
+        copias[i] = malloc((size_t)fs[i].n * 4);
+        if (!copias[i]) {
+            for (int64_t k = 0; k < i; k++)
+                if (copias[k]) free(copias[k]);
+            free(copias);
+            goto sin_memoria;
+        }
+        memcpy(copias[i], fs[i].muestras, (size_t)fs[i].n * 4);
+    }
+    SDL_LockAudioStream(mezclador);
+    bool ok = crecer((void **)&voces, &capvoces, nvoces + nv, sizeof *voces) &&
+              crecer((void **)&flujos, &capflujos, nflujos + nf, sizeof *flujos);
+    for (int64_t k = 0; k < nvoces; k++) voces[k].viva = false;
+    for (int64_t k = 0; k < nflujos; k++) flujos[k].viva = false;
+    for (int64_t i = 0; ok && i < nv; i++) {
+        const VtVoz *v = &vs[i];
+        int64_t k = 0;
+        while (k < nvoces && (voces[k].id != v->id || voces[k].viva)) k++;
+        float izq, der;
+        ganancias(v->volumen, v->balance, &izq, &der);
+        if (k == nvoces) voces[nvoces++] = (Voz){.id = v->id, .izq = izq, .der = der};
+        Voz *o = &voces[k];
+        o->sonido = v->sonido;
+        o->volumen = v->volumen;
+        o->balance = v->balance;
+        o->tono = v->tono;
+        o->repetir = v->repetir;
+        o->viva = true;
+    }
+    for (int64_t i = 0; ok && i < nf; i++) {
+        const VtFlujo *f = &fs[i];
+        int64_t k = 0;
+        while (k < nflujos && (flujos[k].id != f->id || flujos[k].viva)) k++;
+        float izq, der;
+        ganancias(f->volumen, f->balance, &izq, &der);
+        if (k == nflujos) flujos[nflujos++] = (Flujo){.id = f->id, .ultima = INT64_MIN, .izq = izq, .der = der};
+        Flujo *o = &flujos[k];
+        o->volumen = f->volumen;
+        o->balance = f->balance;
+        o->viva = true;
+        if (copias[i] && f->parte > o->ultima) {
+            int64_t cap = o->capcola;
+            if (!crecer((void **)&o->cola, &cap, o->ncola + 1, sizeof *o->cola)) {
+                ok = false;
+                break;
+            }
+            o->capcola = (int)cap;
+            o->cola[o->ncola++] = (Parte){copias[i], f->n / f->canales, f->canales, (double)f->hz / VT_HZ_SONIDO};
+            o->ultima = f->parte;
+            copias[i] = NULL;
+        }
+    }
+    // Las que el programa ya no nombra se callan.
+    int64_t k = 0;
+    for (int64_t i = 0; i < nvoces; i++)
+        if (voces[i].viva || !ok) voces[k++] = voces[i];
+    nvoces = k;
+    k = 0;
+    for (int64_t i = 0; i < nflujos; i++) {
+        if (flujos[i].viva || !ok) flujos[k++] = flujos[i];
+        else {
+            for (int q = 0; q < flujos[i].ncola; q++) free(flujos[i].cola[q].m);
+            free(flujos[i].cola);
+        }
+    }
+    nflujos = k;
+    SDL_UnlockAudioStream(mezclador);
+    for (int64_t i = 0; i < nf; i++)
+        if (copias[i]) free(copias[i]);
+    free(copias);
+    if (ok) return true;
+sin_memoria:
+    snprintf(error, sizeof error, "%s", M("no hay memoria para los sonidos"));
+    return false;
+}
+
+int64_t vt_mezcla_estado(VtSonando *out, int64_t max) {
+    if (!mezclador) return 0;
+    int64_t n = 0;
+    SDL_LockAudioStream(mezclador);
+    for (int64_t i = 0; i < nvoces && n < max; i++) {
+        const Voz *v = &voces[i];
+        double resta = 0;
+        double hz = v->sonido >= 0 && v->sonido < nsons ? sons[v->sonido].paso * VT_HZ_SONIDO : VT_HZ_SONIDO;
+        if (!v->termino && v->sonido >= 0 && v->sonido < nsons && v->tono > 0)
+            resta = ((double)sons[v->sonido].cuadros - v->pos) / v->tono / hz;
+        out[n++] = (VtSonando){v->id, v->pos / hz, resta > 0 ? resta : 0, v->termino};
+    }
+    for (int64_t i = 0; i < nflujos && n < max; i++) {
+        const Flujo *f = &flujos[i];
+        double q = 0;
+        for (int k = 0; k < f->ncola; k++)
+            q += ((double)f->cola[k].cuadros - (k == 0 ? f->pos : 0)) / (f->cola[k].paso * VT_HZ_SONIDO);
+        out[n++] = (VtSonando){f->id, f->sonados, q, f->ncola == 0};
+    }
+    SDL_UnlockAudioStream(mezclador);
+    return n;
+}
+
+// Si el mezclador tiene algo que suena (para que el programa no termine).
+static bool mezclador_suena(void) {
+    if (!mezclador) return false;
+    bool si = false;
+    SDL_LockAudioStream(mezclador);
+    for (int64_t i = 0; i < nvoces && !si; i++)
+        si = !voces[i].termino && voces[i].sonido >= 0 && voces[i].sonido < nsons;
+    for (int64_t i = 0; i < nflujos && !si; i++) si = flujos[i].ncola > 0;
+    SDL_UnlockAudioStream(mezclador);
+    return si;
 }
 
 bool vt_cargar_wav(const char *ruta, float **muestras, int64_t *n) {

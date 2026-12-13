@@ -117,16 +117,22 @@ struct Arena {
 // una pantalla táctil, que va al final para no mover a los demás). Los de la GPU (sandstorm): Gpu
 // (mallas, texturas y sombreadores) y Dibujo (lo que se dibuja en este cuadro) los
 // escribe el programa. Env (las variables de entorno) se llena al arrancar, como Args.
+// Pads (los mandos) los publica el runtime en cada cuadro; Sounds y Mixer (el
+// mezclador) los escribe el programa, y Playing (cómo van las voces) lo publica el runtime.
 inline const char* const SYS_SLOTS[] = {"Args", "Line",  "InputEnd", "Key", "Message", "Connections",
                                         "Screen",   "Frame", "Keys",     "Mouse", "Gpu",     "Drawing",
-                                        "Touches",  "Request", "Packet", "Env"};
+                                        "Touches",  "Request", "Packet", "Env",
+                                        "Pads",     "Sounds",  "Mixer",  "Playing"};
 inline const char* const SYS_TYPES[] = {"[]string", "string",    "bool",     "string",      "NetMessage", "int",
                                         "[]i32",    "FrameInfo", "[]string", "MouseState", "GpuResources", "Canvas",
-                                        "[]Touch",  "HttpRequest", "NetPacket", "[string: string]"};
-constexpr int N_SYS = 16;
+                                        "[]Touch",  "HttpRequest", "NetPacket", "[string: string]",
+                                        "[]Pad",    "[]AudioClip", "Mix", "[]Playback"};
+constexpr int N_SYS = 20;
 constexpr int SYS_PANTALLA = 6;
 constexpr int SYS_GPU = 10;
 constexpr int SYS_DIBUJO = 11;
+constexpr int SYS_SONIDOS = 17;
+constexpr int SYS_MEZCLA = 18;
 
 struct Param {
     std::string name;

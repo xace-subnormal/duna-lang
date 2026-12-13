@@ -1,0 +1,2 @@
+
+runtime error: sound 1: channels is 3, but it must be 1 or 2

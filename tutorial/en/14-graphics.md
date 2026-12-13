@@ -25,6 +25,7 @@ game looks sharp, with big pixels. From then on there are new pieces of data:
 | `Keys: []string` | the keys held down right now |
 | `Mouse: MouseState` | `{ x, y, dx, dy: float, left, right, middle: bool, wheel: int }` |
 | `Touches: []Touch` | the fingers on a touch screen, each `{ id: int, x, y: float }` |
+| `Pads: []Pad` | the connected gamepads: sticks, triggers and the buttons held down (see BIBLIA.md) |
 
 This program paints a gradient that moves over time and gets lighter near the
 mouse:

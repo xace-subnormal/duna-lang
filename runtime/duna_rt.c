@@ -725,12 +725,14 @@ static bool any_failed, in_init;
 
 // Datos del sistema, en el orden de SYS_SLOTS (src/ast.h).
 enum { SYS_ARGUMENTOS, SYS_LINEA, SYS_FIN, SYS_TECLA, SYS_MENSAJE, SYS_CONEXIONES,
-       SYS_PANTALLA, SYS_CUADRO, SYS_TECLAS, SYS_RATON, SYS_GPU, SYS_DIBUJO, SYS_TOQUES, SYS_PETICION, SYS_PAQUETE, SYS_ENV, N_SYS };
+       SYS_PANTALLA, SYS_CUADRO, SYS_TECLAS, SYS_RATON, SYS_GPU, SYS_DIBUJO, SYS_TOQUES, SYS_PETICION, SYS_PAQUETE, SYS_ENV,
+       SYS_MANDOS, SYS_SONIDOS, SYS_MEZCLA, SYS_SONANDO, N_SYS };
 #ifndef DUNA_JIT
 extern const int64_t duna_sys_slot[];
 #endif
 static bool pantalla_nueva;  // un proceso escribió Pantalla: hay que mostrarla
 static bool gpu_nueva, dibujo_nuevo;  // lo mismo con Gpu y Dibujo (sandstorm)
+static bool sonidos_nuevos, mezcla_nueva;  // y con Sounds y Mixer (el mezclador)
 
 static bool tracing;  // DUNA_TRACE=1
 
@@ -745,6 +747,8 @@ void duna_changed(int64_t slot) {
     if (slot == duna_sys_slot[SYS_PANTALLA]) pantalla_nueva = true;
     else if (slot == duna_sys_slot[SYS_GPU]) gpu_nueva = true;
     else if (slot == duna_sys_slot[SYS_DIBUJO]) dibujo_nuevo = true;
+    else if (slot == duna_sys_slot[SYS_SONIDOS]) sonidos_nuevos = true;
+    else if (slot == duna_sys_slot[SYS_MEZCLA]) mezcla_nueva = true;
     for (int64_t k = duna_slot_trig_off[slot]; k < duna_slot_trig_off[slot + 1]; k++) {
         int64_t p = duna_slot_trig[k];
         // un proceso no se reactiva a sí mismo
@@ -1254,7 +1258,7 @@ static void run_passes(void) {
 // Una oleada que empieza un dato del sistema (con un detalle, para la traza).
 static const char *const sys_names[] = {"Args", "Line",  "InputEnd", "Key",     "Message", "Connections",
                                         "Screen", "Frame", "Keys",   "Mouse", "Gpu",     "Drawing", "Touches",
-                                        "Request", "Packet", "Env"};
+                                        "Request", "Packet", "Env", "Pads", "Sounds", "Mixer", "Playing"};
 
 static void wave_from(int k, const char *detail, int n) {
     wave_ms = now_ms();
@@ -2133,6 +2137,18 @@ static VtRaton raton_antes;
 static VtToque toques_buf[2][16];  // como teclas_buf: las dos últimas listas publicadas
 static int toques_ix, ntoques_antes;
 
+// Los mandos con la forma de Pad (ver addSystem en src/sema.cpp).
+typedef struct {
+    int64_t id;
+    SysStr nombre;
+    double ix, iy, dx, dy, gi, gd;
+    DunaSlice botones;  // []string
+} Pad;
+static Pad mandos_buf[2][VT_MANDOS];
+static SysStr botones_buf[2][VT_MANDOS][VT_BOTONES];
+static char nombres_buf[2][VT_MANDOS][128];
+static int mandos_ix, nmandos_antes;
+
 void duna_ventana(const char *p, int64_t n, int64_t w, int64_t h, int64_t line) {
     char titulo[256];
     snprintf(titulo, sizeof titulo, "%.*s", (int)(n < 255 ? n : 255), p);
@@ -2241,6 +2257,119 @@ static void publicar_toques(void) {
     duna_changed(duna_sys_slot[SYS_TOQUES]);
 }
 
+static void publicar_mandos(void) {
+    if (!USED(SYS_MANDOS)) return;
+    VtMando ms[VT_MANDOS];
+    int n = vt_mandos(ms, VT_MANDOS);
+    int ix = mandos_ix ^ 1;
+    Pad *ps = mandos_buf[ix];
+    for (int i = 0; i < n; i++) {
+        VtMando *m = &ms[i];
+        char *nombre = nombres_buf[ix][i];
+        snprintf(nombre, sizeof nombres_buf[ix][i], "%s", m->nombre);
+        for (int b = 0; b < m->nbotones; b++) botones_buf[ix][i][b] = (SysStr){m->botones[b], (int64_t)strlen(m->botones[b])};
+        ps[i] = (Pad){m->id, {nombre, (int64_t)strlen(nombre)}, m->ix, m->iy, m->dx, m->dy, m->gi, m->gd,
+                      {botones_buf[ix][i], m->nbotones}};
+    }
+    // ¿Igual que lo publicado? (los nombres de los botones son siempre los mismos punteros)
+    bool igual = n == nmandos_antes;
+    for (int i = 0; i < n && igual; i++) {
+        Pad *a = &mandos_buf[mandos_ix][i], *b = &ps[i];
+        igual = a->id == b->id && a->ix == b->ix && a->iy == b->iy && a->dx == b->dx && a->dy == b->dy &&
+                a->gi == b->gi && a->gd == b->gd && a->botones.len == b->botones.len &&
+                strcmp(nombres_buf[mandos_ix][i], nombres_buf[ix][i]) == 0 &&
+                memcmp(a->botones.p, b->botones.p, (size_t)a->botones.len * sizeof(SysStr)) == 0;
+    }
+    if (igual) return;
+    mandos_ix = ix;
+    DunaSlice *slot = duna_sys_ptr[SYS_MANDOS];
+    slot->p = ps;
+    slot->len = n;
+    nmandos_antes = n;
+    duna_changed(duna_sys_slot[SYS_MANDOS]);
+}
+
+void duna_vibrar(int64_t mando, double grave, double agudo, double segundos) {
+    vt_vibrar(mando, grave, agudo, (int64_t)(segundos * 1000.0));
+}
+
+// ---- el mezclador: Sounds y Mixer los escribe el programa; Playing lo publica el runtime
+typedef struct {
+    DunaSlice muestras;  // []f32
+    int64_t canales, hz;
+} DunaSonido;
+typedef struct {
+    int64_t id, sonido;
+    double volumen, balance, tono;
+    bool repetir;
+} DunaVoz;
+typedef struct {
+    int64_t id, parte;
+    double volumen, balance;
+    DunaSlice muestras;
+    int64_t canales, hz;
+} DunaFlujo;
+typedef struct {
+    DunaSlice voces, flujos;
+} DunaMezcla;
+#define MAX_SONANDO 1024
+static VtSonando sonando_buf[2][MAX_SONANDO];  // como teclas_buf
+static int sonando_ix;
+static int64_t nsonando_antes;
+
+// Lo que el programa escribió en Sounds y Mixer, al mezclador (después de cada oleada).
+static void aplicar_audio(void) {
+    if (sonidos_nuevos) {
+        sonidos_nuevos = false;
+        const DunaSlice *s = duna_sys_ptr[SYS_SONIDOS];
+        const DunaSonido *ds = s->p;
+        VtSonido *vs = malloc((size_t)(s->len ? s->len : 1) * sizeof *vs);
+        if (!vs) fatal(M("no hay memoria para los sonidos"));
+        for (int64_t i = 0; i < s->len; i++) vs[i] = (VtSonido){ds[i].muestras.p, ds[i].muestras.len, (int)ds[i].canales, ds[i].hz};
+        bool ok = vt_mezcla_sonidos(vs, s->len);
+        free(vs);
+        if (!ok) fatal(vt_error());
+    }
+    if (mezcla_nueva) {
+        mezcla_nueva = false;
+        const DunaMezcla *m = duna_sys_ptr[SYS_MEZCLA];
+        const DunaVoz *dv = m->voces.p;
+        const DunaFlujo *df = m->flujos.p;
+        VtVoz *vs = malloc((size_t)(m->voces.len ? m->voces.len : 1) * sizeof *vs);
+        VtFlujo *fs = malloc((size_t)(m->flujos.len ? m->flujos.len : 1) * sizeof *fs);
+        if (!vs || !fs) fatal(M("no hay memoria para los sonidos"));
+        for (int64_t i = 0; i < m->voces.len; i++)
+            vs[i] = (VtVoz){dv[i].id, dv[i].sonido, dv[i].volumen, dv[i].balance, dv[i].tono, dv[i].repetir};
+        for (int64_t i = 0; i < m->flujos.len; i++)
+            fs[i] = (VtFlujo){df[i].id,           df[i].parte,         df[i].volumen,      df[i].balance,
+                              df[i].muestras.p,   df[i].muestras.len,  (int)df[i].canales, df[i].hz};
+        bool ok = vt_mezcla(vs, m->voces.len, fs, m->flujos.len);
+        free(vs);
+        free(fs);
+        if (!ok) fatal(vt_error());
+    }
+}
+
+// Publica Playing si cambió; devuelve si cambió.
+static bool publicar_sonando(void) {
+    if (!USED(SYS_SONANDO)) return false;
+    int ix = sonando_ix ^ 1;
+    int64_t n = vt_mezcla_estado(sonando_buf[ix], MAX_SONANDO);
+    bool igual = n == nsonando_antes;
+    for (int64_t i = 0; i < n && igual; i++) {
+        const VtSonando *a = &sonando_buf[ix][i], *b = &sonando_buf[sonando_ix][i];
+        igual = a->id == b->id && a->tiempo == b->tiempo && a->en_cola == b->en_cola && a->termino == b->termino;
+    }
+    if (igual) return false;
+    sonando_ix = ix;
+    DunaSlice *slot = duna_sys_ptr[SYS_SONANDO];
+    slot->p = sonando_buf[ix];
+    slot->len = n;
+    nsonando_antes = n;
+    duna_changed(duna_sys_slot[SYS_SONANDO]);
+    return true;
+}
+
 static void mostrar_gpu(void) {
     if (!pantalla_nueva && !gpu_nueva && !dibujo_nuevo) return;
     char e[300];
@@ -2294,6 +2423,8 @@ static void paso_ventana(void) {
     publicar_teclas();
     publicar_raton();
     publicar_toques();
+    publicar_mandos();
+    publicar_sonando();
     memcpy(duna_sys_ptr[SYS_CUADRO], &c, sizeof c);
     duna_changed(duna_sys_slot[SYS_CUADRO]);
     duna_publish(duna_sys_slot[SYS_CUADRO], &c, (int64_t)sizeof c);
@@ -2592,6 +2723,7 @@ static void event_loop(void) {
     for (;;) {
         // Un trabajo de fondo terminado empieza su propia oleada, antes que lo demás.
         if (bg_commit()) continue;
+        aplicar_audio();  // lo que la oleada anterior escribió en Sounds y Mixer
         net_pendientes();
         http_pendientes();
         double best = INFINITY;
@@ -2666,6 +2798,7 @@ static void event_loop(void) {
                 }
         }
         if (con_ventana) paso_ventana();
+        else if (publicar_sonando()) wave_from(SYS_SONANDO, NULL, 0);  // con ventana, va con cada cuadro
         // Ticks vencidos: una oleada por instante de la grilla, del más viejo al más
         // nuevo; los ticks del mismo instante van juntos en la misma oleada.
         int64_t t = now_ms();

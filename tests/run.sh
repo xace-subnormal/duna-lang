@@ -25,9 +25,9 @@ done
 out=$($DUNAC run examples/bastion/bastion.duna -- bench 2>&1 < /dev/null)
 if [ "$out" = "$(cat tests/salidas/bastion.txt)" ]; then pass; else bad "bastion bench" "$out"; fi
 
-# Ventanas, con el driver dummy de SDL3 (sin pantalla). Sin SDL3 se omiten.
+# Ventanas, con los drivers dummy de SDL3 (sin pantalla ni parlantes). Sin SDL3 se omiten.
 for f in tests/ventana/*.duna; do
-    out=$(SDL_VIDEODRIVER=dummy $DUNAC run "$f" 2>&1 < /dev/null)
+    out=$(SDL_VIDEODRIVER=dummy SDL_AUDIO_DRIVER=dummy $DUNAC run "$f" 2>&1 < /dev/null)
     case "$out" in
         *"could not open the window"*) echo "(sin SDL3: se omite $f)"; continue ;;
     esac
