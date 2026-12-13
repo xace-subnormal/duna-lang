@@ -1,0 +1,304 @@
+// Duna standard library: DEFLATE decompression.  Usage: use zlib
+//
+// DEFLATE (RFC 1951) is the compression of PNG, zip and gzip. This module reads it
+// in Duna, without C:
+//
+//     zlib.inflate(b)      raw DEFLATE
+//     zlib.decompress(b)   the zlib format (RFC 1950): PNG, many file formats
+//     zlib.gunzip(b)       a .gz file (RFC 1952)
+//
+// They return ![]u8, and an error says what is wrong ("zlib: ...").
+//
+// How it works: in a pure language, the output must grow without being copied. It
+// is decoded in two passes. The first walks the whole stream, checks it and
+// builds the Huffman tables of each block (and so knows the size of the output);
+// the second writes the output byte by byte with out + [x] in a tail call, which
+// grows in place because nothing else is allocated meanwhile.
+
+// ------------------------------------------------------------------ the formats
+
+fn inflate(b: []u8) ![]u8 = {
+    let r = try inflate_at(b, 0)
+    r.0
+}
+
+// The zlib format: 2 bytes of header, the DEFLATE data and the Adler-32 checksum.
+fn decompress(b: []u8) ![]u8 = {
+    let n = len(b)
+    if n < 6 { error("zlib: the data is too short") } else {
+        let cmf = int(b[0])
+        let flg = int(b[1])
+        if band(cmf, 15) != 8 or (cmf * 256 + flg) % 31 != 0 { error("zlib: the header is not zlib") } else if band(flg, 32) != 0 {
+            error("zlib: a preset dictionary is not supported")
+        } else {
+            let r = try inflate_at(b, 16)
+            let at = (r.1 + 7) / 8
+            if at + 4 > n { error("zlib: the Adler-32 checksum is missing") } else {
+                let want = int(b[at]) * 16777216 + int(b[at + 1]) * 65536 + int(b[at + 2]) * 256 + int(b[at + 3])
+                if adler32(r.0) != want { error("zlib: the Adler-32 checksum does not match (damaged data)") } else { r.0 }
+            }
+        }
+    }
+}
+
+// A .gz file: header, DEFLATE data, CRC-32 and size (only the first member).
+fn gunzip(b: []u8) ![]u8 = {
+    let n = len(b)
+    if n < 18 or b[0] != u8(31) or b[1] != u8(139) or b[2] != u8(8) { error("zlib: not a gzip file") } else {
+        let flg = int(b[3])
+        let p0 = 10
+        let p1 = if band(flg, 4) != 0 { if p0 + 2 > n { n } else { p0 + 2 + int(b[p0]) + int(b[p0 + 1]) * 256 } } else { p0 }
+        let p2 = if band(flg, 8) != 0 { skip_zero(b, p1) } else { p1 }
+        let p3 = if band(flg, 16) != 0 { skip_zero(b, p2) } else { p2 }
+        let p4 = if band(flg, 2) != 0 { p3 + 2 } else { p3 }
+        if p4 >= n { error("zlib: the gzip header is cut") } else {
+            let r = try inflate_at(b, p4 * 8)
+            let at = (r.1 + 7) / 8
+            if at + 8 > n { error("zlib: the gzip trailer is missing") } else {
+                let crc = le32(b, at)
+                let size = le32(b, at + 4)
+                if crc32(r.0) != crc { error("zlib: the CRC-32 does not match (damaged data)") } else if band(len(r.0), 0xffffffff) != size {
+                    error("zlib: the size does not match")
+                } else { r.0 }
+            }
+        }
+    }
+}
+
+private fn skip_zero(b: []u8, p: int) int = if p >= len(b) { p } else if b[p] == u8(0) { p + 1 } else { skip_zero(b, p + 1) }
+private fn le32(b: []u8, p: int) int = int(b[p]) + int(b[p + 1]) * 256 + int(b[p + 2]) * 65536 + int(b[p + 3]) * 16777216
+
+fn adler32(b: []u8) int = {
+    // in pieces of 5552 bytes the sums fit without the modulo (as zlib does)
+    let r = fold(chunks(b, 5552), (1, 0), (s, c) => {
+        let t = fold(c, s, (u, x) => (u.0 + int(x), u.1 + u.0 + int(x)))
+        (t.0 % 65521, t.1 % 65521)
+    })
+    r.1 * 65536 + r.0
+}
+
+fn crc32(b: []u8) int = bxor(fold(b, 0xffffffff, (c, x) => bxor(crc_table[band(bxor(c, int(x)), 255)], ushr(c, 8))), 0xffffffff)
+
+private const crc_table: []int = range(256) |> map(i => crc_bits(i, 8))
+private fn crc_bits(c: int, k: int) int =
+    if k == 0 { c } else if band(c, 1) == 1 { crc_bits(bxor(ushr(c, 1), 0xedb88320), k - 1) } else { crc_bits(ushr(c, 1), k - 1) }
+
+// The DEFLATE data that starts at bit `first` of b: the output and the bit where it ends.
+private fn inflate_at(b: []u8, first: int) !([]u8, int) = {
+    let src = b + [u8(0), u8(0), u8(0), u8(0)]   // reading a few bits past the end is harmless
+    let nbits = len(b) * 8
+    let s = try scan(src, nbits, first, 0, [])
+    let none: []u8 = []
+    let out = if len(s.blocks) == 0 { none } else { emit(src, s.blocks, start_block(s.blocks, 0), none) }
+    (out, s.bit)
+}
+
+// ------------------------------------------------------------------ Huffman tables
+
+// A table has 2^bits entries indexed by the next bits of the input; each entry is
+// symbol * 16 + code length (0: no code there).
+
+private fn reverse_bits(c: int, n: int) int = fold(range(n), 0, (r, i) => r * 2 + band(ushr(c, i), 1))
+
+private fn max_len(lens: []int) int = fold(lens, 0, (m, l) => max(m, l))
+
+// Too many codes of some length: no valid code is like this.
+private fn oversubscribed(lens: []int) bool = (lens |> filter(l => l > 0) |> map(l => shl(1, 15 - l)) |> sum) > 32768
+
+// Each entry is computed on its own: the index, read backwards, starts with the
+// code; canonical codes of each length are consecutive, so it is enough to see,
+// for each length, whether the first bits fall among that length's codes.
+private fn build_table(lens: []int) []i32 = {
+    let m = max(max_len(lens), 1)
+    let ord = sort_by(range(len(lens)) |> filter(s => lens[s] > 0), s => (lens[s], s))
+    let count = range(16) |> map(l => if l == 0 { 0 } else { lens |> filter(x => x == l) |> count })
+    let before = range(16) |> map(l => range(1, l) |> map(k => count[k]) |> sum)
+    // first canonical code of each length
+    let first = fold(range(1, 16), [0], (acc, l) => acc + [(acc[l - 1] + count[l - 1]) * 2])
+    range(shl(1, m)) |> map(i => i32(entry_for(ushr(rev15[i], 15 - m), m, 1, ord, count, before, first, lens)))
+}
+
+private fn entry_for(rev: int, m: int, l: int, ord: []int, count: []int, before: []int, first: []int, lens: []int) int =
+    if l > m { 0 } else {
+        let c = ushr(rev, m - l) - first[l]
+        if c >= 0 and c < count[l] { ord[before[l] + c] * 16 + l } else { entry_for(rev, m, l + 1, ord, count, before, first, lens) }
+    }
+
+private const rev15: []int = range(32768) |> map(i => reverse_bits(i, 15))
+
+private fn bits_of(t: []i32) int = fold(range(16), 0, (b, k) => if shl(1, k) == len(t) { k } else { b })
+
+private const fixed_lit: []i32 = build_table(range(288) |> map(s => if s < 144 { 8 } else if s < 256 { 9 } else if s < 280 { 7 } else { 8 }))
+private const fixed_dist: []i32 = build_table(range(30) |> map(s => 5))
+
+// ------------------------------------------------------------------ bits
+
+private fn peek(src: []u8, bit: int, n: int) int = {
+    let p = ushr(bit, 3)
+    band(ushr(int(src[p]) + int(src[p + 1]) * 256 + int(src[p + 2]) * 65536, band(bit, 7)), shl(1, n) - 1)
+}
+
+private const len_base: []int = [3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258]
+private const len_extra: []int = [0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0]
+private const dist_base: []int = [1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193, 257, 385, 513, 769, 1025, 1537, 2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577]
+private const dist_extra: []int = [0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13]
+
+// ------------------------------------------------------------------ first pass: check and build tables
+
+// kind: 0 stored, 1 Huffman. For stored blocks, at is the first data byte (in
+// bits) and size its length; for Huffman blocks, at is the bit of the first
+// symbol, and lit and dist are its tables (of 2^lbits and 2^dbits entries).
+private type Block { kind: int, at: int, size: int, lbits: int, dbits: int, lit: []i32, dist: []i32 }
+
+private type Scan { blocks: []Block, bit: int, outn: int }
+
+private fn scan(src: []u8, nbits: int, bit: int, outn: int, blocks: []Block) !Scan = {
+    if bit + 3 > nbits { error("zlib: the data is cut (a block header is missing)") } else {
+        let last = peek(src, bit, 1) == 1
+        let kind = peek(src, bit + 1, 2)
+        let h = bit + 3
+        if kind == 3 { error("zlib: invalid block type 3") } else if kind == 0 {
+            let p = (h + 7) / 8 * 8
+            if p + 32 > nbits { error("zlib: the data is cut (stored block)") } else {
+                let size = peek(src, p, 8) + peek(src, p + 8, 8) * 256
+                let nsize = peek(src, p + 16, 8) + peek(src, p + 24, 8) * 256
+                if size + nsize != 65535 { error("zlib: a stored block has a damaged length") } else if p + 32 + size * 8 > nbits {
+                    error("zlib: the data is cut (stored block)")
+                } else {
+                    let bs = blocks + [Block(0, p + 32, size, 0, 0, [], [])]
+                    if last { Scan(bs, p + 32 + size * 8, outn + size) } else { scan(src, nbits, p + 32 + size * 8, outn + size, bs) }
+                }
+            }
+        } else {
+            let b = if kind == 1 { Block(1, h, 0, 9, 5, fixed_lit, fixed_dist) } else { try dynamic(src, nbits, h) }
+            let w = walk(src, b, W(b.at, outn, 0), nbits)
+            if w.err != 0 { error(walk_error(w.err)) } else if last { Scan(blocks + [b], w.bit, w.outn) } else {
+                scan(src, nbits, w.bit, w.outn, blocks + [b])
+            }
+        }
+    }
+}
+
+private fn walk_error(e: int) string = match e {
+    1 => "zlib: invalid Huffman code (damaged data)"
+    2 => "zlib: a back-reference goes before the beginning of the data"
+    3 => "zlib: the data is cut (no end-of-block)"
+    4 => "zlib: invalid length symbol"
+    else => "zlib: invalid distance symbol"
+}
+
+private const cl_order: []int = [16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15]
+
+private fn dynamic(src: []u8, nbits: int, bit: int) !Block = {
+    if bit + 14 > nbits { error("zlib: the data is cut (dynamic block header)") } else {
+        let hlit = peek(src, bit, 5) + 257
+        let hdist = peek(src, bit + 5, 5) + 1
+        let hclen = peek(src, bit + 10, 4) + 4
+        let p = bit + 14
+        if hlit > 286 or hdist > 30 { error("zlib: a dynamic block has too many codes") } else if p + hclen * 3 > nbits { error("zlib: the data is cut (dynamic block header)") } else {
+            let cl = range(19) |> map(i => {
+                let k = range(hclen) |> filter(j => cl_order[j] == i)
+                if len(k) == 0 { 0 } else { peek(src, p + k[0] * 3, 3) }
+            })
+            if oversubscribed(cl) or max_len(cl) == 0 { error("zlib: invalid code-length code") } else {
+                let clt = build_table(cl)
+                let r = read_lengths(src, nbits, clt, bits_of(clt), p + hclen * 3, hlit + hdist, [])
+                if r.err != "" { error(r.err) } else {
+                    let ll = r.lens[:hlit]
+                    let dl = r.lens[hlit:]
+                    if ll[256] == 0 { error("zlib: a block has no end-of-block code") } else if oversubscribed(ll) or oversubscribed(dl) {
+                        error("zlib: invalid Huffman code lengths")
+                    } else {
+                        let lt = build_table(ll)
+                        let dt = build_table(dl)
+                        Block(1, r.bit, 0, bits_of(lt), bits_of(dt), lt, dt)
+                    }
+                }
+            }
+        }
+    }
+}
+
+private type Lengths { lens: []int, bit: int, err: string }
+
+private fn read_lengths(src: []u8, nbits: int, t: []i32, tb: int, bit: int, n: int, lens: []int) Lengths = {
+    if len(lens) >= n { if len(lens) > n { Lengths(lens, bit, "zlib: code lengths go beyond the codes") } else { Lengths(lens, bit, "") } } else if bit > nbits {
+        Lengths(lens, bit, "zlib: the data is cut (code lengths)")
+    } else {
+        let e = int(t[peek(src, bit, tb)])
+        let l = band(e, 15)
+        let s = ushr(e, 4)
+        let p = bit + l
+        if l == 0 { Lengths(lens, bit, "zlib: invalid code-length code") } else if s < 16 { read_lengths(src, nbits, t, tb, p, n, lens + [s]) } else if s == 16 {
+            if len(lens) == 0 { Lengths(lens, bit, "zlib: a repeat with nothing before it") } else {
+                let k = 3 + peek(src, p, 2)
+                let prev = lens[len(lens) - 1]
+                read_lengths(src, nbits, t, tb, p + 2, n, lens + (range(k) |> map(i => prev)))
+            }
+        } else if s == 17 { read_lengths(src, nbits, t, tb, p + 3, n, lens + (range(3 + peek(src, p, 3)) |> map(i => 0))) } else {
+            read_lengths(src, nbits, t, tb, p + 7, n, lens + (range(11 + peek(src, p, 7)) |> map(i => 0)))
+        }
+    }
+}
+
+private type W { bit: int, outn: int, err: int }
+
+// Walks the symbols of a Huffman block up to its end, counting the output.
+private fn walk(src: []u8, b: Block, w: W, nbits: int) W = {
+    if w.bit > nbits { w with { err: 3 } } else {
+        let e = int(b.lit[peek(src, w.bit, b.lbits)])
+        let l = band(e, 15)
+        let s = ushr(e, 4)
+        let p = w.bit + l
+        if l == 0 { w with { err: 1 } } else if s < 256 { walk(src, b, W(p, w.outn + 1, 0), nbits) } else if s == 256 {
+            if p > nbits { w with { err: 3 } } else { W(p, w.outn, 0) }
+        } else if s > 285 { w with { err: 4 } } else {
+            let li = s - 257
+            let length = len_base[li] + peek(src, p, len_extra[li])
+            let q = p + len_extra[li]
+            let de = int(b.dist[peek(src, q, b.dbits)])
+            let dl = band(de, 15)
+            let ds = ushr(de, 4)
+            if dl == 0 { w with { err: 1 } } else if ds > 29 { w with { err: 5 } } else {
+                let dist = dist_base[ds] + peek(src, q + dl, dist_extra[ds])
+                if dist > w.outn { w with { err: 2 } } else { walk(src, b, W(q + dl + dist_extra[ds], w.outn + length, 0), nbits) }
+            }
+        }
+    }
+}
+
+// ------------------------------------------------------------------ second pass: the output
+
+// left: bytes still to copy from dist bytes back.
+private type Run { bit: int, blk: int, left: int, dist: int }
+
+private fn start_block(blocks: []Block, k: int) Run = Run(if k < len(blocks) { blocks[k].at } else { 0 }, k, 0, 0)
+
+// Everything was checked in the first pass. Nothing is allocated here except the
+// output, so out + [x] grows in place.
+private fn emit(src: []u8, blocks: []Block, r: Run, out: []u8) []u8 = {
+    if r.blk >= len(blocks) { out } else if r.left > 0 {
+        emit(src, blocks, r with { left: r.left - 1 }, out + [out[len(out) - r.dist]])
+    } else {
+        let b = blocks[r.blk]
+        if b.kind == 0 {
+            let p = b.at / 8
+            emit(src, blocks, start_block(blocks, r.blk + 1), out + src[p:p + b.size])
+        } else {
+            let e = int(b.lit[peek(src, r.bit, b.lbits)])
+            let s = ushr(e, 4)
+            let p = r.bit + band(e, 15)
+            if s < 256 { emit(src, blocks, r with { bit: p }, out + [u8(s)]) } else if s == 256 {
+                emit(src, blocks, start_block(blocks, r.blk + 1), out)
+            } else {
+                let li = s - 257
+                let length = len_base[li] + peek(src, p, len_extra[li])
+                let q = p + len_extra[li]
+                let de = int(b.dist[peek(src, q, b.dbits)])
+                let ds = ushr(de, 4)
+                let dist = dist_base[ds] + peek(src, q + band(de, 15), dist_extra[ds])
+                emit(src, blocks, Run(q + band(de, 15) + dist_extra[ds], r.blk, length - 1, dist), out + [out[len(out) - dist]])
+            }
+        }
+    }
+}

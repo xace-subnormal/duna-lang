@@ -1,0 +1,325 @@
+// Biblioteca estándar de Duna: leer imágenes PNG.  Uso: use png
+// png.decode(bytes) da una graphics.Image, la que usan graphics, three y sandstorm
+// (sandstorm.texture_of) y las texturas de gltf. Lee todos los PNG del estándar:
+// gris, RGB, paleta, gris con alfa y RGBA, de 1, 2, 4, 8 y 16 bits, con o sin
+// entrelazado (Adam7), y la transparencia de tRNS.
+//
+// Todo en Duna, sin C: descomprimir lo hace lib/zlib. (El paquete
+// github.com/xace-subnormal/duna-png hace lo mismo con la zlib de C, más rápido
+// para imágenes grandes.)
+//
+// Los colores van como en graphics: 0xRRGGBB, con la transparencia en el byte alto
+// (0 opaco, 255 invisible), como los usa sandstorm. Un píxel opaco es el mismo
+// número que graphics.rgb(r, g, b). Con 16 bits por canal, se toma el byte alto.
+use graphics
+use zlib
+
+// Lo que dice la cabecera (IHDR)
+type Info {
+    width: int
+    height: int
+    depth: int           // bits por canal (o por índice, con paleta): 1, 2, 4, 8 o 16
+    color: int           // 0 gris, 2 RGB, 3 paleta, 4 gris con alfa, 6 RGBA
+    interlaced: bool     // Adam7
+}
+
+// Imágenes de más píxeles que esto se rechazan antes de reservar memoria
+const max_pixels = 100_000_000
+
+// La cabecera, sin leer la imagen
+fn info(b: []u8) !Info = {
+    if len(b) < 8 or b[:8] != firma {
+        error("png: no es un PNG (la firma no coincide)")
+    } else if len(b) < 33 or be32(b, 12) != ihdr {
+        error("png: falta la cabecera IHDR al principio")
+    } else if be32(b, 8) != 13 {
+        error("png: la cabecera IHDR mide {be32(b, 8)} bytes, no 13")
+    } else if not crc_ok(b, 8, 13) {
+        error("png: el CRC del chunk IHDR no coincide (archivo dañado)")
+    } else {
+        let i = Info(be32(b, 16), be32(b, 20), int(b[24]), int(b[25]), b[28] == u8(1))
+        if i.width == 0 or i.height == 0 {
+            error("png: la imagen mide {i.width}×{i.height}")
+        } else if i.width > 2147483647 or i.height > 2147483647 or i.width * i.height > max_pixels {
+            error("png: la imagen es demasiado grande ({i.width}×{i.height})")
+        } else if not depth_ok(i.color, i.depth) {
+            error("png: {i.depth} bits no vale con el tipo de color {i.color}")
+        } else if b[26] != u8(0) or b[27] != u8(0) or int(b[28]) > 1 {
+            error("png: compresión, filtro o entrelazado desconocidos ({b[26]}, {b[27]}, {b[28]})")
+        } else { i }
+    }
+}
+
+// La imagen entera
+fn decode(b: []u8) !graphics.Image = {
+    let i = try info(b)
+    let cs = try leer_chunks(b, 8, [])
+    let paleta = try palette(b, cs, i)
+    let trns = try transparency(b, cs, i, len(paleta))
+    let comprimido = cs |> filter(c => c.kind == idat) |> fold([], (acc, c) => acc + b[c.at:c.at + c.size])
+    let ps = passes(i)
+    let total = ps |> map(p => p.h * (1 + stride(i, p.w))) |> sum
+    if len(cs |> filter(c => c.kind == idat)) == 0 { error("png: no hay datos de imagen (IDAT)") } else {
+        let raw = try inflate(comprimido, total)
+        pixeles(raw, i, ps, paleta, trns)
+    }
+}
+
+private fn pixeles(raw: []u8, i: Info, ps: []Pass, paleta: []i32, trns: []int) !graphics.Image = {
+    let malos = ps |> map(p => filtros_malos(raw, i, p)) |> sum
+    if malos > 0 {
+        error("png: hay filas con un tipo de filtro desconocido")
+    } else {
+        let imgs = ps |> map(p => pasada(raw, i, p, paleta, trns))
+        let fuera = imgs |> map(m => m.fuera) |> sum
+        if fuera > 0 {
+            error("png: {if fuera == 1 { "1 píxel usa" } else { "{fuera} píxeles usan" }} un color que no está en la paleta")
+        } else if not i.interlaced {
+            graphics.Image(i.width, i.height, imgs[0].px)
+        } else {
+            graphics.Image(i.width, i.height, range(i.width * i.height) |> map(k => adam7_pixel(imgs, ps, k % i.width, k / i.width)))
+        }
+    }
+}
+
+// La opacidad de un color de la imagen, de 0 (invisible) a 255 (opaco)
+fn alpha(c: i32) int = 255 - band(ushr(int(c), 24), 255)
+
+// "gris", "RGB"... para mostrar el tipo de color
+fn color_name(color: int) string = match color {
+    0 => "gray"
+    2 => "rgb"
+    3 => "palette"
+    4 => "gray+alpha"
+    6 => "rgba"
+    else => "?"
+}
+
+// ---- por dentro
+
+private const firma: []u8 = [137, 80, 78, 71, 13, 10, 26, 10] |> map(x => u8(x))
+private const ihdr = 0x49484452
+private const plte = 0x504C5445
+private const idat = 0x49444154
+private const iend = 0x49454E44
+private const trns_kind = 0x74524E53
+
+// Un chunk: su tipo (los 4 bytes como número, sin armar un texto), dónde empiezan
+// sus datos y cuánto miden
+private type Chunk { kind: int, at: int, size: int }
+
+// Una pasada del entrelazado (sin entrelazar, una sola con todo): dónde empieza en
+// los datos descomprimidos, su tamaño en píxeles y cómo se ubica en la imagen
+private type Pass { offset: int, w: int, h: int, x0: int, y0: int, dx: int, dy: int }
+
+// Los píxeles de una pasada, y cuántos índices de paleta quedaron fuera
+private type Pixels { px: []i32, fuera: int }
+
+private fn be32(b: []u8, i: int) int = shl(int(b[i]), 24) + shl(int(b[i + 1]), 16) + shl(int(b[i + 2]), 8) + int(b[i + 3])
+
+private fn depth_ok(color: int, depth: int) bool = match color {
+    0 => depth == 1 or depth == 2 or depth == 4 or depth == 8 or depth == 16
+    3 => depth == 1 or depth == 2 or depth == 4 or depth == 8
+    2 => depth == 8 or depth == 16
+    4 => depth == 8 or depth == 16
+    6 => depth == 8 or depth == 16
+    else => false
+}
+
+private fn channels(color: int) int = match color {
+    2 => 3
+    4 => 2
+    6 => 4
+    else => 1
+}
+
+private fn bits_per_pixel(i: Info) int = channels(i.color) * i.depth
+
+// Bytes de una fila de w píxeles (sin el byte del filtro)
+private fn stride(i: Info, w: int) int = (w * bits_per_pixel(i) + 7) / 8
+
+// La distancia del filtro: bytes de un píxel entero, al menos 1
+private fn bpp(i: Info) int = max(1, bits_per_pixel(i) / 8)
+
+// El CRC de un chunk (de su tipo y sus datos) contra el que trae
+private fn crc_ok(b: []u8, pos: int, n: int) bool = zlib.crc32(b[pos + 4:pos + 8 + n]) == be32(b, pos + 8 + n)
+
+private fn nombre(b: []u8, pos: int) string = from_bytes(b[pos + 4:pos + 8]) else "?"
+
+// Todos los chunks hasta IEND, con sus CRC revisados
+private fn leer_chunks(b: []u8, pos: int, acc: []Chunk) ![]Chunk =
+    if pos + 12 > len(b) {
+        error("png: el archivo termina antes del chunk IEND (¿cortado?)")
+    } else {
+        let n = be32(b, pos)
+        let kind = be32(b, pos + 4)
+        if n > len(b) - pos - 12 {
+            error("png: el chunk {nombre(b, pos)} dice medir {n} bytes y el archivo termina antes")
+        } else if not crc_ok(b, pos, n) {
+            error("png: el CRC del chunk {nombre(b, pos)} no coincide (archivo dañado)")
+        } else if kind == iend {
+            acc + [Chunk(kind, pos + 8, n)]
+        } else if band(int(b[pos + 4]), 32) == 0 and kind != ihdr and kind != plte and kind != idat {
+            error("png: el chunk {nombre(b, pos)} es obligatorio y no lo conozco")
+        } else {
+            leer_chunks(b, pos + 12 + n, acc + [Chunk(kind, pos + 8, n)])
+        }
+    }
+
+// La paleta como colores 0xRRGGBB (vacía si no hay)
+private fn palette(b: []u8, cs: []Chunk, i: Info) ![]i32 = {
+    let ps = cs |> filter(c => c.kind == plte)
+    if len(ps) == 0 {
+        if i.color == 3 { error("png: la imagen usa paleta y no tiene PLTE") } else { [] }
+    } else {
+        let c = ps[0]
+        if c.size % 3 != 0 or c.size == 0 or c.size > 768 {
+            error("png: la paleta mide {c.size} bytes (debe ser de 3 a 768, de 3 en 3)")
+        } else {
+            range(c.size / 3) |> map(k => graphics.rgb(int(b[c.at + 3 * k]), int(b[c.at + 3 * k + 1]), int(b[c.at + 3 * k + 2])))
+        }
+    }
+}
+
+// tRNS: con paleta, la opacidad de cada entrada; en gris y RGB, el color (con todos
+// sus bits) que es transparente. Sin tRNS, vacío.
+private fn transparency(b: []u8, cs: []Chunk, i: Info, npal: int) ![]int = {
+    let ts = cs |> filter(c => c.kind == trns_kind)
+    if len(ts) == 0 { [] } else {
+        let t = ts[0]
+        let bs = range(t.size) |> map(k => int(b[t.at + k]))
+        if i.color == 3 {
+            if t.size > npal { error("png: tRNS tiene {t.size} entradas y la paleta {npal}") } else { bs }
+        } else if i.color == 0 {
+            if t.size != 2 { error("png: tRNS mide {t.size} bytes y en gris son 2") } else { [bs[0] * 256 + bs[1]] }
+        } else if i.color == 2 {
+            if t.size != 6 { error("png: tRNS mide {t.size} bytes y en RGB son 6") } else { [bs[0] * 256 + bs[1], bs[2] * 256 + bs[3], bs[4] * 256 + bs[5]] }
+        } else {
+            error("png: tRNS no vale con el tipo de color {i.color} (ya tiene alfa)")
+        }
+    }
+}
+
+// Descomprime con lib/zlib; deben salir exactamente n bytes
+private fn inflate(src: []u8, n: int) ![]u8 = match zlib.decompress(src) {
+    ok(out) => if len(out) > n { error("png: sobran datos después de la imagen") } else if len(out) < n {
+        error("png: faltan datos de la imagen (se esperaban {n} bytes)")
+    } else { out }
+    error(e) => if contains(e, "cut") or contains(e, "missing") { error("png: faltan datos de la imagen (se esperaban {n} bytes)") } else {
+        error("png: los datos comprimidos están dañados")
+    }
+}
+
+// Las pasadas: una sola sin entrelazado, siete con Adam7 (las vacías miden 0)
+private fn passes(i: Info) []Pass =
+    if not i.interlaced { [Pass(0, i.width, i.height, 0, 0, 1, 1)] } else {
+        let ds = [(0, 0, 8, 8), (4, 0, 8, 8), (0, 4, 4, 8), (2, 0, 4, 4), (0, 2, 2, 4), (1, 0, 2, 2), (0, 1, 1, 2)]
+        let tams = ds |> map(d => ((i.width - d.0 + d.2 - 1) / d.2, (i.height - d.1 + d.3 - 1) / d.3))
+        let bytes_de = tams |> map(t => if t.0 == 0 or t.1 == 0 { 0 } else { t.1 * (1 + stride(i, t.0)) })
+        range(7) |> map(k => {
+            let off = bytes_de[:k] |> sum
+            let t = tams[k]
+            let vacia = t.0 == 0 or t.1 == 0
+            Pass(off, if vacia { 0 } else { t.0 }, if vacia { 0 } else { t.1 }, ds[k].0, ds[k].1, ds[k].2, ds[k].3)
+        })
+    }
+
+private fn filtros_malos(raw: []u8, i: Info, p: Pass) int = {
+    let s = stride(i, p.w)
+    range(p.h) |> filter(r => raw[p.offset + r * (s + 1)] > u8(4)) |> count
+}
+
+// Deshace los filtros de una pasada: cada byte depende del de la izquierda (a), el
+// de arriba (b) y el de arriba a la izquierda (c), ya reconstruidos. Un fold que
+// agrega un byte a la vez y lee lo que ya armó: acc crece en su lugar.
+private fn unfilter(raw: []u8, i: Info, p: Pass) []u8 = {
+    let s = stride(i, p.w)
+    let d = bpp(i)
+    fold(range(p.h * s), [], (acc, k) => {
+        let r = k / s
+        let c = k % s
+        let fila = p.offset + r * (s + 1)
+        let x = int(raw[fila + 1 + c])
+        let a = if c >= d { int(acc[k - d]) } else { 0 }
+        let b = if r > 0 { int(acc[k - s]) } else { 0 }
+        let ul = if r > 0 and c >= d { int(acc[k - s - d]) } else { 0 }
+        let v = match int(raw[fila]) {
+            1 => x + a
+            2 => x + b
+            3 => x + (a + b) / 2
+            4 => x + paeth(a, b, ul)
+            else => x
+        }
+        acc + [u8(band(v, 255))]
+    })
+}
+
+private fn paeth(a: int, b: int, c: int) int = {
+    let p = a + b - c
+    let pa = abs(p - a)
+    let pb = abs(p - b)
+    let pc = abs(p - c)
+    if pa <= pb and pa <= pc { a } else if pb <= pc { b } else { c }
+}
+
+// Una muestra (un canal) del píxel x de la fila que empieza en f, con todos sus bits
+private fn muestra(d: []u8, f: int, i: Info, x: int, ch: int) int =
+    if i.depth == 8 { int(d[f + x * channels(i.color) + ch]) } else if i.depth == 16 {
+        let k = f + (x * channels(i.color) + ch) * 2
+        int(d[k]) * 256 + int(d[k + 1])
+    } else {
+        let bit = x * i.depth
+        band(shr(int(d[f + bit / 8]), 8 - i.depth - bit % 8), shl(1, i.depth) - 1)
+    }
+
+// Una muestra llevada a 8 bits
+private fn a8(v: int, depth: int) int = if depth == 16 { shr(v, 8) } else if depth == 8 { v } else { v * 255 / (shl(1, depth) - 1) }
+
+private fn color(r: int, g: int, b: int, a: int) i32 = i32(shl(255 - a, 24) + shl(r, 16) + shl(g, 8) + b)
+
+// Los píxeles de una pasada
+private fn pasada(raw: []u8, i: Info, p: Pass, pal: []i32, trns: []int) Pixels = {
+    let d = unfilter(raw, i, p)
+    let s = stride(i, p.w)
+    let px = range(p.w * p.h) |> map(k => pixel(d, (k / p.w) * s, i, k % p.w, pal, trns))
+    let fuera = if i.color == 3 { range(p.w * p.h) |> filter(k => muestra(d, (k / p.w) * s, i, k % p.w, 0) >= len(pal)) |> count } else { 0 }
+    Pixels(px, fuera)
+}
+
+private fn pixel(d: []u8, f: int, i: Info, x: int, pal: []i32, trns: []int) i32 = match i.color {
+    0 => {
+        let v = muestra(d, f, i, x, 0)
+        let g = a8(v, i.depth)
+        color(g, g, g, if len(trns) == 1 and trns[0] == v { 0 } else { 255 })
+    }
+    2 => {
+        let r = muestra(d, f, i, x, 0)
+        let g = muestra(d, f, i, x, 1)
+        let b = muestra(d, f, i, x, 2)
+        let clave = len(trns) == 3 and trns[0] == r and trns[1] == g and trns[2] == b
+        color(a8(r, i.depth), a8(g, i.depth), a8(b, i.depth), if clave { 0 } else { 255 })
+    }
+    3 => {
+        let k = muestra(d, f, i, x, 0)
+        if k >= len(pal) { graphics.black } else {
+            let c = int(pal[k])
+            color(band(shr(c, 16), 255), band(shr(c, 8), 255), band(c, 255), if k < len(trns) { trns[k] } else { 255 })
+        }
+    }
+    4 => {
+        let g = a8(muestra(d, f, i, x, 0), i.depth)
+        color(g, g, g, a8(muestra(d, f, i, x, 1), i.depth))
+    }
+    else => color(a8(muestra(d, f, i, x, 0), i.depth), a8(muestra(d, f, i, x, 1), i.depth), a8(muestra(d, f, i, x, 2), i.depth),
+        a8(muestra(d, f, i, x, 3), i.depth))
+}
+
+// Con Adam7, la pasada de cada píxel sale de su posición dentro de un cuadro de 8×8
+private const adam7: []int = [0, 5, 3, 5, 1, 5, 3, 5, 6, 6, 6, 6, 6, 6, 6, 6, 4, 5, 4, 5, 4, 5, 4, 5, 6, 6, 6, 6, 6, 6, 6, 6,
+    2, 5, 3, 5, 2, 5, 3, 5, 6, 6, 6, 6, 6, 6, 6, 6, 4, 5, 4, 5, 4, 5, 4, 5, 6, 6, 6, 6, 6, 6, 6, 6]
+
+private fn adam7_pixel(imgs: []Pixels, ps: []Pass, x: int, y: int) i32 = {
+    let k = adam7[(y % 8) * 8 + x % 8]
+    let p = ps[k]
+    imgs[k].px[((y - p.y0) / p.dy) * p.w + (x - p.x0) / p.dx]
+}

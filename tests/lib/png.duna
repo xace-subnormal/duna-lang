@@ -1,0 +1,27 @@
+// lib/png (Duna puro, con lib/zlib): cada PNG de esta carpeta (los arma tests/png/generar.py, que también
+// calcula los píxeles esperados en png.txt): su tamaño y una suma de sus píxeles, o
+// el error. Los muy chicos muestran además cada píxel en hexadecimal.
+use png
+use hex
+use graphics
+
+fn suma(px: []i32) int = range(len(px)) |> map(k => band(int(px[k]), 0xFFFF_FFFF) * (k + 1) % 1000000007) |> sum
+
+fn describir(nombre: string, b: []u8) string = match png.decode(b) {
+    ok(img) => {
+        let chicos = if img.width * img.height <= 6 { " " + join(img.px |> map(p => hex.format_fixed(int(p), 8)), " ") } else { "" }
+        "{nombre}: {img.width}×{img.height} {suma(img.px)}{chicos}"
+    }
+    error(e) => "{nombre}: {e}"
+}
+
+init {
+    let carpeta = "tests/png"
+    let nombres = sort((list_dir(carpeta) else []) |> filter(n => ends_with(n, ".png")))
+    print(join(nombres |> map(n => describir(n[:len(n) - 4], read_bytes("{carpeta}/{n}") else [])), "\n"))
+    // La cabecera sola, y los colores de la imagen chica
+    let i = png.info(read_bytes("{carpeta}/c3_4_i.png") else []) else png.Info(0, 0, 0, 0, false)
+    print(i, png.color_name(i.color))
+    let img = png.decode(read_bytes("{carpeta}/a_rgba_chica.png") else []) else graphics.Image(0, 0, [])
+    print(img.px |> map(c => png.alpha(c)))
+}

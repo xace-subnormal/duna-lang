@@ -1,0 +1,37 @@
+// lib/zlib: descomprimir lo que comprime el zlib de Python (tests/lib/zlib, lo arma
+// generar.py): bloques guardados, fijos y dinámicos, varios bloques, gzip y DEFLATE
+// crudo. Y errores con datos dañados.
+use zlib
+
+fn abrir(nombre: string, b: []u8) ![]u8 =
+    if ends_with(nombre, ".gz") { zlib.gunzip(b) } else if ends_with(nombre, ".deflate") { zlib.inflate(b) } else { zlib.decompress(b) }
+
+process probar
+    on start
+= {
+    let casos = lines(try read_file("tests/lib/zlib/esperado.txt")) |> map(l => split(l, " "))
+    let malos = casos |> filter(c => {
+        let b = read_bytes("tests/lib/zlib/" + c[0]) else []
+        match abrir(c[0], b) {
+            ok(out) => "{len(out)} {zlib.crc32(out)}" != "{c[1]} {c[2]}"
+            error(e) => true
+        }
+    }) |> map(c => c[0])
+    print(len(casos), "casos; distintos:", malos)
+    let t = try read_bytes("tests/lib/zlib/texto_9.z")
+    print(len(t), "->", len(try zlib.decompress(t)))
+    print(zlib.adler32(bytes("Wikipedia")), zlib.crc32(bytes("The quick brown fox jumps over the lazy dog")))
+    let errores = [
+        t[:len(t) - 3],
+        t[:40],
+        [u8(1), u8(2), u8(3), u8(4), u8(5), u8(6)],
+        t with [len(t) - 1: u8(0)],
+        t with [30: u8(255), 31: u8(255), 32: u8(255)],
+        [u8(120), u8(156), u8(7), u8(0), u8(0), u8(0), u8(0), u8(1)],
+    ]
+    print(errores |> map(b => match zlib.decompress(b) { ok(_) => "¿bien?", error(e) => e }))
+    print(match zlib.gunzip(t) { ok(_) => "?", error(e) => e })
+    print(match zlib.inflate([u8(99), u8(0)]) { ok(_) => "?", error(e) => e })
+}
+
+init { start probar }

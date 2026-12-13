@@ -1,0 +1,73 @@
+// lib/collide: contactos entre esferas, cajas y cápsulas, rayos, mallas con BVH y
+// pares que se tocan. Los valores salen de cuentas a mano (comentadas).
+use collide
+use geom
+use three
+
+fn r(x: float) string = fixed(x, 3)
+fn p(x: float, y: float, z: float) three.V3 = three.V3(x, y, z)
+fn v(a: three.V3) string = "({r(a.x)}, {r(a.y)}, {r(a.z)})"
+fn c(cs: []collide.Contact) string = if len(cs) == 0 { "nada" } else { join(cs |> map(k => "{v(k.point)} n{v(k.normal)} d{r(k.depth)}"), " | ") }
+fn h(x: collide.Hit) string = if x.hit { "t{r(x.t)} {v(x.point)} n{v(x.normal)}" } else { "no" }
+
+process probar
+    on start
+= {
+
+    let bola = collide.sphere(1.0, p(0.0, 0.0, 0.0))
+    // dos esferas de radio 1 a 1.5: se meten 0.5
+    print("esferas", c(collide.contacts(bola, collide.sphere(1.0, p(1.5, 0.0, 0.0)))))
+    print("lejos", c(collide.contacts(bola, collide.sphere(1.0, p(2.5, 0.0, 0.0)))))
+    let caja = collide.cube(p(1.0, 1.0, 1.0), p(0.0, 0.0, 0.0), geom.no_rotation)
+    // una esfera de radio 0.5 con el centro a 1.25 sobre la cara de arriba
+    print("caja-esfera", c(collide.contacts(caja, collide.sphere(0.5, p(0.0, 1.25, 0.0)))))
+    print("esfera-caja", c(collide.contacts(collide.sphere(0.5, p(0.0, 1.25, 0.0)), caja)))
+    print("centro dentro", c(collide.contacts(caja, collide.sphere(0.5, p(0.0, 0.9, 0.0)))))
+    // una caja de 1×1×1 apoyada sobre otra de 2×2×2, metida 0.1: cuatro esquinas
+    let encima = collide.cube(p(0.5, 0.5, 0.5), p(0.0, 1.4, 0.0), geom.no_rotation)
+    print("cajas", c(collide.contacts(caja, encima)))
+    // girada 45° alrededor de y: siguen siendo cuatro puntos, más afuera en x y z
+    let girada = collide.cube(p(0.5, 0.5, 0.5), p(0.0, 1.4, 0.0), geom.axis_angle(geom.up, PI / 4.0))
+    print("girada", len(collide.contacts(caja, girada)), c(collide.contacts(caja, girada)[:1]))
+    // una caja de canto (girada 45° en z) sobre la cara: un borde, dos puntos
+    let canto = collide.cube(p(0.5, 0.5, 0.5), p(0.0, 1.6, 0.0), geom.axis_angle(geom.forward, PI / 4.0))
+    print("canto", c(collide.contacts(caja, canto)))
+    print("separadas", c(collide.contacts(caja, collide.cube(p(0.5, 0.5, 0.5), p(0.0, 1.6, 0.0), geom.no_rotation))))
+    // cápsula de pie (radio 0.5, alto 2) cayendo sobre la caja
+    let cap = collide.capsule(0.5, 2.0, p(0.3, 1.9, 0.0))
+    print("caja-cápsula", c(collide.contacts(caja, cap)))
+    print("cápsulas", c(collide.contacts(cap, collide.Solid(collide.Capsule(0.5, 1.0), p(1.0, 2.0, 0.0), geom.axis_angle(geom.forward, PI / 2.0)))))
+    print("esfera-cápsula", c(collide.contacts(collide.sphere(0.5, p(0.3, 3.5, 0.0)), cap)))
+    print("límites", v(collide.bounds(girada).hi), v(collide.bounds(cap).lo))
+    // rayos
+    let rayo = collide.Ray(p(-5.0, 0.0, 0.0), p(1.0, 0.0, 0.0), 100.0)
+    print("rayo-esfera", h(collide.raycast(rayo, bola)))
+    print("rayo-caja", h(collide.raycast(rayo, girada)), h(collide.raycast(collide.Ray(p(-5.0, 1.4, 0.0), p(1.0, 0.0, 0.0), 100.0), girada)))
+    print("rayo-cápsula", h(collide.raycast(collide.Ray(p(0.3, 10.0, 0.0), p(0.0, -1.0, 0.0), 100.0), cap)), h(collide.raycast(collide.Ray(p(-5.0, 1.9, 0.0), p(1.0, 0.0, 0.0), 100.0), cap)))
+    print("corto", h(collide.raycast(collide.Ray(p(-5.0, 0.0, 0.0), p(1.0, 0.0, 0.0), 3.0), bola)))
+    print("desde dentro", h(collide.raycast(collide.Ray(p(0.0, 0.0, 0.0), p(1.0, 0.0, 0.0), 3.0), caja)))
+    // un piso de 20×20 hecho de 2×(10×10) triángulos a y = 0
+    let n = 10
+    let puntos = range((n + 1) * (n + 1)) |> map(k => p(float(k % (n + 1)) * 2.0 - 10.0, 0.0, float(k / (n + 1)) * 2.0 - 10.0))
+    let indices = fold(range(n * n), [], (acc, k) => {
+        let i = k % n + (k / n) * (n + 1)
+        acc + [i, i + n + 1, i + 1, i + 1, i + n + 1, i + n + 2]
+    })
+    let piso = collide.mesh_of(puntos, indices)
+    print("malla", len(piso.tris), len(piso.nodes), v(collide.mesh_bounds(piso).lo), v(collide.mesh_bounds(piso).hi))
+    print("cerca", len(collide.triangles_near(piso, geom.box_around(p(1.0, 0.0, 1.0), p(0.5, 0.5, 0.5)))))
+    print("rayo-malla", h(collide.raycast_mesh(collide.Ray(p(3.3, 5.0, -2.7), p(0.0, -1.0, 0.0), 100.0), piso)))
+    print("rayo oblicuo", h(collide.raycast_mesh(collide.ray(p(0.0, 4.0, 0.0), p(4.0, -4.0, 4.0)), piso)))
+    print("fuera", h(collide.raycast_mesh(collide.Ray(p(30.0, 5.0, 0.0), p(0.0, -1.0, 0.0), 100.0), piso)))
+    let sobre = collide.mesh_contacts(piso, collide.sphere(0.5, p(1.0, 0.4, 1.0)))
+    print("esfera-malla", len(sobre), c(sobre[:1]))
+    let cajas = collide.mesh_contacts(piso, collide.cube(p(0.5, 0.5, 0.5), p(1.0, 0.4, 1.0), geom.no_rotation))
+    print("caja-malla", len(cajas), r(cajas |> map(k => k.depth) |> max), v(cajas[0].normal))
+    print("cápsula-malla", c(collide.mesh_contacts(piso, collide.capsule(0.5, 2.0, p(1.0, 0.9, 1.0)))[:1]))
+    // pares entre muchas cajas: una fila de cajas que se tocan de a dos
+    let fila = range(10) |> map(k => geom.box_around(p(float(k) * 1.5, 0.0, 0.0), p(1.0, 1.0, 1.0)))
+    print("pares", collide.pairs(fila))
+    print("segmentos", collide.closest_segments(p(0.0, 0.0, 0.0), p(2.0, 0.0, 0.0), p(1.0, 1.0, -1.0), p(1.0, 1.0, 1.0)))
+}
+
+init { start probar }

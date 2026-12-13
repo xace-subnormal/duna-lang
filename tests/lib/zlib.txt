@@ -1,0 +1,6 @@
+27 casos; distintos: []
+2114 -> 18932
+300286872 1095738169
+["zlib: the Adler-32 checksum is missing", "zlib: the data is cut (code lengths)", "zlib: the header is not zlib", "zlib: the Adler-32 checksum does not match (damaged data)", "zlib: invalid Huffman code (damaged data)", "zlib: invalid block type 3"]
+zlib: not a gzip file
+zlib: the data is cut (no end-of-block)
