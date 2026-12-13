@@ -12,7 +12,8 @@
 // anclas ^ $ \b \B, cuantificadores * + ? {n} {n,} {n,m} (perezosos con ? detrás:
 // *? +? ?? {n,m}?), alternativas a|b, grupos (...) que capturan, (?:...) que no, y
 // (?<nombre>...) con nombre. Escapes: \n \t \r \f \v \0 \xHH \u{HHHH} y cualquier
-// signo con \ delante (\. \* \( \\ ...).
+// signo con \ delante (\. \* \( \\ ...). Sin distinguir mayúsculas: (?i) al
+// principio del patrón vale para todo, y (?i:...) para una parte.
 //
 // Las posiciones cuentan caracteres, como s[a:b]. \w es [A-Za-z0-9_] más las letras
 // fuera de ASCII (las que tienen mayúscula y minúscula: ñ, é, ж, ω...).
@@ -50,7 +51,10 @@ type Match {
 // Compila un patrón; el error dice qué falta y en qué carácter
 fn compile(pattern: string) !Regex = {
     let cs = chars(pattern) |> map(c => code(c))
-    let (n, st) = try parse_alt(cs, St(0, 0, [:]))
+    // (?i) al principio: todo el patrón sin distinguir mayúsculas
+    let global = len(cs) >= 4 and cs[0] == 40 and cs[1] == 63 and cs[2] == 105 and cs[3] == 41
+    let (n0, st) = try parse_alt(cs, St(if global { 4 } else { 0 }, 0, [:]))
+    let n = if global { Fold([n0]) } else { n0 }
     if st.pos < len(cs) {
         error("regex: ')' sin abrir en la posición {st.pos} de \"{pattern}\"")
     } else {
@@ -146,6 +150,7 @@ private type Node {
     Alt(xs: []Node)
     Rep(x: []Node, min: int, max: int, greedy: bool)   // max -1: sin límite
     Group(n: int, x: []Node)                           // n 0: no captura
+    Fold(x: []Node)                                    // (?i:...): sin distinguir mayúsculas
 }
 
 // El estado del lector: dónde va, cuántos grupos abrió y sus nombres
@@ -280,8 +285,14 @@ private fn grupo(cs: []int, st: St) !(Node, St) =
                 let st2 = try cerrar(cs, st1, st.pos - 1)
                 (Group(n, [x]), st2)
             }
+        } else if c == 105 and en(cs, st.pos + 2) == 58 {
+            let (x, st1) = try parse_alt(cs, st with { pos: st.pos + 3 })
+            let st2 = try cerrar(cs, st1, st.pos - 1)
+            (Fold([x]), st2)
+        } else if c == 105 and en(cs, st.pos + 2) == 41 {
+            error("regex: (?i) va al principio del patrón (posición {st.pos - 1}); para una parte, (?i:...)")
         } else {
-            error("regex: no conozco (?{if c < 0 { "" } else { char(c) }} en la posición {st.pos - 1} (sí (?: y (?<nombre>)")
+            error("regex: no conozco (?{if c < 0 { "" } else { char(c) }} en la posición {st.pos - 1} (sí (?:, (?<nombre>, (?i) y (?i:)")
         }
     } else {
         let n = st.groups + 1
@@ -381,7 +392,8 @@ private fn un_elemento(cs: []int, i: int) !([](int, int), int) =
 
 // op: qué hace; a, b: sus argumentos (el carácter, los destinos de Split, la
 // posición de Save, la clase de ancla); set y neg: la clase de caracteres
-private type Inst { op: int, a: int, b: int, set: [](int, int), neg: bool }
+// ci: una clase que no distingue mayúsculas (prueba también las otras formas del carácter)
+private type Inst { op: int, a: int, b: int, set: [](int, int), neg: bool, ci: bool }
 
 private const op_char = 0
 private const op_any = 1
@@ -392,7 +404,7 @@ private const op_save = 5
 private const op_anchor = 6
 private const op_match = 7
 
-private fn inst(op: int, a: int) Inst = Inst(op, a, 0, [], false)
+private fn inst(op: int, a: int) Inst = Inst(op, a, 0, [], false, false)
 
 private fn consume(op: int) bool = op <= op_set
 
@@ -400,8 +412,14 @@ private fn consume(op: int) bool = op <= op_set
 private fn gen(n: Node, pc: int) []Inst = match n {
     Lit(c) => [inst(op_char, c)]
     Dot => [inst(op_any, 0)]
-    Set(items, neg) => [Inst(op_set, 0, 0, items, neg)]
+    Set(items, neg) => [Inst(op_set, 0, 0, items, neg, false)]
     Anchor(k) => [inst(op_anchor, k)]
+    // Las mismas instrucciones (los saltos no cambian); un carácter pasa a ser la clase
+    // de sus formas, y una clase prueba también las otras formas
+    Fold(x) => {
+        let xs: []Inst = gen(x[0], pc) |> map(i => plegar(i))   // si no, es un flujo (docs/friccion.md, 16)
+        xs
+    }
     Cat(xs) => gen_cat(xs, pc, [])
     Alt(xs) => gen_alt(xs, pc)
     Group(g, x) => if g == 0 { gen(x[0], pc) } else {
@@ -419,7 +437,7 @@ private fn gen_alt(xs: []Node, pc: int) []Inst =
     if len(xs) == 1 { gen(xs[0], pc) } else {
         let a = gen(xs[0], pc + 1)
         let resto = gen_alt(xs[1:], pc + 2 + len(a))
-        [Inst(op_split, pc + 1, pc + 2 + len(a), [], false)] + a + [inst(op_jmp, pc + 2 + len(a) + len(resto))] + resto
+        [Inst(op_split, pc + 1, pc + 2 + len(a), [], false, false)] + a + [inst(op_jmp, pc + 2 + len(a) + len(resto))] + resto
     }
 
 // x{lo,hi}: lo copias de x, y después x* o (hi - lo) copias de x?
@@ -442,7 +460,7 @@ private fn gen_rep(x: Node, lo: int, hi: int, greedy: bool, pc: int, acc: []Inst
     }
 
 private fn opcion(seguir: int, saltar: int, greedy: bool) Inst =
-    if greedy { Inst(op_split, seguir, saltar, [], false) } else { Inst(op_split, saltar, seguir, [], false) }
+    if greedy { Inst(op_split, seguir, saltar, [], false, false) } else { Inst(op_split, saltar, seguir, [], false, false) }
 
 // ---- cierres
 
@@ -494,8 +512,21 @@ private fn en_rango(r: (int, int), c: int) bool =
 
 private fn acepta(i: Inst, c: int) bool =
     if i.op == op_char { c == i.a } else if i.op == op_any { c != 10 } else {
-        (i.set |> filter(r => en_rango(r, c)) |> count > 0) != i.neg
+        let directo = i.set |> filter(r => en_rango(r, c)) |> count > 0
+        let alguna = directo or (i.ci and formas(c) |> filter(f => i.set |> filter(r => en_rango(r, f)) |> count > 0) |> count > 0)
+        alguna != i.neg
     }
+
+private fn plegar(i: Inst) Inst =
+    if i.op == op_char { Inst(op_set, 0, 0, formas(i.a) |> map(f => (f, f)), false, false) } else if i.op == op_set { i with { ci: true } } else { i }
+
+// El carácter y sus formas en mayúscula y minúscula (las de un solo carácter: la
+// mayúscula de ß es "SS", que no cuenta)
+private fn formas(c: int) []int = {
+    let s = char(c)
+    let otras = [lower(s), upper(s)] |> filter(x => len(chars(x)) == 1) |> map(x => code(x)) |> filter(x => x != c)
+    [c] + unique(otras)
+}
 
 private fn ancla_ok(t: Texto, k: int, p: int) bool = {
     let n = len(t.cs)

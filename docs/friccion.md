@@ -326,7 +326,9 @@ lo sigue `=>`.
   usar otro módulo para algo tan básico, y el mensaje de error no lo sugiere.
 - `b == range(n) |> map(f)` da «no se puede comparar []u8 con flujo de u8»: el
   resultado de una tubería todavía no es un slice. Hay que guardarlo antes en un
-  `let x: []u8 = ...`.
+  `let x: []u8 = ...`. Pasa lo mismo cuando un brazo de `match` devuelve
+  `xs |> map(f)` y otro devuelve un slice («los casos del match producen tipos
+  distintos: []Inst y flujo de Inst», en el `(?i:...)` de `lib/regex.duna`).
 - Una `fn` no puede llamar a `connect_stream` (es un efecto), así que un ayudante
   para «conectar y armar el `Dial`» no se puede escribir: el `connect_stream` se
   repite en cada proceso que conecta (`tests/websocket_cliente.duna`).

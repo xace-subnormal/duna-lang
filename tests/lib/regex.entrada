@@ -47,3 +47,10 @@ a|b|c	xcba
 [A-Z][a-z]+	Hola Mundo ADIOS Ok
 (\w+)@(\w+)\.com	ana@duna.com, beto@x.com
 \d{3,}	1 12 123 1234
+(?i)hola	Hola HOLA hOlA hola holA
+(?i)[a-c]+	xABCabcX
+(?i)[^a]+	bAaBc
+(?i)ñandú	ÑANDÚ y Ñandú
+a(?i:b)c	abc aBc ABC abC
+(?i)straße	STRASSE straße STRAßE
+(?i)(\w+)@X\.COM	ana@x.com BETO@X.COM

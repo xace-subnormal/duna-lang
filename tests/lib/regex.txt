@@ -47,6 +47,13 @@ a|b|c | matches false | find 1-2 [] | all 1-2 2-3 3-4 | "x<c><b><a>"
 [A-Z][a-z]+ | matches false | find 0-4 [] | all 0-4 5-10 17-19 | "<Hola> <Mundo> ADIOS <Ok>"
 (\w+)@(\w+)\.com | matches false | find 0-12 ["ana", "duna"] | all 0-12 14-24 | "<ana@duna.com>, <beto@x.com>"
 \d{3,} | matches false | find 5-8 [] | all 5-8 9-13 | "1 12 <123> <1234>"
+(?i)hola | matches false | find 0-4 [] | all 0-4 5-9 10-14 15-19 20-24 | "<Hola> <HOLA> <hOlA> <hola> <holA>"
+(?i)[a-c]+ | matches false | find 1-7 [] | all 1-7 | "x<ABCabc>X"
+(?i)[^a]+ | matches false | find 0-1 [] | all 0-1 3-5 | "<b>Aa<Bc>"
+(?i)ñandú | matches false | find 0-5 [] | all 0-5 8-13 | "<ÑANDÚ> y <Ñandú>"
+a(?i:b)c | matches false | find 0-3 [] | all 0-3 4-7 | "<abc> <aBc> ABC abC"
+(?i)straße | matches false | find 8-14 [] | all 8-14 15-21 | "STRASSE <straße> <STRAßE>"
+(?i)(\w+)@X\.COM | matches false | find 0-9 ["ana"] | all 0-9 10-20 | "<ana@x.com> <BETO@X.COM>"
 -- errores
 regex: falta ')' para el '(' de la posición 0
 regex: ')' sin abrir en la posición 2 de "ab)"
@@ -58,12 +65,13 @@ regex: el rango z-a está al revés
 regex: falta ']' para el '[' de la posición 0
 regex: '\' al final del patrón
 regex: no conozco el escape \q (posición 0)
-regex: no conozco (?x en la posición 0 (sí (?: y (?<nombre>)
+regex: no conozco (?x en la posición 0 (sí (?:, (?<nombre>, (?i) y (?i:)
 regex: el grupo 'n' está dos veces
 regex: una repetición puede llegar a 1000
 regex: \x lleva dos dígitos hexadecimales (posición 0)
 regex: no se puede repetir una ancla (posición 1)
 regex: el nombre del grupo en la posición 0 no se cierra con >
+regex: (?i) va al principio del patrón (posición 1); para una parte, (?i:...)
 -- reemplazos
 del 12/12/2026 al 05/01/2027
 12.12.2026 (2026-12-12) $5  $x

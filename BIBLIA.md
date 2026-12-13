@@ -897,9 +897,18 @@ que no participó tiene `""` y `(-1, -1)`.
 `{n,m}` (hasta 1000), perezosos con `?` detrás; `a|b`; grupos `(...)`, `(?:...)`,
 `(?<nombre>...)` o `(?P<nombre>...)`; escapes `\n \t \r \f \v \0 \xHH \u{HHHH}` y
 cualquier signo con `\` delante. `\w` son `[A-Za-z0-9_]` y las letras fuera de ASCII
-que tienen mayúscula y minúscula (`ñ`, `é`, `ж`); `\d` y `\s`, solo ASCII. No hay
-retroreferencias (`\1`), miradas adelante o atrás (`(?=...)`) ni banderas (`(?i)`):
-no se pueden hacer en tiempo lineal, o todavía no están.
+que tienen mayúscula y minúscula (`ñ`, `é`, `ж`); `\d` y `\s`, solo ASCII.
+
+**Sin distinguir mayúsculas:** `(?i)` al principio del patrón vale para todo
+(`(?i)hola` encuentra `Hola` y `HOLA`), y `(?i:...)` para una parte (`a(?i:b)c`
+encuentra `aBc` pero no `ABC`). Un `(?i)` en otro lugar es un error (como en Python
+desde la 3.11). Cada carácter coincide con sus formas de `lower` y `upper` de un solo
+carácter: `(?i)ñandú` encuentra `ÑANDÚ`, y una clase también (`(?i)[^a]` no acepta
+`A`); `ß` no coincide con `SS` ni `k` con el signo Kelvin `K`, que Python sí
+acepta. Las otras banderas (`m`, `s`, `x`) no están.
+
+No hay retroreferencias (`\1`) ni miradas adelante o atrás (`(?=...)`): no se
+pueden hacer en tiempo lineal.
 
 Por dentro es una máquina de Pike, como RE2: el patrón se compila a instrucciones
 (un carácter, una clase, `Split`, `Jmp`, `Save`, una ancla, `Match`), el cierre de

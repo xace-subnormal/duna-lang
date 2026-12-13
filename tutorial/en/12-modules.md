@@ -73,7 +73,8 @@ from 12/12/2026 to 05/01/2027
 `matches` asks for the whole text to match; `find` gives the first match
 (`!regex.Match`, with its position and groups) and `find_all`, all of them. It never
 backtracks: the time grows in line with the length of the text, whatever the
-pattern.
+pattern. To ignore case, start the pattern with `(?i)`: `(?i)hello` finds `Hello`
+and `HELLO`.
 
 ### Redis: replies as events
 

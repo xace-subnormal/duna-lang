@@ -72,7 +72,9 @@ del 12/12/2026 al 05/01/2027
 
 `matches` pide que coincida el texto entero; `find` da la primera coincidencia
 (`!regex.Match`, con su posición y sus grupos) y `find_all`, todas. No retrocede:
-el tiempo crece en línea con el largo del texto, sin importar el patrón.
+el tiempo crece en línea con el largo del texto, sin importar el patrón. Para no
+distinguir mayúsculas, el patrón empieza con `(?i)`: `(?i)hola` encuentra `Hola` y
+`HOLA`.
 
 ### Redis: respuestas como eventos
 

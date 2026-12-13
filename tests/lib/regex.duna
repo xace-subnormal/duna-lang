@@ -38,7 +38,7 @@ process errores
 = {
     print("-- errores")
     // Con textos crudos: en "..." las llaves interpolan y \\ es una sola barra
-    let malos = [`(ab`, `ab)`, `a**`, `*a`, `a{3,1}`, `[abc`, `[z-a]`, `[]`, `a\`, `\q`, `(?x)`, `(?<n>a)(?<n>b)`, `a{2000}`, `\xZZ`, `^*`, `(?<sinfin`]
+    let malos = [`(ab`, `ab)`, `a**`, `*a`, `a{3,1}`, `[abc`, `[z-a]`, `[]`, `a\`, `\q`, `(?x)`, `(?<n>a)(?<n>b)`, `a{2000}`, `\xZZ`, `^*`, `(?<sinfin`, `x(?i)y`]
     print(join(malos |> map(error_de), "\n"))
 
     print("-- reemplazos")
