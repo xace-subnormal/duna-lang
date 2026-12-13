@@ -1,0 +1,12 @@
+estereo 2 44100 12000 3 24000 2552705 172676559 [422, 1405, 2250, 295] [-4396, -2092, -1465]
+  codifica igual: true
+mono 1 48000 10317 3 10317 2449543 74594517 [868, 873, 1745, -254] [12331, 8790, 3870]
+  codifica igual: true
+corto 1 22050 13 1 13 283410 291202 [5120, -3896, 1337, 7913] [30578, 30401, 30423]
+  codifica igual: true
+frames 1 y 2: 5197 true
+no falló: 77 muestras | qoa: frames 2 to 4 are not in the file (it has 3)
+qoa: not a QOA file
+qoa: the file is cut (frame 1)
+música en bucle 0 24000 1 1 2 false
+música una vez 0 0 true true false

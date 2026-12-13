@@ -9,7 +9,7 @@
 //         on changed(Frame)
 //         read Frame
 //         update Mundo
-//     = physics.step(Mundo, Frame.dt)
+//     = { Mundo = physics.step(Mundo, Frame.dt) }
 //
 // Bodies are kept by their position in World.bodies (add_body says which one it
 // got). A body with mass 0 does not move (a wall); a kinematic one moves with the
@@ -325,7 +325,7 @@ fn raycast(w: World, r: collide.Ray) WorldHit = {
 // A character is a capsule that the game moves: it does not spin and does not
 // bounce. move_character tries to move it vel * dt and stops it against the level
 // and the bodies that do not move by themselves; it climbs slopes up to max_slope
-// radians and steps up to step meters.
+// radians and low steps (up to about half the radius).
 type Character { pos: three.V3, vel: three.V3, on_ground: bool, ground: three.V3 }
 
 fn character(pos: three.V3) Character = Character(pos, geom.zero, false, geom.up)

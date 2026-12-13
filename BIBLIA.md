@@ -1096,6 +1096,161 @@ let f = try time.parse_iso("2026-12-07T10:05:30+02:00")   // queda en UTC: 08:05
 Las zonas horarias con nombre (`America/Santiago`) y la hora del reloj (`Now`)
 no son parte del módulo.
 
+### zlib y png
+
+`use zlib` descomprime DEFLATE en Duna puro: `zlib.inflate(b)` (DEFLATE crudo),
+`zlib.decompress(b)` (el formato zlib, con su Adler-32) y `zlib.gunzip(b)` (un
+`.gz`, con su CRC-32 y su largo). Devuelven `![]u8`; los errores dicen qué falló
+(`zlib: ...`). También están `zlib.adler32(b)` y `zlib.crc32(b)`. Lee en dos pasadas:
+la primera revisa todo y arma las tablas de Huffman de cada bloque, la segunda
+escribe la salida con `out + [x]` en una recursión de cola, que crece en su lugar.
+16 MB comprimidos se leen en ~0,3 s. Las pruebas (`tests/lib/zlib/`) comprimen con
+el zlib de Python: bloques guardados, fijos, dinámicos, gzip y datos dañados.
+
+`use png` es el paquete [png](#png) dentro de la biblioteca estándar, sin C: usa
+`zlib` para descomprimir. La misma interfaz (`png.decode`, `png.info`...).
+
+### geom
+
+Matemática 3D para juegos, sobre los `V3` de `three` (que se suman, restan y
+multiplican por un número con `+`, `-` y `*`). Las coordenadas son las de `three` y
+`sandstorm`: x a la derecha, y arriba, z adelante (mano izquierda). Un ángulo
+positivo gira como el `yaw` de una `Camera`: alrededor de y, de +z hacia +x.
+
+| Qué | Funciones |
+|---|---|
+| vectores | `zero`, `one`, `up`, `right`, `forward`; `len2`, `dist`, `dist2`, `scale3` (componente a componente), `min3`, `max3`, `abs3`, `clamp3`, `normalize_or_zero`, `project`, `reject`, `reflect`, `perpendicular`, `largest` |
+| giros: `Quat { x, y, z, w }` | `no_rotation`, `axis_angle(eje, ángulo)`, `euler(yaw, pitch, roll)`, `quat_mul`, `inverse_rotation`, `rotate(q, v)`, `quat_right/up/forward`, `slerp`, `rotation_between(a, b)`, `look_rotation(adelante, arriba)`, `rotation_angle`, `yaw_of`, `pitch_of` |
+| bases (3 × 3): `Basis { x, y, z }` | `quat_basis`, `mat3_quat`, `basis_apply`, `basis_mul`, `basis_transpose` |
+| matrices 4 × 4: `Mat4` (por columnas) | `identity`, `mat_mul`, `transform_point`, `transform_dir`, `translation`, `scaling`, `rotation`, `transpose`, `inverse`, `perspective(fov_y, aspecto, cerca, lejos)`, `orthographic`, `view(pos, giro)`, `look_at`, `camera_matrix(Camera, aspecto, cerca, lejos)`, `values(m)` (los 16 `f32` para un sombreador) |
+| `Transform { pos, rot, scale }` | `no_transform`, `at(pos)`, `matrix(t)`, `apply`, `apply_dir`, `unapply`, `combine(padre, hijo)`, `lerp_transform`, `decompose(m)` |
+| cajas: `Aabb { lo, hi }` | `empty_box`, `box_around(centro, medio)`, `box_center`, `box_half`, `box_size`, `box_union`, `box_add`, `box_grow`, `box_of_points`, `box_overlaps`, `box_contains`, `box_transform(b, m)` |
+
+`camera_matrix` da lo mismo que `sandstorm.camera_matrix`, así que se pueden mezclar.
+
+### gltf
+
+Modelos 3D en glTF 2.0, el formato que exporta Blender: `.glb` (un solo archivo
+binario) o `.gltf` (JSON, con archivos al lado). Leer archivos es un efecto, así que
+el proceso lee y `gltf` hace el resto:
+
+```
+use gltf
+use path
+
+let src = try read_bytes("modelos/pato.glb")
+let otros = gltf.files(src) |> map(f => (f, read_bytes(path.join("modelos", f)) else []))
+let modelo = try gltf.decode(src, otros)
+```
+
+Un `gltf.Model` tiene `meshes` (un `Mesh` de sandstorm por primitiva, con 12 valores
+por vértice: posición, normal, `u v` y color RGBA), `parts` (qué malla con qué
+material), `materials` (color, textura, emisión, metálico y rugosidad, transparencia
+`alpha` 0 opaco / 1 recorte / 2 mezcla, `double_sided`, `unlit`), `images` (los bytes
+PNG o JPEG, sin decodificar), `nodes` (la jerarquía, cada uno con su
+`geom.Transform`) y `animations` (de los nodos: posición, giro y escala, con
+interpolación lineal, escalonada o cúbica). Lee accesores con `byteStride`,
+normalizados y `sparse`, triángulos, tiras y abanicos, datos en `data:` (base64) y
+archivos con espacios en el nombre. Si falta la normal, calcula la de cada cara.
+Las pieles (esqueletos) y los morph targets todavía no.
+
+glTF es de mano derecha: al leerlo se refleja el eje x (como hace Unity), y un
+modelo que mira hacia +z en Blender mira hacia +z en Duna.
+
+Para animar y dibujar: `gltf.pose(m, animación, t)` da las transformaciones locales
+en el instante `t` (`rest_pose(m)` sin animar, `blend_poses(a, b, k)` mezcla dos);
+`gltf.world(m, locales, lugar)` las lleva al mundo (`[]geom.Mat4`, una por nodo).
+`gltf.shader()` es un sombreador para sandstorm, `gltf.gpu_textures(m, imágenes)`
+las texturas (las imágenes decodificadas con `png`) y `gltf.draws(m, mundos, slots,
+cámara, luz)` los trazos, donde `gltf.Slots { first_mesh, first_texture, shader }`
+dice en qué posición de `Gpu` quedaron. `node_named`, `animation_named`,
+`material_of` y `bounds` ayudan a buscar. 100 000 vértices se leen en ~12 ms.
+
+### collide
+
+Colisiones puras. Un `collide.Solid` es una forma (`Sphere(r)`, `Cube(medio)`,
+`Capsule(r, medio)`) en un lugar y con un giro: `collide.sphere(r, pos)`,
+`collide.cube(medio, pos, giro)`, `collide.capsule(r, alto, pos)` (vertical).
+
+| Función | Resultado |
+|---|---|
+| `contacts(a, b)` | `[]Contact { point, normal, depth }`: la normal va de `a` hacia `b`; mover `b` `depth` metros por ella los separa. Cajas contra cajas con el teorema de los ejes separadores (15 ejes) y recorte de caras |
+| `overlaps(a, b)` | si se tocan |
+| `raycast(rayo, s)` | `Hit { hit, t, point, normal }`; `collide.ray(desde, hasta)` arma el rayo |
+| `mesh_of(puntos, índices)`, `mesh_of_gpu(Mesh, Mat4)` | una malla de triángulos para un nivel (`TriMesh`, con un BVH) |
+| `raycast_mesh(rayo, m)`, `mesh_contacts(m, s)`, `triangles_near(m, caja)` | rayos y contactos contra la malla |
+| `pairs(cajas)` | los pares de cajas que se tocan entre muchas (barrido y poda) |
+| `closest_on_segment`, `closest_segments`, `closest_on_triangle` | puntos más cercanos |
+
+### physics
+
+Cuerpos rígidos. Un `physics.World` tiene cuerpos (sólidos de `collide`) y un nivel
+(una `TriMesh` que no se mueve); `physics.step(mundo, dt)` da el mundo `dt` segundos
+después, con gravedad, choques, fricción y rebotes.
+
+```
+use three
+use collide
+use physics
+
+arena Juego {
+    data Mundo: physics.World = physics.world(three.V3(0.0, -9.8, 0.0))
+}
+
+process simular
+    on changed(Frame)
+    read Frame
+    update Mundo
+= { Mundo = physics.step(Mundo, Frame.dt) }
+```
+
+Los cuerpos se agregan con `add_body` y quedan en `World.bodies` por posición:
+`physics.dynamic(sólido, masa)` (`bounce` 0,1 y `friction` 0,5 por omisión),
+`static_body` (una pared), `kinematic` (se mueve con la `vel` que le da el juego y
+empuja sin ser empujado: un ascensor) y `sensor` (no empuja: solo avisa qué lo
+toca). Los de un mismo `group` (distinto de 0) se atraviesan. Un cuerpo quieto por
+medio segundo se duerme (`asleep`) hasta que algo lo toca. `push(mundo, i,
+impulso, punto)` lo empuja; `World.touches` y `touches_of(mundo, i)` dicen qué se
+tocó en el último paso (`b = -1` es el nivel); `raycast(mundo, rayo)` da el primer
+cuerpo o el nivel que toca un rayo (`WorldHit`, sin los sensores).
+
+Cada paso se parte en subpasos de 1/120 s, y los contactos se resuelven con impulsos
+secuenciales (como Box2D): `World.iterations` pasadas (10). Una pila de 5 cajas queda
+quieta; 200 cuerpos sobre un piso toman ~3 ms por paso.
+
+Para el jugador está `physics.move_character(mundo, c, radio, alto, dt,
+pendiente_máxima)`: una cápsula que camina con la `vel` que pide el juego (le suma la
+gravedad), sube rampas hasta esa pendiente y escalones bajos, se desliza por las
+paredes y no gira ni rebota (`Character { pos, vel, on_ground, ground }`).
+
+### wav, qoa y audio
+
+Sonido para juegos, en Duna puro. Los tres dan o usan un `AudioClip { samples:
+[]f32, channels: int, rate: int }` (muestras de -1 a 1, intercaladas), el tipo de
+[El mezclador](#el-mezclador).
+
+- **`use wav`**: `wav.decode(b)` lee PCM de 8, 16, 24 y 32 bits y reales de 32 bits
+  (también `WAVE_FORMAT_EXTENSIBLE`; con más de 2 canales se queda con los dos
+  primeros); `wav.encode(clip)` escribe PCM de 16 bits.
+- **`use qoa`**: [QOA](https://qoaformat.org), audio comprimido a 3,2 bits por
+  muestra con una calidad cercana al original, para música. `qoa.decode(b)` lee el
+  archivo entero (~36 millones de muestras por segundo), `qoa.info(b)` la cabecera
+  y dónde empieza cada frame, `qoa.decode_frames(b, info, primero, cuántos)` un
+  pedazo, y `qoa.encode(clip)` comprime (da los mismos bytes que el `qoaconv` de
+  referencia; unos segundos por minuto de estéreo). Para música que se decodifica
+  mientras suena: `qoa.music(id, bytes)` y `qoa.feed(m, Playing)`, que decodifica
+  la parte siguiente cuando quedan menos de `m.ahead` segundos en la cola (ver el
+  ejemplo de abajo).
+- **`use audio`**: `audio.voice(id, sonido)` arma una `Voice` (y `looping`,
+  `volume`, `panned`, `pitched`), `audio.ended(Playing, id)`, `audio.time_of`,
+  `audio.mono(clip)` y `audio.tone(hz, segundos, volumen)`. Sonido 3D: un
+  `audio.Listener` (`listener_of(cámara, velocidad)`) oye una `audio.Source` (id,
+  sonido, lugar, velocidad, volumen, `near`, `far`), y `audio.hear(oyente, fuente)`
+  da la `Voice`: el volumen baja con la distancia (entero hasta `near`, `near / d`
+  después y nada desde `far`), el balance dice cuánto está a la derecha y el tono
+  cambia si se acercan o se alejan (Doppler). También ayuda con los mandos:
+  `audio.pressed(pad, "a")` y `audio.stick(x, y, zona_muerta)`.
+
 ## Paquetes con C
 
 Paquetes que vienen en el repositorio, en `packages/`, para lo que necesita una
@@ -1222,6 +1377,7 @@ llama a ninguna biblioteca de C ni usa `unsafe`.
 | `Keys: []string` | las teclas apretadas ahora, por posición física (`"w"`, `"space"`, `"shift"`, `"ctrl"`...) | `read Keys` |
 | `Mouse: MouseState` | `{ x, y, dx, dy: float, left, right, middle: bool, wheel: int }`, en píxeles de `Screen` | `read Mouse` |
 | `Touches: []Touch` | los dedos sobre una pantalla táctil: `{ id: int, x, y: float }`, en píxeles de `Screen`; `id` no cambia mientras el dedo sigue apoyado | `read Touches` |
+| `Pads: []Pad` | los mandos conectados: `{ id: int, name: string, left_x, left_y, right_x, right_y, left_trigger, right_trigger: float, buttons: []string }` | `read Pads` |
 
 `window(titulo, ancho, alto)` (en `init` o en un proceso) abre la ventana con ese
 tamaño lógico, escalada al mayor múltiplo entero que entre en el monitor. Con la
@@ -1231,6 +1387,15 @@ para mirar con el ratón (entonces solo valen `dx` y `dy`). Cerrar la ventana
 termina el programa. En una pantalla táctil, el primer dedo también mueve `Mouse`
 (tocar es hacer clic); para varios dedos a la vez, como una palanca y un botón,
 está `Touches` (ver `examples/bastion_gpu`).
+
+Los mandos (de Xbox, PlayStation, Switch y los que SDL conoce) llegan en `Pads`, en
+el orden en que se conectaron. Las palancas van de -1 a 1, con `y` positiva hacia
+arriba, y los gatillos de 0 a 1 (sin zona muerta: `audio.stick(x, y, 0.15)` la
+aplica). `buttons` tiene los nombres de los botones apretados, por posición: `"a"` el
+de abajo, `"b"` el de la derecha, `"x"` el de la izquierda, `"y"` el de arriba, y
+`"back"`, `"guide"`, `"start"`, `"left_stick"`, `"right_stick"`, `"left_shoulder"`,
+`"right_shoulder"`, `"up"`, `"down"`, `"left"` y `"right"` (la cruz).
+`rumble(id, grave, agudo, segundos)` hace vibrar el mando `id` (motores de 0 a 1).
 
 Un proceso que escribe `Screen` en cada `Frame` es todo el bucle de dibujo; el
 runtime muestra `Screen` cuando cambia y espera el próximo cuadro del monitor
@@ -1288,6 +1453,63 @@ process pitar
     read Key
 = if Key == "space" { play_sound(tono(440.0, 0.2)) }
 ```
+
+### El mezclador
+
+Para un juego hay un mezclador que se maneja con datos, como la GPU: el programa
+escribe qué suena y el runtime lo mezcla en estéreo.
+
+| Dato | Contenido | Se escribe |
+|---|---|---|
+| `Sounds: []AudioClip` | `{ samples: []f32, channels: int, rate: int }`: los sonidos cargados (1 o 2 canales, cualquier frecuencia) | pocas veces |
+| `Mixer: Mix` | `{ voices: []Voice, streams: []AudioStream }`: lo que suena ahora | cuando cambia algo |
+| `Playing: []Playback` | `{ id: int, time, remaining: float, ended: bool }`: cómo va cada voz y cada flujo | lo publica el runtime |
+
+```
+Voice       { id: int, sound: int, volume: float, pan: float, pitch: float, loop: bool }
+AudioStream { id: int, part: int, volume: float, pan: float, samples: []f32, channels: int, rate: int }
+```
+
+Cada voz suena el sonido `sound` (su posición en `Sounds`) y se reconoce por su
+`id`: una voz con un id nuevo empieza desde el principio; mientras sigue en `Mixer`
+se le pueden cambiar `volume` (1 normal), `pan` (de -1 izquierda a 1 derecha) y
+`pitch` (1 normal, 2 una octava arriba y más rápido; 0 la detiene); y si sale de
+`Mixer`, se calla. Una voz sin `loop` que terminó queda terminada (`ended` en
+`Playing`) aunque siga en `Mixer`: para volver a sonarla, otro id. Los cambios de
+volumen y balance se reparten en unos milisegundos, para que no hagan clic.
+
+Un flujo (`AudioStream`) es para música larga que se decodifica mientras suena: cada
+vez que el programa le da una `part` mayor que la anterior, esas muestras se ponen
+en la cola; `Playing` dice cuántos segundos quedan (`remaining`) para pedir la
+siguiente a tiempo. `qoa.music` y `qoa.feed` lo hacen:
+
+```
+use audio
+use qoa
+
+arena Juego {
+    data Musica: qoa.Music = ...    // qoa.music(2, bytes) al empezar
+}
+
+process sonar
+    on changed(Frame)
+    read Frame, Playing
+    update Musica
+    write Mixer
+= {
+    Musica = qoa.feed(Musica, Playing)
+    // el viento (Sounds[0]) suena siempre, despacio; la música, por partes
+    Mixer = Mix([audio.looping(audio.volume(audio.voice(1, 0), 0.3))], [Musica.stream])
+}
+```
+
+El runtime copia los sonidos al escribir `Sounds` (los que no cambiaron se
+conservan) y Mixer se aplica después de cada oleada. Un sonido o un flujo con
+`channels` distinto de 1 o 2, o un `rate` fuera de 1000 a 384 000, es un error que
+lo dice. Mientras una voz o un flujo suena, el programa no termina (una voz con
+`loop`, nunca: hay que sacarla de `Mixer`). `play_sound` sigue funcionando al
+lado del mezclador. Sin ventana, `Playing` se publica cada 50 ms mientras algo suena;
+con ventana, en cada cuadro.
 
 ## GPU: sandstorm
 
