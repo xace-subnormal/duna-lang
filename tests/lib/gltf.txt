@@ -1,0 +1,26 @@
+glb 1 2 [0] 2 []
+atributos [3, 3, 2, 4] índices [0, 2, 1, 0, 3, 2]
+vértice 0 1.000 -1.000 0.000 -0.000 0.000 1.000 0.000 1.000 1.000 0.000 0.000 1.000
+vértice 3 1.000 1.000 0.000 -0.000 0.000 1.000 0.000 0.000 1.000 1.000 1.000 0.502
+material rojo geom.V4(x: 1.0, y: 0.5, z: 0.25, w: 1.0) 0 1 0.300 true (0.100, 0.200, 0.300)
+textura [gltf.TextureRef(image: 0, smooth: false)] image/png 12
+nodos [("raiz", -1, [1], []), ("cuadrado", 0, [], [0])]
+raíz (-1.000, 2.000, 3.000) (0.000, -0.707, -0.000, 0.707)
+caja (-1.000, -1.000, 0.000) (1.000, 1.000, 0.000)
+animación [("girar", 1.0, 2), ("suave", 2.0, 1)] 0
+t=0.25 (0.000, -0.195, -0.000, 0.981) (-1.000, 0.000, 0.000)
+t=0.75 (0.000, -0.556, -0.000, 0.831) (-2.000, 0.000, 0.000)
+t=5 (0.000, -0.707, -0.000, 0.707) (-3.000, 0.000, 0.000)
+cúbica (-2.000, 1.000, 0.000) (-0.625, 1.000, 0.000)
+mundo (-1.000, 4.000, 3.000) (-1.000, 4.000, 5.000)
+límites (-1.000, 2.000, 1.000) (-1.000, 6.000, 5.000)
+trazos 1 5 [2, 3] 1 44 0 false
+texturas gpu 2
+archivos ["escena datos.bin"]
+sin archivo: gltf: missing the file 'escena datos.bin' (see gltf.files)
+tira 6 [0, 1, 2, 3, 4, 5]
+normal plana 0.000 -0.000 1.000 disperso (-0.000, 5.000, 5.000)
+matriz (-4.000, 5.000, 6.000) [0, 1] []
+float32 1.0 -3.1415927410125732 1.401298464324817e-45 0.0
+malo: gltf: version '1.0' is not supported (only 2.x)
+malo: gltf: the .glb file is damaged (no JSON chunk)
