@@ -1,5 +1,5 @@
-// lib/hash: crc32, FNV-1a y SHA-256. Los valores esperados son los de Python
-// (zlib.crc32, hashlib.sha256) y los de los vectores de prueba de FNV.
+// lib/hash: crc32, FNV-1a, SHA-1 y SHA-256. Los valores esperados son los de Python
+// (zlib.crc32, hashlib.sha1, hashlib.sha256) y los de los vectores de prueba de FNV.
 use hash
 use hex
 
@@ -17,6 +17,8 @@ process probar
     print([55, 56, 63, 64, 65, 1000] |> map(n => hash.sha256_hex(mil(n))[:16]))
     print(hash.crc32(mil(1000)), hash.crc32(mil(100)), hash.fnv1a32(mil(1000)))
     let partes = hash.crc32_update(hash.crc32_update(4294967295, mil(1000)[:300]), mil(1000)[300:])
+    print(textos |> map(t => hash.sha1_hex_str(t)))
+    print([55, 56, 63, 64, 65, 1000] |> map(n => hash.sha1_hex(mil(n))[:16]), len(hash.sha1_str("x")))
     print(band(bxor(partes, 4294967295), 4294967295) == hash.crc32(mil(1000)), len(hash.sha256_str("x")))
 }
 

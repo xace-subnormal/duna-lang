@@ -1830,8 +1830,11 @@ static struct {
     void *tls;      // la conexión TLS (connect_tls), o NULL
     bool cerrar;    // disconnect: se cierra entre oleadas (las oleadas no cambian la lista)
     bool binario;   // mensajes con el largo delante (ver binario.inc)
+    bool flujo;     // binaria sin largo: los bytes llegan tal cual (listen_stream, connect_stream)
 } clients[MAX_CLIENTS];
 static void leer_binario(int i);
+static sock_t listen_flujo_fd = BAD_SOCK;
+static void aceptar_flujo(void);
 static int nclients;
 static int64_t next_client = 1;
 static int conexiones_publicadas;  // el último valor de Connections
@@ -2017,6 +2020,7 @@ static void *conectar(const char *hp, int64_t hn, int64_t port, int64_t line, in
     clients[nclients].cerrar = false;
     clients[nclients].tls = ssl;
     clients[nclients].binario = false;
+    clients[nclients].flujo = false;
     *id = clients[nclients].id;
     nclients++;
     return NULL;
@@ -2055,6 +2059,7 @@ static void accept_client(void) {
     clients[nclients].cerrar = false;
     clients[nclients].tls = NULL;
     clients[nclients].binario = false;
+    clients[nclients].flujo = false;
     nclients++;
     publicar_conexiones();
 }
@@ -2586,12 +2591,14 @@ static void event_loop(void) {
         for (int64_t i = 0; i < duna_nprocs; i++)
             if (TICK_ACTIVO(i) && arenas_ok(i) && (double)next_tick[i] / 1000.0 < best)
                 best = (double)next_tick[i] / 1000.0;
-        pollfd_t fds[5 + MAX_CLIENTS + HTTP_PUERTOS + HTTP_CONEXIONES];
+        pollfd_t fds[6 + MAX_CLIENTS + HTTP_PUERTOS + HTTP_CONEXIONES];
         int nfds = 0, in_ix = -1, ls_ix = -1, cl0 = 0, vivo_ix = -1;
         if (input_open) fds[in_ix = nfds++] = (pollfd_t){input_fd(), POLLIN, 0};
         if (listen_fd != BAD_SOCK) fds[ls_ix = nfds++] = (pollfd_t){listen_fd, POLLIN, 0};
         int lb_ix = listen_bin_fd != BAD_SOCK ? nfds++ : -1;
         if (lb_ix >= 0) fds[lb_ix] = (pollfd_t){listen_bin_fd, POLLIN, 0};
+        int lf_ix = listen_flujo_fd != BAD_SOCK ? nfds++ : -1;
+        if (lf_ix >= 0) fds[lf_ix] = (pollfd_t){listen_flujo_fd, POLLIN, 0};
         cl0 = nfds;
         for (int i = 0; i < nclients; i++) fds[nfds++] = (pollfd_t){clients[i].fd, POLLIN, 0};
         int http0 = nfds, nhttp = http_preparar(fds + nfds);
@@ -2642,6 +2649,7 @@ static void event_loop(void) {
             if (in_ix >= 0 && fds[in_ix].revents) read_input();
             if (ls_ix >= 0 && fds[ls_ix].revents) accept_client();
             if (lb_ix >= 0 && fds[lb_ix].revents) aceptar_binario();
+            if (lf_ix >= 0 && fds[lf_ix].revents) aceptar_flujo();
             http_atender(fds + http0, nhttp);
             // De atrás hacia adelante: read_client puede quitar un cliente de la lista.
             for (int k = http0 - 1; k >= cl0; k--)

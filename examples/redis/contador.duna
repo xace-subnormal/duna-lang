@@ -1,0 +1,62 @@
+// Un contador de visitas en Redis: cada línea de la entrada es un nombre; se cuenta
+// cuántas veces vino cada uno (INCR) y al final se muestra la lista (MGET). Las
+// respuestas llegan como eventos, en redis.Reply.
+//
+//   redis-server &      (o cualquier Redis en el puerto 6379)
+//   printf 'ana\nbeto\nana\n' | dunac run examples/redis/contador.duna
+use redis
+
+arena Visitas {
+    data Nombres: []string = []
+}
+
+process conectar
+    on    start
+    write redis.Conn
+= try connect_stream("127.0.0.1", 6379)
+
+process visita
+    on     each(Line)
+    read   Line, redis.Conn
+    update Nombres
+= if trim(Line) != "" {
+    send_bytes(redis.Conn, redis.command(["INCR", "visitas:{trim(Line)}"]))
+    Nombres = Nombres + [trim(Line)]
+}
+
+process resumen
+    on   when(InputEnd)
+    read redis.Conn, Nombres
+= {
+    let unicos = unique(Nombres)
+    send_bytes(redis.Conn, redis.command(["MGET"] + unicos |> map(n => "visitas:{n}")))
+    send_bytes(redis.Conn, redis.command(["QUIT"]))
+}
+
+process respuesta
+    on   each(redis.Reply)
+    read redis.Reply, Nombres
+= if redis.Reply.n > 0 {
+    let v = redis.Reply.value
+    if redis.is_error(v) { print("Redis:", redis.as_text(v) else "") }
+    let xs = redis.items(v)
+    if len(xs) > 0 {
+        let unicos = unique(Nombres)
+        print(range(len(xs)) |> map(i => "{unicos[i]}: {redis.as_int(xs[i]) else 0}") |> join("\n"))
+    }
+}
+
+process fin
+    on when(redis.Closed)
+= exit()
+
+init {
+    load redis.Client
+    load Visitas
+    start redis.receive
+    start conectar
+    start visita
+    start resumen
+    start respuesta
+    start fin
+}

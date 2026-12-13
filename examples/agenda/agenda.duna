@@ -1,0 +1,57 @@
+// Una agenda en SQLite: cada línea de la entrada es una orden.
+//   agregar <nombre> <teléfono>     buscar <texto>     todos
+// La base va en un dato de la arena; los procesos que la usan corren solos.
+// dunac run examples/agenda/agenda.duna (o con -- agenda.db para guardarla)
+use "github.com/xace-subnormal/duna-sqlite"
+
+arena Agenda {
+    data Base: sqlite.Db = sqlite.Db(0, "")
+}
+
+fn mostrar(rs: sqlite.Rows) string =
+    if len(rs.rows) == 0 { "(nadie)" } else {
+        join(rs.rows |> map(f => "{sqlite.as_text(f[0]) else "?"}: {sqlite.as_text(f[1]) else "?"}"), "\n")
+    }
+
+process abrir
+    on    start
+    read  Args
+    write Base
+= {
+    let ruta = if len(Args) > 0 { Args[0] } else { ":memory:" }
+    let db = try sqlite.open(ruta)
+    let _ = try sqlite.script(db, "create table if not exists gente(nombre text primary key, telefono text)")
+    db
+}
+
+process orden
+    on   each(Line)
+    read Line, Base
+= {
+    let partes = split(trim(Line), " ")
+    match partes[0] {
+        "agregar" => if len(partes) != 3 { print("uso: agregar <nombre> <teléfono>") } else {
+            let n = try sqlite.exec(Base, "insert or replace into gente values (?, ?)", [sqlite.Text(partes[1]), sqlite.Text(partes[2])])
+            print("guardado ({n})")
+        }
+        "buscar" => print(mostrar(try sqlite.query(Base, "select nombre, telefono from gente where nombre like ? order by nombre",
+            [sqlite.Text("%{join(partes[1:], " ")}%")])))
+        "todos" => print(mostrar(try sqlite.query(Base, "select nombre, telefono from gente order by nombre", [])))
+        else => print("no conozco '{partes[0]}'")
+    }
+}
+
+process cerrar
+    on   when(InputEnd)
+    read Base
+= {
+    let _ = sqlite.close(Base)
+    exit()
+}
+
+init {
+    load Agenda
+    start abrir
+    start orden on error continue
+    start cerrar
+}

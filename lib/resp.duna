@@ -1,0 +1,215 @@
+// Biblioteca estándar de Duna: el protocolo RESP de Redis, sin red.  Uso: use resp
+// command arma los bytes de un comando y parse lee las respuestas completas de un trozo
+// de bytes (lo que sobra al final queda para cuando llegue el resto). Entiende RESP2 y
+// los tipos de RESP3. El cliente, con la conexión y los eventos, es el módulo redis.
+//
+//     resp.command(["SET", "clave", "valor"])      // los bytes de *3\r\n$3\r\nSET...
+//     let r = resp.parse(bytes("+OK\r\n:42\r\n$5\r\nho"))
+//     r.values, r.used                              // [Str(s: "OK"), Int(n: 42)], 10
+
+// Un valor de RESP
+type Value {
+    Str(s: string)          // +OK
+    Err(msg: string)        // -ERR ...: el comando falló (no es un error de Duna)
+    Int(n: int)             // :42
+    Bulk(s: string)         // $3 abc: un texto
+    Bytes(b: []u8)          // un $ cuyos bytes no son UTF-8
+    Nil                     // $-1, *-1 o _: no hay valor
+    Arr(items: []Value)     // *2 ... (también los conjuntos ~ de RESP3)
+    Bool(b: bool)           // #t (RESP3)
+    Double(x: float)        // ,1.5 (RESP3)
+    Map(items: []Value)     // %2 (RESP3): clave, valor, clave, valor...
+    Push(items: []Value)    // >3 (RESP3): un mensaje de pub/sub
+}
+
+// Lo que se leyó de un trozo de bytes: las respuestas completas, cuántos bytes
+// usaron y, si el protocolo no se entiende, el motivo (entonces la conexión ya no
+// sirve: no se sabe dónde empieza la próxima respuesta)
+type Batch { values: []Value, used: int, error: string }
+
+// Los bytes de un comando: un arreglo de textos, como los manda redis-cli
+fn command(args: []string) []u8 =
+    bytes("*{len(args)}\r\n" + join(args |> map(a => "${len(bytes(a))}\r\n{a}\r\n"), ""))
+
+// Igual, con argumentos binarios
+fn command_bytes(args: [][]u8) []u8 =
+    fold(args, bytes("*{len(args)}\r\n"), (acc, a) => acc + bytes("${len(a)}\r\n") + a + [u8(13), u8(10)])
+
+// Las respuestas completas que hay en b (lo que sobra al final es una a medias)
+fn parse(b: []u8) Batch = {
+    // La última posición es la de una respuesta a medias (o el final de b)
+    let ps = posiciones(b, 0, [])
+    let ultimo = ps[len(ps) - 1]
+    let valores = ps[:len(ps) - 1] |> map(p => valor(b, p, 0))
+    if saltar(b, ultimo, 0) == malo { Batch(valores, ultimo, motivo(b, ultimo)) } else { Batch(valores, ultimo, "") }
+}
+
+// ---- leer valores
+
+fn is_error(v: Value) bool = match v {
+    Err(_) => true
+    else => false
+}
+
+// Str, Bulk, Int (como texto) o Double; Nil y Err son errores
+fn as_text(v: Value) !string = match v {
+    Str(s) => s
+    Bulk(s) => s
+    Int(n) => "{n}"
+    Double(x) => "{x}"
+    Err(m) => error("redis: {m}")
+    Nil => error("redis: no hay valor (nil)")
+    else => error("redis: se esperaba un texto, pero es {kind_name(v)}")
+}
+
+// Int, o un texto con un número (GET de un contador da Bulk("3"))
+fn as_int(v: Value) !int = match v {
+    Int(n) => n
+    Bulk(s) => int(s) else error("redis: '{s}' no es un entero")
+    Str(s) => int(s) else error("redis: '{s}' no es un entero")
+    Err(m) => error("redis: {m}")
+    else => error("redis: se esperaba un entero, pero es {kind_name(v)}")
+}
+
+// Los elementos de un Arr, Map o Push ([] en los demás)
+fn items(v: Value) []Value = match v {
+    Arr(xs) => xs
+    Map(xs) => xs
+    Push(xs) => xs
+    else => []
+}
+
+fn kind_name(v: Value) string = match v {
+    Str(_) => "str"
+    Err(_) => "error"
+    Int(_) => "int"
+    Bulk(_) => "bulk"
+    Bytes(_) => "bytes"
+    Nil => "nil"
+    Arr(_) => "array"
+    Bool(_) => "bool"
+    Double(_) => "double"
+    Map(_) => "map"
+    Push(_) => "push"
+}
+
+// ---- por dentro: el protocolo
+// Cada valor empieza con un byte que dice su tipo y una línea terminada en \r\n; los
+// textos ($) y los agregados (* % ~ >) dicen su largo en esa línea. Primero se
+// calculan solo las posiciones (saltar), sin armar nada, y después cada valor se arma
+// por separado con map: así un arreglo de un millón de elementos no se arma
+// agregando uno a uno (ver docs/friccion.md, 3).
+
+private const incompleto = -1
+private const malo = -2
+private const max_niveles = 100
+
+// Dónde termina la línea que empieza en i (la posición del \r), o -1
+private fn fin_de_linea(b: []u8, i: int) int =
+    if i + 1 >= len(b) { -1 } else if b[i] == u8(13) and b[i + 1] == u8(10) { i } else { fin_de_linea(b, i + 1) }
+
+private fn linea(b: []u8, i: int) string = {
+    let e = fin_de_linea(b, i + 1)
+    from_bytes(b[i + 1:e]) else ""
+}
+
+// Si la línea que empieza en i (después del byte del tipo) es un entero de :, que
+// puede tener hasta 19 dígitos (parse_int dice después si cabe)
+private fn es_entero(b: []u8, i: int) bool = {
+    let e = fin_de_linea(b, i + 1)
+    let desde = if e > i + 1 and b[i + 1] == u8(45) { i + 2 } else { i + 1 }
+    e > desde and range(desde, e) |> filter(k => b[k] < u8(48) or b[k] > u8(57)) |> count == 0
+}
+
+// El número de la línea que empieza en i (después del byte del tipo), o -3 si no es
+// un número. Se lee de los bytes, sin armar un texto: saltar y posiciones no
+// reservan memoria, así que sus acumuladores crecen en su lugar (docs/friccion.md, 3).
+private fn largo(b: []u8, i: int) int = {
+    let e = fin_de_linea(b, i + 1)
+    let neg = e > i + 1 and b[i + 1] == u8(45)
+    let desde = if neg { i + 2 } else { i + 1 }
+    let malos = range(desde, e) |> filter(k => b[k] < u8(48) or b[k] > u8(57)) |> count
+    if e <= desde or malos > 0 or e - desde > 18 { -3 } else {
+        let n = fold(range(desde, e), 0, (n, k) => n * 10 + int(b[k]) - 48)
+        if neg { -n } else { n }
+    }
+}
+
+// Las posiciones donde empieza cada valor completo desde i, y al final la de uno a
+// medias (o len(b)). Solo enteros: acc crece en su lugar.
+private fn posiciones(b: []u8, i: int, acc: []int) []int = {
+    let f = saltar(b, i, 0)
+    if f < 0 { acc + [i] } else { posiciones(b, f, acc + [i]) }
+}
+
+// Dónde termina el valor que empieza en i: incompleto si falta, malo si no se entiende
+private fn saltar(b: []u8, i: int, nivel: int) int =
+    if i >= len(b) { incompleto } else if nivel > max_niveles { malo } else {
+        let t = int(b[i])
+        let e = fin_de_linea(b, i + 1)
+        if e < 0 { incompleto } else if t == 43 or t == 45 or t == 58 or t == 95 or t == 35 or t == 44 or t == 40 {
+            if t == 58 and not es_entero(b, i) { malo } else { e + 2 }
+        } else if t == 36 or t == 61 or t == 33 {
+            let n = largo(b, i)
+            if n == -1 and t == 36 { e + 2 } else if n < 0 { malo } else if e + 2 + n + 2 > len(b) { incompleto } else if b[e + 2 + n] != u8(13) or b[e + 3 + n] != u8(10) { malo } else { e + 4 + n }
+        } else if t == 42 or t == 126 or t == 62 or t == 37 {
+            let n = largo(b, i)
+            if n == -1 and t == 42 { e + 2 } else if n < 0 { malo } else { saltar_varios(b, e + 2, if t == 37 { 2 * n } else { n }, nivel + 1) }
+        } else { malo }
+    }
+
+private fn saltar_varios(b: []u8, i: int, k: int, nivel: int) int =
+    if k == 0 { i } else {
+        let f = saltar(b, i, nivel)
+        if f < 0 { f } else { saltar_varios(b, f, k - 1, nivel) }
+    }
+
+// Los comienzos de k valores seguidos desde i (ya se sabe que están completos)
+private fn comienzos(b: []u8, i: int, k: int, acc: []int) []int =
+    if k == 0 { acc } else { comienzos(b, saltar(b, i, 1), k - 1, acc + [i]) }
+
+// El valor completo que empieza en i
+private fn valor(b: []u8, i: int, nivel: int) Value = {
+    let t = int(b[i])
+    let e = fin_de_linea(b, i + 1)
+    let l = linea(b, i)
+    match t {
+        43 => Str(l)
+        45 => Err(l)
+        58 => Int(parse_int(l, 10) else 0)
+        95 => Nil
+        35 => Bool(l == "t")
+        44 => Double(if l == "inf" { 1.0 / 0.0 } else if l == "-inf" { -1.0 / 0.0 } else { float(l) else 0.0 })
+        40 => Str(l)
+        36 => {
+            let n = int(l) else -1
+            if n < 0 { Nil } else { texto(b[e + 2:e + 2 + n]) }
+        }
+        61 => {
+            // Verbatim de RESP3: "txt:" y el texto
+            let n = int(l) else 0
+            texto(b[e + 6:e + 2 + n])
+        }
+        33 => Err(from_bytes(b[e + 2:e + 2 + (int(l) else 0)]) else "")
+        else => {
+            let n = int(l) else -1
+            if n < 0 { Nil } else {
+                let k = if t == 37 { 2 * n } else { n }
+                let xs = comienzos(b, e + 2, k, []) |> map(p => valor(b, p, nivel + 1))
+                if t == 37 { Map(xs) } else if t == 62 { Push(xs) } else { Arr(xs) }
+            }
+        }
+    }
+}
+
+private fn texto(b: []u8) Value = match from_bytes(b) {
+    ok(s) => Bulk(s)
+    error(_) => Bytes(b |> map(x => x))
+}
+
+private fn motivo(b: []u8, i: int) string = {
+    let t = int(b[i])
+    if not (t == 43 or t == 45 or t == 58 or t == 36 or t == 42 or t == 95 or t == 35 or t == 44 or t == 40 or t == 61 or t == 33 or t == 126 or t == 62 or t == 37) {
+        "tipo desconocido '{char(t)}' en el byte {i}"
+    } else { "valor mal formado en el byte {i}" }
+}

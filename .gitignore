@@ -7,5 +7,6 @@
 !/examples/*/
 /examples/*/*
 !/examples/*/*.duna
+!/examples/*/duna.toml
 mlir/duna-opt
 mlir/*.inc

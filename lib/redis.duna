@@ -1,0 +1,105 @@
+// Biblioteca estándar de Duna: cliente de Redis (protocolo RESP).  Uso: use redis
+//
+// Las respuestas llegan como eventos: cada una se publica en el dato redis.Reply, una
+// por oleada y en el orden en que llegaron, así que se leen con on each(redis.Reply).
+//
+//     process conectar
+//         on    start
+//         write redis.Conn
+//     = {
+//         let c = try connect_stream("127.0.0.1", 6379)
+//         send_bytes(c, redis.command(["SET", "visitas", "0"]))
+//         send_bytes(c, redis.command(["INCR", "visitas"]))
+//         c
+//     }
+//
+//     process respuesta
+//         on   each(redis.Reply)
+//         read redis.Reply
+//     = if redis.Reply.n > 0 { print(redis.Reply.n, redis.Reply.value) }   // 1 Str(s: "OK"), 2 Int(n: 1)
+//
+//     init {
+//         load redis.Client
+//         start redis.receive
+//         start conectar
+//         start respuesta
+//     }
+//
+// Redis contesta en el orden de los comandos, así que la respuesta n es la del
+// comando n (salvo los mensajes de pub/sub, que llegan solos). Al cargar la arena,
+// each ve una vez el valor inicial, con n = 0. Los comandos se mandan
+// con send_bytes por una conexión de flujo (connect_stream): los bytes van tal cual,
+// sin saltos de línea agregados, y los valores pueden ser binarios.
+//
+// Lo que no necesita la red (armar comandos, leer respuestas, los tipos de los
+// valores) está en el módulo resp, que se puede usar aparte: un módulo con procesos,
+// como este, obliga a cargar su arena (ver docs/friccion.md, 9).
+use resp
+
+// Una respuesta con su número: la primera que llegó por la conexión es la 1
+type Response { n: int, value: resp.Value }
+
+arena Client {
+    data Conn: int = 0                           // la conexión, de connect_stream (0: ninguna)
+    data Reply: Response = Response(0, resp.Nil) // cada respuesta, una por oleada: on each(redis.Reply)
+    data Closed: bool = false                    // se cerró, y ya llegaron todas las respuestas: on when(redis.Closed)
+    private data Pending: []u8 = []              // lo recibido que todavía no es una respuesta
+    private data Queue: []resp.Value = []        // respuestas que esperan su oleada
+    private data Count: int = 0
+    private data Ended: bool = false             // el flujo terminó (pero puede quedar algo en Queue)
+}
+
+// Lo de resp que más se usa, para no tener que usarlo aparte
+fn command(args: []string) []u8 = resp.command(args)
+fn command_bytes(args: [][]u8) []u8 = resp.command_bytes(args)
+fn as_text(v: resp.Value) !string = resp.as_text(v)
+fn as_int(v: resp.Value) !int = resp.as_int(v)
+fn items(v: resp.Value) []resp.Value = resp.items(v)
+fn is_error(v: resp.Value) bool = resp.is_error(v)
+
+// ---- los procesos
+
+// Junta lo que llega por Conn, lee las respuestas completas y las encola. El fin del
+// flujo no publica Closed: lo publica deliver cuando entregó todo lo encolado (el
+// servidor puede mandar varias respuestas y cerrar en el mismo paquete).
+process receive
+    on     each(Packet)
+    read   Packet, Conn
+    update Pending, Queue, Ended
+= if Packet.client == Conn and Conn != 0 and not Ended {
+    if len(Packet.bytes) == 0 {
+        Ended = true
+        start deliver
+    } else {
+        Pending = Pending + Packet.bytes
+        let r = resp.parse(Pending)
+        let fallo = if r.error == "" { [] } else { [resp.Err("redis: protocolo: {r.error}")] }
+        Pending = if r.error == "" { Pending[r.used:] } else { [] }
+        if len(r.values) + len(fallo) > 0 {
+            Queue = Queue + r.values + fallo
+            start deliver
+        }
+        if r.error != "" {
+            // disconnect no publica el fin del flujo: se anota aquí
+            disconnect(Conn)
+            Ended = true
+        }
+    }
+}
+
+// Publica una respuesta por oleada, hasta vaciar la cola; si el flujo terminó,
+// publica Closed en la oleada siguiente a la última respuesta
+process deliver
+    on     next
+    read   Ended
+    update Queue, Count
+    write  Reply, Closed
+= if len(Queue) == 0 {
+    if Ended { Closed = true }
+    stop deliver
+} else {
+    Count = Count + 1
+    Reply = Response(Count, Queue[0])
+    Queue = Queue[1:]
+    if len(Queue) == 0 and not Ended { stop deliver }
+}

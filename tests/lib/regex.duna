@@ -1,0 +1,69 @@
+// lib/regex: cada línea de regex.entrada es patrón TAB texto (\n en el texto es un
+// salto de línea). Lo esperado de esas líneas lo calcula el re de Python
+// (tests/lib/regex_python.py); los errores y lo propio de Duna van al final.
+use regex
+
+fn q(s: string) string = "\"" + replace(replace(replace(s, "\\", "\\\\"), "\"", "\\\""), "\n", "\\n") + "\""
+
+fn caso(linea: string) string = {
+    let partes = split(linea, "\t")
+    let pat = partes[0]
+    let texto = replace(partes[1], "\\n", "\n")
+    match regex.compile(pat) {
+        error(e) => "{pat} | {e}"
+        ok(re) => {
+            let busca = match regex.find(re, texto) {
+                ok(m) => "{m.begin}-{m.end} [{join(m.groups |> map(q), ", ")}]"
+                error(_) => "no"
+            }
+            let todas = join(regex.find_all(re, texto) |> map(m => "{m.begin}-{m.end}"), " ")
+            let cambio = regex.replace_fn(re, texto, m => "<" + m.text + ">")
+            "{pat} | matches {regex.matches(re, texto)} | find {busca} | all {todas} | {q(cambio)}"
+        }
+    }
+}
+
+fn error_de(pat: string) string = match regex.compile(pat) {
+    ok(_) => "{pat}: compiló"
+    error(e) => e
+}
+
+process probar
+    on   each(Line)
+    read Line
+= if Line != "" { print(caso(Line)) }
+
+process errores
+    on when(InputEnd)
+= {
+    print("-- errores")
+    // Con textos crudos: en "..." las llaves interpolan y \\ es una sola barra
+    let malos = [`(ab`, `ab)`, `a**`, `*a`, `a{3,1}`, `[abc`, `[z-a]`, `[]`, `a\`, `\q`, `(?x)`, `(?<n>a)(?<n>b)`, `a{2000}`, `\xZZ`, `^*`, `(?<sinfin`, `x(?i)y`]
+    print(join(malos |> map(error_de), "\n"))
+
+    print("-- reemplazos")
+    let fecha = regex.compile(`(?<a>\d{4})-(?<m>\d\d)-(?<d>\d\d)`) else regex.compile("x") else regex.Regex(pattern: "")
+    print(regex.replace(fecha, "del 2026-12-12 al 2027-01-05", "$3/$2/$1"))
+    print(regex.replace(fecha, "2026-12-12", `${d}.${m}.${a} ($0) $$5 $9 $x`))
+    print(regex.named(fecha, regex.find(fecha, "hoy 2026-12-12") else regex.Match(0, 0, "", ["", "", ""], []), "m") else "?")
+    let coma = regex.compile(" *, *") else fecha
+    print(regex.split(coma, "uno , dos,tres ,, cuatro"), regex.split(coma, ""), regex.split(coma, "solo"))
+    print(regex.escape(`1+1=2? (sí) [a] {b} ^$ a|b \ .`))
+    let lit = regex.compile(regex.escape("a.b*c")) else fecha
+    print(regex.matches(lit, "a.b*c"), regex.matches(lit, "axbbc"))
+    print(match regex.find_prefix(lit, "xa.b*c") { ok(m) => "{m.begin}", error(e) => e })
+
+    print("-- lineal")
+    // (a?){n}a{n} sobre n letras a: con retroceso son 2^n caminos; aquí, lineal
+    let n = 30
+    let malo = regex.compile(join(range(n) |> map(_ => "a?"), "") + join(range(n) |> map(_ => "a"), "")) else fecha
+    print(regex.matches(malo, join(range(n) |> map(_ => "a"), "")))
+    let largo = join(range(20000) |> map(i => if i % 1000 == 999 { "id-{i} " } else { "palabra " }), "")
+    let ids = regex.compile(`id-(\d+)`) else fecha
+    print(len(regex.find_all(ids, largo)), (regex.find_all(ids, largo) |> map(m => m.groups[0]))[19])
+}
+
+init {
+    start probar
+    start errores
+}

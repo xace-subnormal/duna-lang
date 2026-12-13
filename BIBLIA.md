@@ -14,6 +14,7 @@ Este documento está en español, con los mensajes en español.
 - [Comandos](#comandos)
 - [El lenguaje en una página](#el-lenguaje-en-una-página)
 - [Biblioteca estándar](#biblioteca-estándar)
+- [Paquetes con C](#paquetes-con-c)
 - [Gráficos](#gráficos)
 - [GPU: sandstorm](#gpu-sandstorm)
 - [Recarga en caliente (experimental)](#recarga-en-caliente-experimental)
@@ -353,9 +354,12 @@ Descarga con `git` (`https://<ruta>`; `DUNA_REPOS` cambia la base, por ejemplo
 | `text` | `repeat`, `pad_left`, `pad_right`, `capitalize`, `count_of`, `reverse_text`, `words` |
 | `base64`, `hex` | codificar y decodificar bytes y textos: ver [Biblioteca estándar](#biblioteca-estándar) |
 | `csv` | leer y escribir CSV: ver [Biblioteca estándar](#biblioteca-estándar) |
-| `hash` | `crc32`, FNV-1a y SHA-256: ver [Biblioteca estándar](#biblioteca-estándar) |
+| `hash` | `crc32`, FNV-1a, SHA-1 y SHA-256: ver [Biblioteca estándar](#biblioteca-estándar) |
 | `json` | leer, consultar y escribir JSON: ver [Biblioteca estándar](#biblioteca-estándar) |
 | `random` | números al azar con semilla (PCG32): ver [Biblioteca estándar](#biblioteca-estándar) |
+| `regex` | expresiones regulares en tiempo lineal: `matches`, `find`, `find_all`, `replace`, `split`... ver [Biblioteca estándar](#biblioteca-estándar) |
+| `redis`, `resp` | cliente de Redis con las respuestas como eventos, y el protocolo RESP aparte: ver [Biblioteca estándar](#redis-y-resp) |
+| `websocket` | WebSocket (RFC 6455), cliente y servidor, con los mensajes como eventos: ver [Biblioteca estándar](#websocket) |
 | `time` | fechas y calendario en UTC: ver [Biblioteca estándar](#biblioteca-estándar) |
 | `html` | `escape(s)`: cambia `& < > " '` por `&amp; &lt; &gt; &quot; &#x27;`, para poner un texto dentro de HTML (como contenido o en un atributo entre comillas). Da lo mismo que `html.escape` de Python |
 | `http` | lo puro de HTTP: `url_encode`, `url_decode`, `form_decode` (con `+` como espacio), `query` (`"a=1&b=2"` a `["a": "1", "b": "2"]`), `status_text(404)`, `route("/usuarios/:id", ruta)` (`!["id": "7"]`, o un error si no coincide; `*resto` al final toma el resto) y `router(rutas, método, ruta)` (qué ruta de una lista coincidió, con sus parámetros, o 404/405). Ver [HTTP](#http) |
@@ -638,6 +642,17 @@ conexión binaria, o `send_bytes` en una de líneas, es un fallo que lo dice. Si
 TLS. Para armar los bytes: `bytes(texto)`, `from_bytes`, `xs + ys` y `u8(n)`. Ver
 `tests/programas/binario_propio.duna`.
 
+**Red de flujo** (para protocolos que ya tienen su formato, como RESP de Redis o
+WebSocket): `listen_stream(puerto)`, `listen_stream_public(puerto)` y
+`connect_stream(host, puerto)` abren conexiones binarias **sin** el largo delante.
+Lo que llega se publica en `Packet` tal cual, en los trozos en que lo entrega la
+red (un trozo puede traer media respuesta o varias: juntarlos es cosa del
+programa), y `send_bytes` escribe los bytes sin agregar nada; `broadcast_bytes`
+también les llega a los clientes de flujo aceptados. Cuando la otra punta cierra,
+llega un `Packet` con `bytes` vacío: el fin del flujo. Por lo demás son como las
+binarias (número, `Connections`, `disconnect`, sin TLS). Ver
+[redis](#redis-y-resp), que las usa.
+
 Con `Key`, la terminal pasa a modo raw y se restaura al terminar. Ver
 `examples/chat.duna` y `examples/pong.duna` (un pong en la terminal: teclado,
 física por ticks y dibujo con códigos ANSI, cada uno en su proceso).
@@ -646,7 +661,7 @@ Otras funciones: `print(...)`, `exit(código?)`, `error("...")`, `len`, `abs`, `
 `sin`, `cos`, `tan`, `atan2(y, x)`, `floor`, `ceil`, `round` (al más cercano; los medios, lejos del cero: `round(-2.5)` es `-3.0`), `exp`, `log`, `log10`, `pow(x, y)` (con `y` `int` o `float`), `hypot(x, y)`, las constantes `PI` y `E` (una variable o constante propia con ese nombre las tapa), `min(a, b)`, `max(a, b)`, `int`, `float`,
 `i32`, `u8`, `f32`, `listen`, `listen_public`, `connect`, `connect_tls`, `send`, `broadcast`,
 `listen_binary`, `listen_binary_public`, `connect_binary`, `send_bytes`, `broadcast_bytes`,
-`disconnect`, `window`, `capture_mouse`, `exec`, las de [HTTP](#http), las de [archivos](#archivos) y las de
+`listen_stream`, `listen_stream_public`, `connect_stream`, `disconnect`, `window`, `capture_mouse`, `exec`, las de [HTTP](#http), las de [archivos](#archivos) y las de
 [sonido](#sonido).
 
 **Bits:** en enteros (`int`, `i32` y `u8`) hay funciones en lugar de operadores
@@ -736,8 +751,9 @@ el módulo `csv` de Python.
 | `fnv1a32(b)`, `fnv1a64(b)` (y `_str`) | FNV-1a de 32 y 64 bits (el de 64 puede ser negativo: son sus 64 bits) |
 | `sha256(b)`, `sha256_str(s)` | los 32 bytes del SHA-256 |
 | `sha256_hex(b)`, `sha256_hex_str(s)` | en hexadecimal, como `sha256sum` |
+| `sha1(b)`, `sha1_str(s)`, `sha1_hex(b)`, `sha1_hex_str(s)` | lo mismo con SHA-1 (20 bytes). Ya no sirve para seguridad (se fabrican colisiones): está porque lo piden protocolos como WebSocket |
 
-Dan lo mismo que `zlib.crc32` y `hashlib.sha256` de Python. SHA-256 lleva el estado
+Dan lo mismo que `zlib.crc32`, `hashlib.sha1` y `hashlib.sha256` de Python. SHA-256 lleva el estado
 y la ventana de 16 palabras en structs, sin slices: 10 MB en unos 0,1 s (con crc32
 y FNV-1a). `crc32` y FNV-1a no sirven para seguridad.
 
@@ -837,6 +853,214 @@ let (tiradas, r6) = random.ints(r5, 1000, 1, 6)    // 1000 dados, en paralelo
 
 La semilla del sistema (distinta en cada corrida) será un dato del sistema, `Random`.
 
+### regex
+
+Expresiones regulares escritas en Duna, con la sintaxis de Python y Go (sin
+retroceso, así que en tiempo lineal). Los patrones van mejor en **textos crudos**
+`` `...` ``: en un texto normal, `{4}` se interpolaría (el número 4) y `\\d`
+necesitaría dos barras.
+
+```
+use regex
+let re = try regex.compile(`(?<año>\d{4})-(\d\d)`)
+regex.matches(re, "2026-12")                     // true: el texto entero coincide
+let m = try regex.find(re, "hoy es 2026-12-12")   // la primera: m.begin 7, m.end 14
+m.text, m.groups, m.spans                         // "2026-12", ["2026", "12"], [(7, 11), (12, 14)]
+regex.named(re, m, "año")                         // !string: "2026"
+regex.find_all(re, texto) |> map(m => m.groups[1])
+regex.replace(re, "2026-12", `$2/${año}`)         // "12/2026"
+regex.split(try regex.compile(` *, *`), "a , b,c")  // ["a", "b", "c"]
+```
+
+| Función | Resultado |
+|---|---|
+| `compile(patrón)` | `!Regex`; el error dice qué falta y dónde: «regex: falta ')' para el '(' de la posición 0» |
+| `matches(re, s)` | si el texto **entero** coincide (`match` es palabra clave) |
+| `contains(re, s)` | si aparece en alguna parte |
+| `find(re, s)` | `!Match`: la primera coincidencia; si no hay, un error (como `m[k]` en un diccionario) |
+| `find_prefix(re, s)` | `!Match`: una que empiece al principio del texto |
+| `find_all(re, s)` | `[]Match`, sin solaparse; después de una vacía se sigue un carácter más allá (como Python: `x*` en `"abxd"` da 5) |
+| `replace(re, s, repl)` | cambia cada una: `$0` toda, `$1`...`$9` o `${12}` los grupos, `${nombre}`, `$$` un `$` |
+| `replace_fn(re, s, f)` | cambia cada una por `f(m)` |
+| `split(re, s)` | los trozos entre coincidencias |
+| `named(re, m, nombre)` | `!string`: un grupo con nombre |
+| `escape(s)` | `s` con los signos especiales escapados, para buscarlo tal cual |
+
+`Match { begin, end, text, groups: []string, spans: [](int, int) }`: posiciones en
+caracteres, como `s[a:b]` (`end` sin incluir); el grupo 1 es `groups[0]`, y un grupo
+que no participó tiene `""` y `(-1, -1)`.
+
+**Sintaxis:** literales; `.` (todo menos `\n`); clases `[abc]`, `[a-z]`, `[^0-9]` (con
+`\d \w \s` y escapes adentro; un `]` al principio o un `-` al final son literales);
+`\d \D \w \W \s \S`; anclas `^` y `$` (principio y final del texto, como en Go:
+`$` no acepta un `\n` final), `\A`, `\z`, `\b`, `\B`; `*`, `+`, `?`, `{n}`, `{n,}`,
+`{n,m}` (hasta 1000), perezosos con `?` detrás; `a|b`; grupos `(...)`, `(?:...)`,
+`(?<nombre>...)` o `(?P<nombre>...)`; escapes `\n \t \r \f \v \0 \xHH \u{HHHH}` y
+cualquier signo con `\` delante. `\w` son `[A-Za-z0-9_]` y las letras fuera de ASCII
+que tienen mayúscula y minúscula (`ñ`, `é`, `ж`); `\d` y `\s`, solo ASCII.
+
+**Sin distinguir mayúsculas:** `(?i)` al principio del patrón vale para todo
+(`(?i)hola` encuentra `Hola` y `HOLA`), y `(?i:...)` para una parte (`a(?i:b)c`
+encuentra `aBc` pero no `ABC`). Un `(?i)` en otro lugar es un error (como en Python
+desde la 3.11). Cada carácter coincide con sus formas de `lower` y `upper` de un solo
+carácter: `(?i)ñandú` encuentra `ÑANDÚ`, y una clase también (`(?i)[^a]` no acepta
+`A`); `ß` no coincide con `SS` ni `k` con el signo Kelvin `K`, que Python sí
+acepta. Las otras banderas (`m`, `s`, `x`) no están.
+
+No hay retroreferencias (`\1`) ni miradas adelante o atrás (`(?=...)`): no se
+pueden hacer en tiempo lineal.
+
+Por dentro es una máquina de Pike, como RE2: el patrón se compila a instrucciones
+(un carácter, una clase, `Split`, `Jmp`, `Save`, una ancla, `Match`), el cierre de
+cada una (adónde se llega sin consumir, en orden de preferencia) se calcula al
+compilar, y el texto se recorre una sola vez con todos los caminos vivos a la vez, a
+lo sumo uno por instrucción. Gana el camino preferido (el resultado es el de Python
+y Perl), pero `(x+x+)+y` o `(a?){30}a{30}`, que con retroceso tardan una eternidad,
+aquí son lineales. Si el patrón empieza con un carácter fijo, se salta hasta él. En
+800 KB de texto, `id-\d+` tarda ~0,01 s y `(\w+)@(\w+)\.com` ~1,3 s (ahí cada letra
+empieza un camino). `tests/lib/regex.duna` compara 49 casos con el `re` de Python, y
+`examples/registros.duna` lee un registro de un servidor web.
+
+### redis y resp
+
+`use redis` es un cliente de Redis en Duna, sobre una conexión de flujo
+(`connect_stream`). Los comandos se mandan con `send_bytes(redis.Conn,
+redis.command([...]))` y las respuestas llegan como **eventos**: cada una se publica
+en el dato `redis.Reply` (un `redis.Response { n, value }`), una por oleada y en
+orden, así que se leen con `on each(redis.Reply)`. Redis contesta en el orden de los
+comandos: la respuesta `n` es la del comando `n` (la primera es la 1). Como con
+todo dato, al cargar la arena `each` ve una vez el valor inicial, `n = 0`: sáltalo.
+
+```duna
+use redis
+
+process conectar
+    on    start
+    write redis.Conn
+= {
+    let c = try connect_stream("127.0.0.1", 6379)
+    send_bytes(c, redis.command(["SET", "visitas", "0"]))
+    send_bytes(c, redis.command(["INCR", "visitas"]))
+    c
+}
+
+process respuesta
+    on   each(redis.Reply)
+    read redis.Reply
+= if redis.Reply.n > 0 { print(redis.Reply.n, redis.Reply.value) }   // 1 resp.Str(s: "OK"), 2 resp.Int(n: 1)
+
+init {
+    load redis.Client         // la arena con Conn, Reply y Closed
+    start redis.receive       // junta los trozos y publica las respuestas
+    start conectar
+    start respuesta
+}
+```
+
+| Nombre | Qué es |
+|---|---|
+| `redis.Client` | la arena: `Conn` (la conexión, la escribe el programa), `Reply` (cada respuesta), `Closed` (`true` cuando la conexión terminó **y** ya se publicaron todas las respuestas que llegaron antes: `on when(redis.Closed)`) |
+| `redis.receive` | el proceso que lee `Packet`; hay que iniciarlo |
+| `command(args)`, `command_bytes(args)` | los bytes de un comando (arreglo de textos, o de bytes para valores binarios) |
+| `as_text(v)`, `as_int(v)` | `!string` y `!int` de un valor; `Err` y `Nil` dan un error de Duna con el mensaje de Redis |
+| `items(v)`, `is_error(v)` | los elementos de un arreglo (o `[]`), si es un `Err` |
+
+Un comando que falla en Redis (`WRONGTYPE`, un comando que no existe) **no** es un
+error de Duna: llega como un valor `resp.Err(msg)` en su turno, así el número de
+respuesta sigue coincidiendo con el del comando. Si los bytes que llegan no son RESP,
+se publica un `Err` que empieza con `"redis: protocolo:"` y se cierra la conexión.
+
+Lo que no necesita red está en `use resp` (puro, se prueba sin servidor):
+`resp.command`, `resp.parse(bytes)` (un `resp.Batch { values, used, error }`: las
+respuestas completas, cuántos bytes usaron y, si el protocolo está roto, el motivo;
+lo que sobra es una respuesta a medias) y el tipo `resp.Value`: `Str`, `Err`, `Int`,
+`Bulk` (texto), `Bytes` (un `$` que no es UTF-8), `Nil`, `Arr`, y los de RESP3
+`Bool`, `Double`, `Map` (claves y valores alternados), `Push`. Los conjuntos (`~`)
+llegan como `Arr`, los números grandes (`(`) como `Str` y los textos verbatim
+(`=`) como `Bulk`. Para nombrar `resp.Value` en un programa hay que escribir también
+`use resp`. Ver `tests/redis_cliente.duna` (contra un Redis falso en Python que
+parte las respuestas al azar), `tests/lib/resp.duna` y `examples/redis/contador.duna`.
+
+### websocket
+
+`use websocket` es WebSocket (RFC 6455) en Duna, cliente y servidor, sobre las
+conexiones de flujo (`listen_stream`, `connect_stream`). El módulo arma y lee el
+saludo HTTP (el `GET` con `Upgrade: websocket` y la respuesta `101`) y los frames;
+los mensajes llegan como **eventos** en el dato `websocket.Incoming`, uno por
+oleada, y se mandan escribiendo un slice de mensajes en `websocket.Send`.
+
+```duna
+use websocket
+
+process abrir
+    on    start
+    write websocket.Serve
+= {
+    listen_stream(8001)
+    true                      // Serve: atender a quien pida WebSocket
+}
+
+process eco
+    on    each(websocket.Incoming)
+    read  websocket.Incoming
+    write websocket.Send
+= match websocket.Incoming {
+    Text(c, s) => [websocket.text(c, "eco: {s}")]
+    else => []
+}
+
+init {
+    load websocket.Sockets
+    start websocket.receive    // lee lo que llega (y los saludos)
+    start websocket.dial       // manda el saludo de los clientes
+    start websocket.transmit   // manda lo que se escribe en Send
+    start abrir
+    start eco
+}
+```
+
+Un cliente se conecta con `connect_stream` y escribe `websocket.Connect` con un
+`websocket.Dial(conexión, host, ruta)`; cuando el servidor acepta, llega
+`Open(c, ruta)`:
+
+```duna
+process conectar
+    on    start
+    write websocket.Connect
+= websocket.Dial(try connect_stream("127.0.0.1", 8001), "127.0.0.1:8001", "/chat")
+```
+
+| Nombre | Qué es |
+|---|---|
+| `websocket.Sockets` | la arena: `Serve` (`bool`: si atiende conexiones entrantes), `Connect` (cada cliente nuevo), `Send` (cada tanda para mandar, `[]Out`) e `Incoming` (cada evento) |
+| `Event` | lo que llega: `Open(conn, path)`, `Text(conn, text)`, `Binary(conn, bytes)`, `Closed(conn, code, reason)` |
+| `text(c, s)`, `binary(c, b)`, `ping(c, b)` | un `Out` para `Send` |
+| `close(c, code, reason)` | pide cerrar; llega `Closed` cuando la otra punta contesta |
+| `conn_of(e)` | la conexión de un evento |
+| `accept_key(k)`, `encode(op, payload, mask)`, `parse(b, masked)` | lo puro, para probar o para armar frames a mano: el `Sec-WebSocket-Accept` de una clave, los bytes de un frame y los frames completos de un trozo (`Frames { frames, used, code, reason }`) |
+
+Lo que hace solo: contesta los `ping`, junta los mensajes partidos (fragmentados),
+enmascara lo que manda un cliente (con una máscara nueva por frame), contesta el
+`close` de la otra punta con el mismo código y corta. Si la otra punta no respeta el
+protocolo, le manda `close` con el código que corresponde (1002 protocolo, 1007 texto
+que no es UTF-8, 1009 más de 16 MB) y llega `Closed` con ese código y el motivo. Si
+la conexión se corta sin `close`, llega `Closed(c, 1006, ...)`. Un servidor contesta
+un saludo malo con un error HTTP (400, 426 si la versión no es 13, 431 si la
+cabecera pasa de 16 KB) y corta; un cliente cuyo servidor no acepta (un `404`, un
+`Sec-WebSocket-Accept` equivocado) recibe `Closed(c, 1002, motivo)`.
+
+Detalles: `Serve` atiende solo las conexiones de flujo entrantes que empiezan con
+`GET `, así que puede convivir con otras (como `redis`). Los mensajes a una
+conexión que no está abierta se descartan. Al cargar la arena, `each` ve una vez el
+valor inicial de `Incoming`, `Closed(0, 0, "")`: la conexión 0 no existe. La página
+y el WebSocket van en puertos distintos: `http_listen` no le pasa una conexión a
+otro protocolo. Sin TLS (`wss://`) ni extensiones (`permessage-deflate`), y las
+máscaras salen de un generador sembrado con la hora (no hay una fuente de azar del
+sistema; ver docs/friccion.md). Ver `examples/websocket/chat.duna` (un chat para el
+navegador), `tests/websocket_servidor.duna` y `tests/websocket_cliente.duna`
+(contra un cliente y un servidor escritos a mano en Python) y
+`tests/lib/websocket.duna`.
+
 ### time
 
 Fechas y calendario en UTC a partir de segundos desde la época Unix
@@ -871,6 +1095,120 @@ let f = try time.parse_iso("2026-12-07T10:05:30+02:00")   // queda en UTC: 08:05
 
 Las zonas horarias con nombre (`America/Santiago`) y la hora del reloj (`Now`)
 no son parte del módulo.
+
+## Paquetes con C
+
+Paquetes que vienen en el repositorio, en `packages/`, para lo que necesita una
+biblioteca de C: `sqlite` (bases de datos) y `png` (imágenes). Cada uno es un paquete normal (su `duna.toml` declara la biblioteca
+con `libs`, así que quien lo usa no pasa `-l`), escrito en Duna con `extern fn`. Se
+usan como cualquier paquete; desde una copia del repositorio, con `[replace]`:
+
+```toml
+[deps]
+"github.com/xace-subnormal/duna-sqlite" = "v0.1.0"
+
+[replace]
+"github.com/xace-subnormal/duna-sqlite" = "../duna/packages/sqlite"
+```
+
+Como llaman a C, un proceso que los usa corre solo, en su oleada, y no puede ser
+de fondo (ver [unsafe](#unsafe)).
+
+### sqlite
+
+SQLite 3 (`libsqlite3`; en Linux basta la biblioteca sin el paquete de desarrollo).
+Las sentencias llevan `?` donde van los datos, y los datos van aparte, en una lista
+de `sqlite.Value`: el texto del SQL nunca se arma con ellos, así que un nombre
+como `x'); drop table gente; --` se guarda tal cual.
+
+```
+type Value { Null, Int(n: int), Real(x: float), Text(s: string), Blob(b: []u8) }
+type Rows { columns: []string, rows: [][]Value }
+```
+
+```
+use "github.com/xace-subnormal/duna-sqlite"
+
+let db = try sqlite.open("agenda.db")                 // o ":memory:"
+let _ = try sqlite.script(db, "create table if not exists gente(nombre text primary key, nota real)")
+let n = try sqlite.exec(db, "insert into gente values (?, ?)", [sqlite.Text("Ana"), sqlite.Real(7.5)])
+let rs = try sqlite.query(db, "select nombre, nota from gente where nota > ?", [sqlite.Real(5.0)])
+let nombres = rs.rows |> map(f => sqlite.as_text(f[0]) else "")
+let nota = try sqlite.as_float(try sqlite.get(rs, rs.rows[0], "nota"))
+let cerrada = sqlite.close(db)
+```
+
+| Función | Resultado |
+|---|---|
+| `open(ruta)` | `!Db`: abre o crea la base (`":memory:"`, una en memoria). El error trae el motivo de SQLite |
+| `close(db)` | la base cerrada (`handle` 0), para guardarla en lugar de la abierta: `Base = sqlite.close(Base)`. Una copia de la abierta usada después es memoria liberada, como en C |
+| `is_open(db)`, `version()` | si está abierta; la versión de la biblioteca (`"3.45.1"`) |
+| `exec(db, sql, params)` | `!int`: una sentencia sin filas (`insert`, `update`, `create`...), y cuántas filas cambió |
+| `query(db, sql, params)` | `!Rows`: todas las filas, con los nombres de las columnas |
+| `query_row(db, sql, params)` | `![]Value`: la primera fila, o un error si no hay |
+| `script(db, sql)` | `!int`: varias sentencias separadas por `;`, sin parámetros (un esquema); se detiene en la primera que falla |
+| `last_insert_id(db)` | el `rowid` de la última fila insertada |
+| `as_int`, `as_float`, `as_text`, `as_blob`, `is_null` | leen un `Value`; `as_int` acepta un `Real` sin decimales, `as_float` un `Int`, `as_blob` un `Text` (sus bytes) |
+| `kind_name(v)` | `"null"`, `"integer"`, `"real"`, `"text"` o `"blob"`, como `typeof()` |
+| `get(rs, fila, columna)`, `column(rs, columna)`, `column_index(rs, columna)` | un valor por el nombre de su columna, una columna entera, su posición (o -1) |
+
+Errores: los de SQLite llevan su mensaje (`sqlite: no such table: nada`,
+`sqlite: UNIQUE constraint failed: gente.nombre`); también es un error pasar otra
+cantidad de parámetros que los `?` de la sentencia, darle a `exec` o `query` un
+texto con más de una sentencia (para eso está `script`; la segunda no se ejecuta)
+y usar una base cerrada. Un texto de la base que no es UTF-8 llega como `Blob`.
+Las transacciones son sentencias: `exec(db, "begin", [])` ... `"commit"`.
+
+Las filas se leen en tandas de 64, 128, 256... (cada una con un `map`) que se juntan
+al final: crear y leer un millón de filas con un número y un texto toma menos de un
+segundo. La base es un `int` con el
+puntero de C (`Db { handle, path }`), así que puede ir en un dato. Ver
+`examples/agenda/` y `tests/sqlite/`.
+
+### png
+
+Lee imágenes PNG a una `graphics.Image` (`{ width, height, px: []i32 }`), la que
+usan `graphics` (`sample`, `texel`), `three` (en un sombreador) y `sandstorm`
+(`sandstorm.texture_of(img, true)`). Descomprimir lo hace zlib (`libs = "z"`); el
+resto es Duna: separar los chunks y revisar su CRC, deshacer los filtros de cada
+fila y armar los colores.
+
+```
+use "github.com/xace-subnormal/duna-png"
+
+let img = try png.decode(try read_bytes("pasto.png"))
+let tex = sandstorm.texture_of(img, true)
+let i = try png.info(try read_bytes("pasto.png"))    // solo la cabecera: png.Info
+```
+
+| Función | Resultado |
+|---|---|
+| `decode(bytes)` | `!graphics.Image` |
+| `info(bytes)` | `!Info { width, height, depth, color, interlaced }`: la cabecera, sin leer la imagen |
+| `alpha(c)` | la opacidad de un píxel, de 0 (invisible) a 255 (opaco) |
+| `color_name(color)` | `"gray"`, `"rgb"`, `"palette"`, `"gray+alpha"` o `"rgba"` |
+
+Lee todo el estándar: gris, RGB, paleta, gris con alfa y RGBA, de 1, 2, 4, 8 y 16
+bits, con o sin entrelazado (Adam7), y la transparencia de `tRNS` (por entrada de la
+paleta, o el color transparente en gris y RGB). Los píxeles son `0xRRGGBB` con la
+transparencia en el byte alto, como los colores de `sandstorm` (0 opaco, 255
+invisible): un píxel opaco es el mismo número que `graphics.rgb(r, g, b)`. Con 16
+bits por canal se toma el byte alto. Los chunks auxiliares que no conoce (`tEXt`,
+`gAMA`...) se saltan; la corrección de gama y los perfiles de color no se aplican.
+
+Errores (`png: ...`): no es un PNG, archivo cortado, CRC que no coincide, chunk
+obligatorio desconocido, profundidad que no vale con el tipo de color, paleta que
+falta o índice fuera de ella, filtro desconocido, datos comprimidos dañados,
+datos de más o de menos, y más de `png.max_pixels` (100 millones) píxeles, que se
+rechaza antes de reservar memoria.
+
+Deshacer los filtros es un `fold` que agrega un byte a la vez y lee los que ya armó
+(el de la izquierda, el de arriba): el acumulador crece en su lugar, así que es
+lineal. Una imagen RGBA de 2048 × 2048 con el filtro más caro (Paeth) en todas las
+filas se lee en ~0,6 s. `tests/png/generar.py` arma las imágenes de prueba (todos
+los tipos, filtros y archivos dañados) y calcula los píxeles esperados sin pasar
+por este paquete. Ejemplo: `examples/cubo_png/` (un cubo que gira con la imagen en
+sus caras, con transparencia).
 
 ## Gráficos
 

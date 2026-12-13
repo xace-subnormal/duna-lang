@@ -1,0 +1,78 @@
+// Un chat en el navegador: la página se sirve por HTTP (http_listen, puerto 8000) y
+// los mensajes van por WebSocket (listen_stream, puerto 8001). Cada mensaje que llega
+// se le reenvía a todos.
+//
+//   dunac run examples/websocket/chat.duna
+//   y abrir http://127.0.0.1:8000 en dos pestañas
+use websocket
+
+const pagina = `<!doctype html>
+<meta charset="utf-8"><title>Chat en Duna</title>
+<style>body{font:16px sans-serif;max-width:40em;margin:2em auto}#log{white-space:pre-wrap;border:1px solid #ccc;height:20em;overflow:auto;padding:.5em}</style>
+<div id="log"></div>
+<form id="f"><input id="t" autofocus autocomplete="off" style="width:80%"> <button>Mandar</button></form>
+<script>
+const ws = new WebSocket("ws://" + location.hostname + ":8001/chat")
+const log = document.getElementById("log")
+ws.onmessage = e => { log.textContent += e.data + "\n"; log.scrollTop = 1e9 }
+ws.onclose = () => { log.textContent += "(se cerró la conexión)\n" }
+document.getElementById("f").onsubmit = e => {
+  e.preventDefault()
+  const t = document.getElementById("t")
+  if (t.value) ws.send(t.value)
+  t.value = ""
+}
+</script>`
+
+arena Sala {
+    data Gente: []int = []    // las conexiones abiertas
+}
+
+process pagina_web
+    on   each(Request)
+    read Request
+= respond(Request.id, 200, ["content-type": "text/html; charset=utf-8"], pagina)
+
+process charla
+    on     each(websocket.Incoming)
+    read   websocket.Incoming
+    update Gente
+    write  websocket.Send
+= match websocket.Incoming {
+    Open(c, _) => {
+        Gente = Gente + [c]
+        websocket.Send = Gente |> map(g => websocket.text(g, "(entró la persona {c}; son {len(Gente)})"))
+    }
+    Text(c, s) => {
+        websocket.Send = Gente |> map(g => websocket.text(g, "{c}: {s}"))
+    }
+    Closed(c, _, _) => {
+        // Con llaves: si no, el 'else =>' de abajo se lee como el else de este if
+        if Gente |> filter(g => g == c) |> count > 0 {
+            Gente = Gente |> filter(g => g != c)
+            websocket.Send = Gente |> map(g => websocket.text(g, "(salió la persona {c})"))
+        }
+    }
+    else => {}
+}
+
+process abrir
+    on    start
+    write websocket.Serve
+= {
+    http_listen(8000)
+    listen_stream(8001)
+    print("Abre http://127.0.0.1:8000 en el navegador")
+    true
+}
+
+init {
+    load websocket.Sockets
+    load Sala
+    start websocket.receive
+    start websocket.dial
+    start websocket.transmit
+    start pagina_web
+    start charla
+    start abrir
+}

@@ -1,0 +1,75 @@
+// lib/redis contra tests/redis_servidor.py (un Redis falso que parte las respuestas en
+// trozos al azar). Cada paso manda varios comandos juntos (en tubería) y espera sus
+// respuestas, que llegan como eventos en redis.Reply, una por oleada.
+// Argumento: el puerto.
+use redis
+use resp
+
+const grande = 100000
+
+fn pasos() [][][]u8 = [
+    [redis.command(["PING"])],
+    [redis.command(["SET", "nombre", "Ana con ñ\r\nsegunda línea\n"]), redis.command(["GET", "nombre"])],
+    [redis.command(["SET", "n", "10"]), redis.command(["INCR", "n"]), redis.command(["INCR", "n"]), redis.command(["GET", "n"])],
+    [redis.command(["RPUSH", "lista", "a", "", "c"]), redis.command(["LRANGE", "lista", "0", "-1"]), redis.command(["MGET", "nombre", "nada", "n"]),
+        redis.command(["GET", "lista"]), redis.command(["INCR", "nombre"])],
+    [redis.command(["NIVELES"]), redis.command(["RESP3"]), redis.command(["NOEXISTE", "x"])],
+    [redis.command_bytes([bytes("SET"), bytes("bin"), [u8(0), u8(255), u8(13), u8(10)]]), redis.command(["GET", "bin"])],
+    [redis.command(["SET", "grande", join(range(grande) |> map(i => "{i % 10}"), "")]), redis.command(["GET", "grande"])],
+    // Varias respuestas y el cierre en el mismo paquete: todas llegan antes de Closed
+    [redis.command(["GET", "n"]), redis.command(["DEL", "n", "lista"]), redis.command(["GET", "n"]), redis.command(["PING", "último"]),
+        redis.command(["QUIT"])],
+]
+
+// Cuántas respuestas hay hasta el final del paso k
+fn hasta(k: int) int = pasos()[:k + 1] |> map(p => len(p)) |> sum
+
+arena Prueba {
+    data Paso: int = 0
+}
+
+process conectar
+    on    start
+    read  Args
+    write redis.Conn
+= {
+    let c = try connect_stream("127.0.0.1", int(Args[0]) else 0)
+    send_bytes(c, join_bytes(pasos()[0]))
+    c
+}
+
+fn join_bytes(xs: [][]u8) []u8 = fold(xs, [], (acc, x) => acc + x)
+
+fn mostrar(v: resp.Value) string = match v {
+    Bulk(s) => if len(s) > 60 { "Bulk de {len(s)} caracteres, empieza con {s[:10]}" } else { replace("{v}", "\r", "\\r") }
+    else => "{v}"   // print no escapa \r dentro de un texto en un struct: se muestra aparte
+}
+
+process respuesta
+    on     each(redis.Reply)
+    read   redis.Reply, redis.Conn
+    update Paso
+= if redis.Reply.n > 0 {
+    print(redis.Reply.n, mostrar(redis.Reply.value))
+    if redis.Reply.n == hasta(Paso) and Paso + 1 < len(pasos()) {
+        Paso = Paso + 1
+        send_bytes(redis.Conn, join_bytes(pasos()[Paso]))
+    }
+}
+
+process cerrada
+    on when(redis.Closed)
+= {
+    print("el servidor cerró la conexión")
+    print(redis.as_int(resp.Int(7)) else -1, redis.as_int(resp.Bulk("12")) else -1, redis.as_text(resp.Nil) else "sin valor")
+    exit()
+}
+
+init {
+    load redis.Client
+    load Prueba
+    start redis.receive
+    start conectar
+    start respuesta
+    start cerrada
+}

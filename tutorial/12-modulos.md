@@ -19,6 +19,9 @@ nombre:
 | `graphics` | colores (`rgb`, `mix_color`...), imágenes y texto para dibujar (capítulo 14) |
 | `three` | 3D por software: vectores, cámara, cajas y `draw3d` (capítulo 14) |
 | `sandstorm` | 3D en la tarjeta gráfica: mallas, texturas, sombreadores y matrices (capítulo 14) |
+| `regex` | expresiones regulares: `compile`, `matches`, `find`, `find_all`, `replace`, `split` |
+| `redis`, `resp` | cliente de Redis (las respuestas llegan como eventos) y su protocolo, RESP |
+| `websocket` | WebSocket, cliente y servidor (los mensajes llegan como eventos) |
 
 ```duna
 use math
@@ -42,6 +45,127 @@ ababab 007 Árbol
 La biblioteca está escrita en Duna, en la carpeta `lib/` del proyecto (o donde
 diga la variable `DUNA_LIB`). Leerla es una buena forma de ver código idiomático:
 casi todo es recursión de cola y tuberías.
+
+### Expresiones regulares: regex
+
+`use regex` busca y cambia trozos de texto con patrones. Se compila el patrón una
+vez y se usa muchas; conviene escribirlo como texto crudo, entre `` ` ``, porque en
+un texto normal las llaves de `\d{4}` se interpolarían:
+
+```duna
+use regex
+
+init {
+    let fecha = try regex.compile(`(\d{4})-(\d\d)-(\d\d)`)
+    print(regex.matches(fecha, "2026-12-12"), regex.matches(fecha, "ayer"))
+    let texto = "del 2026-12-12 al 2027-01-05"
+    print(regex.find_all(fecha, texto) |> map(m => m.groups[0]))
+    print(regex.replace(fecha, texto, `$3/$2/$1`))
+}
+```
+
+```salida
+true false
+["2026", "2027"]
+del 12/12/2026 al 05/01/2027
+```
+
+`matches` pide que coincida el texto entero; `find` da la primera coincidencia
+(`!regex.Match`, con su posición y sus grupos) y `find_all`, todas. No retrocede:
+el tiempo crece en línea con el largo del texto, sin importar el patrón. Para no
+distinguir mayúsculas, el patrón empieza con `(?i)`: `(?i)hola` encuentra `Hola` y
+`HOLA`.
+
+### Redis: respuestas como eventos
+
+`use redis` habla con un servidor Redis. Los comandos se mandan con `send_bytes` por
+una conexión de flujo (`connect_stream`, que deja pasar los bytes tal cual) y cada
+respuesta llega como un evento en el dato `redis.Reply`, una por oleada, así que se
+leen con `on each`:
+
+```
+use redis
+
+process conectar
+    on    start
+    write redis.Conn
+= {
+    let c = try connect_stream("127.0.0.1", 6379)
+    send_bytes(c, redis.command(["INCR", "visitas"]))
+    c
+}
+
+process respuesta
+    on   each(redis.Reply)
+    read redis.Reply
+= if redis.Reply.n > 0 { print("visita número", redis.as_int(redis.Reply.value) else 0) }
+
+init {
+    load redis.Client
+    start redis.receive
+    start conectar
+    start respuesta
+}
+```
+
+(La respuesta `n = 0` es el valor inicial, que `each` ve al cargar la arena.) El
+módulo trae su arena (`redis.Client`) y su proceso (`redis.receive`, que junta
+los trozos que llegan por la red); el programa los carga e inicia como los suyos.
+Un error de Redis no corta nada: llega como el valor `resp.Err(...)` de esa
+respuesta. Lo que no usa la red (armar comandos, leer respuestas de unos bytes)
+está en `use resp`. Más en la BIBLIA, en «redis y resp».
+
+### WebSocket: un chat
+
+`use websocket` habla WebSocket, el protocolo que usa el navegador para mantener una
+conexión abierta con un servidor. Como `redis`, trae una arena y procesos: los
+mensajes llegan como eventos en `websocket.Incoming` y se mandan escribiendo un
+slice en `websocket.Send`, así que reenviarle un mensaje a todos es un `map`:
+
+```
+use websocket
+
+arena Sala {
+    data Gente: []int = []
+}
+
+process charla
+    on     each(websocket.Incoming)
+    read   websocket.Incoming
+    update Gente
+    write  websocket.Send
+= match websocket.Incoming {
+    Open(c, _) => {
+        Gente = Gente + [c]
+    }
+    Text(c, s) => {
+        websocket.Send = Gente |> map(g => websocket.text(g, "{c}: {s}"))
+    }
+    else => {}
+}
+
+process abrir
+    on    start
+    write websocket.Serve
+= {
+    listen_stream(8001)
+    true
+}
+
+init {
+    load websocket.Sockets
+    load Sala
+    start websocket.receive
+    start websocket.dial
+    start websocket.transmit
+    start charla
+    start abrir
+}
+```
+
+`examples/websocket/chat.duna` es este chat completo, con la página para el
+navegador. Un cliente se conecta con `connect_stream` y escribe
+`websocket.Connect`. Más en la BIBLIA, en «websocket».
 
 ## Tus propios módulos
 
@@ -222,6 +346,58 @@ Para publicar tu propio paquete: un repositorio con un `duna.toml` cuyo `name`
 diga el nombre del módulo, un archivo `<name>.duna` con lo que se usa, y un tag
 `v1.0.0`. En el IDE de Android, los paquetes se agregan desde el menú ⋯ del
 proyecto, en **Paquetes…**.
+
+### Paquetes que usan C: sqlite y png
+
+Un paquete puede llamar a una biblioteca de C (capítulo 13) y declararla en su
+`duna.toml`, con `libs = "sqlite3"`: quien lo usa no tiene que hacer nada más. El
+repositorio de Duna trae uno así en `packages/sqlite`, para guardar datos en una
+base SQLite. Desde una copia del repositorio se usa con `[replace]`, que apunta a
+la carpeta en vez de descargar:
+
+```text
+[deps]
+"github.com/xace-subnormal/duna-sqlite" = "v0.1.0"
+
+[replace]
+"github.com/xace-subnormal/duna-sqlite" = "../duna/packages/sqlite"
+```
+
+Lo importante de una base de datos es **no armar el SQL con los datos**: si el
+nombre viene del usuario y se pega en el texto, un nombre como
+`x'); drop table gente; --` cambia lo que hace la sentencia. Por eso las
+sentencias llevan `?` y los valores van aparte, en una lista:
+
+```text
+use "github.com/xace-subnormal/duna-sqlite"
+
+init {
+    let db = sqlite.open(":memory:") else sqlite.Db(0, "")
+    let _ = sqlite.script(db, "create table gente(nombre text, nota real)") else 0
+    let _ = sqlite.exec(db, "insert into gente values (?, ?)", [sqlite.Text("Ana"), sqlite.Real(7.5)]) else 0
+    let rs = sqlite.query(db, "select nombre from gente where nota > ?", [sqlite.Real(5.0)]) else sqlite.Rows([], [])
+    print(rs.rows |> map(f => sqlite.as_text(f[0]) else ""))     // ["Ana"]
+    let cerrada = sqlite.close(db)
+}
+```
+
+Cada valor es un `sqlite.Value` (`Null`, `Int`, `Real`, `Text` o `Blob`), y
+`sqlite.as_text`, `as_int`... lo leen, con un error si es de otra clase. La base
+abierta es un valor más (`sqlite.Db`), así que puede ir en un dato de una arena y
+usarse desde varios procesos; como llaman a C, esos procesos corren solos.
+`examples/agenda/` es una agenda completa en unas 60 líneas.
+
+Otro paquete del repositorio, `packages/png`, lee imágenes PNG (con zlib, otra
+biblioteca de C) a una `graphics.Image`, la misma que usan `graphics`, `three` y
+`sandstorm` (capítulo 14):
+
+```text
+use "github.com/xace-subnormal/duna-png"
+
+let img = try png.decode(try read_bytes("pasto.png"))
+```
+
+`examples/cubo_png/` pone una imagen en las caras de un cubo que gira.
 
 ## Pruebas: dunac test
 

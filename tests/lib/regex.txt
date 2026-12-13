@@ -1,0 +1,85 @@
+abc | matches false | find 2-5 [] | all 2-5 | "xx<abc>xx"
+abc | matches true | find 0-3 [] | all 0-3 | "<abc>"
+a.c | matches false | find 4-7 [] | all 4-7 8-11 | "a\nc <abc> <a-c>"
+^abc | matches false | find 0-3 [] | all 0-3 | "<abc>abc"
+abc$ | matches false | find 3-6 [] | all 3-6 | "abc<abc>"
+^$ | matches true | find 0-0 [] | all 0-0 | "<>"
+a* | matches false | find 0-0 [] | all 0-0 1-4 4-4 | "<>b<aaa><>"
+a+ | matches false | find 1-4 [] | all 1-4 6-8 | "b<aaa> c<aa>"
+a?b | matches false | find 0-2 [] | all 0-2 3-4 6-8 | "<ab> <b> a<ab>"
+a*?b | matches true | find 0-4 [] | all 0-4 | "<aaab>"
+a+? | matches true | find 0-1 [] | all 0-1 1-2 2-3 | "<a><a><a>"
+(a|b)*c | matches true | find 0-5 ["a"] | all 0-5 | "<abbac>"
+(ab)+ | matches false | find 0-6 ["ab"] | all 0-6 7-9 | "<ababab> <ab>"
+(a)(b)?(c) | matches false | find 0-2 ["a", "", "c"] | all 0-2 3-6 | "<ac> <abc>"
+(\d+)-(\d+) | matches false | find 4-12 ["555", "1234"] | all 4-12 15-19 | "tel <555-1234> y <12-3>"
+[a-c]+ | matches false | find 2-7 [] | all 2-7 | "xx<abcab>dd"
+[^a-c ]+ | matches false | find 4-7 [] | all 4-7 8-10 | "abc <def> <gh>a"
+[\d\s]+ | matches false | find 1-6 [] | all 1-6 | "a< 12 3>b"
+[.*+]+ | matches false | find 1-4 [] | all 1-4 | "a<.*+>b"
+\w+ | matches false | find 0-4 [] | all 0-4 6-13 14-19 | "<hola>, <mundo_2> <ñandú>!"
+\W+ | matches false | find 4-6 [] | all 4-6 11-12 | "hola<, >mundo<!>"
+\bcat\b | matches false | find 0-3 [] | all 0-3 11-14 | "<cat> concat <cat>."
+\Bcat | matches false | find 7-10 [] | all 7-10 | "cat con<cat>"
+a{3} | matches false | find 0-3 [] | all 0-3 3-6 | "<aaa><aaa>a"
+a{2,} | matches false | find 2-4 [] | all 2-4 5-10 | "a <aa> <aaaaa>"
+a{2,3} | matches false | find 0-3 [] | all 0-3 3-6 | "<aaa><aaa>a"
+a{2,3}? | matches false | find 0-2 [] | all 0-2 2-4 4-6 | "<aa><aa><aa>a"
+x{0}y | matches false | find 1-2 [] | all 1-2 | "x<y>"
+(?:ab|cd)+ | matches false | find 0-6 [] | all 0-6 8-10 | "<abcdab> x<cd>"
+(?<y>\d{4})-(?<m>\d\d) | matches false | find 6-13 ["2026", "12"] | all 6-13 16-23 | "fecha <2026-12> y <1999-01>"
+(a*)*b | matches false | find no | all  | "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaac"
+(a|aa)*c | matches true | find 0-5 ["a"] | all 0-5 | "<aaaac>"
+(x+x+)+y | matches false | find no | all  | "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+colou?r | matches false | find 0-5 [] | all 0-5 6-12 | "<color> <colour> colouur"
+\. | matches false | find 1-2 [] | all 1-2 3-4 | "a<.>b<.>c"
+x* | matches false | find 0-0 [] | all 0-0 1-1 2-3 3-3 4-4 | "<>a<>b<x><>d<>"
+\b | matches false | find 0-0 [] | all 0-0 2-2 3-3 5-5 | "<>ab<> <>cd<>"
+ñ+ | matches false | find 1-4 [] | all 1-4 | "a<ñññ>b"
+(é|e)n | matches false | find 0-2 ["é"] | all 0-2 3-5 | "<én> <en>"
+\x41\u{F1} | matches false | find 0-2 [] | all 0-2 | "<Añ>B"
+[a-]+ | matches false | find 0-3 [] | all 0-3 | "<a-a> b"
+[]a]+ | matches false | find 0-3 [] | all 0-3 | "<]a]>b"
+a|b|c | matches false | find 1-2 [] | all 1-2 2-3 3-4 | "x<c><b><a>"
+(a)|b | matches true | find 0-1 [""] | all 0-1 | "<b>"
+(a(b(c))) | matches true | find 0-3 ["abc", "bc", "c"] | all 0-3 | "<abc>"
+.+ | matches false | find 0-9 [] | all 0-9 10-19 | "<línea uno>\n<línea dos>"
+[A-Z][a-z]+ | matches false | find 0-4 [] | all 0-4 5-10 17-19 | "<Hola> <Mundo> ADIOS <Ok>"
+(\w+)@(\w+)\.com | matches false | find 0-12 ["ana", "duna"] | all 0-12 14-24 | "<ana@duna.com>, <beto@x.com>"
+\d{3,} | matches false | find 5-8 [] | all 5-8 9-13 | "1 12 <123> <1234>"
+(?i)hola | matches false | find 0-4 [] | all 0-4 5-9 10-14 15-19 20-24 | "<Hola> <HOLA> <hOlA> <hola> <holA>"
+(?i)[a-c]+ | matches false | find 1-7 [] | all 1-7 | "x<ABCabc>X"
+(?i)[^a]+ | matches false | find 0-1 [] | all 0-1 3-5 | "<b>Aa<Bc>"
+(?i)ñandú | matches false | find 0-5 [] | all 0-5 8-13 | "<ÑANDÚ> y <Ñandú>"
+a(?i:b)c | matches false | find 0-3 [] | all 0-3 4-7 | "<abc> <aBc> ABC abC"
+(?i)straße | matches false | find 8-14 [] | all 8-14 15-21 | "STRASSE <straße> <STRAßE>"
+(?i)(\w+)@X\.COM | matches false | find 0-9 ["ana"] | all 0-9 10-20 | "<ana@x.com> <BETO@X.COM>"
+-- errores
+regex: falta ')' para el '(' de la posición 0
+regex: ')' sin abrir en la posición 2 de "ab)"
+regex: dos cuantificadores seguidos en la posición 2
+regex: '*' sin nada que repetir en la posición 0
+regex: en {3,1} el máximo es menor que el mínimo
+regex: falta ']' para el '[' de la posición 0
+regex: el rango z-a está al revés
+regex: falta ']' para el '[' de la posición 0
+regex: '\' al final del patrón
+regex: no conozco el escape \q (posición 0)
+regex: no conozco (?x en la posición 0 (sí (?:, (?<nombre>, (?i) y (?i:)
+regex: el grupo 'n' está dos veces
+regex: una repetición puede llegar a 1000
+regex: \x lleva dos dígitos hexadecimales (posición 0)
+regex: no se puede repetir una ancla (posición 1)
+regex: el nombre del grupo en la posición 0 no se cierra con >
+regex: (?i) va al principio del patrón (posición 1); para una parte, (?i:...)
+-- reemplazos
+del 12/12/2026 al 05/01/2027
+12.12.2026 (2026-12-12) $5  $x
+12
+["uno", "dos", "tres", "", "cuatro"] [""] ["solo"]
+1\+1=2\? \(sí\) \[a\] \{b\} \^\$ a\|b \\ \.
+true false
+regex: el texto no empieza con "a\.b\*c"
+-- lineal
+true
+20 19999

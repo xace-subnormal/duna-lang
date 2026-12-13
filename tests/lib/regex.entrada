@@ -1,0 +1,56 @@
+abc	xxabcxx
+abc	abc
+a.c	a\nc abc a-c
+^abc	abcabc
+abc$	abcabc
+^$	
+a*	baaa
+a+	baaa caa
+a?b	ab b aab
+a*?b	aaab
+a+?	aaa
+(a|b)*c	abbac
+(ab)+	ababab ab
+(a)(b)?(c)	ac abc
+(\d+)-(\d+)	tel 555-1234 y 12-3
+[a-c]+	xxabcabdd
+[^a-c ]+	abc def gha
+[\d\s]+	a 12 3b
+[.*+]+	a.*+b
+\w+	hola, mundo_2 ñandú!
+\W+	hola, mundo!
+\bcat\b	cat concat cat.
+\Bcat	cat concat
+a{3}	aaaaaaa
+a{2,}	a aa aaaaa
+a{2,3}	aaaaaaa
+a{2,3}?	aaaaaaa
+x{0}y	xy
+(?:ab|cd)+	abcdab xcd
+(?<y>\d{4})-(?<m>\d\d)	fecha 2026-12 y 1999-01
+(a*)*b	aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaac
+(a|aa)*c	aaaac
+(x+x+)+y	xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+colou?r	color colour colouur
+\.	a.b.c
+x*	abxd
+\b	ab cd
+ñ+	añññb
+(é|e)n	én en
+\x41\u{F1}	AñB
+[a-]+	a-a b
+[]a]+	]a]b
+a|b|c	xcba
+(a)|b	b
+(a(b(c)))	abc
+.+	línea uno\nlínea dos
+[A-Z][a-z]+	Hola Mundo ADIOS Ok
+(\w+)@(\w+)\.com	ana@duna.com, beto@x.com
+\d{3,}	1 12 123 1234
+(?i)hola	Hola HOLA hOlA hola holA
+(?i)[a-c]+	xABCabcX
+(?i)[^a]+	bAaBc
+(?i)ñandú	ÑANDÚ y Ñandú
+a(?i:b)c	abc aBc ABC abC
+(?i)straße	STRASSE straße STRAßE
+(?i)(\w+)@X\.COM	ana@x.com BETO@X.COM

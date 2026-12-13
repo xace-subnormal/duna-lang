@@ -1,0 +1,75 @@
+// lib/websocket sin red: la clave del saludo, armar frames y leerlos de a trozos.
+// (La red está en tests/websocket_servidor.duna y tests/websocket_cliente.duna.)
+use websocket
+
+const mask = [u8(0x37), u8(0xfa), u8(0x21), u8(0x3d)]
+
+fn de_a_trozos(b: []u8, cortes: []int, masked: bool) []websocket.Frame = {
+    let bordes = [0] + cortes + [len(b)]
+    let inicio: ([]websocket.Frame, []u8) = ([], [])    // ([], []) solo no deduce su tipo (docs/friccion.md, 4)
+    fold(range(len(bordes) - 1), inicio, (acc, i) => {
+        let pendiente = acc.1 + b[bordes[i]:bordes[i + 1]]
+        let r = websocket.parse(pendiente, masked)
+        (acc.0 + r.frames, pendiente[r.used:])
+    }).0
+}
+
+fn resumen(f: websocket.Frame) string = "fin={f.fin} op={f.op} {len(f.payload)} bytes"
+
+init {
+    // El módulo tiene procesos: hay que cargar su arena (si no, es un error) e
+    // iniciarlos (si no, un aviso), aunque aquí no se usen (docs/friccion.md, 9)
+    load websocket.Sockets
+    start websocket.receive
+    start websocket.dial
+    start websocket.transmit
+
+    // Los ejemplos del RFC 6455
+    print(websocket.accept_key("dGhlIHNhbXBsZSBub25jZQ=="))
+    print(websocket.encode(websocket.op_text, bytes("Hello"), []))
+    print(websocket.encode(websocket.op_text, bytes("Hello"), mask))
+    print(websocket.encode(websocket.op_ping, bytes("Hello"), [])[:2], websocket.encode(websocket.op_pong, bytes("Hello"), mask)[:2])
+
+    // Los tres tamaños de largo, en los bordes
+    let largos = [0, 125, 126, 65535, 65536, 100000]
+    print(largos |> map(n => len(websocket.encode(websocket.op_binary, range(n) |> map(i => u8(i % 256)), []))))
+    print(largos |> map(n => websocket.encode(websocket.op_binary, range(n) |> map(i => u8(i)), mask)[1]))
+    let ida = largos |> map(n => {
+        let datos = range(n) |> map(i => u8(i * 31 % 256))
+        let r = websocket.parse(websocket.encode(websocket.op_binary, datos, mask), true)
+        len(r.frames) == 1 and r.frames[0].payload == datos and r.code == 0
+    })
+    print("ida y vuelta:", ida)
+
+    // Varios frames juntos, cortados en cada lugar posible
+    let tanda = websocket.encode(1, bytes("uno"), mask) + websocket.encode(9, [], mask) + websocket.encode(2, range(300) |> map(i => u8(i)), mask) +
+    websocket.encode(8, [u8(3), u8(232)], mask)
+    let todos = websocket.parse(tanda, true)
+    print(todos.frames |> map(resumen), todos.used == len(tanda))
+    let malos = range(1, len(tanda)) |> filter(k => de_a_trozos(tanda, [k], true) != todos.frames) |> count
+    print("cortes en dos que fallan:", malos, "de", len(tanda) - 1)
+    print("de a un byte:", de_a_trozos(tanda, range(1, len(tanda)), true) == todos.frames)
+
+    // A medias: nada leído, nada usado
+    print(websocket.parse(tanda[:1], true), websocket.parse(tanda[:7], true).used, websocket.parse([], false))
+
+    // Errores: el código de cierre y el motivo, y los frames buenos de antes
+    let errores = [
+        websocket.encode(1, bytes("sin máscara"), []),
+        [u8(0xc1), u8(0x80)] + mask,
+        [u8(0x83), u8(0x80)] + mask,
+        [u8(0x09), u8(0x80)] + mask,
+        [u8(0x89), u8(0xfe), u8(0), u8(126)] + mask,
+        [u8(0x82), u8(0xff), u8(0), u8(0), u8(0), u8(0), u8(2), u8(0), u8(0), u8(0)] + mask,
+    ]
+    print(errores |> map(e => {
+        let r = websocket.parse(e, true)
+        "{r.code} {r.reason}"
+    }) |> join("\n"))
+    let r = websocket.parse(tanda + [u8(0xc1), u8(0x80)] + mask, true)
+    print(len(r.frames), r.code)
+    print(websocket.parse(websocket.encode(1, bytes("x"), mask), false).reason)
+
+    // Lo que se manda
+    print(websocket.text(3, "hola"), websocket.close(3, 1000, "chau").payload, websocket.conn_of(websocket.Text(7, "")))
+}

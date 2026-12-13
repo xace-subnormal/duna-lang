@@ -1,6 +1,8 @@
 // Biblioteca estándar de Duna: hashes.  Uso: use hash
-// crc32 (el de zip, gzip y PNG), FNV-1a de 32 y 64 bits y SHA-256. Reciben []u8; las
-// variantes _str, un texto (sus bytes UTF-8). crc32 y fnv1a no sirven para seguridad.
+// crc32 (el de zip, gzip y PNG), FNV-1a de 32 y 64 bits, SHA-1 y SHA-256. Reciben
+// []u8; las variantes _str, un texto (sus bytes UTF-8). crc32 y fnv1a no sirven para
+// seguridad, y SHA-1 tampoco ya (se pueden fabricar colisiones): está porque lo piden
+// protocolos como WebSocket.
 
 use hex
 
@@ -30,6 +32,49 @@ fn fnv1a64(b: []u8) int = fold(b, 0xcbf29ce484222325, (h, x) => bxor(h, int(x)) 
 fn fnv1a32_str(s: string) int = fnv1a32(bytes(s))
 fn fnv1a64_str(s: string) int = fnv1a64(bytes(s))
 
+// ---- SHA-1 (FIPS 180-4) ----
+
+// Los 20 bytes del hash
+fn sha1(b: []u8) []u8 = {
+    let h = sha1_estado(b)
+    range(20) |> map(j => u8(band(ushr(palabra_de(h, j / 4), 24 - 8 * (j % 4)), 255)))
+}
+fn sha1_str(s: string) []u8 = sha1(bytes(s))
+// En hexadecimal, como sha1sum
+fn sha1_hex(b: []u8) string = hex.encode(sha1(b))
+fn sha1_hex_str(s: string) string = sha1_hex(bytes(s))
+
+// El estado usa a..e (f, g y h quedan en 0); el relleno es el mismo de SHA-256
+private fn sha1_estado(b: []u8) Estado = {
+    let m = rellenar(b)
+    let inicial = Estado(1732584193, 4023233417, 2562383102, 271733878, 3285377520, 0, 0, 0)
+    fold(range(len(m) / 64), inicial, (h, k) => sumar(h, rondas1(h, ventana(m, k * 64), 0)))
+}
+
+private fn rotl(x: int, n: int) int = band(bor(shl(x, n), ushr(x, 32 - n)), mask32)
+
+// La ronda t usa w.w0; la palabra t + 16 es rotl(w[t+13] ^ w[t+8] ^ w[t+2] ^ w[t], 1)
+private fn rondas1(s: Estado, w: Ventana, t: int) Estado = {
+    if t == 80 { s } else {
+        let f = if t < 20 { bor(band(s.b, s.c), band(bnot(s.b), s.d)) } else if t < 40 or t >= 60 { bxor(bxor(s.b, s.c), s.d) } else {
+            bor(bor(band(s.b, s.c), band(s.b, s.d)), band(s.c, s.d))
+        }
+        let k = if t < 20 { 1518500249 } else if t < 40 { 1859775393 } else if t < 60 { 2400959708 } else { 3395469782 }
+        let temp = band(rotl(s.a, 5) + band(f, mask32) + s.e + k + w.w0, mask32)
+        let nueva = rotl(bxor(bxor(w.w13, w.w8), bxor(w.w2, w.w0)), 1)
+        let w2 = Ventana(w.w1, w.w2, w.w3, w.w4, w.w5, w.w6, w.w7, w.w8, w.w9, w.w10, w.w11, w.w12, w.w13, w.w14, w.w15, nueva)
+        rondas1(Estado(temp, s.a, rotl(s.b, 30), s.c, s.d, 0, 0, 0), w2, t + 1)
+    }
+}
+
+// El mensaje, un 1, ceros hasta 56 mod 64 y el largo en bits (64 bits, big-endian)
+private fn rellenar(b: []u8) []u8 = {
+    let n = len(b)
+    let ceros = (55 - n % 64 + 64) % 64
+    let largo = range(8) |> map(i => u8(band(ushr(n * 8, 56 - 8 * i), 255)))
+    b + [u8(128)] + (range(ceros) |> map(i => u8(0))) + largo
+}
+
 // ---- SHA-256 (FIPS 180-4) ----
 
 // Las 8 palabras de estado
@@ -51,11 +96,7 @@ fn sha256_hex(b: []u8) string = hex.encode(sha256(b))
 fn sha256_hex_str(s: string) string = sha256_hex(bytes(s))
 
 private fn sha256_estado(b: []u8) Estado = {
-    let n = len(b)
-    // El mensaje, un 1, ceros hasta 56 mod 64 y el largo en bits (64 bits, big-endian)
-    let ceros = (55 - n % 64 + 64) % 64
-    let largo = range(8) |> map(i => u8(band(ushr(n * 8, 56 - 8 * i), 255)))
-    let m = b + [u8(128)] + (range(ceros) |> map(i => u8(0))) + largo
+    let m = rellenar(b)
     let inicial = Estado(1779033703, 3144134277, 1013904242, 2773480762, 1359893119, 2600822924, 528734635, 1541459225)
     fold(range(len(m) / 64), inicial, (h, k) => sumar(h, rondas(h, ventana(m, k * 64), 0)))
 }

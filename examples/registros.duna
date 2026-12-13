@@ -1,0 +1,30 @@
+// Expresiones regulares: leer un registro de un servidor web, contar respuestas
+// por estado, encontrar las rutas lentas y ocultar las direcciones IP.
+//
+//   dunac run examples/registros.duna
+use regex
+
+const registro = `192.168.0.7 - [12/Dec/2026:10:01:44] "GET /index.html HTTP/1.1" 200 1043 0.012
+10.0.0.23 - [12/Dec/2026:10:01:45] "POST /api/notas HTTP/1.1" 201 87 0.250
+192.168.0.7 - [12/Dec/2026:10:01:47] "GET /api/notas/7 HTTP/1.1" 404 12 0.003
+172.16.4.1 - [12/Dec/2026:10:02:03] "GET /informe.pdf HTTP/1.1" 200 88211 1.734
+esta línea está rota
+10.0.0.23 - [12/Dec/2026:10:02:09] "DELETE /api/notas/3 HTTP/1.1" 500 0 0.041`
+
+// La IP, la hora, el método, la ruta, el estado y los segundos
+const patron = `^(\d+\.\d+\.\d+\.\d+) - \[[^:]+:(\d\d:\d\d:\d\d)\] "(?<metodo>[A-Z]+) (?<ruta>\S+) [^"]*" (\d{3}) \d+ (\d+\.\d+)$`
+
+init {
+    let linea = try regex.compile(patron)
+    let ms = lines(registro) |> map(l => regex.find(linea, l) else regex.Match(begin: -1)) |> filter(m => m.begin >= 0)
+    print("{len(ms)} de {len(lines(registro))} líneas leídas")
+
+    let estados = group_by(ms, m => m.groups[4])
+    print(keys(estados) |> map(e => "{e}: {len(estados[e] else [])}") |> join(", "))
+
+    let lentas = ms |> filter(m => (float(m.groups[5]) else 0.0) > 0.2)
+    print("lentas:", lentas |> map(m => "{regex.named(linea, m, "ruta") else "?"} ({m.groups[5]} s)"))
+
+    let ip = try regex.compile(`\b(\d+)\.\d+\.\d+\.(\d+)\b`)
+    print(regex.replace(ip, lines(registro)[1], `$1.x.x.$2`))
+}

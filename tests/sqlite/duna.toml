@@ -1,0 +1,9 @@
+[package]
+name = "prueba_sqlite"
+version = "v0.1.0"
+
+[deps]
+"github.com/xace-subnormal/duna-sqlite" = "v0.1.0"
+
+[replace]
+"github.com/xace-subnormal/duna-sqlite" = "../../packages/sqlite"

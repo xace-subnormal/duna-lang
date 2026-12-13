@@ -1,0 +1,98 @@
+listo
+2 abierta: /eco?sala=1
+2 texto: hola
+2 texto: fragméntado
+2 texto: 100 caracteres
+2 binario: 70000 bytes
+2 texto: 
+2 binario: 0 bytes
+2 texto: a
+2 texto: b
+2 texto: penultimo
+2 texto: ultimo
+2 cerrada: 1000 chau
+3 abierta: /eco
+3 texto: cerrar
+3 texto: ya no se lee
+3 cerrada: 1000 
+4 abierta: /eco
+4 cerrada: 1002 un frame del cliente sin máscara
+5 abierta: /eco
+5 cerrada: 1007 un mensaje de texto que no es UTF-8
+6 abierta: /eco
+6 cerrada: 1002 bits RSV sin una extensión que los use
+7 abierta: /eco
+7 cerrada: 1002 opcode desconocido: 3
+8 abierta: /eco
+8 cerrada: 1002 un frame de control de más de 125 bytes
+9 abierta: /eco
+9 cerrada: 1002 un frame de control partido
+10 abierta: /eco
+10 cerrada: 1002 un frame de continuación sin mensaje partido
+11 abierta: /eco
+11 cerrada: 1002 un mensaje nuevo antes de terminar el partido
+12 abierta: /eco
+12 cerrada: 1002 un close de 1 byte
+13 abierta: /eco
+13 cerrada: 1002 código de cierre inválido: 1005
+14 abierta: /eco
+14 cerrada: 1009 el mensaje pasa de 16 MB
+18 abierta: /eco
+18 texto: y me voy
+18 cerrada: 1006 la conexión se cortó
+19 abierta: /eco
+19 texto: uno
+19 texto: dos
+19 texto: tres
+19 cerrada: 1006 la conexión se cortó
+20 abierta: /eco
+20 texto: salir
+-- cliente
+== no es GET
+== normal
+HTTP/1.1 101 Switching Protocols | accept bien: True
+texto 'eco: hola'
+op 10 b'latido'
+texto 'eco: fragméntado'
+texto de 105 caracteres
+binario de 70000 bytes | iguales: True
+texto 'eco: '
+binario de 0 bytes
+texto 'eco: a'
+texto 'eco: b'
+close 1000 '' | cortó: True
+== cierra el servidor
+close 1000 'adiós'
+cortó: True
+== frame sin máscara
+close 1002 '' | cortó: True
+== texto que no es UTF-8
+close 1007 '' | cortó: True
+== bits RSV
+close 1002 '' | cortó: True
+== opcode desconocido
+close 1002 '' | cortó: True
+== ping de más de 125 bytes
+close 1002 '' | cortó: True
+== ping partido
+close 1002 '' | cortó: True
+== continuación sin mensaje
+close 1002 '' | cortó: True
+== mensaje nuevo en medio de uno partido
+close 1002 '' | cortó: True
+== close de 1 byte
+close 1002 '' | cortó: True
+== close con código 1005
+close 1002 '' | cortó: True
+== largo de más de 16 MB
+close 1009 '' | cortó: True
+== sin Upgrade
+HTTP/1.1 400 Bad Request | 'websocket: falta Upgrade: websocket' | cortó: True
+== versión 12
+['Sec-WebSocket-Version: 13'] HTTP/1.1 426 Upgrade Required | 'websocket: solo la versión 13' | cortó: True
+== cabecera enorme
+HTTP/1.1 431 Request Header Fields Too Large | 'websocket: la cabecera pasa de 16 KB' | cortó: True
+== se corta
+texto 'eco: y me voy'
+== tres y se corta
+== salir

@@ -1,0 +1,56 @@
+a_rgba_chica: 3×2 1723574378 00ff0000 7f00ff00 ff0000ff 00ffffff 00000000 37123456
+borde_1x1: 1×1 211147239 fb010203
+borde_1x9_i: 1×9 302146497
+borde_9x1_i: 9×1 402653160
+borde_idat_varios: 40×30 554125451277
+c0_1: 13×11 35653535188
+c0_16: 13×11 48694375739
+c0_16_i: 13×11 48644675445
+c0_1_i: 13×11 35184163133
+c0_2: 13×11 47666540500
+c0_2_i: 13×11 51797246819
+c0_4: 13×11 51170897459
+c0_4_i: 13×11 43445627185
+c0_8: 13×11 55946991715
+c0_8_i: 13×11 52967670303
+c2_16: 13×11 53399374950
+c2_16_i: 13×11 52152830315
+c2_8: 13×11 50230824088
+c2_8_i: 13×11 52059837356
+c3_1: 13×11 42015927096
+c3_1_i: 13×11 61901109063
+c3_2: 13×11 42680151034
+c3_2_i: 13×11 70985674876
+c3_4: 13×11 53775831553
+c3_4_i: 13×11 55203609325
+c3_8: 13×11 74525650304
+c3_8_i: 13×11 55081087450
+c4_16: 13×11 74511035573
+c4_16_i: 13×11 77993436781
+c4_8: 13×11 72017551124
+c4_8_i: 13×11 78490055607
+c6_16: 13×11 75590957505
+c6_16_i: 13×11 68343772098
+c6_8: 13×11 74537998167
+c6_8_i: 13×11 73831098018
+clave_gris: 6×5 6468224692
+clave_rgb16: 6×5 3822202954
+grande_512: 512×512 131054977683979
+x_ancho_cero: png: la imagen mide 0×1
+x_cortado: png: el chunk IDAT dice medir 63 bytes y el archivo termina antes
+x_crc: png: el CRC del chunk IDAT no coincide (archivo dañado)
+x_critico: png: el chunk ABCD es obligatorio y no lo conozco
+x_enorme: png: la imagen es demasiado grande (100000×100000)
+x_faltan: png: faltan datos de la imagen (se esperaban 52 bytes)
+x_filtro: png: hay filas con un tipo de filtro desconocido
+x_no_png: png: no es un PNG (la firma no coincide)
+x_paleta_fuera: png: 1 píxel usa un color que no está en la paleta
+x_profundidad: png: 4 bits no vale con el tipo de color 2
+x_sin_idat: png: no hay datos de imagen (IDAT)
+x_sin_plte: png: la imagen usa paleta y no tiene PLTE
+x_sobran: png: sobran datos después de la imagen
+x_trns_alfa: png: tRNS no vale con el tipo de color 6 (ya tiene alfa)
+x_vacio: png: no es un PNG (la firma no coincide)
+x_zlib: png: los datos comprimidos están dañados
+png.Info(width: 13, height: 11, depth: 4, color: 3, interlaced: true) palette
+[255, 128, 0, 255, 255, 200]
