@@ -1,7 +1,7 @@
 // lib/gltf: leer los modelos de tests/lib/gltf (los arma generar.py). caja.glb trae
 // todo en un archivo; escena.gltf, un buffer externo (con un espacio en el nombre)
 // y otro en un src URI, una tira de triángulos sin normales, una matriz y un
-// accesor disperso.
+// accesor disperso. brazo.glb, una malla con esqueleto que dobla el codo.
 use gltf
 use geom
 use three
@@ -42,7 +42,7 @@ process probar
     print("mundo", v(geom.translation_of(w[1])), v(geom.transform_point(w[1], three.v3(1.0, 0.0, 0.0))))
     let b = gltf.bounds(caja, w)
     print("límites", v(b.lo), v(b.hi))
-    let ds = gltf.draws(caja, w, gltf.Slots(5, 2, 1), geom.identity, three.v3(0.0, 1.0, 0.0))
+    let ds = gltf.draws(caja, w, gltf.Slots(5, 2, 1, 2), geom.identity, three.v3(0.0, 1.0, 0.0))
     print("trazos", len(ds), ds[0].mesh, ds[0].textures, ds[0].shader, len(ds[0].values), ds[0].blend, ds[0].one_sided)
     print("texturas gpu", len(gltf.gpu_textures(caja, [])))
 
@@ -59,6 +59,21 @@ process probar
     print("float32", gltf.float32_of_bits(0x3f800000), gltf.float32_of_bits(0xc0490fdb), gltf.float32_of_bits(1), gltf.float32_of_bits(0))
     print("malo:", match gltf.decode(bytes(`{"asset": {"version": "1.0"}}`), []) { ok(_) => "?", error(e) => e })
     print("malo:", match gltf.decode(bytes("glTF\x02\x00\x00\x00"), []) { ok(_) => "?", error(e) => e })
+    // brazo.glb: una malla con esqueleto
+    let brazo = try gltf.decode(try read_bytes("tests/lib/gltf/brazo.glb"), [])
+    let k = brazo.skins[0]
+    print("esqueleto", k.name, k.joints, k.skeleton, brazo.nodes |> map(n => (n.name, n.skin)), brazo.parts[0].skinned)
+    print("bind inversa del codo", v(geom.translation_of(k.inverse_binds[1])))
+    let bm = brazo.meshes[0]
+    print("atributos", bm.attributes, len(bm.vertices) / gltf.skinned_vertex_size, "vértice 2", fs(bm.vertices[40:60]))
+    let quieto = gltf.world(brazo, gltf.rest_pose(brazo), geom.identity)
+    print("quieto", gltf.skinned_points(brazo, 2, 0, quieto) |> map(p => v(p)))
+    let doblado = gltf.world(brazo, gltf.pose(brazo, 0, 1.0), geom.translation(three.V3(0.0, 0.0, 10.0)))
+    print("doblado", gltf.skinned_points(brazo, 2, 0, doblado) |> map(p => v(p)))
+    let js = gltf.joint_matrices(brazo, 2, doblado)
+    print("matrices", len(js), v(geom.transform_point(js[1], three.V3(0.5, 2.0, 0.0))))
+    let ds = gltf.draws(brazo, doblado, gltf.Slots(0, 0, 3, 4), geom.identity, three.v3(0.0, 1.0, 0.0))
+    print("trazo", ds[0].shader, len(ds[0].values), gltf.skinned_shader().uniforms, len(gltf.skinned_shader().vertex) > 0)
 }
 
 init { start probar }

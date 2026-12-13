@@ -1147,12 +1147,28 @@ Un `gltf.Model` tiene `meshes` (un `Mesh` de sandstorm por primitiva, con 12 val
 por vértice: posición, normal, `u v` y color RGBA), `parts` (qué malla con qué
 material), `materials` (color, textura, emisión, metálico y rugosidad, transparencia
 `alpha` 0 opaco / 1 recorte / 2 mezcla, `double_sided`, `unlit`), `images` (los bytes
-PNG o JPEG, sin decodificar), `nodes` (la jerarquía, cada uno con su
+PNG o JPEG, sin decodificar: `png` lee los PNG; JPEG no se lee, y esas texturas quedan blancas), `nodes` (la jerarquía, cada uno con su
 `geom.Transform`) y `animations` (de los nodos: posición, giro y escala, con
 interpolación lineal, escalonada o cúbica). Lee accesores con `byteStride`,
 normalizados y `sparse`, triángulos, tiras y abanicos, datos en `data:` (base64) y
 archivos con espacios en el nombre. Si falta la normal, calcula la de cada cara.
-Las pieles (esqueletos) y los morph targets todavía no.
+Los morph targets todavía no se leen.
+
+**Esqueletos (skinning).** `Model.skins` tiene cada esqueleto (`Skin { name,
+joints, inverse_binds, skeleton }`: los nodos que son sus articulaciones y la
+inversa de la matriz de cada una en la pose de bind), y `Node.skin` dice cuál usa un
+nodo con malla. Una malla con esqueleto (`Part.skinned`) tiene 20 valores por vértice
+(`gltf.skinned_vertex_size`): los 12 de siempre, las 4 articulaciones y sus 4 pesos
+(que se normalizan para que sumen 1), con atributos `[3, 3, 2, 4, 4, 4]`. Las
+animaciones mueven las articulaciones como a cualquier nodo; `gltf.joint_matrices(m,
+nodo, mundos)` da las matrices de la pose, y `draws` las manda a
+`gltf.skinned_shader()`, que deforma la malla en la GPU (hasta `gltf.max_joints` =
+48 articulaciones, lo que entra en los uniformes de OpenGL 3.3 y OpenGL ES 3.0).
+`gltf.skinned_points(m, nodo, parte, mundos)` hace lo mismo en la CPU, para
+colisiones o para elegir con el ratón. Como pide glTF, la transformación del nodo
+de la malla no cuenta: la ubican sus articulaciones. Probado con Fox y CesiumMan de
+glTF-Sample-Assets contra una implementación aparte en Python (los vértices
+coinciden hasta la precisión de `f32`).
 
 glTF es de mano derecha: al leerlo se refleja el eje x (como hace Unity), y un
 modelo que mira hacia +z en Blender mira hacia +z en Duna.
@@ -1162,8 +1178,8 @@ en el instante `t` (`rest_pose(m)` sin animar, `blend_poses(a, b, k)` mezcla dos
 `gltf.world(m, locales, lugar)` las lleva al mundo (`[]geom.Mat4`, una por nodo).
 `gltf.shader()` es un sombreador para sandstorm, `gltf.gpu_textures(m, imágenes)`
 las texturas (las imágenes decodificadas con `png`) y `gltf.draws(m, mundos, slots,
-cámara, luz)` los trazos, donde `gltf.Slots { first_mesh, first_texture, shader }`
-dice en qué posición de `Gpu` quedaron. `node_named`, `animation_named`,
+cámara, luz)` los trazos, donde `gltf.Slots { first_mesh, first_texture, shader,
+skinned_shader }` dice en qué posición de `Gpu` quedaron. `node_named`, `animation_named`,
 `material_of` y `bounds` ayudan a buscar. 100 000 vértices se leen en ~12 ms.
 
 ### collide

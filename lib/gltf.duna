@@ -12,7 +12,8 @@
 // A Model has the meshes ready for sandstorm (one per glTF primitive), the
 // materials, the images (still encoded: PNG or JPEG bytes), the nodes (the
 // hierarchy, each one with its transform) and the animations of the nodes.
-// Skins (skeletons) and morph targets are not read yet.
+// Skins (skeletons) are read and drawn on the GPU (see joint_matrices and
+// skinned_shader); morph targets are not read yet.
 //
 // Coordinates: glTF is right-handed and Duna (three, sandstorm, geom) is
 // left-handed, so the x axis is mirrored when loading, as Unity does. A model
@@ -34,8 +35,12 @@ use graphics
 // and color r, g, b, a (4): attributes [3, 3, 2, 4].
 const vertex_size: int = 12
 
+// Meshes with a skeleton have 8 more: the 4 joints (positions in Skin.joints, as
+// floats) and their 4 weights: attributes [3, 3, 2, 4, 4, 4].
+const skinned_vertex_size: int = 20
+
 // A glTF primitive: one mesh with one material. mesh is the glTF mesh it comes from.
-type Part { mesh: int, material: int, box: geom.Aabb }
+type Part { mesh: int, material: int, box: geom.Aabb, skinned: bool }
 
 // alpha: 0 opaque, 1 mask (pixels with opacity below cutoff are not drawn), 2 blend.
 // Textures are positions in Model.textures, or -1. color is linear (as in glTF).
@@ -62,7 +67,11 @@ type Picture { name: string, mime: string, uri: string, bytes: []u8 }
 type TextureRef { image: int, smooth: bool }
 
 // parent is -1 for the roots; parts are positions in Model.parts (and meshes).
-type Node { name: string, local: geom.Transform, parent: int, children: []int, parts: []int }
+type Node { name: string, local: geom.Transform, parent: int, children: []int, parts: []int, skin: int }
+
+// A skeleton: the nodes that are its joints, and for each one the inverse of its
+// matrix in the bind pose (the pose in which the mesh was attached to it).
+type Skin { name: string, joints: []int, inverse_binds: []geom.Mat4, skeleton: int }
 
 // target: 0 position, 1 rotation, 2 scale. interp: 0 linear, 1 step, 2 cubic.
 // values has 3 numbers per key (4 for rotations); in cubic, three groups per key:
@@ -80,6 +89,7 @@ type Model {
     nodes: []Node
     roots: []int
     animations: []Animation
+    skins: []Skin
 }
 
 // ------------------------------------------------------------------ reading
@@ -115,6 +125,7 @@ fn decode(src: []u8, files: [](string, []u8)) !Model = {
             nodes: nodes,
             roots: read_roots(d.j, nodes),
             animations: items(d.j, "animations") |> map(a => try read_animation(d.j, bufs, a)) |> filter(a => len(a.channels) > 0),
+            skins: items(d.j, "skins") |> map(k => try read_skin(d.j, bufs, len(nodes), k)),
         )
     }
 }
@@ -296,21 +307,41 @@ private fn build_part(j: json.Json, bufs: [][]u8, mi: int, p: json.Json) !(Part,
     let uv = try attr(j, bufs, attrs, "TEXCOORD_0")
     let col = try attr(j, bufs, attrs, "COLOR_0")
     let cn = if json.has(attrs, "COLOR_0") { accessor_components(j, int_of(attrs, "COLOR_0", 0)) } else { 4 }
+    let skinned = json.has(attrs, "JOINTS_0") and json.has(attrs, "WEIGHTS_0")
+    let joints = if skinned { try attr(j, bufs, attrs, "JOINTS_0") } else { [] }
+    let weights = if skinned { normalize_weights(try attr(j, bufs, attrs, "WEIGHTS_0")) } else { [] }
+    let size = if skinned { skinned_vertex_size } else { vertex_size }
     let raw = if json.has(p, "indices") { (try read_accessor(j, bufs, int_of(p, "indices", 0))) |> map(x => int(x)) } else { range(n) }
     let tris = try triangles(int_of(p, "mode", 4), raw)
     if n == 0 { error("gltf: a primitive of the mesh {mi} has no POSITION") } else if (tris |> filter(x => x < 0 or x >= n) |> count) > 0 {
         error("gltf: a primitive of the mesh {mi} uses a vertex that does not exist")
+    } else if skinned and (len(joints) < n * 4 or len(weights) < n * 4) {
+        error("gltf: a primitive of the mesh {mi} has fewer JOINTS_0 or WEIGHTS_0 than vertices")
     } else {
         // the x axis is mirrored, so each triangle turns the other way: a, c, b
         let order = range(len(tris)) |> map(k => tris[k / 3 * 3 + [0, 2, 1][k % 3]])
         let flat = len(nor) < n * 3
         let src = if flat { order } else { range(n) }
-        let vs = range(len(src) * vertex_size) |> map(k => f32(vertex_value(pos, nor, uv, col, cn, src, flat, k)))
+        let vs = range(len(src) * size) |> map(k => {
+            let c = k % size
+            if c < vertex_size { f32(vertex_value(pos, nor, uv, col, cn, src, flat, k / size * vertex_size + c)) } else if c < 16 {
+                f32(joints[src[k / size] * 4 + c - 12])
+            } else { f32(weights[src[k / size] * 4 + c - 16]) }
+        })
         let indices = if flat { range(len(order)) |> map(k => i32(k)) } else { order |> map(k => i32(k)) }
         let box = fold(range(n), geom.empty_box, (b, v) => geom.box_add(b, three.V3(-pos[v * 3], pos[v * 3 + 1], pos[v * 3 + 2])))
-        (Part(mi, int_of(p, "material", -1), box), Mesh(vs, [3, 3, 2, 4], indices))
+        let layout = if skinned { [3, 3, 2, 4, 4, 4] } else { [3, 3, 2, 4] }
+        (Part(mi, int_of(p, "material", -1), box, skinned), Mesh(vs, layout, indices))
     }
 }
+
+// Each group of 4 weights adds up to 1 (exporters leave small errors).
+private fn normalize_weights(w: []float) []float =
+    range(len(w)) |> map(k => {
+        let b = k / 4 * 4
+        let total = w[b] + w[b + 1] + w[b + 2] + w[b + 3]
+        if total > 0.0 { w[k] / total } else if k % 4 == 0 { 1.0 } else { 0.0 }
+    })
 
 private fn point(pos: []float, v: int) three.V3 = three.V3(-pos[v * 3], pos[v * 3 + 1], pos[v * 3 + 2])
 
@@ -417,12 +448,25 @@ private fn read_image(d: Doc, bufs: [][]u8, files: [](string, []u8), i: json.Jso
 fn mirror_rotation(q: geom.Quat) geom.Quat = geom.Quat(q.x, -q.y, -q.z, q.w)
 fn mirror_point(p: three.V3) three.V3 = three.V3(-p.x, p.y, p.z)
 
+// S M S with S = diag(-1, 1, 1, 1), for a column-major glTF matrix: changes the
+// sign where exactly one of the row and the column is x.
+private fn mirror_matrix(m: []float) geom.Mat4 = geom.mat_of(range(16) |> map(i => if (i % 4 == 0) != (i / 4 == 0) { -m[i] } else { m[i] }))
+
+private fn read_skin(j: json.Json, bufs: [][]u8, nn: int, k: json.Json) !Skin = {
+    let joints = items(k, "joints") |> map(x => json.as_int(x) else -1)
+    let raw = if json.has(k, "inverseBindMatrices") { try read_accessor(j, bufs, int_of(k, "inverseBindMatrices", 0)) } else { [] }
+    if (joints |> filter(x => x < 0 or x >= nn) |> count) > 0 { error("gltf: a skin has a joint that is not a node") } else if len(raw) > 0 and len(raw) < len(joints) * 16 {
+        error("gltf: a skin has fewer inverseBindMatrices than joints")
+    } else {
+        let binds = range(len(joints)) |> map(i => if len(raw) == 0 { geom.identity } else { mirror_matrix(raw[i * 16:i * 16 + 16]) })
+        Skin(json.get_str(k, "name") else "", joints, binds, int_of(k, "skeleton", -1))
+    }
+}
+
 private fn read_local(n: json.Json) geom.Transform = {
     let m = nums(n, "matrix")
     if len(m) == 16 {
-        // S M S with S = diag(-1, 1, 1, 1): changes the sign where exactly one of
-        // the row and the column is x
-        geom.decompose(geom.mat_of(range(16) |> map(i => if (i % 4 == 0) != (i / 4 == 0) { -m[i] } else { m[i] })))
+        geom.decompose(mirror_matrix(m))
     } else {
         let t = nums(n, "translation")
         let r = nums(n, "rotation")
@@ -452,6 +496,7 @@ private fn read_nodes(j: json.Json, parts: []Part) ![]Node = {
                     parent: parents[i],
                     children: kids[i],
                     parts: if mesh < 0 { [] } else { range(len(parts)) |> filter(k => parts[k].mesh == mesh) },
+                    skin: int_of(ns[i], "skin", -1),
                 )
             })
         }
@@ -591,6 +636,48 @@ private fn world_of(m: Model, locals: []geom.Transform, place: geom.Mat4, i: int
 fn bounds(m: Model, worlds: []geom.Mat4) geom.Aabb =
     fold(range(len(m.nodes)), geom.empty_box, (b, i) => fold(m.nodes[i].parts, b, (b2, k) => geom.box_union(b2, geom.box_transform(worlds[i], m.parts[k].box))))
 
+// ------------------------------------------------------------------ skeletons
+
+// The most joints that draws sends to the shader: the uniforms that OpenGL 3.3 and
+// OpenGL ES 3.0 always have leave room for 48 matrices. Joints beyond it do not
+// move their vertices (skinned_points has no limit).
+const max_joints: int = 48
+
+// The matrices of the joints of the skin of node (a node with a skinned mesh) in
+// a pose (worlds, from world(...)): each one takes a vertex of the mesh to where
+// that joint puts it, relative to the node. Then the node's own matrix places it
+// in the world, as for any mesh.
+fn joint_matrices(m: Model, node: int, worlds: []geom.Mat4) []geom.Mat4 = {
+    let s = m.nodes[node].skin
+    if s < 0 or s >= len(m.skins) { [] } else {
+        let k = m.skins[s]
+        let back = geom.inverse(worlds[node])
+        range(len(k.joints)) |> map(i => geom.mat_mul(back, geom.mat_mul(worlds[k.joints[i]], k.inverse_binds[i])))
+    }
+}
+
+// Where the vertices of a part of node are in the world, in a pose, with its
+// skeleton if it has one: on the CPU, for collisions, picking or bounds.
+fn skinned_points(m: Model, node: int, part: int, worlds: []geom.Mat4) []three.V3 = {
+    let mesh = m.meshes[part]
+    let size = if m.parts[part].skinned { skinned_vertex_size } else { vertex_size }
+    let js = if m.parts[part].skinned { joint_matrices(m, node, worlds) } else { [] }
+    let w = worlds[node]
+    let v = mesh.vertices
+    range(len(v) / size) |> map(i => {
+        let b = i * size
+        let p = three.V3(float(v[b]), float(v[b + 1]), float(v[b + 2]))
+        let local = if len(js) == 0 { p } else {
+            fold(range(4), geom.zero, (acc, c) => {
+                let j = int(v[b + 12 + c])
+                let k = float(v[b + 16 + c])
+                if k == 0.0 or j < 0 or j >= len(js) { acc } else { acc + geom.transform_point(js[j], p) * k }
+            })
+        }
+        geom.transform_point(w, local)
+    })
+}
+
 // ------------------------------------------------------------------ drawing with sandstorm
 
 // The textures for Gpu: one per Model.textures, with the decoded images
@@ -605,30 +692,46 @@ fn gpu_textures(m: Model, images: []graphics.Image) []Texture =
 // (vec3), light (vec3), cutoff, unlit; textures: the base color and the emission.
 fn shader() Shader = Shader(vertex_glsl, fragment_glsl, ["camera", "model", "color", "emissive", "light", "cutoff", "unlit"])
 
+// The same for meshes with a skeleton: also joints (mat4[48]), after model.
+fn skinned_shader() Shader =
+    Shader(skinned_vertex_glsl, fragment_glsl, ["camera", "model", "joints", "color", "emissive", "light", "cutoff", "unlit"])
+
 // Where the model's resources are in Gpu: meshes from first_mesh (in the order of
 // Model.meshes), textures from first_texture (in the order of gpu_textures), and
-// the shader.
-type Slots { first_mesh: int, first_texture: int, shader: int }
+// the shaders (skinned_shader: only used by models with a skeleton).
+type Slots { first_mesh: int, first_texture: int, shader: int, skinned_shader: int }
 
 // The draws of the model in a pose (worlds, from world(...)), seen with camera,
 // with light being the direction towards the light.
 fn draws(m: Model, worlds: []geom.Mat4, at: Slots, camera: geom.Mat4, light: three.V3) []Draw = {
     let cam = geom.values(camera)
     let l = geom.normalize_or_zero(light)
-    fold(range(len(m.nodes)), [], (acc, i) => acc + (m.nodes[i].parts |> map(k => part_draw(m, k, worlds[i], at, cam, l))))
+    fold(range(len(m.nodes)), [], (acc, i) => {
+        let ps = m.nodes[i].parts
+        let skinned = (ps |> filter(k => m.parts[k].skinned) |> count) > 0
+        let js = if skinned { joint_values(joint_matrices(m, i, worlds)) } else { [] }
+        acc + (ps |> map(k => part_draw(m, k, worlds[i], at, cam, l, js)))
+    })
+}
+
+// max_joints matrices for the shader; the missing ones are the identity.
+private fn joint_values(js: []geom.Mat4) []f32 = {
+    let id = geom.values(geom.identity)
+    range(max_joints * 16) |> map(k => if k / 16 < len(js) { geom.values(js[k / 16])[k % 16] } else { id[k % 16] })
 }
 
 private fn tex_slot(m: Model, at: Slots, t: int) int =
     at.first_texture + (if t >= 0 and t < len(m.textures) { t } else { len(m.textures) })
 
-private fn part_draw(m: Model, k: int, w: geom.Mat4, at: Slots, cam: []f32, light: three.V3) Draw = {
+private fn part_draw(m: Model, k: int, w: geom.Mat4, at: Slots, cam: []f32, light: three.V3, joints: []f32) Draw = {
     let mat = material_of(m, k)
     let e = mat.emissive
+    let skinned = m.parts[k].skinned and len(joints) > 0
     Draw(
-        shader: at.shader,
+        shader: if skinned { at.skinned_shader } else { at.shader },
         mesh: at.first_mesh + k,
         textures: [tex_slot(m, at, mat.texture), tex_slot(m, at, mat.emissive_texture)],
-        values: cam + geom.values(w) + [f32(mat.color.x), f32(mat.color.y), f32(mat.color.z), f32(mat.color.w)]
+        values: cam + geom.values(w) + (if skinned { joints } else { [] }) + [f32(mat.color.x), f32(mat.color.y), f32(mat.color.z), f32(mat.color.w)]
             + [f32(e.x), f32(e.y), f32(e.z)] + geom.v3_values(light)
             + [f32(if mat.alpha == 1 { mat.cutoff } else { 0.0 }), f32(if mat.unlit { 1.0 } else { 0.0 })],
         blend: if mat.alpha == 2 { 1 } else { 0 },
@@ -652,6 +755,34 @@ void main() {
     coord = uv;
     tint = vcolor;
     gl_Position = camera * model * vec4(pos, 1.0);
+}
+`
+
+const skinned_vertex_glsl: string = `
+layout(location = 0) in vec3 pos;
+layout(location = 1) in vec3 normal;
+layout(location = 2) in vec2 uv;
+layout(location = 3) in vec4 vcolor;
+layout(location = 4) in vec4 joint;
+layout(location = 5) in vec4 weight;
+uniform mat4 camera;
+uniform mat4 model;
+uniform mat4 joints[48];
+out vec3 world_normal;
+out vec2 coord;
+out vec4 tint;
+
+mat4 bone(float j) {
+    int i = int(j + 0.5);
+    return i < 48 ? joints[i] : mat4(1.0);
+}
+
+void main() {
+    mat4 skin = weight.x * bone(joint.x) + weight.y * bone(joint.y) + weight.z * bone(joint.z) + weight.w * bone(joint.w);
+    world_normal = mat3(model) * mat3(skin) * normal;
+    coord = uv;
+    tint = vcolor;
+    gl_Position = camera * model * skin * vec4(pos, 1.0);
 }
 `
 

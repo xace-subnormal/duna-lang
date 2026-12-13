@@ -1,5 +1,6 @@
-# Genera los modelos de prueba de tests/lib/gltf.duna: caja.glb (todo en un archivo)
-# y escena.gltf + escena.bin (JSON con un buffer externo y otro como data URI).
+# Genera los modelos de prueba de tests/lib/gltf.duna: caja.glb (todo en un archivo),
+# escena.gltf + escena.bin (JSON con un buffer externo y otro como data URI) y
+# brazo.glb (una malla con esqueleto de dos articulaciones que se dobla).
 # Uso: python3 tests/lib/gltf/generar.py (desde la raíz del repositorio).
 import base64, json, os, struct
 
@@ -106,3 +107,47 @@ escena = {
 }
 open(os.path.join(aqui, "escena datos.bin"), "wb").write(datos0)
 open(os.path.join(aqui, "escena.gltf"), "w").write(json.dumps(escena, indent=1))
+
+# brazo.glb: una tira de 2 × 3 vértices a lo largo de y (filas en y = 0, 1, 2) con
+# dos articulaciones: "hombro" en el origen y "codo" en y = 1, hijo del hombro. La
+# fila de abajo sigue al hombro, la de arriba al codo y la del medio a los dos
+# (pesos u8 normalizados 128 y 127, que no suman exactamente 1). Las articulaciones
+# son u8. El nodo de la malla está movido a x = 5: con esqueleto, su transformación
+# no cuenta. La animación dobla el codo 90° alrededor de z en 1 s.
+b = Buf()
+pos = [(x, y, 0) for y in (0, 1, 2) for x in (-0.5, 0.5)]
+a_pos = b.acc(b.view(b"".join(struct.pack("<3f", *p) for p in pos)), 5126, "VEC3", 6, min=[-0.5, 0, 0], max=[0.5, 2, 0])
+a_nor = b.acc(b.view(struct.pack("<3f", 0, 0, 1) * 6), 5126, "VEC3", 6)
+joints = [(0, 0, 0, 0)] * 2 + [(0, 1, 0, 0)] * 2 + [(1, 0, 0, 0)] * 2
+weights = [(255, 0, 0, 0)] * 2 + [(128, 127, 0, 0)] * 2 + [(255, 0, 0, 0)] * 2
+a_j = b.acc(b.view(b"".join(struct.pack("<4B", *j) for j in joints)), 5121, "VEC4", 6)
+a_w = b.acc(b.view(b"".join(struct.pack("<4B", *w) for w in weights)), 5121, "VEC4", 6, normalized=True)
+a_idx = b.acc(b.view(struct.pack("<12H", 0, 1, 3, 0, 3, 2, 2, 3, 5, 2, 5, 4)), 5123, "SCALAR", 12)
+# matrices de bind inversas (por columnas): el hombro, la identidad; el codo, bajar 1
+ibm = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1] + [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, -1, 0, 1]
+a_ibm = b.acc(b.view(struct.pack("<32f", *ibm)), 5126, "MAT4", 2)
+def qz(a): return (0, 0, math.sin(a / 2), math.cos(a / 2))
+t = b.acc(b.view(struct.pack("<2f", 0, 1)), 5126, "SCALAR", 2, min=[0], max=[1])
+rot = b.acc(b.view(b"".join(struct.pack("<4f", *qz(a)) for a in (0, math.pi / 2))), 5126, "VEC4", 2)
+brazo = {
+    "asset": {"version": "2.0", "generator": "duna tests"},
+    "scene": 0,
+    "scenes": [{"nodes": [0, 2]}],
+    "nodes": [
+        {"name": "hombro", "children": [1]},
+        {"name": "codo", "translation": [0, 1, 0]},
+        {"name": "brazo", "mesh": 0, "skin": 0, "translation": [5, 0, 0]},
+    ],
+    "skins": [{"name": "esqueleto", "joints": [0, 1], "inverseBindMatrices": a_ibm, "skeleton": 0}],
+    "meshes": [{"primitives": [{"attributes": {"POSITION": a_pos, "NORMAL": a_nor, "JOINTS_0": a_j, "WEIGHTS_0": a_w}, "indices": a_idx}]}],
+    "animations": [{"name": "doblar", "samplers": [{"input": t, "output": rot}],
+                    "channels": [{"sampler": 0, "target": {"node": 1, "path": "rotation"}}]}],
+}
+brazo["bufferViews"] = b.views
+brazo["accessors"] = b.accs
+bin_ = pad4(b.data)
+brazo["buffers"] = [{"byteLength": len(bin_)}]
+js = pad4(json.dumps(brazo).encode(), b" ")
+glb = struct.pack("<4sII", b"glTF", 2, 12 + 8 + len(js) + 8 + len(bin_))
+glb += struct.pack("<I4s", len(js), b"JSON") + js + struct.pack("<I4s", len(bin_), b"BIN\0") + bin_
+open(os.path.join(aqui, "brazo.glb"), "wb").write(glb)
