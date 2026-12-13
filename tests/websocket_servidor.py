@@ -102,7 +102,9 @@ for i in range(len(todo)):
     c.sendall(todo[i:i + 1])
 print(mostrar(*recibir(c)))
 print(mostrar(*recibir(c)))
-c.sendall(frame(8, struct.pack("!H", 1001) + "me voy".encode()))
+# Dos mensajes y el close en un solo envío: el cliente los entrega antes de Closed
+# (ya no los contesta: después del close no se manda nada)
+c.sendall(frame(1, b"penultimo") + frame(1, b"ultimo") + frame(8, struct.pack("!H", 1001) + "me voy".encode()))
 print(mostrar(*recibir(c)), "| cortó:", cerrado(c))
 c.close()
 

@@ -4,6 +4,8 @@
 1 binario: 70000 bytes
 1 texto: uno
 1 texto: dos
+1 texto: penultimo
+1 texto: ultimo
 1 cerrada: 1001 me voy
 2 cerrada: 1002 websocket: Sec-WebSocket-Accept no coincide con la clave
 3 cerrada: 1002 websocket: el servidor no aceptó: 'HTTP/1.1 404 Not Found'

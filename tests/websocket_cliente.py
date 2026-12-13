@@ -138,8 +138,9 @@ for i in range(len(todo)):
     s.sendall(todo[i:i + 1])
 for _ in range(4):
     print(mostrar(recibir(s)))
-# El cliente cierra: el servidor contesta con el mismo código y corta
-s.sendall(frame(8, struct.pack("!H", 1000) + "chau".encode()))
+# El cliente cierra, con dos mensajes antes en el mismo envío: el servidor los
+# entrega antes de Closed, contesta el close con el mismo código y corta
+s.sendall(frame(1, b"penultimo") + frame(1, b"ultimo") + frame(8, struct.pack("!H", 1000) + "chau".encode()))
 print(mostrar(recibir(s)), "| cortó:", cerrado(s))
 s.close()
 
@@ -201,6 +202,15 @@ s.sendall(frame(1, b"y me voy"))
 print(mostrar(recibir(s)))
 s.close()
 time.sleep(0.1)
+
+# 6. Tres mensajes y el corte, sin close y sin esperar respuesta
+caso("tres y se corta")
+s = conectar()
+saludo(s)
+s.sendall(frame(1, b"uno") + frame(1, b"dos") + frame(1, b"tres"))
+s.shutdown(socket.SHUT_RDWR)
+s.close()
+time.sleep(0.2)
 
 caso("salir")
 s = conectar()
