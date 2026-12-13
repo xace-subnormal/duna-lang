@@ -422,6 +422,13 @@ typedef struct {
 void duna_scratch_keep(const Marca *m, const Guardar *g, int64_t k) {
     Chunk *head = scratch;
     if (!head) return;
+    // La vuelta no reservó nada (lo común en un bucle de números): no hay nada que
+    // liberar ni que mover. Es lo mismo que haría el camino largo.
+    if (head == m->c && head->used == m->used) {
+        head->last_off = m->last_off;
+        head->last_len = m->last_len;
+        return;
+    }
     size_t piso = m->used;      // lo que queda en el bloque marcado
     int64_t cruza = -1, nuevos = 0;
     size_t total = 0;
@@ -4454,9 +4461,36 @@ int64_t duna_str_find(const char *h, int64_t hn, const char *s, int64_t sn) {
     return i < 0 ? -1 : duna_str_chars(h, i);
 }
 
+// Copia que admite solapamiento, como memmove. Para pocos bytes (acc + [x], el caso
+// de todos los días) se copia acá: memmove de musl usa rep movsq, que tarda unos
+// 30 ciclos en arrancar aunque copie un solo byte.
+// (Con tamaños constantes, memcpy se expande en línea; un bucle de bytes, no: el
+// compilador lo vuelve a convertir en una llamada a memcpy. Cada caso lee todo
+// antes de escribir, así que también vale si se solapan.)
+#define COPIA_FIJA(T)                                                                                              \
+    do {                                                                                                           \
+        T v_;                                                                                                      \
+        memcpy(&v_, s, sizeof v_);                                                                                 \
+        memcpy(d, &v_, sizeof v_);                                                                                 \
+    } while (0)
+static inline void copia_corta(unsigned char *d, const unsigned char *s, size_t n) {
+    typedef struct {
+        uint64_t a, b;
+    } Dos;
+    switch (n) {
+    case 0: return;
+    case 1: *d = *s; return;
+    case 2: COPIA_FIJA(uint16_t); return;
+    case 4: COPIA_FIJA(uint32_t); return;
+    case 8: COPIA_FIJA(uint64_t); return;
+    case 16: COPIA_FIJA(Dos); return;
+    default: memmove(d, s, n);
+    }
+}
+
 void duna_slice_concat(DunaSlice *o, const void *a, int64_t an, const void *b, int64_t bn, int64_t esz) {
     if (scratch_extend(a, an * esz, bn * esz)) {
-        memmove((unsigned char *)a + an * esz, b, (size_t)(bn * esz));
+        copia_corta((unsigned char *)a + an * esz, b, (size_t)(bn * esz));
         o->p = (void *)a;
         o->len = an + bn;
         return;
