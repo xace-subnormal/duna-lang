@@ -1,0 +1,98 @@
+// lib/physics: cuerpos que caen, se apilan, rebotan y se duermen; sensores,
+// cinemáticos, grupos, empujones y rayos; y un personaje que camina por un piso
+// con una rampa, un escalón y una pared.
+use physics
+use collide
+use geom
+use three
+
+fn r(x: float) string = fixed(x, 2)
+fn v(a: three.V3) string = "({r(a.x)}, {r(a.y)}, {r(a.z)})"
+fn p(x: float, y: float, z: float) three.V3 = three.V3(x, y, z)
+fn pasos(w: physics.World, n: int) physics.World = fold(range(n), w, (acc, k) => physics.step(acc, 1.0 / 60.0))
+
+// Piso de 40×40 en y = 0; desde x = 5 una rampa de 30° hasta x = 10 (sube 2.89),
+// una pared en z = 6 y un escalón de 0.2 en x < -5.
+fn nivel() collide.TriMesh = {
+    let alto = 5.0 * tan(PI / 6.0)
+    let quads = [
+        [p(-5.0, 0.0, -20.0), p(-5.0, 0.0, 20.0), p(5.0, 0.0, 20.0), p(5.0, 0.0, -20.0)],
+        [p(5.0, 0.0, -20.0), p(5.0, 0.0, 20.0), p(10.0, alto, 20.0), p(10.0, alto, -20.0)],
+        [p(10.0, alto, -20.0), p(10.0, alto, 20.0), p(20.0, alto, 20.0), p(20.0, alto, -20.0)],
+        [p(-20.0, 0.2, -20.0), p(-20.0, 0.2, 20.0), p(-5.0, 0.2, 20.0), p(-5.0, 0.2, -20.0)],
+        [p(-5.0, 0.0, -20.0), p(-5.0, 0.2, -20.0), p(-5.0, 0.2, 20.0), p(-5.0, 0.0, 20.0)],
+        [p(-20.0, 0.0, 6.0), p(-20.0, 3.0, 6.0), p(20.0, 3.0, 6.0), p(20.0, 0.0, 6.0)],
+    ]
+    let puntos = fold(quads, [], (acc, q) => acc + q)
+    let indices = fold(range(len(quads)), [], (acc, k) => acc + [k * 4, k * 4 + 1, k * 4 + 2, k * 4, k * 4 + 2, k * 4 + 3])
+    collide.mesh_of(puntos, indices)
+}
+
+// Camina con velocidad vel durante n cuadros.
+fn caminar(w: physics.World, c: physics.Character, vel: three.V3, n: int) physics.Character =
+    fold(range(n), c, (acc, k) => physics.move_character(w, acc with { vel: three.V3(vel.x, acc.vel.y, vel.z) }, 0.4, 1.8, 1.0 / 60.0, PI / 4.0))
+
+process probar
+    on start
+= {
+    let w0 = physics.with_level(physics.world(p(0.0, -9.8, 0.0)), nivel())
+    let w1 = physics.add_body(w0, physics.dynamic(collide.cube(p(0.5, 0.5, 0.5), p(0.0, 3.0, 0.0), geom.euler(0.3, 0.2, 0.1)), 1.0))
+    let w2 = pasos(w1, 180)
+    print("cae y duerme", r(w2.bodies[0].solid.pos.y), w2.bodies[0].asleep, v(w2.bodies[0].vel))
+    let pila = fold(range(5), w0, (acc, k) => physics.add_body(acc, physics.dynamic(collide.cube(p(0.5, 0.5, 0.5), p(0.0, 0.5 + float(k), 0.0), geom.no_rotation), 1.0)))
+    let pila2 = pasos(pila, 240)
+    print("pila", pila2.bodies |> map(b => r(b.solid.pos.y)), pila2.bodies |> map(b => b.asleep))
+    print("deriva", r(pila2.bodies |> map(b => abs(b.solid.pos.x) + abs(b.solid.pos.z)) |> max) < "0.10")
+    let bola = physics.add_body(w0, physics.dynamic(collide.sphere(0.5, p(0.0, 5.0, 0.0)), 1.0) with { bounce: 0.8 })
+    let altos = fold(range(150), (bola, 0.0), (acc, k) => {
+        let w = physics.step(acc.0, 1.0 / 60.0)
+        (w, if k > 70 { max(acc.1, w.bodies[0].solid.pos.y) } else { acc.1 })
+    })
+    print("rebote", r(altos.1))
+    // una esfera rueda por la rampa hacia abajo (hacia -x)
+    let rampa = pasos(physics.add_body(w0, physics.dynamic(collide.sphere(0.5, p(9.0, 3.0, 0.0)), 1.0)), 120)
+    print("rueda", rampa.bodies[0].solid.pos.x < 5.0, rampa.bodies[0].spin.z > 1.0)
+    // sensor: una caja que cae lo atraviesa y él lo informa
+    let s0 = physics.add_body(physics.add_body(w0, physics.sensor(collide.cube(p(1.0, 0.2, 1.0), p(0.0, 1.0, 0.0), geom.no_rotation))), physics.dynamic(collide.sphere(0.3, p(0.0, 2.0, 0.0)), 1.0))
+    let s1 = fold(range(40), (s0, false), (acc, k) => {
+        let w = physics.step(acc.0, 1.0 / 60.0)
+        (w, acc.1 or len(physics.touches_of(w, 0) |> filter(t => t.b == 1)) > 0)
+    })
+    print("sensor", s1.1, r(s1.0.bodies[1].solid.pos.y) < "0.40")
+    // grupos: dos esferas del mismo grupo se atraviesan
+    let g0 = physics.add_body(physics.add_body(w0, physics.dynamic(collide.sphere(0.5, p(0.0, 0.5, 0.0)), 1.0) with { group: 3 }), physics.dynamic(collide.sphere(0.5, p(0.0, 2.0, 0.0)), 1.0) with { group: 3 })
+    print("grupo", r(pasos(g0, 90).bodies[1].solid.pos.y))
+    // empujón: una esfera quieta sale hacia +z
+    let e0 = pasos(physics.add_body(w0, physics.dynamic(collide.sphere(0.5, p(0.0, 0.5, 0.0)), 2.0)), 5)
+    let e1 = physics.push(e0, 0, p(0.0, 0.0, 4.0), p(0.0, 0.5, 0.0))
+    print("empujón", v(e1.bodies[0].vel), r(pasos(e1, 30).bodies[0].solid.pos.z) > "0.5")
+    // cinemático: una plataforma que sube lleva una caja encima
+    let k0 = physics.add_body(physics.add_body(w0, physics.kinematic(collide.cube(p(1.0, 0.1, 1.0), p(-1.0, 1.0, -1.0), geom.no_rotation)) with { vel: p(0.0, 1.0, 0.0) }), physics.dynamic(collide.cube(p(0.3, 0.3, 0.3), p(-1.0, 1.45, -1.0), geom.no_rotation), 1.0))
+    let k1 = pasos(k0, 60)
+    print("ascensor", r(k1.bodies[0].solid.pos.y), r(k1.bodies[1].solid.pos.y - k1.bodies[0].solid.pos.y))
+    // rayos contra el mundo
+    let rw = physics.add_body(w0, physics.static_body(collide.cube(p(1.0, 1.0, 1.0), p(0.0, 1.0, 3.0), geom.no_rotation)))
+    let h1 = physics.raycast(rw, collide.Ray(p(0.0, 1.0, -5.0), p(0.0, 0.0, 1.0), 50.0))
+    let h2 = physics.raycast(rw, collide.Ray(p(0.0, 5.0, -5.0), p(0.0, -1.0, 0.0), 50.0))
+    print("rayos", h1.body, r(h1.t), v(h1.normal), h2.body, r(h2.t))
+    // el personaje: cae al piso, camina hacia +x, sube la rampa (30°)
+    let c0 = caminar(w0, physics.character(p(0.0, 2.0, 0.0)), geom.zero, 60)
+    print("parado", r(c0.pos.y), c0.on_ground)
+    let c1 = caminar(w0, c0, p(4.0, 0.0, 0.0), 180)
+    print("rampa", r(c1.pos.x), r(c1.pos.y), c1.on_ground)
+    // contra la pared (z = 6): se detiene a 0.4 de ella
+    let c2 = caminar(w0, c0, p(0.0, 0.0, 4.0), 120)
+    print("pared", r(c2.pos.z), c2.on_ground)
+    // sube el escalón de 0.2 hacia -x
+    let c3 = caminar(w0, c0, p(-4.0, 0.0, 0.0), 120)
+    print("escalón", r(c3.pos.x), r(c3.pos.y), c3.on_ground)
+    // salta: sube y vuelve a caer
+    let saltando = physics.move_character(w0, c0 with { vel: p(0.0, 5.0, 0.0) }, 0.4, 1.8, 1.0 / 60.0, PI / 4.0)
+    let alto = fold(range(30), (saltando, 0.0), (acc, k) => {
+        let c = physics.move_character(w0, acc.0 with { vel: p(0.0, acc.0.vel.y, 0.0) }, 0.4, 1.8, 1.0 / 60.0, PI / 4.0)
+        (c, max(acc.1, c.pos.y))
+    })
+    print("salto", r(alto.1), alto.1 > c0.pos.y + 1.0)
+}
+
+init { start probar }
