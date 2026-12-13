@@ -1,0 +1,24 @@
+// Una rama de match que nunca da valor (un if, o un match, con error en todas sus
+// ramas) no se convierte al tipo del resultado: antes daba IR inválido.
+fn f(x: int) !int = if x > 0 { x } else { error("negativo") }
+
+fn g(x: int) !int = match f(x) {
+    ok(v) => v + 1
+    error(e) => if x == -2 { error("menos dos") } else { error("g: {e}") }
+}
+
+fn h(x: int) ![]int = match f(x) {
+    ok(v) => if v > 5 { error("grande") } else { [v] }
+    error(e) => match x {
+        -1 => error("uno: {e}")
+        else => error("otro: {e}")
+    }
+}
+
+fn mensaje(x: int) string = match g(x) { ok(v) => "{v}", error(e) => e }
+fn mensajes(x: int) string = match h(x) { ok(v) => "{v}", error(e) => e }
+
+init {
+    print(mensaje(1), mensaje(-1), mensaje(-2))
+    print(mensajes(3), mensajes(9), mensajes(-1), mensajes(-5))
+}

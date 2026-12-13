@@ -128,6 +128,11 @@ bool isNever(const Expr* e) {
     if (e->k == EK::Block)
         return !e->stmts.empty() && e->stmts.back()->k == SK::Expr && isNever(e->stmts.back()->e.get());
     if (e->k == EK::If) return e->a.size() == 3 && isNever(e->a[1].get()) && isNever(e->a[2].get());
+    if (e->k == EK::Match) {  // a[0] es el valor; los casos, a[1]...
+        for (size_t i = 1; i < e->a.size(); i++)
+            if (!isNever(e->a[i].get())) return false;
+        return e->a.size() > 1;
+    }
     return false;
 }
 

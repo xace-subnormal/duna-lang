@@ -1604,7 +1604,9 @@ Val CG::matchE(Expr* e) {
         }
         Val r = expr(e->a[i + 1].get());
         scopes.pop_back();
-        if (e->hasValue) in.push_back({coerce(r, e->ty).r, curBlk});
+        // Como en ifE: una rama que nunca produce valor (error(...), o un if con
+        // error en las dos ramas) puede tener otro tipo, y su valor no se usa.
+        if (e->hasValue) in.push_back({isNever(e->a[i + 1].get()) ? "poison" : coerce(r, e->ty).r, curBlk});
         br(end);
         label(next);
     }
