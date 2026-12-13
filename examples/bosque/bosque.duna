@@ -1,0 +1,375 @@
+// El bosque: un juego de ejemplo del motor 3D de Duna.
+//
+//   dunac run examples/bosque/bosque.duna      (desde la raíz del repositorio;
+//                                               necesita SDL3 y OpenGL 3.3)
+//
+// Un leñador camina por un bosque de lomas y tala árboles. Muestra las bibliotecas
+// del motor juntas:
+//   - gltf: el leñador (personaje.glb, con esqueleto) y sus animaciones, mezcladas
+//     según la velocidad; se dibuja con sandstorm, deformado en la GPU.
+//   - physics: el leñador es un personaje que sube lomas y choca con los troncos; un
+//     árbol talado es un cuerpo rígido que se cae, rueda y queda en el suelo.
+//   - collide: el terreno es una malla de triángulos para la física.
+//   - qoa: la música de fondo (musica.qoa, la arma componer.duna) se decodifica por
+//     partes mientras suena.
+//   - audio: los hachazos, el crujido y la caída suenan en 3D (a un lado, más
+//     bajo si están lejos); el viento y los pasos se sintetizan al empezar.
+//
+// Teclado: W A S D caminan (según hacia dónde mira la cámara), Mayúsculas corre,
+// Espacio salta, E (o clic izquierdo) da un hachazo, las flechas o arrastrar con el
+// botón derecho giran la cámara, la rueda acerca y aleja, Esc sale.
+// Mando: palanca izquierda camina, derecha gira la cámara, A salta, X da un hachazo.
+//
+// Un árbol cae al cuarto hachazo, hacia el lado contrario al leñador.
+//
+// Con `-- demo N` juega solo: camina hasta el árbol más cercano, lo tala y sale a
+// los N cuadros (para probarlo sin teclado; DUNA_CAPTURE guarda el último cuadro).
+
+use three
+use geom
+use collide
+use physics
+use gltf
+use audio
+use qoa
+use graphics
+use sandstorm
+use "terreno.duna"
+use "sonidos.duna"
+
+const ancho: int = 480
+const alto: int = 270
+const carpeta: string = "examples/bosque/"
+
+const radio: float = 0.3        // el leñador, para la física: una cápsula
+const altura: float = 1.8
+const rapidez: float = 3.2      // m/s caminando (corriendo, el doble)
+const zancada: float = 1.8      // metros por ciclo de la animación de caminar
+const golpes_para_talar: int = 4
+
+// ------------------------------------------------------------------ estado
+
+// EnPie: el árbol es una cápsula fija. Cayendo: un cuerpo que se mueve. Caido: ya
+// sonó contra el suelo. Quieto: se detuvo y pasó a ser un obstáculo fijo.
+type Estado { EnPie, Cayendo, Caido, Quieto }
+
+type Arbol {
+    base: three.V3
+    golpes: int
+    estado: Estado
+    temblor: float      // segundos que le quedan temblando después de un hachazo
+    tiempo: float       // segundos desde que empezó a caer
+}
+
+type Jugador {
+    c: physics.Character
+    mira: float         // hacia dónde mira (como el yaw de una cámara)
+    paso: float         // por dónde va la animación de caminar (ciclos)
+    hachazo: float      // segundos desde que empezó el hachazo (-1: no está dando uno)
+    reloj: float
+}
+
+type Camara { yaw: float, pitch: float, dist: float }
+
+arena Recursos {
+    data Lenador: gltf.Model = gltf.Model([], [], [], [], [], [], [], [], [])
+    data Musica: qoa.Music = qoa.music(0, []) else qoa.Music(0, [], qoa.Info(1, 22050, 0, []), 0, 1.0, true, true, AudioStream(2, -1, 1.0, 0.0, [], 1, 22050))
+    data Problema: string = ""
+}
+
+arena Partida {
+    data Mundo: physics.World = physics.world(three.V3(0.0, -9.8, 0.0))
+    data Arboles: []Arbol = []
+    data J: Jugador = Jugador(physics.character(three.V3(0.0, 2.0, 0.0)), 0.0, 0.0, -1.0, 0.0)
+    data Cam: Camara = Camara(0.0, -0.25, 6.0)
+    data Efectos: []audio.Source = []
+    data Siguiente: int = 10    // el id de la próxima voz (1 es el viento, 2 la música)
+    data Talados: int = 0
+    data Cerca: bool = false    // hay un árbol al alcance del hacha
+}
+
+// ------------------------------------------------------------------ al empezar
+
+process cargar
+    on start
+    update Mundo, Lenador, Musica
+    write  Problema, Arboles, Gpu, Sounds
+= {
+    let lugares = terreno.lugares_de_arboles()
+    let base = physics.with_level(Mundo, terreno.nivel())
+    // cada árbol en pie es una cápsula fija (el cuerpo i es el árbol i)
+    Mundo = fold(lugares, base, (w, p) => physics.add_body(w, physics.static_body(collide.capsule(terreno.radio_tronco + 0.05, 2.0 * terreno.alto_tronco, p))))
+    Arboles = lugares |> map(p => Arbol(p, 0, EnPie, 0.0, 0.0))
+    Sounds = sonidos.todos()
+    let (modelo, e1) = match gltf.decode(read_bytes(carpeta + "personaje.glb") else [], []) { ok(m) => (m, ""), error(e) => (Lenador, "personaje.glb: {e} ") }
+    let (musica, e2) = match qoa.music(2, read_bytes(carpeta + "musica.qoa") else []) { ok(m) => (m, ""), error(e) => (Musica, "musica.qoa: {e}") }
+    Lenador = modelo
+    Musica = qoa.music_volume(musica with { looping: true, ahead: 1.0 }, 0.45, 0.0)
+    Problema = e1 + e2
+    if e1 + e2 != "" { print("no pude cargar {e1}{e2} (¿se corrió desde la raíz del repositorio?)") }
+    let blanco = Texture(1, 1, [graphics.white], false)
+    Gpu = GpuResources(
+        [terreno.malla(), terreno.tocon(), terreno.arbol()] + modelo.meshes,
+        [blanco] + gltf.gpu_textures(modelo, []),
+        [gltf.shader(), gltf.skinned_shader()],
+    )
+}
+
+// ------------------------------------------------------------------ jugar
+
+fn tecla(ks: []string, k: string) bool = len(ks |> filter(x => x == k)) > 0
+fn eje(ks: []string, mas: string, menos: string) float = (if tecla(ks, mas) { 1.0 } else { 0.0 }) - (if tecla(ks, menos) { 1.0 } else { 0.0 })
+
+fn plano(v: three.V3) three.V3 = three.V3(v.x, 0.0, v.z)
+
+// El ángulo más cercano a `hacia` desde `desde` (para girar por el lado corto).
+fn girar(desde: float, hacia: float, max_paso: float) float = {
+    let d = atan2(sin(hacia - desde), cos(hacia - desde))
+    desde + max(min(d, max_paso), -max_paso)
+}
+
+// El árbol en pie más cercano al alcance del hacha (-1 si no hay).
+fn al_alcance(arboles: []Arbol, p: three.V3, distancia: float) int =
+    fold(range(len(arboles)), -1, (mejor, i) => {
+        let d = geom.dist(plano(arboles[i].base), plano(p))
+        let antes = if mejor < 0 { distancia } else { geom.dist(plano(arboles[mejor].base), plano(p)) }
+        if arboles[i].estado == EnPie and d < antes { i } else { mejor }
+    })
+
+fn sonar_en(fx: []audio.Source, id: int, sonido: int, p: three.V3, volumen: float, tono: float) []audio.Source =
+    fx + [audio.source(id, sonido, p) with { volume: volumen, pitch: tono, near: 3.0, far: 45.0 }]
+
+process jugar
+    on     changed(Frame)
+    read   Frame, Keys, Mouse, Pads, Playing, Args
+    update Mundo, Arboles, J, Cam, Efectos, Siguiente, Talados
+    write  Cerca
+= {
+    let dt = min(Frame.dt, 0.05)
+    let demo = len(Args) > 0 and Args[0] == "demo"
+    let pad = if demo { piloto(Arboles, J, Cam) } else if len(Pads) > 0 { Pads[0] } else { Pad(0, "", 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, []) }
+    if demo and Frame.number >= (if len(Args) > 1 { parse_int(Args[1], 10) else 600 } else { 600 }) {
+        print("demo: {Frame.number} cuadros en {fixed(J.reloj, 1)} s ({int(float(Frame.number) / max(J.reloj, 0.001))} por segundo), {Talados} árboles talados")
+        exit()
+    }
+    let (lx, ly) = audio.stick(pad.left_x, pad.left_y, 0.15)
+    let (rx, ry) = audio.stick(pad.right_x, pad.right_y, 0.15)
+
+    // la cámara: la mueve el jugador; si no, se acomoda sola detrás del leñador
+    // cuando camina o da un hachazo
+    let arrastre = Mouse.right
+    let giro = (eje(Keys, "right", "left") + rx) * 2.2 * dt + (if arrastre { Mouse.dx * 0.01 } else { 0.0 })
+    let ocupado = three.length(plano(J.c.vel)) > 0.5 or J.hachazo >= 0.0
+    let yaw = if giro != 0.0 or not ocupado { Cam.yaw + giro } else { girar(Cam.yaw, J.mira, 1.2 * dt) }
+    let pitch = max(min(Cam.pitch + (eje(Keys, "up", "down") + ry) * 1.5 * dt - (if arrastre { Mouse.dy * 0.01 } else { 0.0 }), 0.35), -1.1)
+    Cam = Camara(yaw, pitch, max(min(Cam.dist - float(Mouse.wheel) * 0.5, 12.0), 3.0))
+
+    // el hachazo: empieza al apretar, y a los 0,5 s el hacha llega al tronco
+    let quiere_golpear = tecla(Keys, "e") or Mouse.left or audio.pressed(pad, "x")
+    let cerca = al_alcance(Arboles, J.c.pos, 1.6)
+    let empieza = J.hachazo < 0.0 and quiere_golpear and J.c.on_ground
+    let mira = if empieza and cerca >= 0 {
+        let d = Arboles[cerca].base - J.c.pos
+        atan2(d.x, d.z)
+    } else { J.mira }
+    let t0 = if empieza { 0.0 } else { J.hachazo }
+    let t1 = if t0 < 0.0 { -1.0 } else if t0 + dt >= 0.8 { -1.0 } else { t0 + dt }
+    let impacto = t0 >= 0.0 and t0 < 0.5 and t0 + dt >= 0.5
+    let blanco = if impacto { al_alcance(Arboles, J.c.pos, 1.7) } else { -1 }
+
+    // caminar
+    let corre = tecla(Keys, "shift") or audio.pressed(pad, "left_shoulder")
+    let adelante = three.forward_flat(three.Camera(geom.zero, Cam.yaw, 0.0, 1.0))
+    let derecha = three.right(three.Camera(geom.zero, Cam.yaw, 0.0, 1.0))
+    let entrada = adelante * (eje(Keys, "w", "s") + ly) + derecha * (eje(Keys, "d", "a") + lx)
+    let fuerza = min(three.length(entrada), 1.0)
+    let quiere = if t1 >= 0.0 { geom.zero } else { geom.normalize_or_zero(entrada) * (fuerza * rapidez * (if corre { 2.0 } else { 1.0 })) }
+    let actual = plano(J.c.vel)
+    let horizontal = actual + (quiere - actual) * min(dt * 10.0, 1.0)
+    let salta = J.c.on_ground and t1 < 0.0 and (tecla(Keys, "space") or audio.pressed(pad, "a"))
+    let vy = if salta { 5.0 } else { J.c.vel.y }
+    let c = physics.move_character(Mundo, J.c with { vel: three.V3(horizontal.x, vy, horizontal.z) }, radio, altura, dt, 0.8)
+    let v = three.length(plano(c.vel))
+    let mira2 = if v > 0.3 and t1 < 0.0 { girar(mira, atan2(c.vel.x, c.vel.z), 10.0 * dt) } else { mira }
+    let paso = J.paso + v * dt / zancada
+    // un paso en cada medio ciclo de la animación
+    let pisa = c.on_ground and v > 0.5 and floor(paso * 2.0) != floor(J.paso * 2.0)
+    J = Jugador(c, mira2, paso, t1, J.reloj + dt)
+
+    // los árboles: el hachazo, la caída y el golpe contra el suelo
+    let golpeado = if blanco >= 0 { Arboles[blanco] with { golpes: Arboles[blanco].golpes + 1, temblor: 0.35 } } else { Arbol(geom.zero, 0, EnPie, 0.0, 0.0) }
+    let cae = blanco >= 0 and golpeado.golpes >= golpes_para_talar
+    let hacia = geom.normalize_or_zero(plano(golpeado.base - c.pos))
+    let mundo1 = if cae {
+        // el árbol pasa a ser un cuerpo que se mueve, y queda el tocón (los dos del
+        // mismo grupo, para que no choquen entre sí)
+        let tronco = physics.dynamic(collide.cube(terreno.medio_tronco, golpeado.base + three.V3(0.0, terreno.centro_tronco + 0.05, 0.0), geom.no_rotation), 250.0)
+        let tocon = physics.static_body(collide.capsule(terreno.radio_tronco + 0.05, 2.0 * terreno.corte, golpeado.base))
+        let w = physics.add_body(physics.set_body(Mundo, blanco, tronco with { group: blanco + 1, friction: 0.8, bounce: 0.0 }), tocon with { group: blanco + 1 })
+        let w2 = physics.set_body(w, blanco, w.bodies[blanco] with { spin: three.cross(geom.up, hacia) * 0.6 })
+        physics.push(w2, blanco, hacia * 120.0, golpeado.base + three.V3(0.0, 4.0, 0.0))
+    } else { Mundo }
+    let mundo2 = physics.step(mundo1, dt)
+    let arboles1 = if blanco >= 0 { Arboles with [blanco: (if cae { golpeado with { estado: Cayendo } } else { golpeado })] } else { Arboles }
+    let arboles2 = range(len(arboles1)) |> map(i => avanzar(arboles1[i], mundo2, i, dt))
+    // al quedar quieto, el tronco caído es un obstáculo fijo
+    Mundo = fold(range(len(arboles2)), mundo2, (w, i) =>
+            if arboles2[i].estado == Quieto and arboles1[i].estado != Quieto { physics.set_body(w, i, w.bodies[i] with { mass: 0.0, vel: geom.zero, spin: geom.zero }) } else { w })
+    Arboles = arboles2
+    if cae { Talados = Talados + 1 }
+
+    // los sonidos: cada uno con un id nuevo; se sacan cuando terminan
+    let id = Siguiente
+    let pies = c.pos - three.V3(0.0, altura / 2.0, 0.0)
+    let fx0 = Efectos |> filter(s => not terminado(Playing, s.id))
+    let fx1 = if blanco >= 0 { sonar_en(fx0, id, sonidos.golpe, golpeado.base + three.V3(0.0, 1.0, 0.0), 0.8, 0.9 + 0.2 * terreno.azar(id)) } else { fx0 }
+    let fx2 = if cae { sonar_en(fx1, id + 1, sonidos.quiebre, golpeado.base + three.V3(0.0, 1.5, 0.0), 0.7, 1.0) } else { fx1 }
+    let fx3 = if pisa { sonar_en(fx2, id + 2, sonidos.pisada, pies, 0.35, 0.85 + 0.3 * terreno.azar(id + 2)) } else { fx2 }
+    let golpes_suelo = range(len(arboles2)) |> filter(i => arboles2[i].estado == Caido and arboles1[i].estado == Cayendo)
+    Efectos = fold(range(len(golpes_suelo)), fx3, (fx, k) => sonar_en(fx, id + 3 + k, sonidos.al_suelo, mundo2.bodies[golpes_suelo[k]].solid.pos, 0.6, 1.0))
+    Siguiente = id + 3 + len(golpes_suelo)
+    Cerca = al_alcance(Arboles, c.pos, 1.6) >= 0
+}
+
+// El modo demo maneja un mando: palanca hacia el árbol en pie más cercano, A si
+// algo no lo deja avanzar y X cuando llega.
+fn piloto(arboles: []Arbol, j: Jugador, cam: Camara) Pad = {
+    let objetivo = al_alcance(arboles, j.c.pos, 1000.0)
+    let d = if objetivo < 0 { geom.zero } else { plano(arboles[objetivo].base - j.c.pos) }
+    let lejos = three.length(d) > 1.3
+    // la dirección relativa a la cámara: x a la derecha, y adelante
+    let c = three.Camera(geom.zero, cam.yaw, 0.0, 1.0)
+    let n = geom.normalize_or_zero(d)
+    let x = if lejos { three.dot(n, three.right(c)) } else { 0.0 }
+    let y = if lejos { three.dot(n, three.forward_flat(c)) } else { 0.0 }
+    // si quiere avanzar y no puede (un tronco caído en el camino), salta
+    let trabado = lejos and j.c.on_ground and three.length(plano(j.c.vel)) < 0.5 and j.reloj > 1.0
+    Pad(0, "demo", x, y, 0.0, 0.0, 0.0, 0.0, if trabado { ["a"] } else if lejos or objetivo < 0 { [] } else { ["x"] })
+}
+
+// El árbol i un cuadro después.
+fn avanzar(a: Arbol, w: physics.World, i: int, dt: float) Arbol = {
+    let b = w.bodies[i]
+    let arriba = geom.quat_up(b.solid.rot)
+    let toca_suelo = len(w.touches |> filter(t => (t.a == i and t.b == -1) or (t.b == i and t.a == -1))) > 0
+    let t = a.tiempo + dt
+    let base = a with { temblor: max(a.temblor - dt, 0.0) }
+    match a.estado {
+        Cayendo => if (toca_suelo and arriba.y < 0.6) or t > 5.0 { base with { estado: Caido, tiempo: t } } else { base with { tiempo: t } }
+        Caido => if b.asleep or t > 12.0 { base with { estado: Quieto } } else { base with { tiempo: t } }
+        else => base
+    }
+}
+
+fn terminado(ps: []Playback, id: int) bool = len(ps |> filter(p => p.id == id and p.ended)) > 0
+
+// ------------------------------------------------------------------ sonar
+
+fn camara_de(j: Jugador, cam: Camara) three.Camera = {
+    let mira = j.c.pos + three.V3(0.0, 0.6, 0.0)
+    let c = three.Camera(mira, cam.yaw, cam.pitch, 1.25)
+    let p = mira - three.forward(c) * cam.dist
+    // que no se meta bajo el suelo
+    let suelo = terreno.altura(p.x, p.z) + 0.4
+    c with { pos: p with { y: max(p.y, suelo) } }
+}
+
+process sonar
+    on     changed(Frame)
+    read   Frame, Playing, Efectos, J, Cam
+    update Musica
+    write  Mixer
+= {
+    Musica = qoa.feed(Musica, Playing)
+    let oido = audio.listener_of(camara_de(J, Cam), geom.zero)
+    let viento = audio.looping(audio.volume(audio.voice(1, sonidos.brisa), 0.18))
+    Mixer = Mix([viento] + (Efectos |> map(s => audio.hear(oido, s))), [Musica.stream])
+}
+
+// ------------------------------------------------------------------ dibujar
+
+const luz: three.V3 = three.V3(0.4, 0.85, -0.35)
+
+// Un trazo con el sombreador de gltf (sin texturas: la blanca), con colores de
+// vértice.
+fn trazo(malla: int, cam: geom.Mat4, modelo: geom.Mat4) Draw = Draw(
+    shader: 0,
+    mesh: malla,
+    textures: [0, 0],
+    values: geom.values(cam) + geom.values(modelo) + [f32(1.0), f32(1.0), f32(1.0), f32(1.0), f32(0.0), f32(0.0), f32(0.0)]
+        + geom.v3_values(geom.normalize_or_zero(luz)) + [f32(0.0), f32(0.0)],
+    one_sided: true,
+)
+
+fn arbol_trazos(a: Arbol, b: physics.Body, cam: geom.Mat4) []Draw = {
+    let tocon = trazo(1, cam, geom.translation(a.base))
+    let resto = if a.estado == EnPie {
+        // tiembla un poco después de cada hachazo
+        let k = a.temblor * 0.12 * sin(a.temblor * 60.0)
+        geom.mat_mul(geom.translation(a.base), geom.rotation(geom.axis_angle(geom.right, k)))
+    } else {
+        let centro = geom.mat_mul(geom.translation(b.solid.pos), geom.rotation(b.solid.rot))
+        geom.mat_mul(centro, geom.translation(three.V3(0.0, -terreno.centro_tronco, 0.0)))
+    }
+    [tocon, trazo(2, cam, resto)]
+}
+
+fn pose_de(m: gltf.Model, j: Jugador) []geom.Transform = {
+    let quieto = gltf.animation_named(m, "quieto")
+    let caminar = gltf.animation_named(m, "caminar")
+    let hachazo = gltf.animation_named(m, "hachazo")
+    if j.hachazo >= 0.0 { gltf.pose(m, hachazo, j.hachazo) } else {
+        let v = three.length(plano(j.c.vel))
+        let a = gltf.pose(m, quieto, j.reloj % m.animations[quieto].duration)
+        let b = gltf.pose(m, caminar, (j.paso % 1.0) * m.animations[caminar].duration)
+        gltf.blend_poses(a, b, min(v / 1.5, 1.0))
+    }
+}
+
+process dibujar
+    on    changed(Frame)
+    read  Frame, J, Cam, Arboles, Mundo, Lenador
+    write Drawing
+= {
+    let cam = geom.camera_matrix(camara_de(J, Cam), float(ancho) / float(alto), 0.1, 200.0)
+    let suelo = trazo(0, cam, geom.identity)
+    let arboles = fold(range(len(Arboles)), [], (acc, i) => acc + arbol_trazos(Arboles[i], Mundo.bodies[i], cam))
+    let lugar = geom.mat_mul(geom.translation(J.c.pos - three.V3(0.0, altura / 2.0, 0.0)), geom.rotation(geom.euler(J.mira, 0.0, 0.0)))
+    let lenador = if len(Lenador.nodes) == 0 { [] } else {
+        gltf.draws(Lenador, gltf.world(Lenador, pose_de(Lenador, J), lugar), gltf.Slots(3, 1, 0, 1), cam, geom.normalize_or_zero(luz))
+    }
+    Drawing = Canvas(graphics.rgb(150, 190, 225), [suelo] + arboles + lenador)
+}
+
+// El texto de arriba (en Screen, encima del 3D): se rehace solo cuando cambia.
+process letreros
+    on    start, changed(Talados), changed(Cerca), changed(Problema)
+    read  Talados, Cerca, Arboles, Problema
+    write Screen
+= {
+    let ts = [
+        graphics.text("ÁRBOLES TALADOS: {Talados} DE {len(Arboles)}", 6, 6, 1, graphics.white),
+        graphics.text(if Cerca { "E O CLIC: DAR UN HACHAZO" } else { "" }, ancho / 2 - 70, alto - 16, 1, graphics.rgb(255, 240, 180)),
+        graphics.text(if Problema != "" { "FALTA {Problema}" } else { "" }, 6, 18, 1, graphics.rgb(255, 120, 100)),
+    ]
+    Screen = range(ancho * alto) |> map(i => fold(ts, sandstorm.transparent, (c, t) => graphics.over_text(t, i % ancho, i / ancho, c)))
+}
+
+process salir
+    on   each(Key)
+    read Key
+= {
+    if Key == "esc" { exit() }
+}
+
+init {
+    window("El bosque", ancho, alto)
+    load Recursos
+    load Partida
+    start cargar
+    start jugar
+    start sonar
+    start dibujar
+    start letreros
+    start salir
+}

@@ -67,6 +67,19 @@ for f in tests/gpu/*.duna; do
     rm -f "$t"
 done
 
+# El juego de ejemplo (examples/bosque) en modo demo: camina hasta los árboles, los
+# tala y sale. Cuántos tala depende de los cuadros por segundo: al menos uno.
+if [ -n "$DISPLAY$WAYLAND_DISPLAY" ]; then
+    out=$($DUNAC run examples/bosque/bosque.duna -- demo 600 2>&1 < /dev/null)
+    case "$out" in
+        *"could not open the window"*|*"could not use the GPU"*) echo "(sin OpenGL o SDL3: se omite examples/bosque)" ;;
+        "demo: 600 cuadros"*", "[1-9]*" árboles talados") pass ;;
+        *) bad "examples/bosque demo" "$out" ;;
+    esac
+else
+    echo "(sin pantalla: se omite examples/bosque)"
+fi
+
 # Programas de prueba: la salida (stdout y stderr) debe coincidir con el .txt.
 # Si hay un .entrada, es la entrada estándar; "// args: ..." da los argumentos y
 # "// entorno: ..." variables de entorno (como DUNA_TRACE=1).

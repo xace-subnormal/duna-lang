@@ -1269,6 +1269,24 @@ Sonido para juegos, en Duna puro. Los tres dan o usan un `AudioClip { samples:
   cambia si se acercan o se alejan (Doppler). También ayuda con los mandos:
   `audio.pressed(pad, "a")` y `audio.stick(x, y, zona_muerta)`.
 
+### El juego de ejemplo: examples/bosque
+
+`dunac run examples/bosque/bosque.duna` (desde la raíz del repositorio) junta las
+bibliotecas del motor en un juego chico: un leñador camina por un bosque de lomas y
+tala árboles. El leñador es `personaje.glb` (lo arma `personaje.py`: cajas atadas a
+un esqueleto de 11 huesos, con las animaciones `quieto`, `caminar` y `hachazo`), que
+se mezclan con `gltf.blend_poses` según la velocidad y se dibujan deformados en la
+GPU. Camina con `physics.move_character` sobre el terreno (una malla de `collide`
+hecha con una fórmula) y choca con los troncos; un árbol talado pasa de cápsula fija
+a cuerpo rígido, cae, y cuando se queda quieto vuelve a ser fijo, como obstáculo. Los
+hachazos, el crujido y la caída suenan en 3D con `audio.hear`; el viento y los pasos
+se sintetizan al empezar, y la música (`musica.qoa`, compuesta por `componer.duna` y
+guardada con `qoa.encode`) se decodifica por partes con `qoa.feed`.
+
+Con `-- demo N` juega solo (camina hasta el árbol más cercano, salta si algo lo
+traba, lo tala) y sale a los N cuadros diciendo cuántos taló; `tests/run.sh` lo corre
+así si hay pantalla. Corre a 60 cuadros por segundo con unos 4 ms de CPU por cuadro.
+
 ## Paquetes con C
 
 Paquetes que vienen en el repositorio, en `packages/`, para lo que necesita una
