@@ -27,10 +27,25 @@ if [ "$out" = "$(cat tests/salidas/bastion.txt)" ]; then pass; else bad "bastion
 
 # Ventanas, con los drivers dummy de SDL3 (sin pantalla ni parlantes). Sin SDL3 se omiten.
 for f in tests/ventana/*.duna; do
-    out=$(SDL_VIDEODRIVER=dummy SDL_AUDIO_DRIVER=dummy $DUNAC run "$f" 2>&1 < /dev/null)
+    ent=$(sed -n 's|^// entorno: ||p' "$f")
+    out=$(env ${ent:+"$ent"} SDL_VIDEODRIVER=dummy SDL_AUDIO_DRIVER=dummy $DUNAC run "$f" 2>&1 < /dev/null)
     case "$out" in
         *"could not open the window"*) echo "(sin SDL3: se omite $f)"; continue ;;
     esac
+    if [ "$out" = "$(cat "${f%.duna}.txt")" ]; then pass; else bad "$f" "$out"; fi
+done
+
+# El mezclador con el driver disk de SDL3, que escribe el sonido a un archivo;
+# tests/audio/revisar.py lo analiza ("// revisar: ..." dice cómo). La salida del
+# programa y la del análisis deben coincidir con el .txt. Sin SDL3 o numpy se omite.
+for f in tests/audio/*.duna; do
+    if ! python3 -c "import numpy" 2> /dev/null; then echo "(sin numpy: se omite $f)"; continue; fi
+    t=$(mktemp)
+    out=$(SDL_AUDIO_DRIVER=disk SDL_AUDIO_DISK_OUTPUT_FILE="$t" $DUNAC run "$f" 2> /dev/null < /dev/null)
+    if [ ! -s "$t" ]; then echo "(sin SDL3: se omite $f)"; rm -f "$t"; continue; fi
+    out="$out
+$(python3 -I tests/audio/revisar.py $(sed -n 's|^// revisar: ||p' "$f" | cut -d' ' -f1) "$t" $(sed -n 's|^// revisar: ||p' "$f" | cut -s -d' ' -f2-) 2>&1)"
+    rm -f "$t"
     if [ "$out" = "$(cat "${f%.duna}.txt")" ]; then pass; else bad "$f" "$out"; fi
 done
 

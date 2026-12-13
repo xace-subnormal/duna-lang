@@ -2750,7 +2750,15 @@ static void event_loop(void) {
         // Mientras suena algo, el programa no termina (se revisa cada 50 ms).
         double sonando = vt_sonando();
         if (sonando > 0 && now() + (sonando < 0.05 ? sonando : 0.05) < best) best = now() + (sonando < 0.05 ? sonando : 0.05);
-        if (best == INFINITY && nfds == 0 && !siguiente && bg_running == 0) break;  // nada más que esperar
+        if (best == INFINITY && nfds == 0 && !siguiente && bg_running == 0) {
+            // Antes de terminar, lo último de Playing (algo dejó de sonar): un proceso
+            // puede reaccionar, como la música que pide la parte siguiente.
+            if (!con_ventana && publicar_sonando()) {
+                wave_from(SYS_SONANDO, NULL, 0);
+                continue;
+            }
+            break;  // nada más que esperar
+        }
         int bg_ix = -1;
 #ifndef _WIN32
         if (vivo_dir) fds[vivo_ix = nfds++] = (pollfd_t){vivo_pipe[0], POLLIN, 0};

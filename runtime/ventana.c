@@ -83,6 +83,17 @@ typedef struct {
     int formato, canales, frecuencia;
 } EspecAudio;
 
+// SDL_VirtualJoystickDesc (para el mando virtual de las pruebas). version es su tamaño.
+typedef struct {
+    uint32_t version;
+    uint16_t tipo, relleno, vendedor, producto, ejes, botones, bolas, sombreros, tactiles, sensores, relleno2[2];
+    uint32_t mascara_botones, mascara_ejes;
+    const char *nombre;
+    const void *desc_tactiles, *desc_sensores;
+    void *datos;
+    void *funciones[8];  // Update, SetPlayerIndex, Rumble, RumbleTriggers, SetLED, SendEffect, SetSensorsEnabled, Cleanup
+} DescVirtual;
+
 #define FUNCIONES(F)                                                                       \
     F(bool, SDL_SetHint, (const char *, const char *))                                    \
     F(bool, SDL_Init, (uint32_t))                                                          \
@@ -139,6 +150,10 @@ typedef struct {
     F(int16_t, SDL_GetGamepadAxis, (void *, int))                                          \
     F(bool, SDL_GetGamepadButton, (void *, int))                                           \
     F(bool, SDL_RumbleGamepad, (void *, uint16_t, uint16_t, uint32_t))                     \
+    F(uint32_t, SDL_AttachVirtualJoystick, (const DescVirtual *))                          \
+    F(void *, SDL_OpenJoystick, (uint32_t))                                                \
+    F(bool, SDL_SetJoystickVirtualAxis, (void *, int, int16_t))                            \
+    F(bool, SDL_SetJoystickVirtualButton, (void *, int, bool))                             \
     F(void, SDL_free, (void *))
 
 #define DECLARAR(r, n, a) static r(*n) a;
@@ -510,9 +525,48 @@ static double eje(void *m, int k) {
     return v < 0 ? v / 32768.0 : v / 32767.0;
 }
 
+// Para las pruebas: DUNA_MANDO_VIRTUAL="ix iy dx dy gi gd;botón botón..." conecta
+// un mando virtual de SDL con esas palancas (y hacia arriba), gatillos y botones.
+static void mando_virtual(void) {
+    const char *v = getenv("DUNA_MANDO_VIRTUAL");
+    if (!v) return;
+    DescVirtual d = {0};
+    d.version = sizeof d;
+    d.tipo = 1;  // SDL_JOYSTICK_TYPE_GAMEPAD
+    d.ejes = 6;
+    d.botones = VT_BOTONES;
+    d.nombre = "Duna virtual";
+    uint32_t id = SDL_AttachVirtualJoystick(&d);
+    void *j = id ? SDL_OpenJoystick(id) : NULL;
+    if (!j) {
+        fprintf(stderr, "DUNA_MANDO_VIRTUAL: %s\n", SDL_GetError());
+        return;
+    }
+    double e[6] = {0};
+    int n = 0;
+    sscanf(v, "%lf %lf %lf %lf %lf %lf%n", &e[0], &e[1], &e[2], &e[3], &e[4], &e[5], &n);
+    for (int k = 0; k < 6; k++) {
+        double x = (k == 1 || k == 3) ? -e[k] : e[k];  // y de SDL: positiva hacia abajo
+        if (k >= 4) x = x * 2 - 1;  // un gatillo virtual va de -32768 (suelto) a 32767
+        x = x < -1 ? -1 : x > 1 ? 1 : x;
+        SDL_SetJoystickVirtualAxis(j, k, (int16_t)(x < 0 ? x * 32768 : x * 32767));
+    }
+    const char *b = strchr(v, ';');
+    while (b && *b) {
+        while (*b == ';' || *b == ' ') b++;
+        size_t l = strcspn(b, " ");
+        for (int k = 0; k < VT_BOTONES; k++)
+            if (l && strlen(BOTONES[k]) == l && strncmp(BOTONES[k], b, l) == 0) SDL_SetJoystickVirtualButton(j, k, true);
+        b += l;
+    }
+}
+
 int vt_mandos(VtMando *ms, int max) {
     if (!ventana) return 0;
-    if (estado_mandos == 0) estado_mandos = SDL_InitSubSystem(SDL_INIT_GAMEPAD) ? 1 : 2;
+    if (estado_mandos == 0) {
+        estado_mandos = SDL_InitSubSystem(SDL_INIT_GAMEPAD) ? 1 : 2;
+        if (estado_mandos == 1) mando_virtual();
+    }
     if (estado_mandos != 1) return 0;  // sin mandos no es un error
     if (buscar_mandos) revisar_mandos();
     int n = 0;
@@ -523,9 +577,9 @@ int vt_mandos(VtMando *ms, int max) {
         o->nombre = SDL_GetGamepadName(m);
         if (!o->nombre) o->nombre = "";
         o->ix = eje(m, 0);
-        o->iy = -eje(m, 1);
+        o->iy = 0.0 - eje(m, 1);  // 0.0 - x: sin -0
         o->dx = eje(m, 2);
-        o->dy = -eje(m, 3);
+        o->dy = 0.0 - eje(m, 3);
         o->gi = eje(m, 4);
         o->gd = eje(m, 5);
         o->nbotones = 0;

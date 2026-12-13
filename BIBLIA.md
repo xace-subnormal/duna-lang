@@ -1395,7 +1395,10 @@ aplica). `buttons` tiene los nombres de los botones apretados, por posición: `"
 de abajo, `"b"` el de la derecha, `"x"` el de la izquierda, `"y"` el de arriba, y
 `"back"`, `"guide"`, `"start"`, `"left_stick"`, `"right_stick"`, `"left_shoulder"`,
 `"right_shoulder"`, `"up"`, `"down"`, `"left"` y `"right"` (la cruz).
-`rumble(id, grave, agudo, segundos)` hace vibrar el mando `id` (motores de 0 a 1).
+`rumble(id, grave, agudo, segundos)` hace vibrar el mando `id` (motores de 0 a 1). Para probar sin
+un mando, `DUNA_MANDO_VIRTUAL="0.5 1 0 0 0 1;a start"` conecta uno virtual de SDL con
+esas palancas (izquierda x y, derecha x y), gatillos y botones
+(`tests/ventana/mandos.duna`).
 
 Un proceso que escribe `Screen` en cada `Frame` es todo el bucle de dibujo; el
 runtime muestra `Screen` cuando cambia y espera el próximo cuadro del monitor
@@ -1481,7 +1484,10 @@ volumen y balance se reparten en unos milisegundos, para que no hagan clic.
 Un flujo (`AudioStream`) es para música larga que se decodifica mientras suena: cada
 vez que el programa le da una `part` mayor que la anterior, esas muestras se ponen
 en la cola; `Playing` dice cuántos segundos quedan (`remaining`) para pedir la
-siguiente a tiempo. `qoa.music` y `qoa.feed` lo hacen:
+siguiente a tiempo. Si una oleada tarda más que lo que queda en la cola, se oye un
+hueco y la música sigue cuando llega la parte siguiente: con `ahead` de 1 s aguanta
+una oleada de casi un segundo (`tests/audio/` lo revisa con el driver `disk` de
+SDL, que escribe el sonido a un archivo). `qoa.music` y `qoa.feed` lo hacen:
 
 ```
 use audio

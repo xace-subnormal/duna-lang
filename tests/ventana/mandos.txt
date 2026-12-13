@@ -1,0 +1,4 @@
+mandos: 1
+Duna virtual: izquierda (0.50, 1.00), derecha (-0.25, 0.00), gatillos 0.00 1.00
+botones: ["a", "start", "up"], a: true, b: false
+palanca con zona muerta: (0.45, 0.89)

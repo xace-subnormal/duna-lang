@@ -1,0 +1,27 @@
+// Pads con un mando virtual de SDL3 (DUNA_MANDO_VIRTUAL lo conecta): palancas,
+// gatillos y botones apretados, rumble y las ayudas de lib/audio.
+// entorno: DUNA_MANDO_VIRTUAL=0.5 1 -0.25 0 0 1;a start up
+use audio
+
+process ver
+    on changed(Frame)
+    read Frame, Pads
+= {
+    if Frame.number == 5 {
+        print("mandos: {len(Pads)}")
+        if len(Pads) > 0 {
+            let p = Pads[0]
+            print("{p.name}: izquierda ({fixed(p.left_x, 2)}, {fixed(p.left_y, 2)}), derecha ({fixed(p.right_x, 2)}, {fixed(p.right_y, 2)}), gatillos {fixed(p.left_trigger, 2)} {fixed(p.right_trigger, 2)}")
+            print("botones: {p.buttons}, a: {audio.pressed(p, "a")}, b: {audio.pressed(p, "b")}")
+            let s = audio.stick(p.left_x, p.left_y, 0.2)
+            print("palanca con zona muerta: ({fixed(s.0, 2)}, {fixed(s.1, 2)})")
+            rumble(p.id, 0.5, 1.0, 0.2)
+        }
+        exit()
+    }
+}
+
+init {
+    window("mandos", 32, 32)
+    start ver
+}
