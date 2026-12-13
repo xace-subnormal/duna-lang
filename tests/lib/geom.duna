@@ -1,0 +1,40 @@
+// lib/geom: cuaterniones, matrices, transformaciones y cajas. Coinciden con la
+// cámara de three y con sandstorm.camera_matrix.
+use geom
+use three
+use sandstorm
+
+fn r(x: float) string = fixed(x, 4)
+fn v(a: three.V3) string = "({r(a.x)}, {r(a.y)}, {r(a.z)})"
+fn q(a: geom.Quat) string = "({r(a.x)}, {r(a.y)}, {r(a.z)}, {r(a.w)})"
+fn cerca(a: three.V3, b: three.V3) bool = geom.dist(a, b) < 0.000001
+
+process probar
+    on start
+= {
+    let c = three.Camera(three.v3(1.0, 2.0, 3.0), 0.7, 0.3, 1.2)
+    let rot = geom.camera_rotation(c)
+    print("ejes", cerca(geom.quat_forward(rot), three.forward(c)), cerca(geom.quat_right(rot), three.right(c)), cerca(geom.quat_up(rot), three.up(c)))
+    let a = geom.values(geom.camera_matrix(c, 1.6, 0.05, 1000.0))
+    let b = sandstorm.camera_matrix(c, 1.6)
+    print("cámara", range(16) |> map(i => abs(a[i] - b[i])) |> max < f32(0.00001))
+    let t = geom.Transform(three.v3(1.0, 2.0, 3.0), geom.euler(0.5, -0.2, 0.1), three.v3(2.0, 2.0, 2.0))
+    let m = geom.matrix(t)
+    let p = three.v3(0.3, -1.0, 2.5)
+    print("matriz", cerca(geom.transform_point(m, p), geom.apply(t, p)), cerca(geom.unapply(t, geom.apply(t, p)), p))
+    print("inversa", cerca(geom.transform_point(geom.inverse(m), geom.transform_point(m, p)), p))
+    let d = geom.decompose(m)
+    print("descompuesta", v(d.pos), v(d.scale), abs(geom.quat_dot(d.rot, t.rot)) > 0.999999)
+    print("yaw 90", q(geom.axis_angle(geom.up, PI / 2.0)), v(geom.rotate(geom.axis_angle(geom.up, PI / 2.0), geom.forward)))
+    print("entre", v(geom.rotate(geom.rotation_between(geom.right, geom.up), geom.right)))
+    print("mirar", r(geom.yaw_of(geom.look_rotation(geom.right, geom.up))), r(geom.pitch_of(geom.euler(0.0, 0.4, 0.0))))
+    let mitad = geom.slerp(geom.no_rotation, geom.axis_angle(geom.up, 2.0), 0.5)
+    print("slerp", r(geom.rotation_angle(mitad)), q(mitad))
+    let caja = geom.box_of_points([three.v3(1.0, 0.0, -1.0), three.v3(-2.0, 3.0, 0.5)])
+    print("caja", v(caja.lo), v(caja.hi), r(geom.box_surface(caja)), geom.box_contains(caja, geom.zero))
+    let girada = geom.box_transform(geom.matrix(geom.Transform(geom.zero, geom.axis_angle(geom.up, PI / 4.0), geom.one)), geom.box_around(geom.zero, geom.one))
+    print("girada", v(girada.hi))
+    print("orto", v(geom.transform_point(geom.orthographic(three.v3(-2.0, -1.0, 0.0), three.v3(2.0, 1.0, 10.0)), three.v3(1.0, 0.5, 5.0))))
+}
+
+init { start probar }
