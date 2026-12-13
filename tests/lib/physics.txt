@@ -1,0 +1,15 @@
+cae y duerme 0.50 true (0.00, 0.00, 0.00)
+pila ["0.50", "1.49", "2.49", "3.48", "4.48"] [true, true, true, true, true]
+deriva true
+rebote 3.26
+rueda true true
+sensor true true
+grupo 0.49
+empujón (0.00, 0.00, 2.00) true
+ascensor 2.00 0.40
+rayos 0 7.00 (0.00, 0.00, -1.00) -1 5.00
+parado 0.90 true
+rampa 12.00 3.79 true
+pared 5.60 true
+escalón -7.96 1.10 true
+salto 2.13 true

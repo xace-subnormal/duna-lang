@@ -1,0 +1,50 @@
+// El mezclador con el driver dummy de SDL (sin parlantes): una voz que suena una
+// vez, música QOA que se decodifica por partes mientras suena, Playing que dice
+// cómo van, y Pads (sin mandos).
+use audio
+use qoa
+
+arena Juego {
+    data Musica: qoa.Music = qoa.Music(0, [], qoa.Info(1, 44100, 0, []), 0, 0.5, false, true, AudioStream(0, 0, 0.0, 0.0, [], 1, 44100))
+    data VozTermino: bool = false
+}
+
+process empezar
+    on start
+    update Musica
+    write Sounds
+= {
+    Sounds = [audio.tone(440.0, 0.1, 0.2)]
+    let m = qoa.music(2, read_bytes("tests/lib/qoa/mono.qoa") else []) else Musica
+    // partes chicas, para que sean varias
+    Musica = m with { ahead: 0.05 }
+}
+
+process cuadro
+    on changed(Frame)
+    read Frame, Playing, Pads
+    update Musica, VozTermino
+    write Mixer
+= {
+    let m = qoa.feed(Musica, Playing)
+    Musica = m
+    Mixer = Mix([audio.voice(1, 0)], [m.stream])
+    if not VozTermino and audio.ended(Playing, 1) and Frame.number > 2 {
+        VozTermino = true
+    }
+    if qoa.music_over(m, Playing) and len(Playing) > 0 {
+        print("voz terminó: {VozTermino}, partes de música: {m.stream.part + 1}, mandos: {len(Pads)}")
+        exit()
+    }
+    if Frame.number > 600 {
+        print("no terminó: {Playing}")
+        exit()
+    }
+}
+
+init {
+    window("sonido", 32, 32)
+    load Juego
+    start empezar
+    start cuadro
+}

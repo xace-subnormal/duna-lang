@@ -1,0 +1,2 @@
+partes: 3, una oleada tardó más de 0,3 s: true
+duración 3.0 s, ventanas mudas 0, saltos 0, frecuencia 440 Hz, canales iguales True

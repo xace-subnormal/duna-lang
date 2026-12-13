@@ -1,0 +1,9 @@
+// Un sonido con 3 canales: el mezclador lo rechaza antes de abrir el sonido.
+process nada
+    on start
+    write Sounds
+= {
+    Sounds = [AudioClip([f32(0.0), f32(0.0)], 1, 44100), AudioClip([f32(0.0), f32(0.0), f32(0.0)], 3, 44100)]
+}
+
+init { start nada }

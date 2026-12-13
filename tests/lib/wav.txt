@@ -1,0 +1,11 @@
+u8: 1 canales, 8000 Hz, [0.0, 0.5, -0.5, 0.9921875, -1.0]
+s16: 2 canales, 44100 Hz, [0.0, 0.5, -0.5, 0.9999695, -1.0, 3.0517578e-05]
+s24: 1 canales, 96000 Hz, [0.0, 0.5, -0.5, -1.0]
+s32: 1 canales, 48000 Hz, [0.5, -1.0, 0.0]
+f32: 2 canales, 22050 Hz, [0.25, -0.75, 1.0, -1.5]
+cuatro: 2 canales, 44100 Hz, [0.0030517578, 0.0061035156, -0.0030517578, -0.0061035156]
+lista: 1 canales, 11025 Hz, [0.25, -0.25]
+roto: wav: the format chunk is cut
+adpcm: wav: format 2 is not supported (only PCM and float)
+vacío: wav: not a WAV file
+56 escrito: 2 canales, 32000 Hz, [0.5, -0.25, 0.0, 0.9999695, -1.0, 0.1000061]

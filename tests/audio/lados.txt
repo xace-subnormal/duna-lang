@@ -1,0 +1,3 @@
+izquierda: volumen 0.333, balance -1.0
+derecha: volumen 0.333, balance 1.0
+primera mitad: izquierda ≈ 1/3, derecha 0; segunda mitad: izquierda 0, derecha ≈ 1/3

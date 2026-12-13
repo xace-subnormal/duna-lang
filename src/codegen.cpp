@@ -1604,7 +1604,9 @@ Val CG::matchE(Expr* e) {
         }
         Val r = expr(e->a[i + 1].get());
         scopes.pop_back();
-        if (e->hasValue) in.push_back({coerce(r, e->ty).r, curBlk});
+        // Como en ifE: una rama que nunca produce valor (error(...), o un if con
+        // error en las dos ramas) puede tener otro tipo, y su valor no se usa.
+        if (e->hasValue) in.push_back({isNever(e->a[i + 1].get()) ? "poison" : coerce(r, e->ty).r, curBlk});
         br(end);
         label(next);
     }
@@ -1859,7 +1861,7 @@ static bool parSafe(Expr* e, const std::function<Expr*(const std::string&)>& res
         static const std::set<std::string> bad = {
             "print",      "exit",        "error",       "listen",     "send",          "broadcast",
             "read_file",  "read_bytes",  "write_file",  "write_bytes", "append_file",  "file_exists",
-            "list_dir",   "make_dir",    "play_sound",  "stop_sounds", "load_sound", "listen_public", "connect", "connect_tls", "disconnect",
+            "list_dir",   "make_dir",    "play_sound",  "stop_sounds", "load_sound", "rumble", "listen_public", "connect", "connect_tls", "disconnect",
             "exec",       "remove_file", "rename",      "file_info",   "http_listen", "http_listen_public",
             "respond",    "http_get",    "http_post",   "http_request", "listen_binary", "listen_binary_public",
             "connect_binary", "send_bytes", "broadcast_bytes", "listen_stream", "listen_stream_public", "connect_stream"};
@@ -2711,6 +2713,12 @@ Val CG::builtin(Expr* e) {
     }
     if (n == "stop_sounds") {
         emit("call void @duna_stop_sounds()");
+        return none;
+    }
+    if (n == "rumble") {
+        std::string a[4];
+        for (int i = 0; i < 4; i++) a[i] = expr(A[i].get()).r;
+        emit("call void @duna_vibrar(i64 " + a[0] + ", double " + a[1] + ", double " + a[2] + ", double " + a[3] + ")");
         return none;
     }
     if (n == "disconnect") {
@@ -3820,6 +3828,7 @@ declare void @duna_enviar_bytes(i64, ptr, i64, i64) nounwind
 declare void @duna_difundir_bytes(ptr, i64, i64) nounwind
 declare void @duna_play_sound(ptr, i64, i64) nounwind
 declare void @duna_stop_sounds() nounwind
+declare void @duna_vibrar(i64, double, double, double) nounwind
 declare void @duna_enviar(i64, ptr, i64) nounwind
 declare void @duna_difundir(ptr, i64) nounwind
 declare double @duna_time() nounwind

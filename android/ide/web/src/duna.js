@@ -12,7 +12,7 @@ const disparadores = palabras("changed each when tick after");
 export const funciones = palabras(`print exit len abs sqrt min max range zip map filter sum count fold error str
   contains starts_with ends_with split join trim upper lower replace find keys values remove
   listen send broadcast ptr as_slice is_null sin cos tan atan2 floor window capture_mouse
-  read_file read_bytes write_file write_bytes append_file file_exists list_dir make_dir play_sound stop_sounds load_sound listen_public connect disconnect
+  read_file read_bytes write_file write_bytes append_file file_exists list_dir make_dir play_sound stop_sounds load_sound rumble listen_public connect disconnect
   band bor bxor bnot shl shr ushr
   bytes from_bytes code char
   exp log log10 round ceil pow hypot sort sort_by sort_desc unique group_by min_by max_by sum_by
@@ -20,7 +20,7 @@ export const funciones = palabras(`print exit len abs sqrt min max range zip map
   assert
   chunks`);
 export const sistema = palabras(`Time Args Line InputEnd Key Message Connections
-  Screen Frame Keys Mouse Gpu Drawing Touches Now Env`);
+  Screen Frame Keys Mouse Gpu Drawing Touches Now Env Pads Sounds Mixer Playing`);
 export const todas = [...declaraciones, ...claves, ...operadores, ...booleanos, ...tipos, ...disparadores];
 
 // Estado: dentro de un texto "..." (con cuántas llaves de interpolación abiertas) o

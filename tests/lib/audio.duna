@@ -1,0 +1,28 @@
+// lib/audio: sonido 3D (volumen por distancia, balance según hacia dónde mira el
+// oyente, Doppler), las palancas con zona muerta y pasar a mono.
+use audio
+use three
+use geom
+fn r(x: float) string = fixed(x, 3)
+process probar
+    on start
+= {
+    let l = audio.listener(three.V3(0.0, 0.0, 0.0), geom.no_rotation)
+    let s = audio.source(1, 0, three.V3(4.0, 0.0, 0.0)) with { near: 2.0, far: 20.0 }
+    let v = audio.hear(l, s)
+    print("derecha", r(v.volume), r(v.pan), r(v.pitch))
+    let girado = audio.listener(three.V3(0.0, 0.0, 0.0), geom.axis_angle(geom.up, PI / 2.0))
+    print("girado", r(audio.hear(girado, s).pan))
+    let acerca = audio.hear(l, s with { vel: three.V3(-34.3, 0.0, 0.0) })
+    print("se acerca", r(acerca.pitch))
+    print("lejos", r(audio.hear(l, s with { pos: three.V3(0.0, 0.0, 19.0) }).volume), r(audio.hear(l, s with { pos: three.V3(0.0, 0.0, 30.0) }).volume))
+    print(audio.stick(0.1, 0.0, 0.2), audio.stick(0.6, 0.0, 0.2), audio.stick(1.0, 1.0, 0.2))
+    let m = audio.mono(AudioClip([f32(1.0), f32(0.0), f32(0.5), f32(0.5)], 2, 44100))
+    print(m.samples, m.channels)
+    let v = audio.pitched(audio.panned(audio.volume(audio.looping(audio.voice(3, 1)), 0.5), -1.0), 2.0)
+    print(v, audio.ended([Playback(3, 0.5, 1.0, false)], 3), audio.ended([Playback(3, 0.5, 0.0, true)], 3), audio.ended([], 3))
+    print(audio.time_of([Playback(2, 0.1, 0.0, false), Playback(3, 0.5, 1.0, false)], 3), len(audio.tone(440.0, 0.5, 0.2).samples))
+    let pad = Pad(1, "x", 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, ["a", "start"])
+    print(audio.pressed(pad, "a"), audio.pressed(pad, "b"))
+}
+init { start probar }

@@ -1,0 +1,25 @@
+// lib/wav: lee un .wav de cada formato que arma tests/lib/wav/generar.py (PCM de 8,
+// 16, 24 y 32 bits, reales de 32 bits, WAVE_FORMAT_EXTENSIBLE con 4 canales y un
+// trozo LIST de largo impar), los errores, y escribe y vuelve a leer uno.
+use wav
+
+fn leer(nombre: string, b: []u8) string =
+    match wav.decode(b) {
+        ok(c) => "{nombre}: {c.channels} canales, {c.rate} Hz, {c.samples}"
+        error(m) => "{nombre}: {m}"
+    }
+
+process probar
+    on start
+= {
+    let nombres = ["u8", "s16", "s24", "s32", "f32", "cuatro", "lista", "roto", "adpcm"]
+    let bs = nombres |> map(n => read_bytes("tests/lib/wav/{n}.wav") else [])
+    print(join(range(len(nombres)) |> map(k => leer(nombres[k], bs[k])), "\n"))
+    print(leer("vacío", []))
+    // ida y vuelta: 16 bits redondea al valor más cercano y recorta lo que se pasa de 1
+    let c = AudioClip([f32(0.5), f32(-0.25), f32(0.00001), f32(2.0), f32(-2.0), f32(0.1)], 2, 32000)
+    let b = wav.encode(c)
+    print(len(b), leer("escrito", b))
+}
+
+init { start probar }

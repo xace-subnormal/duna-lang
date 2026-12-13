@@ -1,0 +1,95 @@
+{
+ "asset": {
+  "version": "2.0"
+ },
+ "nodes": [
+  {
+   "name": "tira",
+   "mesh": 0,
+   "matrix": [
+    1,
+    0,
+    0,
+    0,
+    0,
+    1,
+    0,
+    0,
+    0,
+    0,
+    1,
+    0,
+    4,
+    5,
+    6,
+    1
+   ]
+  },
+  {
+   "name": "suelta"
+  }
+ ],
+ "meshes": [
+  {
+   "primitives": [
+    {
+     "attributes": {
+      "POSITION": 1
+     },
+     "mode": 5
+    }
+   ]
+  }
+ ],
+ "accessors": [
+  {
+   "bufferView": 0,
+   "componentType": 5126,
+   "type": "VEC3",
+   "count": 4
+  },
+  {
+   "componentType": 5126,
+   "type": "VEC3",
+   "count": 4,
+   "bufferView": 0,
+   "sparse": {
+    "count": 1,
+    "indices": {
+     "bufferView": 1,
+     "componentType": 5123
+    },
+    "values": {
+     "bufferView": 2
+    }
+   }
+  }
+ ],
+ "bufferViews": [
+  {
+   "buffer": 0,
+   "byteOffset": 0,
+   "byteLength": 48
+  },
+  {
+   "buffer": 1,
+   "byteOffset": 0,
+   "byteLength": 2
+  },
+  {
+   "buffer": 1,
+   "byteOffset": 4,
+   "byteLength": 12
+  }
+ ],
+ "buffers": [
+  {
+   "uri": "escena%20datos.bin",
+   "byteLength": 48
+  },
+  {
+   "uri": "data:application/octet-stream;base64,AwAAAAAAoEAAAKBAAACgQA==",
+   "byteLength": 16
+  }
+ ]
+}
