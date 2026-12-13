@@ -1,0 +1,45 @@
+// Prueba de gltf con esqueleto en la GPU: el brazo de tests/lib/gltf/brazo.glb con
+// el codo doblado 90° (las matrices de las articulaciones van en un bloque de
+// uniformes), visto de frente (desde +z: en la pantalla, +x queda a la izquierda)
+// con una cámara ortográfica: la parte de abajo sigue vertical, la de arriba se
+// fue hacia +x y donde estaba en reposo queda el fondo.
+// píxel: 0.5 0.733 255 255 255
+// píxel: 0.325 0.5 255 255 255
+// píxel: 0.5 0.233 10 20 30
+// píxel: 0.8 0.5 10 20 30
+use gltf
+use geom
+use three
+
+arena Escena {
+    data Brazo: gltf.Model = gltf.Model([], [], [], [], [], [], [], [], [])
+}
+
+process cargar
+    on start
+    update Brazo
+    write Gpu
+= {
+    let m = gltf.decode(read_bytes("tests/lib/gltf/brazo.glb") else [], []) else Brazo
+    Brazo = m
+    Gpu = GpuResources(m.meshes, gltf.gpu_textures(m, []), [gltf.shader(), gltf.skinned_shader()])
+}
+
+process dibujar
+    on changed(Frame)
+    read Frame, Brazo
+    write Drawing
+= {
+    let ojo = geom.view(three.V3(0.0, 0.0, 5.0), geom.axis_angle(geom.up, PI))
+    let cam = geom.mat_mul(geom.orthographic(three.V3(-2.0, -0.5, 0.0), three.V3(2.0, 2.5, 10.0)), ojo)
+    let ws = gltf.world(Brazo, gltf.pose(Brazo, 0, 1.0), geom.identity)
+    Drawing = Canvas(i32(0x0a141e), gltf.draws(Brazo, ws, gltf.Slots(0, 0, 0, 1), cam, three.V3(0.0, 0.0, 1.0)))
+    if Frame.number >= 4 { exit() }
+}
+
+init {
+    window("esqueleto", 64, 48)
+    load Escena
+    start cargar
+    start dibujar
+}

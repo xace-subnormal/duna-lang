@@ -74,6 +74,11 @@ process probar
     print("matrices", len(js), v(geom.transform_point(js[1], three.V3(0.5, 2.0, 0.0))))
     let ds = gltf.draws(brazo, doblado, gltf.Slots(0, 0, 3, 4), geom.identity, three.v3(0.0, 1.0, 0.0))
     print("trazo", ds[0].shader, len(ds[0].values), gltf.skinned_shader().uniforms, len(gltf.skinned_shader().vertex) > 0)
+    // un esqueleto de 257 articulaciones no entra en el bloque del sombreador
+    let nodos = join(range(257) |> map(i => "{{}}"), ", ")
+    let articulaciones = join(range(257) |> map(i => str(i)), ", ")
+    let enorme = `{"asset": {"version": "2.0"}, "nodes": [` + nodos + `], "skins": [{"joints": [` + articulaciones + `]}]}`
+    print("malo:", match gltf.decode(bytes(enorme), []) { ok(_) => "?", error(e) => e })
 }
 
 init { start probar }

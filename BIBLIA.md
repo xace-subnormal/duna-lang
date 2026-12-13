@@ -1162,8 +1162,10 @@ nodo con malla. Una malla con esqueleto (`Part.skinned`) tiene 20 valores por v�
 (que se normalizan para que sumen 1), con atributos `[3, 3, 2, 4, 4, 4]`. Las
 animaciones mueven las articulaciones como a cualquier nodo; `gltf.joint_matrices(m,
 nodo, mundos)` da las matrices de la pose, y `draws` las manda a
-`gltf.skinned_shader()`, que deforma la malla en la GPU (hasta `gltf.max_joints` =
-48 articulaciones, lo que entra en los uniformes de OpenGL 3.3 y OpenGL ES 3.0).
+`gltf.skinned_shader()`, que deforma la malla en la GPU. Las matrices van en un
+bloque de uniformes (`uniform Joints { mat4 joints[256]; }`): hasta
+`gltf.max_joints` = 256 articulaciones, lo que OpenGL 3.3 y OpenGL ES 3.0 aceptan
+siempre; un esqueleto con más es un error de `gltf.decode`.
 `gltf.skinned_points(m, nodo, parte, mundos)` hace lo mismo en la CPU, para
 colisiones o para elegir con el ratón. Como pide glTF, la transformación del nodo
 de la malla no cuenta: la ubican sus articulaciones. Probado con Fox y CesiumMan de
@@ -1560,6 +1562,14 @@ malla llega al sombreador en `layout(location = 0)`, `1`...; las texturas, en
 cada uniforme lo dice el sombreador. Si el texto GLSL no empieza con `#version`, se
 agrega `#version 330 core`. Los sombreadores se escriben cómodos con texto crudo
 (`` `...` ``).
+
+Un nombre de `uniforms` también puede ser un **bloque de uniformes**
+(`layout(std140) uniform Huesos { mat4 huesos[256]; };`), para datos grandes como
+las matrices de un esqueleto: OpenGL 3.3 y ES 3.0 garantizan bloques de 16 KB (256
+`mat4`), mucho más que los uniformes sueltos. sandstorm le da un buffer propio y le
+copia los valores del trazo, en el orden de std140 (un `mat4` son 16 valores; un
+`vec3` ocupa 4). Si el bloque es el último uniforme puede recibir menos valores que
+su tamaño (el resto queda sin definir), así un esqueleto chico no manda 4096.
 
 Lo que vale cero en un `Draw` es lo más simple (opaco, una sola copia, las dos caras),
 así que se puede escribir solo lo que hace falta: `Draw(shader: 1, mesh: 0,

@@ -26,6 +26,7 @@ typedef int GLsizei;
 typedef float GLfloat;
 typedef unsigned char GLboolean;
 typedef ptrdiff_t GLsizeiptr;
+typedef ptrdiff_t GLintptr;
 typedef char GLchar;
 
 enum {
@@ -80,7 +81,10 @@ enum {
     GL_LINK_STATUS = 0x8B82,
     GL_INFO_LOG_LENGTH = 0x8B84,
     GL_ACTIVE_UNIFORMS = 0x8B86,
+    GL_UNIFORM_BUFFER = 0x8A11,
+    GL_UNIFORM_BLOCK_DATA_SIZE = 0x8A40,
 };
+#define GL_INVALID_INDEX 0xFFFFFFFFu
 
 #define FUNCIONES_GL(F)                                                                           \
     F(void, glViewport, (GLint, GLint, GLsizei, GLsizei))                                         \
@@ -121,6 +125,11 @@ enum {
     F(void, glDeleteBuffers, (GLsizei, const GLuint *))                                           \
     F(void, glBindBuffer, (GLenum, GLuint))                                                       \
     F(void, glBufferData, (GLenum, GLsizeiptr, const void *, GLenum))                             \
+    F(void, glBufferSubData, (GLenum, GLintptr, GLsizeiptr, const void *))                        \
+    F(GLuint, glGetUniformBlockIndex, (GLuint, const GLchar *))                                   \
+    F(void, glGetActiveUniformBlockiv, (GLuint, GLuint, GLenum, GLint *))                         \
+    F(void, glUniformBlockBinding, (GLuint, GLuint, GLuint))                                      \
+    F(void, glBindBufferBase, (GLenum, GLuint, GLuint))                                           \
     F(void, glGenVertexArrays, (GLsizei, GLuint *))                                               \
     F(void, glDeleteVertexArrays, (GLsizei, const GLuint *))                                      \
     F(void, glBindVertexArray, (GLuint))                                                          \
@@ -211,6 +220,7 @@ typedef struct {
     GLenum tipo;
     GLint cuantos;  // elementos del arreglo (1 si no es arreglo)
     int floats;     // cuántos valores consume del trazo
+    GLuint buf;     // un bloque de uniformes (tipo GL_UNIFORM_BUFFER): su buffer; lugar es su punto de enlace
 } Uniforme;
 
 typedef struct {
@@ -266,8 +276,14 @@ static GLuint compilar(GLenum tipo, SsStr src, int64_t cual, const char *que) {
     return s;
 }
 
+static void borrar_bufs(Prog *p) {
+    for (int i = 0; p->us && i < p->nus; i++)
+        if (p->us[i].buf) glDeleteBuffers(1, &p->us[i].buf);
+}
+
 static void borrar_prog(Prog *p) {
     if (p->prog) glDeleteProgram(p->prog);
+    borrar_bufs(p);
     free(p->us);
     memset(p, 0, sizeof *p);
 }
@@ -298,7 +314,7 @@ static void armar_prog(Prog *p, const SsSombreador *s, int64_t cual) {
     const SsStr *nombres = s->uniformes.p;
     p->nus = (int)s->uniformes.len;
     p->us = calloc((size_t)p->nus + 1, sizeof *p->us);
-    GLint nactivos = 0;
+    GLint nactivos = 0, nbloques = 0;
     glGetProgramiv(pr, GL_ACTIVE_UNIFORMS, &nactivos);
     for (int i = 0; i < p->nus; i++) {
         char nombre[128];
@@ -320,11 +336,27 @@ static void armar_prog(Prog *p, const SsSombreador *s, int64_t cual) {
                 u->floats = floats_de(tipo) * tam;
             }
         }
+        // Un bloque de uniformes (uniform Nombre { ... }): un buffer propio, con los
+        // valores en el orden de std140.
+        GLuint bloque = u->lugar < 0 ? glGetUniformBlockIndex(pr, nombre) : GL_INVALID_INDEX;
+        if (bloque != GL_INVALID_INDEX) {
+            GLint tam = 0;
+            glGetActiveUniformBlockiv(pr, bloque, GL_UNIFORM_BLOCK_DATA_SIZE, &tam);
+            u->lugar = nbloques++;
+            glUniformBlockBinding(pr, bloque, (GLuint)u->lugar);
+            glGenBuffers(1, &u->buf);
+            glBindBuffer(GL_UNIFORM_BUFFER, u->buf);
+            glBufferData(GL_UNIFORM_BUFFER, tam, NULL, GL_STREAM_DRAW);
+            u->tipo = GL_UNIFORM_BUFFER;
+            u->cuantos = 1;
+            u->floats = tam / 4;
+        }
         if (u->lugar < 0 || u->floats == 0) {
             fprintf(stderr,
                     M("error en tiempo de ejecución: el sombreador %lld no tiene el uniforme '%s' (o no lo usa, y OpenGL lo quitó; o no es float, int, vec o mat)\n"),
                     (long long)cual, nombre);
             glDeleteProgram(pr);
+            borrar_bufs(p);
             free(p->us);
             p->us = NULL;
             p->nus = 0;
@@ -343,8 +375,15 @@ static void armar_prog(Prog *p, const SsSombreador *s, int64_t cual) {
     p->prog = pr;
 }
 
-static void poner_uniforme(const Uniforme *u, const float *v) {
+// n: cuántos valores trae el trazo (en un bloque puede ser menos que u->floats).
+static void poner_uniforme(const Uniforme *u, const float *v, int n) {
     switch (u->tipo) {
+        case GL_UNIFORM_BUFFER:
+            glBindBuffer(GL_UNIFORM_BUFFER, u->buf);
+            glBufferData(GL_UNIFORM_BUFFER, (GLsizeiptr)u->floats * 4, NULL, GL_STREAM_DRAW);  // el anterior queda para la GPU
+            if (n > 0) glBufferSubData(GL_UNIFORM_BUFFER, 0, (GLsizeiptr)n * 4, v);
+            glBindBufferBase(GL_UNIFORM_BUFFER, (GLuint)u->lugar, u->buf);
+            break;
         case GL_FLOAT: glUniform1fv(u->lugar, u->cuantos, v); break;
         case GL_FLOAT_VEC2: glUniform2fv(u->lugar, u->cuantos, v); break;
         case GL_FLOAT_VEC3: glUniform3fv(u->lugar, u->cuantos, v); break;
@@ -621,7 +660,11 @@ static bool dibujar_trazo(const SsTrazo *t, int64_t i, char *error, size_t n) {
     }
     Prog *p = &progs[t->sombreador];
     if (!p->prog) return true;  // no compiló: ya se dijo por qué
-    if (t->valores.len != p->floats) {
+    // Si el último uniforme es un bloque, puede recibir menos valores (el resto
+    // queda sin definir): así un esqueleto manda solo las articulaciones que tiene.
+    const Uniforme *ult = p->nus > 0 ? &p->us[p->nus - 1] : NULL;
+    int64_t minimo = ult && ult->tipo == GL_UNIFORM_BUFFER ? p->floats - ult->floats : p->floats;
+    if (t->valores.len < minimo || t->valores.len > p->floats) {
         snprintf(error, n, M("el trazo %lld da %lld valores, pero el sombreador %lld espera %d"), (long long)i,
                  (long long)t->valores.len, (long long)t->sombreador, p->floats);
         return false;
@@ -671,8 +714,10 @@ static bool dibujar_trazo(const SsTrazo *t, int64_t i, char *error, size_t n) {
         glBindTexture(GL_TEXTURE_2D, texs[tx[k]].tex);
     }
     const float *v = t->valores.p;
+    const float *fin = v + t->valores.len;
     for (int k = 0; k < p->nus; k++) {
-        poner_uniforme(&p->us[k], v);
+        int quedan = (int)(fin - v);
+        poner_uniforme(&p->us[k], v, quedan < p->us[k].floats ? quedan : p->us[k].floats);
         v += p->us[k].floats;
     }
     if (t->una_cara) glEnable(GL_CULL_FACE);
