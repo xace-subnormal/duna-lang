@@ -1,0 +1,7 @@
+// dunac dist: tests/run.sh arma una carpeta con este programa y los archivos de
+// [dist] files (duna.toml), la mueve a otro lado y lo corre desde otra carpeta: los
+// encuentra con program_path. No usa ventana ni sonido, así que no lleva SDL3.
+init {
+    print(trim(read_file(program_path("datos/saludo.txt")) else "falta datos/saludo.txt"))
+    print(trim(read_file(program_path("nivel.txt")) else "falta nivel.txt"))
+}

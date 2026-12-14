@@ -1,6 +1,7 @@
 // El bosque: un juego de ejemplo del motor 3D de Duna.
 //
 //   dunac run examples/bosque/bosque.duna      (necesita SDL3 y OpenGL 3.3)
+//   dunac dist examples/bosque/bosque.duna     (arma bosque-linux/ para distribuirlo)
 //
 // Un leñador camina por un bosque de lomas y tala árboles. Muestra las bibliotecas
 // del motor juntas:

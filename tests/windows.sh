@@ -65,6 +65,13 @@ for f in tests/ejecucion/*.duna; do
     if [ $rc -eq 101 ] && printf '%s' "$out" | grep -qF "$want"; then pass; else bad "$f (código $rc)" "$out"; fi
 done
 
+# dunac dist para Windows: la carpeta, movida, y el .exe corrido desde otra carpeta.
+t=$(mktemp -d)
+out=$($DUNAC dist tests/dist/leer.duna -o "$t/armado" 2>&1 < /dev/null) && mv "$t/armado" "$t/movido" &&
+    out=$(cd / && WINEDEBUG=-all wine "$t/movido/leer.exe" 2>&1 | tr -d '\r'; cd "$t/movido" && find . -type f | sed 's|^\./||; s|leer\.exe$|leer|' | sort)
+if [ "$out" = "$(cat tests/dist/leer.txt)" ]; then pass; else bad "dunac dist tests/dist/leer.duna" "$out"; fi
+rm -rf "$t"
+
 if command -v python3 > /dev/null; then
     if out=$(python3 -I tests/tutorial.py build/win/dunac 2>&1); then pass; else bad "tutorial/*.md" "$out"; fi
 fi

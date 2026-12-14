@@ -43,4 +43,7 @@ int command(const std::vector<std::string>& args);
 // El hash de los archivos de una carpeta (h1:...), el que guarda duna.lock.
 std::string dirHash(const std::string& dir);
 
+// El [package] name y el [dist] files del duna.toml de 'dir' (found: si lo hay).
+bool distManifest(const std::string& dir, std::string& name, std::string& files, bool& found, std::string& err);
+
 }  // namespace pkg

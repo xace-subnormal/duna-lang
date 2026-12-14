@@ -31,6 +31,24 @@ static const char *const LIBS[] = {"libSDL3.so.0", "libSDL3.so", NULL};
 #endif
 #endif
 
+// Primero la SDL3 que viene junto al ejecutable (dunac dist la pone ahí); en Windows,
+// LoadLibrary ya busca primero en la carpeta del programa.
+#ifdef __linux__
+#include <unistd.h>
+static void *abrir_junto(void) {
+    char ruta[4096];
+    ssize_t n = readlink("/proc/self/exe", ruta, sizeof ruta - 32);
+    if (n <= 0) return NULL;
+    ruta[n] = 0;
+    char *b = strrchr(ruta, '/');
+    if (!b) return NULL;
+    strcpy(b + 1, LIBS[0]);
+    return abrir_lib(ruta);
+}
+#else
+static void *abrir_junto(void) { return NULL; }
+#endif
+
 // ---------------------------------------------------------------- lo que se usa de SDL3
 
 enum {
@@ -200,6 +218,7 @@ static bool buscar_mandos = true;  // se conectó o desconectó un mando
 static void *mezclador;  // el SDL_AudioStream del mezclador (NULL: no se abrió)
 
 static bool cargar(void) {
+    lib = abrir_junto();
     for (int i = 0; LIBS[i] && !lib; i++) lib = abrir_lib(LIBS[i]);
     if (!lib) {
         snprintf(error, sizeof error,

@@ -77,6 +77,18 @@ jobs:
           release/compilar.sh "$VER"
           LLVM_LICENCIA=build-llvm-licencia.txt SDL3_DLL=/ucrt64/bin/SDL3.dll SDL3_LICENCIA="$lic" \
             release/empaquetar.sh "$VER" windows-x86_64
+      - name: dunac dist (con el gcc de MSYS2)
+        run: |
+          d="build/release/duna-jit-$VER-windows-x86_64"
+          t=$(mktemp -d)
+          "$d/bin/dunac.exe" dist tests/dist/leer.duna -o "$t/armado"
+          mv "$t/armado" "$t/movido"
+          out=$(cd / && "$t/movido/leer.exe" | tr -d '\r')
+          echo "$out"
+          [ "$out" = "$(head -2 tests/dist/leer.txt)" ]
+          "$d/bin/dunac.exe" dist examples/bosque/bosque.duna -o "$t/bosque"
+          ls -R "$t/bosque"
+          for f in bosque.exe SDL3.dll personaje.glb musica.qoa LICENSES/duna.txt LICENSES/SDL3.txt; do test -f "$t/bosque/$f"; done
       - uses: actions/upload-artifact@v7
         with:
           name: windows-x86_64

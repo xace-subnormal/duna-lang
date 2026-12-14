@@ -226,10 +226,10 @@ void set(KV& kv, const std::string& k, const std::string& v) {
 }
 
 struct Manifest {
-    KV package, deps, replace;
+    KV package, deps, replace, dist;
 };
 
-// Un subconjunto de TOML: secciones [package], [deps] y [replace], con líneas
+// Un subconjunto de TOML: secciones [package], [deps], [replace] y [dist], con líneas
 // clave = "valor" (la clave, sola o entre comillas) y comentarios con #.
 bool parseManifest(const std::string& src, const std::string& name, Manifest& m, std::string& err) {
     std::istringstream in(src);
@@ -267,10 +267,11 @@ bool parseManifest(const std::string& src, const std::string& name, Manifest& m,
             if (s == "package") sec = &m.package;
             else if (s == "deps") sec = &m.deps;
             else if (s == "replace") sec = &m.replace;
-            else return fail("sección desconocida (son [package], [deps] y [replace])");
+            else if (s == "dist") sec = &m.dist;
+            else return fail("sección desconocida (son [package], [deps], [replace] y [dist])");
             i = e + 1;
         } else {
-            if (!sec) return fail("falta la sección ([package], [deps] o [replace])");
+            if (!sec) return fail("falta la sección ([package], [deps], [replace] o [dist])");
             std::string k, v;
             if (line[i] == '"') {
                 if (!str(i, k)) return fail("falta cerrar las comillas");
@@ -323,6 +324,10 @@ std::string formatManifest(const Manifest& m) {
     };
     section("deps", m.deps);
     section("replace", m.replace);
+    if (!m.dist.empty()) {  // en su orden: no son rutas de paquetes
+        o += "\n[dist]\n";
+        for (auto& [k, v] : m.dist) o += k + " = " + tomlStr(v) + "\n";
+    }
     return o;
 }
 
@@ -956,6 +961,24 @@ int command(const std::vector<std::string>& args) {
         bad++;
     }
     return bad ? 1 : 0;
+}
+
+// [package] name y [dist] files del duna.toml de una carpeta (para dunac dist).
+bool distManifest(const std::string& dir, std::string& name, std::string& files, bool& found, std::string& err) {
+    std::error_code ec;
+    fs::path p = fs::path(dir) / "duna.toml";
+    found = fs::exists(p, ec);
+    if (!found) return true;
+    Manifest m;
+    if (!readManifest(p, m, err)) return false;
+    name = get(m.package, "name");
+    files = get(m.dist, "files");
+    for (auto& [k, v] : m.dist)
+        if (k != "files") {
+            err = p.string() + M(": en [dist] solo va files = \"...\" (los archivos del juego), y dice ") + k;
+            return false;
+        }
+    return true;
 }
 
 }  // namespace pkg

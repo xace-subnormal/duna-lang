@@ -41,6 +41,7 @@ los quita. `DUNA_RT` y `DUNA_LIB` permiten usar otros.
 | `dunac run prog.duna`            | compila y ejecuta                           |
 | `dunac jit prog.duna`            | compila en memoria y ejecuta dentro de `dunac`, sin enlazar (ver abajo) |
 | `dunac build prog.duna -o prog`  | genera un ejecutable                        |
+| `dunac dist prog.duna [-o carpeta]` | arma una carpeta para distribuir el programa (ver [Distribuir un programa](#distribuir-un-programa)) |
 | `dunac check prog.duna`          | solo revisa errores y avisos                |
 | `dunac check --json prog.duna`   | lo mismo, como datos para un editor (archivo, línea, columnas, mensaje) |
 | `dunac ir prog.duna [--opt]`     | muestra el LLVM IR, sin o con optimizar     |
@@ -1287,7 +1288,9 @@ guardada con `qoa.encode`) se decodifica por partes con `qoa.feed`.
 Con `-- demo N` juega solo (camina hasta el árbol más cercano, salta si algo lo
 traba, lo tala) y sale a los N cuadros diciendo cuántos taló; `tests/run.sh` lo corre
 así si hay pantalla, también desde otra carpeta y sin dispositivo de sonido. Corre a
-60 cuadros por segundo con unos 4 ms de CPU por cuadro.
+60 cuadros por segundo con unos 4 ms de CPU por cuadro. Su `duna.toml` declara
+`personaje.glb` y `musica.qoa` en `[dist]`: `dunac dist examples/bosque/bosque.duna`
+arma `bosque-linux/`, que se juega con `bosque-linux/bosque` en cualquier carpeta.
 
 ## Paquetes con C
 
@@ -2390,6 +2393,53 @@ Cada dato es una variable global; cada proceso es una función
 `void proc.X()`; cada struct es un tipo con nombre de LLVM. El compilador genera
 tablas (procesos ordenados por nivel, qué procesos despierta cada dato, qué arenas
 necesita cada proceso y cuáles deben correr solos) que el runtime recorre. Las arenas reservan memoria avanzando un puntero y se liberan de una vez.
+
+## Distribuir un programa
+
+`dunac dist juego.duna` arma una carpeta que se puede copiar a otra computadora (o
+comprimir y publicar), y que anda sin instalar Duna:
+
+```
+bosque-linux/
+  bosque            el ejecutable (bosque.exe en Windows)
+  libSDL3.so.0      SDL3, si el programa abre una ventana, suena o lee mandos (SDL3.dll en Windows)
+  personaje.glb     los archivos del juego, de [dist] files
+  musica.qoa
+  LICENSES/         duna.txt (el runtime y la biblioteca estándar, Apache-2.0) y SDL3.txt (zlib)
+```
+
+Los archivos del juego se declaran en el `duna.toml` que está junto al programa,
+separados por espacios; una carpeta va entera. Se copian con la misma ruta que
+tienen respecto del `.duna`, así que el programa los encuentra con
+[`program_path`](#archivos-propios) tanto con `dunac run` como ya distribuido:
+
+```toml
+[package]
+name = "bosque"            # el nombre del ejecutable y de la carpeta (si no, el del .duna)
+
+[dist]
+files = "personaje.glb musica.qoa modelos"
+```
+
+- La carpeta es `<nombre>-linux` (o `-windows`), o la de `-o`. Si ya existe, se
+  rehace solo si la armó `dunac dist`; si no, falla, para no borrar nada ajeno.
+- Con `--target=x86_64-w64-windows-gnu` (y `DUNA_CC`, `DUNA_RT`, como en `make
+  windows`) arma la de Windows desde Linux.
+- SDL3 se copia de la del sistema (en Linux, la que carga `libSDL3.so.0`; en Windows,
+  la `SDL3.dll` junto a `dunac.exe` o en el `PATH`), o de `DUNA_SDL3=ruta`. El
+  ejecutable la busca primero en su carpeta. OpenGL es el del sistema de quien juega.
+- Las bibliotecas de C de los paquetes (`libs`) no se copian: avisa que quien juegue
+  debe tenerlas instaladas.
+- Igual que `dunac build`, necesita el compilador de C para enlazar (`cc`; en Windows,
+  el `gcc` de MSYS2).
+- En Linux, el ejecutable usa la biblioteca de C del sistema donde se armó: uno
+  armado con musl (Alpine, Void musl) no anda en una distribución con glibc, y uno
+  armado con un glibc nuevo puede no andar con uno viejo. Para que ande en la mayoría,
+  hay que armarlo en una distribución con glibc no muy nueva.
+
+`tests/run.sh` arma `tests/dist/leer.duna`, mueve la carpeta y lo corre desde otra;
+con pantalla, hace lo mismo con `examples/bosque` y su demo. `tests/windows.sh` lo
+prueba con wine, y el CI, en Windows de verdad.
 
 ## Plataformas
 

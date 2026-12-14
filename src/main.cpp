@@ -59,6 +59,7 @@
 #include "idioma.h"
 #include "jit.h"
 #include "vivo.h"
+#include "dist.h"
 
 #ifndef DUNA_VERSION
 #define DUNA_VERSION "dev"
@@ -93,6 +94,8 @@ static int usage() {
                 "  run     compila y ejecuta el programa\n"
                 "  jit     lo mismo, pero compila en memoria y lo corre dentro de dunac, sin enlazar\n"
                 "  build   genera un ejecutable (-o nombre para elegir el nombre)\n"
+                "  dist    arma una carpeta para distribuir el programa: el ejecutable, los archivos\n"
+                "          de [dist] files en duna.toml, SDL3 y las licencias (-o carpeta)\n"
                 "  check   solo revisa errores\n"
                 "  test    corre los bloques test \"...\" de un archivo o carpeta (--filtro texto, -j N, --json)\n"
                 "  ir      muestra el LLVM IR generado (--opt para verlo optimizado)\n"
@@ -132,6 +135,8 @@ static int usage() {
                 "  run     compiles and runs the program\n"
                 "  jit     the same, but compiles in memory and runs it inside dunac, without linking\n"
                 "  build   builds an executable (-o name to choose its name)\n"
+                "  dist    makes a folder to distribute the program: the executable, the files in\n"
+                "          [dist] files in duna.toml, SDL3 and the licenses (-o folder)\n"
                 "  check   only checks for errors\n"
                 "  test    runs the test \"...\" blocks of a file or folder (--filter text, -j N, --json)\n"
                 "  ir      shows the generated LLVM IR (--opt to see it optimized)\n"
@@ -738,7 +743,7 @@ static int realMain(int argc, char** argv) {
         else if (!a.empty() && a[0] == '-') return usage();
         else file = a;
     }
-    if (file.empty() || (cmd != "run" && cmd != "jit" && cmd != "build" && cmd != "check" && cmd != "ir" && cmd != "plan" && cmd != "mlir" && cmd != "fmt")) return usage();
+    if (file.empty() || (cmd != "run" && cmd != "jit" && cmd != "build" && cmd != "dist" && cmd != "check" && cmd != "ir" && cmd != "plan" && cmd != "mlir" && cmd != "fmt")) return usage();
 
     std::ifstream in(file, std::ios::binary);
     if (!in) {
@@ -823,11 +828,18 @@ static int realMain(int argc, char** argv) {
         return runJit(backend(ir, opt, ""), file, progArgs, opt, libs);
     }
 
+    bool windows = targetWindows();
+    dist::Plan plan;
+    if (cmd == "dist") {
+        if (tsan || native) return usage();  // el ejecutable es para otras máquinas
+        if (!dist::prepare(file, out, windows, plan)) return 1;
+        out = plan.out + "/" + plan.name + (windows ? ".exe" : "");
+    }
+
     std::string obj = tempPath(".o");
     backend(ir, opt, obj, tsan);
 
     bool run = cmd == "run";
-    bool windows = targetWindows();
     const char* exe = windows ? ".exe" : "";
     if (out.empty()) {
         if (run) out = tempPath(exe);
@@ -839,6 +851,24 @@ static int realMain(int argc, char** argv) {
         }
     }
     if (linkExe(obj, out, libs, tsan) != 0) return 1;
+    if (cmd == "dist") {
+        // SDL3 va si el programa abre una ventana, suena o lee mandos.
+        bool sdl = false;
+        for (const char* f : {"@duna_ventana(", "@duna_play_sound(", "@duna_load_sound(", "@duna_vibrar("})
+            for (size_t i = ir.find(f); i != std::string::npos && !sdl; i = ir.find(f, i + 1)) {
+                size_t ini = ir.rfind('\n', i);
+                sdl = ir.compare(ini == std::string::npos ? 0 : ini + 1, 7, "declare") != 0;
+            }
+        // Pads, Sounds, Mixer y Playing (los datos del sistema 16 a 19), leídos o escritos.
+        for (const char* g : {"@duna_sys_used = constant i64 ", "@duna_sys_escrito = constant i64 "})
+            if (size_t i = ir.find(g); i != std::string::npos) sdl = sdl || (atoll(ir.c_str() + i + strlen(g)) & (0xFll << 16));
+        std::vector<std::string> cLibs;
+        for (auto& l : libs) cLibs.push_back(l.substr(2));
+        for (auto& l : libsDePaquetes) cLibs.push_back(l.substr(2));
+        if (!dist::finish(plan, windows, sdl, cLibs, exeDir())) return 1;
+        printf(M("%s: listo para distribuir (copia la carpeta entera)\n"), plan.out.c_str());
+        return 0;
+    }
     if (!run) return 0;
     std::vector<std::string> cmdline;
     if (const char* r = getenv("DUNA_RUNNER"); r && *r) cmdline.push_back(r);  // por ejemplo, wine

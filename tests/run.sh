@@ -67,6 +67,13 @@ for f in tests/gpu/*.duna; do
     rm -f "$t"
 done
 
+# dunac dist: arma la carpeta, la mueve y corre el programa desde otra carpeta.
+raiz=$(pwd); t=$(mktemp -d)
+out=$($DUNAC dist tests/dist/leer.duna -o "$t/armado" 2>&1 < /dev/null) && mv "$t/armado" "$t/movido" &&
+    out=$(cd / && "$t/movido/leer" 2>&1; cd "$t/movido" && find . -type f | sed 's|^\./||' | sort)
+if [ "$out" = "$(cat tests/dist/leer.txt)" ]; then pass; else bad "dunac dist tests/dist/leer.duna" "$out"; fi
+rm -rf "$t"
+
 # El juego de ejemplo (examples/bosque) en modo demo: camina hasta los árboles, los
 # tala y sale. Cuántos tala depende de los cuadros por segundo: al menos uno. Una vez
 # como siempre, y otra desde otra carpeta (encuentra sus archivos con program_path) y
@@ -83,6 +90,20 @@ if [ -n "$DISPLAY$WAYLAND_DISPLAY" ]; then
                 "warning: there is no sound device ("*"); the program goes on without sound
 demo: 300 cuadros"*", "*" árboles talados") pass ;;
                 *) bad "examples/bosque demo sin sonido, desde otra carpeta" "$out" ;;
+            esac
+            # Empaquetado con dunac dist (con su SDL3), movido y corrido desde otra carpeta.
+            t=$(mktemp -d)
+            out=$($DUNAC dist examples/bosque/bosque.duna -o "$t/armado" 2>&1 < /dev/null) && mv "$t/armado" "$t/movido" &&
+                out=$(cd / && timeout 60 "$t/movido/bosque" demo 200 2>&1 < /dev/null; ls "$t/movido")
+            rm -rf "$t"
+            case "$out" in
+                "demo: 200 cuadros"*"talados
+LICENSES
+bosque
+libSDL3.so.0
+musica.qoa
+personaje.glb") pass ;;
+                *) bad "examples/bosque con dunac dist" "$out" ;;
             esac ;;
         *) bad "examples/bosque demo" "$out" ;;
     esac

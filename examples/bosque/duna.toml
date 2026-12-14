@@ -1,0 +1,6 @@
+[package]
+name = "bosque"
+
+[dist]
+# Los archivos que el juego lee con program_path: van junto al ejecutable.
+files = "personaje.glb musica.qoa"
