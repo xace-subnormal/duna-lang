@@ -3,6 +3,7 @@
 // y otro en un src URI, una tira de triángulos sin normales, una matriz y un
 // accesor disperso. brazo.glb, una malla con esqueleto que dobla el codo.
 use gltf
+use collide
 use geom
 use three
 use path
@@ -101,6 +102,24 @@ process probar
     let col = try gltf.open("columna.glb", try read_bytes("tests/lib/gltf/blender/columna.glb"), [])
     let res = try gltf.resources([brazo, col, brazo])
     print("recursos", len(res.gpu.meshes), len(res.gpu.textures), len(res.gpu.shaders), res.slots)
+    // Para un juego: ubicar, animar (repitiendo o una vez), un hueso y los modelos de Resources.
+    print("place", v(geom.transform_point(gltf.place(three.V3(1.0, 0.0, 0.0), PI / 2.0, 2.0), three.V3(0.0, 0.0, 1.0))))
+    print("lean", v(geom.transform_point(gltf.lean(three.V3(0.0, 0.0, 0.0), 0.0, PI / 2.0, 1.0), three.V3(0.0, 1.0, 0.0))))
+    let d = gltf.duration_of(col, "doblar")
+    let arriba = gltf.node_named(col, "arriba")
+    let giro = gltf.animate(col, "doblar", 0.3)[arriba].rot
+    let otra_vuelta = gltf.animate(col, "doblar", 0.3 + d)[arriba].rot
+    let al_final = gltf.animate_once(col, "doblar", d)[arriba].rot
+    print("duración", fixed(d, 2), gltf.duration_of(col, "no-está"), "repite", geom.quat_dot(giro, otra_vuelta) > 0.9999, "una vez", gltf.animate_once(col, "doblar", 9.0)[arriba].rot == al_final)
+    print("sin esa animación", gltf.animate(col, "no-está", 1.0) == gltf.rest_pose(col))
+    let lugar = geom.translation(three.V3(0.0, 0.0, 5.0))
+    let en_hueso = gltf.on_node(col, gltf.rest_pose(col), lugar, "arriba", geom.translation(three.V3(0.0, 1.0, 0.0)))
+    print("on_node", v(geom.translation_of(en_hueso)), v(geom.translation_of(gltf.on_node(col, gltf.rest_pose(col), lugar, "no-está", geom.identity))))
+    print("model_of", len(gltf.model_of(res, 1).nodes), len(gltf.model_of(res, 7).nodes), len(gltf.draw_model(gltf.no_resources, 0, lugar, geom.identity)))
+    print("dibujar", len(gltf.draw_model(res, 1, lugar, geom.identity)), len(gltf.draw_model_posed(res, 1, gltf.animate(col, "doblar", 0.5), lugar, geom.identity)))
+    let piso = gltf.collision_mesh(col, gltf.place(three.V3(0.0, 0.0, 0.0), 0.0, 2.0))
+    let h = collide.raycast_mesh(collide.ray(three.V3(0.0, 10.0, 0.0), three.V3(0.0, -10.0, 0.0)), piso)
+    print("colisión", len(piso.tris) > 0, h.hit, fixed(h.point.y, 2))
 }
 
 init { start probar }

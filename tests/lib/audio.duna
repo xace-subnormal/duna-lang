@@ -24,5 +24,9 @@ process probar
     print(audio.time_of([Playback(2, 0.1, 0.0, false), Playback(3, 0.5, 1.0, false)], 3), len(audio.tone(440.0, 0.5, 0.2).samples))
     let pad = Pad(1, "x", 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, ["a", "start"])
     print(audio.pressed(pad, "a"), audio.pressed(pad, "b"))
+    // Efectos: cada play con un id nuevo; tidy quita los que terminaron (no los que no empezaron).
+    let fx = audio.play(audio.play(audio.effects(), 2, 0.5), 0, 1.0)
+    print(fx.voices |> map(x => (x.id, x.sound, x.volume)), fx.next)
+    print(audio.tidy(fx, [Playback(1000000, 0.5, 0.0, true)]).voices |> map(x => x.id), len(audio.tidy(fx, []).voices))
 }
 init { start probar }

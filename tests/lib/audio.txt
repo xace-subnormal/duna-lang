@@ -7,3 +7,5 @@ lejos 0.053 0.000
 Voice(id: 3, sound: 1, volume: 0.5, pan: -1.0, pitch: 2.0, loop: true) false true true
 0.5 22050
 true false
+[(1000000, 2, 0.5), (1000001, 0, 1.0)] 1000002
+[1000001] 2

@@ -10,6 +10,12 @@
 //     audio.mono(clip)                    the average of the channels
 //     audio.tone(hz, seconds, volume)     a sine wave (for tests and beeps)
 //
+// Effects that sound once (a hit, a step), without keeping ids by hand:
+//
+//     data Fx: audio.Effects = audio.effects()
+//     Fx = audio.play(audio.tidy(Fx, Playing), 0, 1.0)   // Sounds[0], at volume 1
+//     Mixer = Mix(Fx.voices, [])
+//
 // 3D sound: a Listener (usually the camera) hears a Source at some place. The
 // volume falls with distance (from `near` on, as 1/d, and silent past `far`),
 // pan says how much it is to the right, and the pitch changes when they move
@@ -34,6 +40,19 @@ fn ended(playing: []Playback, id: int) bool = len(playing |> filter(p => p.id ==
 
 // Seconds since the voice id started (0 if the mixer does not have it).
 fn time_of(playing: []Playback, id: int) float = fold(playing, 0.0, (t, p) => if p.id == id { p.time } else { t })
+
+// Effects: the voices that sound once and have not ended. Their ids start at
+// 1000000, so the program can use smaller ones for its own voices and music.
+type Effects { voices: []Voice, next: int }
+
+fn effects() Effects = Effects([], 1000000)
+
+// The same effects and one more: sound (its position in Sounds) at that volume.
+fn play(fx: Effects, sound: int, vol: float) Effects = Effects(fx.voices + [voice(fx.next, sound) with { volume: vol }], fx.next + 1)
+
+// Without the voices that ended (one that has not started yet is not in Playing).
+fn tidy(fx: Effects, playing: []Playback) Effects =
+    fx with { voices: fx.voices |> filter(v => len(playing |> filter(p => p.id == v.id and p.ended)) == 0) }
 
 fn mono(c: AudioClip) AudioClip =
     if c.channels <= 1 { c } else {

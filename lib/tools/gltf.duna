@@ -17,13 +17,15 @@ fn describe(name: string, m: gltf.Model) string = {
     let b = gltf.bounds(m, gltf.world(m, gltf.rest_pose(m), geom.identity))
     let size = "{meters(b.hi.x - b.lo.x)} × {meters(b.hi.y - b.lo.y)} × {meters(b.hi.z - b.lo.z)} m (x × y × z)"
     let floor = if abs(b.lo.y) < 0.01 { "it stands on y = 0" } else { "its lowest point is at y = {meters(b.lo.y)}" }
-    let joints = fold(m.skins, 0, (a, s) => max(a, len(s.joints)))
-    let skeleton = if len(m.skins) == 0 { "no skeleton" } else { "a skeleton of {joints} joints" }
+    // the joints of the biggest skeleton, by name: to find a hand or the head
+    let skin = fold(m.skins, gltf.Skin("", [], [], -1), (a, s) => if len(s.joints) > len(a.joints) { s } else { a })
+    let names = join(skin.joints |> map(j => if j >= 0 and j < len(m.nodes) { m.nodes[j].name } else { "?" }), ", ")
+    let skeleton = if len(m.skins) == 0 { "no skeleton" } else { "a skeleton of {len(skin.joints)} joints: {names}" }
     let textures = if len(m.images) == 0 { "no textures (colors only)" } else { "textures: " + join(m.images |> map(p => if p.uri != "" { p.uri } else { p.name }), ", ") }
     let anims = if len(m.animations) == 0 { "no animations" } else {
         "{len(m.animations)} animations: " + join(m.animations |> map(a => "{a.name} ({fixed(a.duration, 2)} s)"), ", ")
     }
-    "{name}: {size}, {floor}\n  {len(m.parts)} parts, {len(m.materials)} materials, {textures}\n  {skeleton}, {anims}"
+    "{name}: {size}, {floor}\n  {len(m.parts)} parts, {len(m.materials)} materials, {textures}\n  {skeleton}\n  {anims}"
 }
 
 process check

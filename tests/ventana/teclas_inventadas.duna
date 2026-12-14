@@ -1,0 +1,23 @@
+// Para probar juegos sin tocarlos: DUNA_KEYS aprieta teclas inventadas en rangos de
+// cuadros (en Keys, y en Key al empezar), y DUNA_FRAMES termina después del cuadro 5.
+// entorno: DUNA_FRAMES=5
+// entorno: DUNA_KEYS=2-3:w+e;3-4:a;9-9:x
+process cuadro
+    on   changed(Frame)
+    read Frame, Keys
+= {
+    print("cuadro {Frame.number}: {Keys}")
+}
+
+process tecla
+    on   each(Key)
+    read Key
+= {
+    print("pulsó {Key}")
+}
+
+init {
+    window("prueba", 64, 48)
+    start cuadro
+    start tecla
+}

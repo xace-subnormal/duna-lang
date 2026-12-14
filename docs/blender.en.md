@@ -72,7 +72,8 @@ stay together, with the same paths. `gltf.needs` says which ones.
 $ dunac gltf columna.glb
 columna.glb: 0.30 × 2.00 × 0.30 m (x × y × z), it stands on y = 0
   1 parts, 1 materials, textures: ajedrez
-  a skeleton of 2 joints, 1 animations: doblar (1.04 s)
+  a skeleton of 2 joints: abajo, arriba
+  1 animations: doblar (1.04 s)
 ```
 
 Look at the size (is it in meters?), whether it stands on y = 0, that the textures are

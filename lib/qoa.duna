@@ -267,6 +267,9 @@ fn music(id: int, src: []u8) !Music = {
     }
 }
 
+// Music that does not sound: the value of an arena before loading the real one.
+const no_music: Music = Music(0, [], Info(1, 44100, 0, []), 0, 0.5, false, true, AudioStream(0, -1, 0.0, 0.0, [], 1, 44100))
+
 fn feed(m: Music, playing: []Playback) Music = {
     let queued = fold(playing, 0.0, (q, p) => if p.id == m.id { p.remaining } else { q })
     let nf = len(m.info.frames)

@@ -21,6 +21,15 @@
 //
 // Drawing: shader() is a sandstorm shader for these meshes (base color, texture,
 // vertex colors, emission and a light), and draws(...) gives the draws of a pose.
+//
+// For a game, models made by others (in a process, then pure):
+//
+//     let src = try read_bytes(program_path(name))
+//     let model = try gltf.open(name, src, gltf.needs(name, src) |> map(f => (f, try read_bytes(program_path(f)))))
+//     let r = try gltf.resources(models)      // r.gpu for Gpu
+//
+//     gltf.draw_model(r, i, gltf.place(pos, yaw, size), gltf.camera(cam, aspect))
+//     gltf.draw_model_posed(r, i, gltf.animate(r.models[i], "walk", t), place, cam)
 
 use json
 use base64
@@ -30,6 +39,7 @@ use geom
 use graphics
 use png
 use path
+use collide
 
 // ------------------------------------------------------------------ the model
 
@@ -737,11 +747,87 @@ private fn image_of(p: Picture) !graphics.Image = {
     }
 }
 
+// The triangles of the model in its rest pose, placed with `place`, for collide
+// and physics: a floor or a level made in Blender (physics.with_level).
+fn collision_mesh(m: Model, place: geom.Mat4) collide.TriMesh = {
+    let worlds = world(m, rest_pose(m), place)
+    let tris = fold(range(len(m.nodes)), [], (acc, i) => acc + fold(m.nodes[i].parts, [], (a, k) => a + collide.mesh_of_gpu(m.meshes[k], worlds[i]).tris))
+    collide.mesh_of_triangles(tris)
+}
+
+// ------------------------------------------------------------------ simple drawing
+// For a game that needs no more: models placed with a position, a turn and a
+// size, lit by `sun` (the direction towards the light).
+
+const sun: three.V3 = three.V3(0.4, 1.0, -0.3)
+
+// A model at pos, turned yaw radians around the vertical (0: looking towards +z)
+// and made size times bigger.
+fn place(pos: three.V3, yaw: float, size: float) geom.Mat4 = lean(pos, yaw, 0.0, size)
+
+// The same, and then leaned forward tilt radians (PI / 2: lying on the ground,
+// with its top towards yaw). A tree that falls.
+fn lean(pos: three.V3, yaw: float, tilt: float, size: float) geom.Mat4 =
+    geom.matrix(geom.Transform(pos, geom.quat_mul(geom.axis_angle(geom.up, yaw), geom.axis_angle(geom.right, tilt)), three.V3(size, size, size)))
+
+// The camera matrix of a three.Camera, for a screen of that width / height (it
+// sees from 0.1 to 500 meters).
+fn camera(c: three.Camera, aspect: float) geom.Mat4 = geom.camera_matrix(c, aspect, 0.1, 500.0)
+
+// The pose at second t of the animation with that name, repeating it (walking).
+// Without that animation, the rest pose.
+fn animate(m: Model, name: string, t: float) []geom.Transform = {
+    let a = animation_named(m, name)
+    if a < 0 { rest_pose(m) } else {
+        let d = m.animations[a].duration
+        pose(m, a, if d > 0.0 { t - floor(t / d) * d } else { 0.0 })
+    }
+}
+
+// The same, once: after its end it stays in its last pose (a hit, a fall).
+fn animate_once(m: Model, name: string, t: float) []geom.Transform = pose(m, animation_named(m, name), t)
+
+// How long the animation with that name lasts, in seconds (0 if there is none).
+fn duration_of(m: Model, name: string) float = {
+    let a = animation_named(m, name)
+    if a < 0 { 0.0 } else { m.animations[a].duration }
+}
+
+// The draws of a model without animation, at place (from place or lean).
+fn draw(m: Model, at: Slots, where: geom.Mat4, cam: geom.Mat4) []Draw = draws(m, world(m, rest_pose(m), where), at, cam, sun)
+
+// The draws of a model in a pose (from animate), at place.
+fn draw_posed(m: Model, at: Slots, p: []geom.Transform, where: geom.Mat4, cam: geom.Mat4) []Draw = draws(m, world(m, p, where), at, cam, sun)
+
+// Where the node with that name is (a hand, the head), with the model in a pose at
+// place, and then moved by offset: to draw something there, an axe in the hand.
+fn on_node(m: Model, p: []geom.Transform, where: geom.Mat4, node: string, offset: geom.Mat4) geom.Mat4 = {
+    let k = node_named(m, node)
+    geom.mat_mul(if k < 0 { where } else { world(m, p, where)[k] }, offset)
+}
+
 // Several models in one Gpu: the meshes and textures of each one, one after the
 // other, and the two shaders (0: shader(), 1: skinned_shader()). slots[i] is
 // where model i is, for draws. More meshes, textures or shaders can be added at
 // the end of gpu without moving the models.
-type Resources { gpu: GpuResources, slots: []Slots }
+type Resources { gpu: GpuResources, slots: []Slots, models: []Model }
+
+// No models yet: the value of an arena before loading them.
+const no_resources: Resources = Resources(GpuResources([], [], []), [], [])
+
+// A model with nothing: what model_of gives before loading.
+const no_model: Model = Model([], [], [], [], [], [], [], [], [])
+
+// models[k], or no_model if it is not loaded (the draws of no_model are none).
+fn model_of(r: Resources, k: int) Model = if k < 0 or k >= len(r.models) { no_model } else { r.models[k] }
+
+// The draws of models[k] without animation, at place (none if it is not loaded).
+fn draw_model(r: Resources, k: int, where: geom.Mat4, cam: geom.Mat4) []Draw =
+    if k < 0 or k >= len(r.models) { [] } else { draw(r.models[k], r.slots[k], where, cam) }
+
+// The draws of models[k] in a pose (from animate), at place.
+fn draw_model_posed(r: Resources, k: int, p: []geom.Transform, where: geom.Mat4, cam: geom.Mat4) []Draw =
+    if k < 0 or k >= len(r.models) { [] } else { draw_posed(r.models[k], r.slots[k], p, where, cam) }
 
 fn resources(models: []Model) !Resources = {
     let texs = models |> map(m => gpu_textures(m, try images_of(m)))
@@ -750,6 +836,7 @@ fn resources(models: []Model) !Resources = {
     Resources(
         GpuResources(fold(models, [], (a, m) => a + m.meshes), fold(texs, [], (a, t) => a + t), [shader(), skinned_shader()]),
         range(len(models)) |> map(i => Slots(first_mesh[i], first_tex[i], 0, 1)),
+        models,
     )
 }
 

@@ -40,3 +40,11 @@ malo: gltf: a skin has 257 joints, and the most that can be drawn is 256
 ["tests/lib/gltf/errores/Texturas/no-esta.png"] tests/lib/gltf/errores/sin_textura.gltf: the texture 'Texturas/no-esta.png' is missing: it must be next to the model, with that path
 vacío: x.glb: the file is empty
 recursos 3 4 2 [gltf.Slots(first_mesh: 0, first_texture: 0, shader: 0, skinned_shader: 1), gltf.Slots(first_mesh: 1, first_texture: 1, shader: 0, skinned_shader: 1), gltf.Slots(first_mesh: 2, first_texture: 3, shader: 0, skinned_shader: 1)]
+place (3.000, 0.000, 0.000)
+lean (0.000, 0.000, 1.000)
+duración 1.04 0.0 repite true una vez true
+sin esa animación true
+on_node (0.000, 2.000, 5.000) (0.000, 0.000, 5.000)
+model_of 4 0 0
+dibujar 1 1
+colisión true true 4.00

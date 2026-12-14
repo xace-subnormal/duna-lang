@@ -72,7 +72,8 @@ que tienen que ir juntos, con las mismas rutas. `gltf.needs` dice cuáles son.
 $ dunac gltf columna.glb
 columna.glb: 0.30 × 2.00 × 0.30 m (x × y × z), it stands on y = 0
   1 parts, 1 materials, textures: ajedrez
-  a skeleton of 2 joints, 1 animations: doblar (1.04 s)
+  a skeleton of 2 joints: abajo, arriba
+  1 animations: doblar (1.04 s)
 ```
 
 Mira el tamaño (¿está en metros?), si está parado en y = 0, que las texturas estén y

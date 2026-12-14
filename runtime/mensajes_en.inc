@@ -160,3 +160,4 @@
 {"número entero en base %lld", "integer in base %lld"},
 {"assert falló: ", "assert failed: "},
 {"línea %lld: chunks necesita trozos de 1 o más elementos, pero recibió %lld", "line %lld: chunks needs chunks of 1 or more elements, but got %lld"},
+{"DUNA_KEYS: no entiendo '%s' (es desde-hasta:tecla+tecla;...)\n", "DUNA_KEYS: cannot understand '%s' (it is from-to:key+key;...)\n"},

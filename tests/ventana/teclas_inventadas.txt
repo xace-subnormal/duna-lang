@@ -1,0 +1,8 @@
+cuadro 1: []
+pulsó w
+pulsó e
+cuadro 2: ["w", "e"]
+pulsó a
+cuadro 3: ["w", "e", "a"]
+cuadro 4: ["a"]
+cuadro 5: []

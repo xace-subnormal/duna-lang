@@ -2220,9 +2220,52 @@ static void al_pulsar(const char *nombre) {
     wave_from(SYS_TECLA, nombre, (int)strlen(nombre));
 }
 
+// Para probar un juego sin tocarlo: DUNA_FRAMES=N termina el programa después del
+// cuadro N (como exit(), así que DUNA_CAPTURE guarda ese cuadro), y DUNA_KEYS
+// aprieta teclas inventadas en rangos de cuadros: "30-120:w;100-140:w+e" aprieta w
+// del cuadro 30 al 120, y w y e del 100 al 140 (en Keys, y en Key al empezar).
+typedef struct {
+    int64_t desde, hasta;
+    char *tecla;
+} TeclaInventada;
+static TeclaInventada *inventadas;
+static int ninventadas;
+static int64_t limite_cuadros;
+
+static void leer_pruebas(void) {
+    const char *f = getenv("DUNA_FRAMES");
+    if (f && *f) limite_cuadros = atoll(f);
+    const char *k = getenv("DUNA_KEYS");
+    if (!k || !*k) return;
+    char *todo = strdup(k), *guardado = NULL;
+    for (char *r = strtok_r(todo, ";", &guardado); r; r = strtok_r(NULL, ";", &guardado)) {
+        long long a = 0, b = 0;
+        int usado = 0;
+        if (sscanf(r, " %lld-%lld:%n", &a, &b, &usado) < 2 || usado == 0) {
+            fprintf(stderr, M("DUNA_KEYS: no entiendo '%s' (es desde-hasta:tecla+tecla;...)\n"), r);
+            continue;
+        }
+        char *g2 = NULL;
+        for (char *t = strtok_r(r + usado, "+", &g2); t; t = strtok_r(NULL, "+", &g2)) {
+            TeclaInventada *x = realloc(inventadas, (size_t)(ninventadas + 1) * sizeof *x);
+            if (!x) break;
+            inventadas = x;
+            inventadas[ninventadas++] = (TeclaInventada){a, b, strdup(t)};
+        }
+    }
+}
+
 static void publicar_teclas(void) {
     const char *ns[64];
     int n = vt_teclas(ns, 64);
+    for (int i = 0; i < ninventadas && n < 64; i++) {
+        TeclaInventada *t = &inventadas[i];
+        if (cuadros < t->desde || cuadros > t->hasta) continue;
+        bool ya = false;
+        for (int j = 0; j < n && !ya; j++) ya = strcmp(ns[j], t->tecla) == 0;
+        if (!ya) ns[n++] = t->tecla;
+        if (cuadros == t->desde) al_pulsar(t->tecla);
+    }
     SysStr *antes = teclas_buf[teclas_ix];
     bool igual = n == nteclas_antes;
     for (int i = 0; i < n && igual; i++) igual = antes[i].p == ns[i];
@@ -2433,6 +2476,11 @@ static void paso_ventana(void) {
     duna_publish(duna_sys_slot[SYS_CUADRO], &c, (int64_t)sizeof c);
     wave_from(SYS_CUADRO, NULL, 0);
     mostrar_pantalla();
+    if (limite_cuadros > 0 && cuadros >= limite_cuadros) {  // DUNA_FRAMES
+        fflush(stdout);
+        memory_report();
+        exit(any_failed ? 101 : 0);
+    }
     proximo_cuadro += 1.0 / vt_hz();
     if (proximo_cuadro < now()) proximo_cuadro = now();  // atrasado: no acumular
 }
@@ -3916,6 +3964,7 @@ static char **windows_setup(int *argc) {
 #endif
 
 static void buscar_programa_dir(void);
+static void leer_pruebas(void);
 
 int main(int argc, char **argv) {
     en_espanol();  // el idioma de los mensajes se decide antes de crear los hilos
@@ -3973,6 +4022,7 @@ int main(int argc, char **argv) {
 
     loaded_mask |= 1ull << duna_sys_arena;  // la arena Sistema siempre está cargada
     buscar_programa_dir();  // antes de set_env: DUNA_PROGRAM_DIR no es del programa
+    leer_pruebas();
     set_arguments(argc, argv);
     set_env();
     vivo_iniciar();

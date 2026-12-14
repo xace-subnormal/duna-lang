@@ -1209,14 +1209,31 @@ Gpu = r.gpu      // r.slots[i]: dónde quedó el modelo i, para draws
   también lo dice.
 - `gltf.images_of(m)`: las imágenes decodificadas (PNG), en el orden de
   `Model.images`.
-- `gltf.resources(modelos)`: un `gltf.Resources { gpu, slots }` con las mallas y las
-  texturas de todos, uno detrás de otro, y los sombreadores `shader()` (0) y
+- `gltf.resources(modelos)`: un `gltf.Resources { gpu, slots, models }` con las mallas
+  y las texturas de todos, uno detrás de otro, y los sombreadores `shader()` (0) y
   `skinned_shader()` (1). Al final de `gpu` se pueden agregar más mallas, texturas o
-  sombreadores sin mover los modelos.
+  sombreadores sin mover los modelos. `gltf.no_resources` es el valor de una arena
+  antes de cargar.
+
+**Para un juego**, sin matrices a mano (el capítulo 16 del tutorial arma uno así):
+
+| Función | Da |
+|---|---|
+| `place(pos, giro, tamaño)` | el lugar de un modelo: en `pos`, girado `giro` radianes alrededor de la vertical (0 mira hacia +z) y `tamaño` veces más grande (`geom.Mat4`) |
+| `lean(pos, giro, inclinación, tamaño)` | lo mismo, inclinado hacia adelante (`PI / 2`: acostado, con la punta hacia `giro`): un árbol que cae |
+| `camera(c, ancho / alto)` | la matriz de una `three.Camera` (ve de 0,1 a 500 m) |
+| `animate(m, "walk", t)` | la pose en el segundo `t` de esa animación, repitiéndola; sin esa animación, la de reposo |
+| `animate_once(m, nombre, t)` | lo mismo, una vez: después del final queda en la última pose |
+| `duration_of(m, nombre)` | cuánto dura (0 si no está) |
+| `draw(m, slots, lugar, cám)`, `draw_posed(m, slots, pose, lugar, cám)` | los trazos, con la luz `gltf.sun` |
+| `draw_model(r, k, lugar, cám)`, `draw_model_posed(r, k, pose, lugar, cám)` | lo mismo para `r.models[k]`; nada si todavía no se cargó |
+| `model_of(r, k)` | `r.models[k]`, o `gltf.no_model` (vacío) si no se cargó |
+| `on_node(m, pose, lugar, "arm-right", ajuste)` | dónde está ese nodo (un hueso, la cabeza), movido por `ajuste`: para dibujar algo ahí, como un hacha en la mano |
+| `collision_mesh(m, lugar)` | los triángulos del modelo en reposo, para `collide` y `physics.with_level` (un piso o un nivel hecho en Blender) |
 
 `dunac gltf modelo.glb ...` revisa modelos sin escribir código: dice su tamaño en
-metros, si están parados en y = 0, sus texturas, su esqueleto y los nombres y la
-duración de sus animaciones, o el error (y sale con 1). Cómo exportar desde Blender:
+metros, si están parados en y = 0, sus texturas, los huesos de su esqueleto y los
+nombres y la duración de sus animaciones, o el error (y sale con 1). Cómo exportar desde Blender:
 [docs/blender.md](docs/blender.md). Se probaron 474 modelos CC0 de Kenney y KayKit
 (personajes con esqueleto, árboles, rocas, herramientas): todos se leen, y todas sus
 texturas son PNG.
@@ -1297,10 +1314,15 @@ Sonido para juegos, en Duna puro. Los tres dan o usan un `AudioClip { samples:
   canales: la mitad de tamaño). Para música que se decodifica
   mientras suena: `qoa.music(id, bytes)` y `qoa.feed(m, Playing)`, que decodifica
   la parte siguiente cuando quedan menos de `m.ahead` segundos en la cola (ver el
-  ejemplo de abajo).
+  ejemplo de abajo). `qoa.no_music` es una música que no suena, para el valor
+  inicial de una arena.
 - **`use audio`**: `audio.voice(id, sonido)` arma una `Voice` (y `looping`,
   `volume`, `panned`, `pitched`), `audio.ended(Playing, id)`, `audio.time_of`,
-  `audio.mono(clip)` y `audio.tone(hz, segundos, volumen)`. Sonido 3D: un
+  `audio.mono(clip)` y `audio.tone(hz, segundos, volumen)`. Para **efectos** que
+  suenan una vez sin llevar los ids a mano: `audio.effects()` da un `audio.Effects
+  { voices, next }`, `audio.play(fx, sonido, volumen)` agrega una voz con un id nuevo
+  (desde 1 000 000, para no chocar con los del programa) y `audio.tidy(fx, Playing)`
+  quita las que terminaron; `Mixer = Mix(fx.voices, ...)`. Sonido 3D: un
   `audio.Listener` (`listener_of(cámara, velocidad)`) oye una `audio.Source` (id,
   sonido, lugar, velocidad, volumen, `near`, `far`), y `audio.hear(oyente, fuente)`
   da la `Voice`: el volumen baja con la distancia (entero hasta `near`, `near / d`
@@ -1672,6 +1694,18 @@ de un agua transparente, a 960 × 600 y al ritmo del monitor en una Intel Iris X
 
 `DUNA_CAPTURE=cuadro.ppm` guarda el último cuadro al terminar; `tests/gpu/` lo usa
 para revisar colores en una ventana de verdad (se omite si no hay pantalla).
+
+Para probar un juego sin tocarlo, sin cambiar su código: `DUNA_FRAMES=N` lo termina
+después del cuadro `N` (como `exit()`: con `DUNA_CAPTURE`, ese es el cuadro que se
+guarda), y `DUNA_KEYS` aprieta teclas inventadas en rangos de cuadros, que llegan a
+`Keys` y, en el primer cuadro de cada rango, a `Key`:
+
+```
+DUNA_FRAMES=300 DUNA_KEYS="20-140:w;150-152:e" DUNA_CAPTURE=final.ppm dunac run juego.duna
+```
+
+camina con `w` del cuadro 20 al 140, aprieta `e` en el 150 y guarda el cuadro 300
+(`tests/ventana/teclas_inventadas`). Varias teclas a la vez van con `+` (`10-60:w+d`).
 
 ## Recarga en caliente (experimental)
 
