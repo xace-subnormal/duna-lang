@@ -8,5 +8,9 @@
 /examples/*/*
 !/examples/*/*.duna
 !/examples/*/duna.toml
+# los recursos del bosque (los arman personaje.py y componer.duna)
+!/examples/bosque/personaje.py
+!/examples/bosque/personaje.glb
+!/examples/bosque/musica.qoa
 mlir/duna-opt
 mlir/*.inc

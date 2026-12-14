@@ -1269,6 +1269,26 @@ Sonido para juegos, en Duna puro. Los tres dan o usan un `AudioClip { samples:
   cambia si se acercan o se alejan (Doppler). También ayuda con los mandos:
   `audio.pressed(pad, "a")` y `audio.stick(x, y, zona_muerta)`.
 
+### El juego de ejemplo: examples/bosque
+
+`dunac run examples/bosque/bosque.duna` (desde cualquier carpeta: busca sus archivos
+con `program_path`) junta las
+bibliotecas del motor en un juego chico: un leñador camina por un bosque de lomas y
+tala árboles. El leñador es `personaje.glb` (lo arma `personaje.py`: cajas atadas a
+un esqueleto de 11 huesos, con las animaciones `quieto`, `caminar` y `hachazo`), que
+se mezclan con `gltf.blend_poses` según la velocidad y se dibujan deformados en la
+GPU. Camina con `physics.move_character` sobre el terreno (una malla de `collide`
+hecha con una fórmula) y choca con los troncos; un árbol talado pasa de cápsula fija
+a cuerpo rígido, cae, y cuando se queda quieto vuelve a ser fijo, como obstáculo. Los
+hachazos, el crujido y la caída suenan en 3D con `audio.hear`; el viento y los pasos
+se sintetizan al empezar, y la música (`musica.qoa`, compuesta por `componer.duna` y
+guardada con `qoa.encode`) se decodifica por partes con `qoa.feed`.
+
+Con `-- demo N` juega solo (camina hasta el árbol más cercano, salta si algo lo
+traba, lo tala) y sale a los N cuadros diciendo cuántos taló; `tests/run.sh` lo corre
+así si hay pantalla, también desde otra carpeta y sin dispositivo de sonido. Corre a
+60 cuadros por segundo con unos 4 ms de CPU por cuadro.
+
 ## Paquetes con C
 
 Paquetes que vienen en el repositorio, en `packages/`, para lo que necesita una
@@ -1534,6 +1554,11 @@ lo dice. Mientras una voz o un flujo suena, el programa no termina (una voz con
 `loop`, nunca: hay que sacarla de `Mixer`). `play_sound` sigue funcionando al
 lado del mezclador. Sin ventana, `Playing` se publica cada 50 ms mientras algo suena;
 con ventana, en cada cuadro.
+
+Si no hay dispositivo de sonido (una computadora sin tarjeta de sonido, un servidor,
+o SDL sin un driver que sirva), el programa no falla: avisa una vez por la salida de
+errores y sigue sin sonido. El mezclador avanza igual con el reloj, así que las voces
+terminan y los flujos piden sus partes como si sonaran (`tests/ventana/sin_sonido`).
 
 ## GPU: sandstorm
 
@@ -1929,7 +1954,19 @@ Para cualquier otro archivo (imágenes, informes, niveles hechos en otro program
 | `rename(de, a)` | mueve o renombra; si `a` existe, lo reemplaza |
 | `file_info(ruta)` | `!FileInfo`: `{ size: int, modified: float, is_dir: bool }`; `modified` en segundos Unix (desde 1970) |
 
-Las rutas son relativas a la carpeta donde corre el programa. Leer puede fallar
+Las rutas son relativas a la carpeta donde corre el programa (la carpeta actual).
+Para los archivos que vienen con el programa (modelos, música, niveles) está
+`program_path(nombre)`, que da la ruta del archivo junto al programa: con `dunac run`
+o `dunac jit`, en la carpeta del `.duna` principal; en un ejecutable armado con
+`dunac build`, en la carpeta del ejecutable. Así el juego los encuentra aunque se
+abra desde otra carpeta. Una ruta absoluta queda igual, y `program_path("")` es la
+carpeta. Es una función pura: va en cualquier lado.
+
+```
+let modelo = read_bytes(program_path("modelos/arbol.glb")) else []
+```
+
+Leer puede fallar
 como valor (`read_file("x") else ""`, `try read_bytes(r)`); si escribir o crear
 una carpeta falla (también si la carpeta del archivo no existe: créala antes con
 `make_dir`), el proceso falla, como `unload`. Son efectos: van en procesos o en `init`, no en `fn`,

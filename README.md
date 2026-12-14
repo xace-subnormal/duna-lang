@@ -41,7 +41,9 @@ init {
 - **[The Duna bible](BIBLIA.md)** (in Spanish): the complete reference (the language,
   the library, graphics, GPU, parallelism, memory, tools and how it is built).
 - **[Examples](examples/)**: from `hola.duna` to Bastión, a 3D shooter
-  (`examples/bastion`, and `bastion_gpu` on the graphics card).
+  (`examples/bastion`, and `bastion_gpu` on the graphics card), and the forest
+  (`examples/bosque`): a lumberjack with a skeleton who walks with physics and fells
+  trees, with 3D sound and streamed music, made with the 3D engine libraries.
 - [docs/diseno.md](docs/diseno.md): the original design document. [docs/playtest.md](docs/playtest.md):
   the guide for trying Duna out and reporting what broke (both in Spanish).
 

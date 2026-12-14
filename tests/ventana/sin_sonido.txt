@@ -1,0 +1,2 @@
+warning: there is no sound device (Audio target 'ninguno' not available); the program goes on without sound
+voz terminó: true, partes de música: 3, tardó lo que dura: true

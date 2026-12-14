@@ -17,7 +17,7 @@ const std::set<std::string> BUILTINS = {"print", "exit", "len",   "int",   "floa
                                         "sqrt",  "min",  "max",   "range", "zip",   "map",
                                         "filter", "sum", "count", "fold", "error",
                                         "str", "contains", "starts_with", "ends_with", "split", "join",
-                                        "trim", "upper", "lower", "replace", "find",
+                                        "trim", "upper", "lower", "replace", "find", "program_path",
                                         "listen", "send", "broadcast", "ptr", "as_slice", "is_null",
                                         "sin", "cos", "tan", "atan2", "floor", "window", "capture_mouse",
                                         "keys", "values", "remove",
@@ -2617,7 +2617,8 @@ Type Sema::builtin(Expr* e, const Type* want) {
     static const std::map<std::string, std::pair<int, TK>> TEXT = {
         {"contains", {2, TK::Bool}}, {"starts_with", {2, TK::Bool}}, {"ends_with", {2, TK::Bool}},
         {"trim", {1, TK::Str}},      {"upper", {1, TK::Str}},        {"lower", {1, TK::Str}},
-        {"replace", {3, TK::Str}},   {"split", {2, TK::Slice}},      {"find", {2, TK::Int}}};
+        {"replace", {3, TK::Str}},   {"split", {2, TK::Slice}},      {"find", {2, TK::Int}},
+        {"program_path", {1, TK::Str}}};
     auto tf = TEXT.find(n);
     if (tf != TEXT.end()) {
         size_t k = (size_t)tf->second.first;

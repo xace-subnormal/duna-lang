@@ -1,0 +1,51 @@
+// Los efectos del bosque, sintetizados al empezar (mono, 44 100 Hz): el hachazo, el
+// crujido del árbol que se cae, el golpe contra el suelo, los pasos y el viento.
+
+const hz: int = 44100
+
+// Ruido blanco entre -1 y 1, siempre el mismo para el mismo i.
+fn ruido(i: int) float = {
+    let h = band(i * 747796405 + 2891336453, 0xFFFF_FFFF)
+    let h2 = band(bxor(h, ushr(h, 15)) * 277803737, 0xFFFF_FFFF)
+    float(bxor(h2, ushr(h2, 16))) / 2147483648.0 - 1.0
+}
+
+// Ruido más grave: el promedio de n muestras seguidas.
+fn ruido_grave(i: int, n: int) float = fold(range(n), 0.0, (s, k) => s + ruido(i + k)) / sqrt(float(n))
+
+fn sonido(segundos: float, f: fn(int, float) float) AudioClip = {
+    let n = int(segundos * float(hz))
+    AudioClip(range(n) |> map(i => f32(max(min(f(i, float(i) / float(hz)), 1.0), -1.0))), 1, hz)
+}
+
+// El hacha contra la madera: un golpe hueco y una astilla.
+fn hachazo() AudioClip = sonido(0.4, (i, t) =>
+    0.55 * sin(2.0 * PI * 160.0 * t) * exp(-t * 16.0) + 0.3 * sin(2.0 * PI * 410.0 * t) * exp(-t * 30.0) + 0.5 * ruido(i) * exp(-t * 70.0))
+
+// El tronco que se quiebra: crujidos sueltos y un quejido grave.
+fn crujido() AudioClip = sonido(1.4, (i, t) => {
+    let chasquido = if ruido(i / 600 + 7) > 0.55 { ruido_grave(i, 4) * exp(-float(i % 600) / 80.0) } else { 0.0 }
+    let queja = sin(2.0 * PI * (70.0 + 25.0 * sin(t * 7.0)) * t) * 0.35
+    (0.7 * chasquido + queja) * exp(-t * 1.6) * min(t * 30.0, 1.0)
+})
+
+// El árbol contra el suelo: un golpe sordo y las hojas.
+fn caida() AudioClip = sonido(1.3, (i, t) =>
+    0.8 * sin(2.0 * PI * 48.0 * t) * exp(-t * 5.0) + 0.5 * ruido_grave(i, 24) * exp(-t * 9.0) + 0.25 * ruido(i) * exp(-t * 3.0) * min(t * 8.0, 1.0))
+
+fn paso() AudioClip = sonido(0.14, (i, t) => 0.6 * ruido_grave(i, 12) * exp(-t * 45.0) + 0.3 * sin(2.0 * PI * 85.0 * t) * exp(-t * 35.0))
+
+// El viento entre los árboles: ruido grave que sube y baja (dura 6 s y da la
+// vuelta sin corte: las ondas de volumen caben justas).
+fn viento() AudioClip = sonido(6.0, (i, t) => {
+    let fuerza = 0.5 + 0.3 * sin(2.0 * PI * t / 6.0) + 0.2 * sin(2.0 * PI * t / 2.0 + 1.0)
+    0.35 * ruido_grave(i % (6 * hz), 48) * fuerza
+})
+
+const golpe: int = 0
+const quiebre: int = 1
+const al_suelo: int = 2
+const pisada: int = 3
+const brisa: int = 4
+
+fn todos() []AudioClip = [hachazo(), crujido(), caida(), paso(), viento()]

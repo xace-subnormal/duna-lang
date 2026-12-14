@@ -1,0 +1,142 @@
+// El terreno del bosque y los árboles: la altura en cada punto, sus mallas (con el
+// formato de vértice de lib/gltf, para dibujarlas con gltf.shader()) y dónde crece
+// cada árbol. Todo sale de fórmulas: no hay archivos.
+
+use three
+use geom
+use collide
+
+const lado: int = 72            // celdas por lado, de 1 m
+const mitad: float = 36.0
+const borde: float = 27.0       // desde aquí el suelo sube hasta ser un cerro
+
+fn suave(u: float) float = {
+    let k = min(max(u, 0.0), 1.0)
+    k * k * (3.0 - 2.0 * k)
+}
+
+// Lomas suaves, un claro plano en el centro (donde empieza el leñador) y cerros
+// alrededor, que no dejan salir.
+fn altura(x: float, z: float) float = {
+    let ondas = 1.4 * sin(x * 0.13) * cos(z * 0.11) + 0.7 * sin(x * 0.29 + z * 0.17) + 0.25 * sin(z * 0.53 - x * 0.31)
+    let claro = suave((sqrt(x * x + z * z) - 3.0) / 7.0)
+    let afuera = max(max(abs(x), abs(z)) - borde, 0.0)
+    ondas * claro + afuera * afuera * 0.4
+}
+
+fn normal(x: float, z: float) three.V3 =
+    geom.normalize_or_zero(three.V3(altura(x - 0.5, z) - altura(x + 0.5, z), 1.0, altura(x, z - 0.5) - altura(x, z + 0.5)))
+
+// Un número entre 0 y 1 que parece al azar, siempre el mismo para el mismo i.
+fn azar(i: int) float = {
+    let h = band(i * 747796405 + 2891336453, 0xFFFF_FFFF)
+    let h2 = band(bxor(h, ushr(h, 15)) * 277803737, 0xFFFF_FFFF)
+    float(bxor(h2, ushr(h2, 16))) / 4294967296.0
+}
+
+// Los colores de los vértices son lineales (como en glTF): se dan en sRGB.
+fn lineal(r: int, g: int, b: int) []f32 = [f32(pow(float(r) / 255.0, 2.2)), f32(pow(float(g) / 255.0, 2.2)), f32(pow(float(b) / 255.0, 2.2)), f32(1.0)]
+
+fn mezcla(a: []f32, b: []f32, k: float) []f32 = range(4) |> map(i => f32(float(a[i]) * (1.0 - k) + float(b[i]) * k))
+
+fn color_suelo(x: float, z: float) []f32 = {
+    let n = normal(x, z)
+    let manchas = 0.5 + 0.25 * sin(x * 0.7 + sin(z * 0.5) * 2.0) + 0.25 * sin(z * 0.9 - x * 0.3)
+    let pasto = mezcla(lineal(86, 140, 60), lineal(120, 160, 70), manchas)
+    let afuera = suave((max(abs(x), abs(z)) - borde) / 3.0)
+    // dentro del bosque, tierra en las pendientes; en los cerros, pasto oscuro y
+    // roca en lo alto
+    let tierra = mezcla(pasto, lineal(130, 105, 70), suave((0.93 - n.y) / 0.08) * (1.0 - afuera))
+    let cerro = mezcla(tierra, lineal(60, 105, 55), afuera)
+    mezcla(cerro, lineal(150, 145, 135), suave((altura(x, z) - 9.0) / 4.0))
+}
+
+fn punto(i: int) three.V3 = {
+    let x = float(i % (lado + 1)) - mitad
+    let z = float(i / (lado + 1)) - mitad
+    three.V3(x, altura(x, z), z)
+}
+
+fn indices() []int = range(lado * lado * 6) |> map(k => {
+    let celda = k / 6
+    let a = celda / lado * (lado + 1) + celda % lado
+    [a, a + lado + 1, a + 1, a + 1, a + lado + 1, a + lado + 2][k % 6]
+})
+
+fn malla() Mesh = {
+    let n = (lado + 1) * (lado + 1)
+    let vs = range(n) |> map(i => {
+        let p = punto(i)
+        vertice(p, normal(p.x, p.z), color_suelo(p.x, p.z))
+    })
+    Mesh(juntar(vs), [3, 3, 2, 4], indices() |> map(i => i32(i)))
+}
+
+// El suelo para la física: los mismos triángulos.
+fn nivel() collide.TriMesh = collide.mesh_of(range((lado + 1) * (lado + 1)) |> map(i => punto(i)), indices())
+
+// ------------------------------------------------------------------ árboles
+
+// Los árboles: lugares al azar en el bosque, ni en el claro, ni en pendientes
+// fuertes, ni muy cerca de otro.
+fn lugares_de_arboles() []three.V3 = fold(range(120), [], (hay, k) => {
+    let x = (azar(k * 2) * 2.0 - 1.0) * (borde - 2.0)
+    let z = (azar(k * 2 + 1) * 2.0 - 1.0) * (borde - 2.0)
+    let p = three.V3(x, altura(x, z), z)
+    let lejos = (hay |> filter(q => geom.dist(q, p) < 3.5) |> count) == 0
+    if len(hay) < 30 and lejos and x * x + z * z > 36.0 and normal(x, z).y > 0.9 { hay + [p] } else { hay }
+})
+
+// Las medidas de un árbol (desde su base): el tronco y tres conos de hojas.
+const corte: float = 0.45       // la altura del tocón
+const radio_tronco: float = 0.22
+const alto_tronco: float = 3.6
+const punta: float = 5.6
+const copa: []three.V3 = [three.V3(1.5, 2.3, 4.1), three.V3(1.15, 3.2, 4.9), three.V3(0.8, 4.0, punta)]   // radio, base y punta
+
+// Un triángulo con normal plana, en el formato de vértice de gltf.
+fn tri(a: three.V3, b: three.V3, c: three.V3, color: []f32) []f32 = {
+    let n = geom.normalize_or_zero(three.cross(b - a, c - a))
+    vertice(a, n, color) + vertice(b, n, color) + vertice(c, n, color)
+}
+
+fn vertice(p: three.V3, n: three.V3, color: []f32) []f32 = [f32(p.x), f32(p.y), f32(p.z), f32(n.x), f32(n.y), f32(n.z), f32(0.0), f32(0.0)] + color
+
+fn anillo(r: float, y: float, k: int, lados: int) three.V3 = {
+    let a = 2.0 * PI * float(k) / float(lados)
+    three.V3(r * cos(a), y, r * sin(a))
+}
+
+// Un cilindro de 7 lados entre y0 e y1 (con tapa arriba).
+fn cilindro(r: float, y0: float, y1: float, color: []f32, tapa: []f32) []f32 = juntar(range(7) |> map(k => {
+    let a0 = anillo(r, y0, k, 7)
+    let a1 = anillo(r, y0, k + 1, 7)
+    let b0 = anillo(r, y1, k, 7)
+    let b1 = anillo(r, y1, k + 1, 7)
+    tri(a0, b0, a1, color) + tri(a1, b0, b1, color) + tri(three.V3(0.0, y1, 0.0), b1, b0, tapa)
+}))
+
+fn cono(c: three.V3, color: []f32) []f32 = juntar(range(9) |> map(k => {
+    let a = anillo(c.x, c.y, k, 9)
+    let b = anillo(c.x, c.y, k + 1, 9)
+    tri(a, three.V3(0.0, c.z, 0.0), b, color) + tri(a, b, three.V3(0.0, c.y, 0.0), color)
+}))
+
+fn juntar(xs: [][]f32) []f32 = fold(xs, [], (acc, x) => acc + x)
+
+fn malla_de(vs: []f32) Mesh = Mesh(vs, [3, 3, 2, 4], range(len(vs) / 12) |> map(i => i32(i)))
+
+const madera: []f32 = lineal(110, 75, 45)
+const anillos: []f32 = lineal(200, 165, 110)
+
+// El tocón: lo que queda después de talarlo.
+fn tocon() Mesh = malla_de(cilindro(radio_tronco, -0.4, corte, madera, anillos))
+
+// La parte que cae: el tronco desde el corte y la copa. Con origen en la base del
+// árbol, como el tocón.
+fn arbol() Mesh = malla_de(cilindro(radio_tronco, corte, alto_tronco, madera, madera)
+        + cono(copa[0], lineal(50, 105, 50)) + cono(copa[1], lineal(60, 120, 55)) + cono(copa[2], lineal(70, 135, 60)))
+
+// La caja con la que cae: angosta como el tronco y la parte de adentro de la copa.
+const medio_tronco: three.V3 = three.V3(0.45, (punta - corte) / 2.0, 0.45)
+const centro_tronco: float = corte + (punta - corte) / 2.0

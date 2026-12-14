@@ -1,0 +1,10 @@
+// program_path: los archivos junto al programa (con dunac run, la carpeta del .duna),
+// no en la carpeta actual. Una ruta absoluta queda igual.
+fn junto(nombre: string) string = program_path(nombre)
+
+init {
+    print(ends_with(junto("datos/x.txt"), "/tests/programas/datos/x.txt"))
+    print(ends_with(program_path(""), "/tests/programas"))
+    print(program_path("/etc/hosts"))
+    print(starts_with(program_path("a"), "/"))
+}

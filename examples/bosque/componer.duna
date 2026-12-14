@@ -1,0 +1,83 @@
+// Compone la música de fondo del bosque y la guarda en musica.qoa, a su lado:
+//
+//   dunac run examples/bosque/componer.duna
+//
+// Ocho compases en la menor a 90 negras por minuto (La menor, Fa, Do y Sol, dos
+// compases cada uno): una melodía punteada, un bajo y un colchón de acordes. Cada
+// muestra se calcula sumando las notas que suenan en ese momento; las colas de las
+// notas del final siguen al principio, así la música da la vuelta sin un corte.
+
+use qoa
+
+const hz: int = 22050
+const negra: float = 60.0 / 90.0
+const corchea: float = negra / 2.0
+const duracion: float = negra * 32.0
+
+// La melodía, en corcheas (0: silencio). Números MIDI: 69 es el la de 440 Hz.
+const melodia: []int = [
+    69, 0, 72, 74, 76, 0, 74, 72,
+    69, 0, 0, 0, 64, 0, 67, 0,
+    77, 0, 76, 72, 69, 0, 72, 0,
+    74, 0, 72, 0, 69, 0, 0, 0,
+    76, 0, 79, 0, 76, 74, 72, 0,
+    72, 0, 76, 0, 79, 0, 0, 0,
+    74, 0, 79, 0, 81, 0, 79, 76,
+    74, 0, 71, 0, 74, 0, 0, 0,
+]
+
+// El bajo, en negras: la fundamental y la quinta de cada acorde.
+const bajo: []int = [45, 0, 52, 0, 45, 0, 52, 57, 41, 0, 48, 0, 41, 0, 48, 53, 48, 0, 55, 0, 48, 0, 55, 52, 43, 0, 50, 0, 43, 0, 50, 47]
+
+const acordes: [][]int = [[57, 60, 64], [53, 57, 60], [55, 60, 64], [55, 59, 62]]
+
+fn frecuencia(nota: int) float = 440.0 * pow(2.0, float(nota - 69) / 12.0)
+
+// Una cuerda punteada: tres armónicos que se apagan, los agudos más rápido.
+fn punteo(f: float, t: float, apagado: float) float =
+    if t < 0.0 or t > 2.5 { 0.0 } else {
+        let w = 2.0 * PI * f * t
+        min(t * 300.0, 1.0) * exp(-t * apagado) * (sin(w) + 0.45 * sin(2.0 * w) * exp(-t * 4.0) + 0.2 * sin(3.0 * w) * exp(-t * 8.0))
+    }
+
+// Lo que suena de una secuencia (notas cada `paso` segundos) en el tiempo t: la
+// nota actual y las tres anteriores, que todavía se oyen.
+fn secuencia(notas: []int, paso: float, t: float, apagado: float, octava: float) float = {
+    let n = len(notas)
+    let k = int(floor(t / paso))
+    fold(range(4), 0.0, (s, atras) => {
+        let i = k - atras
+        let nota = notas[((i % n) + n) % n]
+        if nota == 0 { s } else { s + punteo(frecuencia(nota) * octava, t - float(i) * paso, apagado) }
+    })
+}
+
+// El colchón: el acorde de cada dos compases, con un trémolo lento y fundidos de
+// 0,4 s entre un acorde y el siguiente.
+fn colchon(t: float) float = {
+    let largo = negra * 8.0
+    let i = int(floor(t / largo))
+    let u = t - float(i) * largo
+    let mezcla = min(u / 0.4, 1.0)
+    (1.0 + 0.15 * sin(t * 2.0)) * (mezcla * acorde(i, t) + (1.0 - mezcla) * acorde(i - 1, t))
+}
+
+fn acorde(a: int, t: float) float = fold(acordes[((a % 4) + 4) % 4], 0.0, (s, nota) => s + sin(2.0 * PI * frecuencia(nota) * t))
+
+fn muestra(t: float) float =
+    0.22 * secuencia(melodia, corchea, t, 2.2, 1.0) + 0.3 * secuencia(bajo, negra, t, 3.0, 1.0) + 0.035 * colchon(t)
+
+process componer
+    on start
+= {
+    let n = int(duracion * float(hz))
+    let crudo = range(n) |> map(i => muestra(float(i) / float(hz)))
+    let pico = fold(crudo, 0.0, (m, x) => max(m, abs(x)))
+    let muestras = crudo |> map(x => f32(x * 0.8 / pico))
+    let ruta = program_path("musica.qoa")
+    let bytes = qoa.encode(AudioClip(muestras, 1, hz))
+    write_bytes(ruta, bytes)
+    print("{ruta}: {len(bytes)} bytes, {duracion} s")
+}
+
+init { start componer }

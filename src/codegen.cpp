@@ -2986,7 +2986,7 @@ Val CG::stringBuiltin(Expr* e) {
                            ", i64 " + std::to_string(sizeOf(et.s->fields[f].ty)),
                        e->ty);
     }
-    static const std::set<std::string> toStr = {"trim", "upper", "lower", "replace", "split", "find"};
+    static const std::set<std::string> toStr = {"trim", "upper", "lower", "replace", "split", "find", "program_path"};
     static const std::set<std::string> toBool = {"contains", "starts_with", "ends_with"};
     if (toStr.count(n) || toBool.count(n)) {
         std::string args;
@@ -3752,6 +3752,7 @@ declare zeroext i1 @duna_str_starts_with(ptr, i64, ptr, i64) nounwind willreturn
 declare zeroext i1 @duna_str_ends_with(ptr, i64, ptr, i64) nounwind willreturn memory(argmem: read)
 declare void @duna_str_trim(ptr, ptr, i64) nounwind
 declare void @duna_str_upper(ptr, ptr, i64) nounwind
+declare void @duna_str_program_path(ptr, ptr, i64) nounwind
 declare void @duna_str_lower(ptr, ptr, i64) nounwind
 declare void @duna_str_replace(ptr, ptr, i64, ptr, i64, ptr, i64) nounwind
 declare void @duna_str_split(ptr, ptr, i64, ptr, i64) nounwind

@@ -28,7 +28,7 @@ if [ "$out" = "$(cat tests/salidas/bastion.txt)" ]; then pass; else bad "bastion
 # Ventanas, con los drivers dummy de SDL3 (sin pantalla ni parlantes). Sin SDL3 se omiten.
 for f in tests/ventana/*.duna; do
     ent=$(sed -n 's|^// entorno: ||p' "$f")
-    out=$(env ${ent:+"$ent"} SDL_VIDEODRIVER=dummy SDL_AUDIO_DRIVER=dummy $DUNAC run "$f" 2>&1 < /dev/null)
+    out=$(env SDL_VIDEODRIVER=dummy SDL_AUDIO_DRIVER=dummy ${ent:+"$ent"} $DUNAC run "$f" 2>&1 < /dev/null)
     case "$out" in
         *"could not open the window"*) echo "(sin SDL3: se omite $f)"; continue ;;
     esac
@@ -66,6 +66,29 @@ for f in tests/gpu/*.duna; do
     if [ -z "$out" ] && [ "$r" = "ok" ]; then pass; else bad "$f" "$out$r"; fi
     rm -f "$t"
 done
+
+# El juego de ejemplo (examples/bosque) en modo demo: camina hasta los árboles, los
+# tala y sale. Cuántos tala depende de los cuadros por segundo: al menos uno. Una vez
+# como siempre, y otra desde otra carpeta (encuentra sus archivos con program_path) y
+# sin dispositivo de sonido (un driver que no existe): avisa y sigue sin sonido.
+if [ -n "$DISPLAY$WAYLAND_DISPLAY" ]; then
+    out=$($DUNAC run examples/bosque/bosque.duna -- demo 600 2>&1 < /dev/null)
+    case "$out" in
+        *"could not open the window"*|*"could not use the GPU"*) echo "(sin OpenGL o SDL3: se omite examples/bosque)" ;;
+        "demo: 600 cuadros"*", "[1-9]*" árboles talados") pass
+            raiz=$(pwd); t=$(mktemp -d)
+            out=$(cd "$t" && SDL_AUDIO_DRIVER=ninguno timeout 60 "$raiz/build/dunac" run "$raiz/examples/bosque/bosque.duna" -- demo 300 2>&1 < /dev/null)
+            rmdir "$t"
+            case "$out" in
+                "warning: there is no sound device ("*"); the program goes on without sound
+demo: 300 cuadros"*", "*" árboles talados") pass ;;
+                *) bad "examples/bosque demo sin sonido, desde otra carpeta" "$out" ;;
+            esac ;;
+        *) bad "examples/bosque demo" "$out" ;;
+    esac
+else
+    echo "(sin pantalla: se omite examples/bosque)"
+fi
 
 # Programas de prueba: la salida (stdout y stderr) debe coincidir con el .txt.
 # Si hay un .entrada, es la entrada estándar; "// args: ..." da los argumentos y
