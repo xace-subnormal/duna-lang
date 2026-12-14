@@ -85,7 +85,7 @@ jobs:
           mv "$t/armado" "$t/movido"
           out=$(cd / && "$t/movido/leer.exe" | tr -d '\r')
           echo "$out"
-          [ "$out" = "$(head -2 tests/dist/leer.txt)" ]
+          [ "$out" = "$(head -2 tests/dist/leer.txt | tr -d '\r')" ]
           "$d/bin/dunac.exe" dist examples/bosque/bosque.duna -o "$t/bosque"
           ls -R "$t/bosque"
           for f in bosque.exe SDL3.dll personaje.glb musica.qoa LICENSES/duna.txt LICENSES/SDL3.txt; do test -f "$t/bosque/$f"; done
