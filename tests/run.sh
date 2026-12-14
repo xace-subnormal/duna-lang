@@ -102,7 +102,8 @@ if [ -n "$DISPLAY$WAYLAND_DISPLAY" ]; then
     out=$($DUNAC run examples/bosque/bosque.duna -- demo 600 2>&1 < /dev/null)
     case "$out" in
         *"could not open the window"*|*"could not use the GPU"*) echo "(sin OpenGL o SDL3: se omite examples/bosque)" ;;
-        "demo: 600 cuadros"*", "[1-9]*" árboles talados") pass
+        "demo: 600 cuadros"*", "[1-9]*" árboles talados"|"warning: there is no sound device ("*"); the program goes on without sound
+demo: 600 cuadros"*", "[1-9]*" árboles talados") pass
             raiz=$(pwd); t=$(mktemp -d)
             out=$(cd "$t" && SDL_AUDIO_DRIVER=ninguno timeout 60 "$raiz/build/dunac" run "$raiz/examples/bosque/bosque.duna" -- demo 300 2>&1 < /dev/null)
             rmdir "$t"
