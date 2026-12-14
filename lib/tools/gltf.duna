@@ -1,0 +1,53 @@
+// dunac gltf: checks 3D models (glTF: .glb or .gltf) and says what they have, or
+// what is wrong and what to do. dunac runs it as:
+//
+//     dunac gltf character.glb tree.glb ...
+//
+// For each model: its size in meters (with the rest pose), the parts, the
+// textures, the skeleton and the animations with their length, which is what a
+// game needs to know to use it (gltf.animation_named takes those names). It exits
+// with 1 if a model has a problem.
+use gltf
+use geom
+use path
+
+fn meters(x: float) string = fixed(x, 2)
+
+fn describe(name: string, m: gltf.Model) string = {
+    let b = gltf.bounds(m, gltf.world(m, gltf.rest_pose(m), geom.identity))
+    let size = "{meters(b.hi.x - b.lo.x)} × {meters(b.hi.y - b.lo.y)} × {meters(b.hi.z - b.lo.z)} m (x × y × z)"
+    let floor = if abs(b.lo.y) < 0.01 { "it stands on y = 0" } else { "its lowest point is at y = {meters(b.lo.y)}" }
+    let joints = fold(m.skins, 0, (a, s) => max(a, len(s.joints)))
+    let skeleton = if len(m.skins) == 0 { "no skeleton" } else { "a skeleton of {joints} joints" }
+    let textures = if len(m.images) == 0 { "no textures (colors only)" } else { "textures: " + join(m.images |> map(p => if p.uri != "" { p.uri } else { p.name }), ", ") }
+    let anims = if len(m.animations) == 0 { "no animations" } else {
+        "{len(m.animations)} animations: " + join(m.animations |> map(a => "{a.name} ({fixed(a.duration, 2)} s)"), ", ")
+    }
+    "{name}: {size}, {floor}\n  {len(m.parts)} parts, {len(m.materials)} materials, {textures}\n  {skeleton}, {anims}"
+}
+
+process check
+    on start
+    read Args
+= {
+    let names = Args |> filter(a => a != "--")
+    if len(names) == 0 {
+        print("usage: dunac gltf model.glb [more.glb ...]")
+        exit(1)
+    } else {
+        let results = names |> map(n => match read_bytes(n) {
+            error(e) => (false, "{n}: {e}")
+            ok(src) => {
+                let others = gltf.needs(n, src) |> map(f => (f, read_bytes(f) else []))
+                match gltf.open(n, src, others) {
+                    ok(m) => (true, describe(n, m))
+                    error(e) => (false, e)
+                }
+            }
+        })
+        print(join(results |> map(r => r.1), "\n"))
+        if len(results |> filter(r => not r.0)) > 0 { exit(1) }
+    }
+}
+
+init { start check }

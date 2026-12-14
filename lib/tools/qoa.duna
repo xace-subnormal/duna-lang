@@ -1,0 +1,62 @@
+// dunac qoa: converts a WAV file to QOA, the format of music and sounds in Duna
+// games (see lib/qoa.duna). dunac runs it as:
+//
+//     dunac qoa music.wav               writes music.qoa next to it
+//     dunac qoa music.wav -o song.qoa   chooses the name
+//     dunac qoa music.wav --mono        mixes the two channels into one (half the size)
+//
+// The arguments come after "--" (dunac qoa passes them). It prints what it wrote,
+// or the problem and exits with 1.
+use wav
+use qoa
+use audio
+
+type Options { input: string, output: string, mono: bool, problem: string }
+
+fn options(args: []string) Options = {
+    let named = range(len(args)) |> filter(i => args[i] != "--mono" and args[i] != "-o" and (i == 0 or args[i - 1] != "-o"))
+    let outs = range(len(args) - 1) |> filter(i => args[i] == "-o")
+    let input = if len(named) == 1 { args[named[0]] } else { "" }
+    let base = if ends_with(lower(input), ".wav") { input[:len(input) - 4] } else { input }
+    let output = if len(outs) > 0 { args[outs[0] + 1] } else { base + ".qoa" }
+    let problem = if len(named) != 1 {
+        "usage: dunac qoa file.wav [-o file.qoa] [--mono]"
+    } else if len(args |> filter(a => a == "-o")) > len(outs) { "-o needs a file name" } else { "" }
+    Options(input, output, len(args |> filter(a => a == "--mono")) > 0, problem)
+}
+
+fn kb(n: int) string = "{(n + 512) / 1024} KB"
+
+process convert
+    on start
+    read Args
+= {
+    let o = options(Args)
+    if o.problem != "" {
+        print(o.problem)
+        exit(1)
+    } else {
+        match read_bytes(o.input) {
+            error(e) => {
+                print("{o.input}: {e}")
+                exit(1)
+            }
+            ok(b) => match wav.decode(b) {
+                error(e) => {
+                    print("{o.input}: {e} (dunac qoa reads WAV files: export them as WAV, 16 bits)")
+                    exit(1)
+                }
+                ok(clip0) => {
+                    let clip = if o.mono and clip0.channels == 2 { audio.mono(clip0) } else { clip0 }
+                    let q = qoa.encode(clip)
+                    write_bytes(o.output, q)
+                    let seconds = float(len(clip.samples)) / float(clip.channels * clip.rate)
+                    let channels = if clip.channels == 1 { "mono" } else { "stereo" }
+                    print("{o.output}: {fixed(seconds, 1)} s, {channels}, {clip.rate} Hz, {kb(len(q))} (the WAV had {kb(len(b))})")
+                }
+            }
+        }
+    }
+}
+
+init { start convert }

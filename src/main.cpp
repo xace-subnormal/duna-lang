@@ -104,6 +104,8 @@ static int usage() {
                 "  fmt     formatea el código (-w para reescribir el archivo)\n"
                 "  lsp     servidor LSP por stdin/stdout (dunac lsp, sin archivo): errores y formato\n"
                 "  pkg     paquetes: dunac pkg add github.com/ana/json (dunac pkg, para ver más)\n"
+                "  qoa     convierte un WAV a QOA: dunac qoa música.wav [-o música.qoa] [--mono]\n"
+                "  gltf    revisa modelos 3D y dice qué traen: dunac gltf modelo.glb ...\n"
                 "  --version  la versión de dunac y de LLVM\n"
                 "\n"
                 "opciones:\n"
@@ -145,6 +147,8 @@ static int usage() {
                 "  fmt     formats the code (-w to rewrite the file)\n"
                 "  lsp     LSP server over stdin/stdout (dunac lsp, no file): errors and formatting\n"
                 "  pkg     packages: dunac pkg add github.com/ana/json (dunac pkg, to see more)\n"
+                "  qoa     converts a WAV to QOA: dunac qoa music.wav [-o music.qoa] [--mono]\n"
+                "  gltf    checks 3D models and says what they have: dunac gltf model.glb ...\n"
                 "  --version  the version of dunac and LLVM\n"
                 "\n"
                 "options:\n"
@@ -716,6 +720,23 @@ static int realMain(int argc, char** argv) {
         return testCommand(std::vector<std::string>(argv + 2, argv + argc));
     if (argc >= 2 && std::string(argv[1]) == "pkg")
         return pkg::command(std::vector<std::string>(argv + 2, argv + argc));
+    // Herramientas escritas en Duna (lib/tools/), que corren con jit:
+    //   dunac qoa música.wav [-o música.qoa] [--mono]     convierte un WAV a QOA
+    //   dunac gltf modelo.glb ...                        revisa modelos 3D
+    if (argc >= 2 && (std::string(argv[1]) == "qoa" || std::string(argv[1]) == "gltf")) {
+        static std::string tool = libDir() + "/tools/" + argv[1] + ".duna";
+        if (!exists(tool)) {
+            fprintf(stderr, M("dunac: falta %s\n"), tool.c_str());
+            return 1;
+        }
+        static std::vector<std::string> args;
+        args = {argv[0], "jit", tool, "--"};
+        for (int i = 2; i < argc; i++) args.push_back(argv[i]);
+        static std::vector<char*> ptrs;
+        for (auto& a : args) ptrs.push_back(a.data());
+        ptrs.push_back(nullptr);
+        return realMain((int)args.size(), ptrs.data());
+    }
     if (argc < 3) return usage();
     std::string cmd = argv[1], file, out;
     std::vector<std::string> libs, progArgs;

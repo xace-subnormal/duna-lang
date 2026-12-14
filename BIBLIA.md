@@ -42,6 +42,8 @@ los quita. `DUNA_RT` y `DUNA_LIB` permiten usar otros.
 | `dunac jit prog.duna`            | compila en memoria y ejecuta dentro de `dunac`, sin enlazar (ver abajo) |
 | `dunac build prog.duna -o prog`  | genera un ejecutable                        |
 | `dunac dist prog.duna [-o carpeta]` | arma una carpeta para distribuir el programa (ver [Distribuir un programa](#distribuir-un-programa)) |
+| `dunac qoa música.wav [-o x.qoa] [--mono]` | convierte un WAV a QOA (ver [wav, qoa y audio](#wav-qoa-y-audio)) |
+| `dunac gltf modelo.glb ...` | revisa modelos 3D: tamaño, texturas, esqueleto y animaciones (ver [gltf](#gltf)) |
 | `dunac check prog.duna`          | solo revisa errores y avisos                |
 | `dunac check --json prog.duna`   | lo mismo, como datos para un editor (archivo, línea, columnas, mensaje) |
 | `dunac ir prog.duna [--opt]`     | muestra el LLVM IR, sin o con optimizar     |
@@ -1148,7 +1150,7 @@ Un `gltf.Model` tiene `meshes` (un `Mesh` de sandstorm por primitiva, con 12 val
 por vértice: posición, normal, `u v` y color RGBA), `parts` (qué malla con qué
 material), `materials` (color, textura, emisión, metálico y rugosidad, transparencia
 `alpha` 0 opaco / 1 recorte / 2 mezcla, `double_sided`, `unlit`), `images` (los bytes
-PNG o JPEG, sin decodificar: `png` lee los PNG; JPEG no se lee, y esas texturas quedan blancas), `nodes` (la jerarquía, cada uno con su
+PNG o JPEG, sin decodificar: `gltf.images_of` o `png` leen los PNG; JPEG no se lee: `gltf.open` lo dice), `nodes` (la jerarquía, cada uno con su
 `geom.Transform`) y `animations` (de los nodos: posición, giro y escala, con
 interpolación lineal, escalonada o cúbica). Lee accesores con `byteStride`,
 normalizados y `sparse`, triángulos, tiras y abanicos, datos en `data:` (base64) y
@@ -1184,6 +1186,40 @@ las texturas (las imágenes decodificadas con `png`) y `gltf.draws(m, mundos, sl
 cámara, luz)` los trazos, donde `gltf.Slots { first_mesh, first_texture, shader,
 skinned_shader }` dice en qué posición de `Gpu` quedaron. `node_named`, `animation_named`,
 `material_of` y `bounds` ayudan a buscar. 100 000 vértices se leen en ~12 ms.
+
+**Modelos de otros (Blender, Kenney...).** Para cargar varios modelos con sus
+archivos y que los errores digan qué pasó:
+
+```
+let ms = ["recursos/arbol.glb", "recursos/heroe.glb"] |> map(n => {
+    let src = try read_bytes(program_path(n))
+    let otros = gltf.needs(n, src) |> map(f => (f, try read_bytes(program_path(f))))
+    try gltf.open(n, src, otros)
+})
+let r = try gltf.resources(ms)
+Gpu = r.gpu      // r.slots[i]: dónde quedó el modelo i, para draws
+```
+
+- `gltf.needs(nombre, src)`: los archivos que pide el modelo (un `.bin`, texturas en
+  `Textures/`), con su ruta junto a él.
+- `gltf.open(nombre, src, otros)`: `decode`, más las texturas revisadas, con errores
+  que dicen el archivo, qué pasó y qué hacer: «recursos/heroe.glb: the texture
+  'Textures/colormap.png' is missing: it must be next to the model, with that path»,
+  o, para una textura JPEG o WebP, que la convierta a PNG en Blender. Un archivo vacío
+  también lo dice.
+- `gltf.images_of(m)`: las imágenes decodificadas (PNG), en el orden de
+  `Model.images`.
+- `gltf.resources(modelos)`: un `gltf.Resources { gpu, slots }` con las mallas y las
+  texturas de todos, uno detrás de otro, y los sombreadores `shader()` (0) y
+  `skinned_shader()` (1). Al final de `gpu` se pueden agregar más mallas, texturas o
+  sombreadores sin mover los modelos.
+
+`dunac gltf modelo.glb ...` revisa modelos sin escribir código: dice su tamaño en
+metros, si están parados en y = 0, sus texturas, su esqueleto y los nombres y la
+duración de sus animaciones, o el error (y sale con 1). Cómo exportar desde Blender:
+[docs/blender.md](docs/blender.md). Se probaron 474 modelos CC0 de Kenney y KayKit
+(personajes con esqueleto, árboles, rocas, herramientas): todos se leen, y todas sus
+texturas son PNG.
 
 ### collide
 
@@ -1256,7 +1292,9 @@ Sonido para juegos, en Duna puro. Los tres dan o usan un `AudioClip { samples:
   archivo entero (~36 millones de muestras por segundo), `qoa.info(b)` la cabecera
   y dónde empieza cada frame, `qoa.decode_frames(b, info, primero, cuántos)` un
   pedazo, y `qoa.encode(clip)` comprime (da los mismos bytes que el `qoaconv` de
-  referencia; unos segundos por minuto de estéreo). Para música que se decodifica
+  referencia; ~0,3 s para un minuto en mono). `dunac qoa música.wav [-o
+  música.qoa] [--mono]` convierte un WAV sin escribir código (`--mono` junta los dos
+  canales: la mitad de tamaño). Para música que se decodifica
   mientras suena: `qoa.music(id, bytes)` y `qoa.feed(m, Playing)`, que decodifica
   la parte siguiente cuando quedan menos de `m.ahead` segundos en la cola (ver el
   ejemplo de abajo).

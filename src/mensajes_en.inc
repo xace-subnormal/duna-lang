@@ -924,3 +924,4 @@
 {"no pude copiar SDL3 (", "could not copy SDL3 ("},
 {"dunac dist: aviso: el programa usa la biblioteca de C '%s', que no va en la carpeta: quien lo corra debe tenerla instalada\n", "dunac dist: warning: the program uses the C library '%s', which does not go in the folder: whoever runs it must have it installed\n"},
 {"%s: listo para distribuir (copia la carpeta entera)\n", "%s: ready to distribute (copy the whole folder)\n"},
+{"dunac: falta %s\n", "dunac: missing %s\n"},

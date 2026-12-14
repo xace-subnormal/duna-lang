@@ -28,6 +28,8 @@ use http
 use three
 use geom
 use graphics
+use png
+use path
 
 // ------------------------------------------------------------------ the model
 
@@ -677,6 +679,78 @@ fn skinned_points(m: Model, node: int, part: int, worlds: []geom.Mat4) []three.V
         }
         geom.transform_point(w, local)
     })
+}
+
+// ------------------------------------------------------------------ models made by others
+//
+// A model exported from Blender or downloaded may need other files next to it (a
+// .bin, textures in a Textures/ folder). Reading them is an effect, so it goes in a
+// process; these functions say what to read and explain what went wrong:
+//
+//     let ms = ["modelos/arbol.glb", "modelos/heroe.glb"] |> map(n => {
+//         let src = try read_bytes(program_path(n))
+//         let otros = gltf.needs(n, src) |> map(f => (f, try read_bytes(program_path(f))))
+//         try gltf.open(n, src, otros)
+//     })
+//     let r = try gltf.resources(ms)
+//     Gpu = r.gpu        // and r.slots[i] says where model i is, for draws
+//
+// needs(name, src): the files the model at path `name` needs, with their path
+// (next to it). open(name, src, files): the model, with the errors saying which
+// file and what to do, and its textures checked (Duna reads PNG).
+
+fn needs(name: string, src: []u8) []string = files(src) |> map(f => path.join(path.dir(name), f))
+
+fn open(name: string, src: []u8, others: [](string, []u8)) !Model = {
+    let dir = path.dir(name)
+    let local = others |> map(f => (relative_to(dir, f.0), f.1))
+    match decode(src, local) {
+        ok(m) => match images_of(m) {
+            ok(_) => m
+            error(e) => error("{name}: {e}")
+        }
+        error(e) => if len(src) == 0 { error("{name}: the file is empty") } else { error("{name}: {e}") }
+    }
+}
+
+private fn relative_to(dir: string, p: string) string =
+    if dir != "" and starts_with(p, dir + "/") { p[len(dir) + 1:] } else { p }
+
+// The textures of a model, decoded (PNG), in the order of Model.images. The errors
+// say which image and what to do.
+fn images_of(m: Model) ![]graphics.Image = m.images |> map(p => try image_of(p))
+
+private fn image_of(p: Picture) !graphics.Image = {
+    let what = if p.uri != "" { "the texture '{p.uri}'" } else if p.name != "" { "the texture '{p.name}'" } else { "a texture" }
+    let b = p.bytes
+    if len(b) == 0 {
+        if p.uri != "" { error("{what} is missing: it must be next to the model, with that path") } else { error("{what} is empty") }
+    } else if p.mime == "image/jpeg" or len(b) > 2 and b[0] == u8(255) and b[1] == u8(216) {
+        error("{what} is JPEG, and Duna reads PNG: convert it to PNG (in Blender: Image > Save As, File Format PNG) and export with Material > Images: Automatic")
+    } else if p.mime == "image/webp" or len(b) > 11 and b[8] == u8(87) and b[9] == u8(69) and b[10] == u8(66) and b[11] == u8(80) {
+        error("{what} is WebP, and Duna reads PNG: convert it to PNG (in Blender: Image > Save As, File Format PNG) and export with Material > Images: Automatic")
+    } else {
+        match png.decode(b) {
+            ok(i) => i
+            error(e) => error("{what}: {e}")
+        }
+    }
+}
+
+// Several models in one Gpu: the meshes and textures of each one, one after the
+// other, and the two shaders (0: shader(), 1: skinned_shader()). slots[i] is
+// where model i is, for draws. More meshes, textures or shaders can be added at
+// the end of gpu without moving the models.
+type Resources { gpu: GpuResources, slots: []Slots }
+
+fn resources(models: []Model) !Resources = {
+    let texs = models |> map(m => gpu_textures(m, try images_of(m)))
+    let first_mesh = fold(models, [0], (acc, m) => acc + [acc[len(acc) - 1] + len(m.meshes)])
+    let first_tex = fold(texs, [0], (acc, t) => acc + [acc[len(acc) - 1] + len(t)])
+    Resources(
+        GpuResources(fold(models, [], (a, m) => a + m.meshes), fold(texs, [], (a, t) => a + t), [shader(), skinned_shader()]),
+        range(len(models)) |> map(i => Slots(first_mesh[i], first_tex[i], 0, 1)),
+    )
 }
 
 // ------------------------------------------------------------------ drawing with sandstorm

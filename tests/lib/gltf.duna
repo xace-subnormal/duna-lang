@@ -79,6 +79,28 @@ process probar
     let articulaciones = join(range(257) |> map(i => str(i)), ", ")
     let enorme = `{"asset": {"version": "2.0"}, "nodes": [` + nodos + `], "skins": [{"joints": [` + articulaciones + `]}]}`
     print("malo:", match gltf.decode(bytes(enorme), []) { ok(_) => "?", error(e) => e })
+    // Exportados con Blender (tests/lib/gltf/blender/exportar.py): needs pide el .bin y
+    // la textura con su ruta junto al modelo, y open los lee.
+    let nombres = ["tests/lib/gltf/blender/columna.glb", "tests/lib/gltf/blender/columna_separado.gltf", "tests/lib/gltf/blender/caja_jpeg.glb",
+        "tests/lib/gltf/errores/foto.gltf", "tests/lib/gltf/errores/webp.gltf", "tests/lib/gltf/errores/sin_textura.gltf"]
+    let abiertos = nombres |> map(n => {
+        let src = read_bytes(n) else []
+        let pide = gltf.needs(n, src)
+        let otros = pide |> map(f => (f, read_bytes(f) else []))
+        let r = match gltf.open(n, src, otros) {
+            ok(m) => {
+                let b = gltf.bounds(m, gltf.world(m, gltf.rest_pose(m), geom.identity))
+                "bien: alto {fixed(b.hi.y - b.lo.y, 2)}, animaciones {m.animations |> map(a => a.name)}, articulaciones {m.skins |> map(k => len(k.joints))}, imágenes {len(try gltf.images_of(m))}"
+            }
+            error(e) => e
+        }
+        "{pide} {r}"
+    })
+    print(join(abiertos, "\n"))
+    print("vacío:", match gltf.open("x.glb", [], []) { ok(_) => "?", error(e) => e })
+    let col = try gltf.open("columna.glb", try read_bytes("tests/lib/gltf/blender/columna.glb"), [])
+    let res = try gltf.resources([brazo, col, brazo])
+    print("recursos", len(res.gpu.meshes), len(res.gpu.textures), len(res.gpu.shaders), res.slots)
 }
 
 init { start probar }

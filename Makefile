@@ -129,6 +129,8 @@ install: all
 	install -m 755 build/dunac$(EXE) $(DESTDIR)$(PREFIX)/bin/dunac$(EXE)
 	install -m 644 build/duna_rt.o $(DESTDIR)$(PREFIX)/lib/duna/duna_rt.o
 	install -m 644 lib/*.duna $(DESTDIR)$(PREFIX)/lib/duna/std/
+	install -d $(DESTDIR)$(PREFIX)/lib/duna/std/tools
+	install -m 644 lib/tools/*.duna $(DESTDIR)$(PREFIX)/lib/duna/std/tools/
 	install -m 644 LICENSES/Apache-2.0.txt $(DESTDIR)$(PREFIX)/lib/duna/LICENSE-Apache-2.0.txt
 
 uninstall:

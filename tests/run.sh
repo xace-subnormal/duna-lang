@@ -67,6 +67,22 @@ for f in tests/gpu/*.duna; do
     rm -f "$t"
 done
 
+# dunac qoa: los mismos bytes que el qoaconv de referencia (tests/lib/qoa/*.qoa).
+t=$(mktemp -d)
+for n in estereo mono corto; do
+    out=$($DUNAC qoa tests/lib/qoa/$n.wav -o "$t/$n.qoa" 2>&1 < /dev/null)
+    if cmp -s "$t/$n.qoa" tests/lib/qoa/$n.qoa; then pass; else bad "dunac qoa tests/lib/qoa/$n.wav" "$out"; fi
+done
+out=$($DUNAC qoa tests/lib/wav/roto.wav -o "$t/x.qoa" 2>&1 < /dev/null)
+case "$out" in "tests/lib/wav/roto.wav: wav: "*) pass ;; *) bad "dunac qoa con un WAV roto" "$out" ;; esac
+rm -rf "$t"
+
+# dunac gltf: dice qué trae un modelo (exportado con Blender) o qué tiene de malo.
+out=$($DUNAC gltf tests/lib/gltf/blender/columna.glb 2>&1 < /dev/null)
+case "$out" in "tests/lib/gltf/blender/columna.glb: 0.30 × 2.00 × 0.30 m"*"a skeleton of 2 joints, 1 animations: doblar (1.04 s)") pass ;; *) bad "dunac gltf columna.glb" "$out" ;; esac
+out=$($DUNAC gltf tests/lib/gltf/blender/caja_jpeg.glb 2>&1 < /dev/null)
+if [ $? -eq 1 ] && case "$out" in *"is JPEG, and Duna reads PNG"*) true ;; *) false ;; esac; then pass; else bad "dunac gltf caja_jpeg.glb" "$out"; fi
+
 # dunac dist: arma la carpeta, la mueve y corre el programa desde otra carpeta.
 raiz=$(pwd); t=$(mktemp -d)
 out=$($DUNAC dist tests/dist/leer.duna -o "$t/armado" 2>&1 < /dev/null) && mv "$t/armado" "$t/movido" &&

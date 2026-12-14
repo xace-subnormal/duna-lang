@@ -21,6 +21,7 @@ mkdir -p "$o/bin" "$o/lib/duna/std"
 cp "build/dunac$exe" "$o/bin/"
 cp build/duna_rt.o "$o/lib/duna/"
 cp lib/*.duna "$o/lib/duna/std/"
+cp -r lib/tools "$o/lib/duna/std/"
 strip "$o/bin/dunac$exe"
 
 # Las dependencias: solo las del sistema.
