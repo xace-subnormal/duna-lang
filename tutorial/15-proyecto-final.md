@@ -243,4 +243,4 @@ Ya conoces todo el lenguaje y su biblioteca. Para seguir:
 - `tests/errores/` muestra, uno por archivo, cada error que detecta el
   compilador.
 
-Volver al [índice](README.md).
+Siguiente: [Un juego 3D: el leñador](16-juego-3d.md).

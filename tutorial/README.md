@@ -1,8 +1,9 @@
 # Duna: de cero a experto
 
-Un recorrido por Duna en 15 capítulos, desde el primer `print` hasta un programa
+Un recorrido por Duna en 16 capítulos, desde el primer `print` hasta un programa
 que corre en paralelo, guarda su estado en archivos y se recupera de los fallos,
-pasando por una ventana con gráficos en 2D y 3D.
+pasando por una ventana con gráficos en 2D y 3D, hasta un juego 3D empaquetado para
+compartir.
 
 Está pensado para quien sabe lo básico de programación (variables, funciones,
 condicionales) en cualquier lenguaje. No hace falta saber nada de memoria,
@@ -27,7 +28,8 @@ Todos los programas del tutorial se comprueban con `make test`: si el lenguaje
 cambia y un ejemplo deja de funcionar, la suite falla.
 
 Al final de cada capítulo hay ejercicios. Sus soluciones están en
-[`soluciones/`](soluciones/), una por archivo; inténtalos antes de mirarlas.
+[`soluciones/`](soluciones/), una por archivo (las del capítulo 16, junto al juego, en
+[`juego3d/`](juego3d/)); inténtalos antes de mirarlas.
 
 ## Capítulos
 
@@ -54,6 +56,7 @@ Al final de cada capítulo hay ejercicios. Sus soluciones están en
 13. [unsafe y C](13-unsafe.md): la salida de emergencia
 14. [Gráficos](14-graficos.md): una ventana, teclado y ratón, 2D y 3D, y la tarjeta gráfica
 15. [Proyecto final: el juego de la vida](15-proyecto-final.md): todo junto
+16. [Un juego 3D: el leñador](16-juego-3d.md): modelos, física, animaciones, sonido y empaquetar
 
 ## Referencia
 

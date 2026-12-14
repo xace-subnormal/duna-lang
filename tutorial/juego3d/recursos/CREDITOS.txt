@@ -1,0 +1,15 @@
+Los recursos de este juego son de otras personas, con licencia CC0 (dominio
+público: se pueden usar, cambiar y vender sin pedir permiso ni dar crédito; ver
+LICENSES/CC0-1.0.txt). Igual se los agradecemos:
+
+bosque/       Survival Kit 2.0, de Kenney (www.kenney.nl): los pinos, el tocón,
+              el tronco, el hacha, la roca y el pasto, con su textura
+              (Textures/colormap.png).
+personaje/    Mini Characters 2.0, de Kenney (www.kenney.nl): character-male-a,
+              con su esqueleto, sus animaciones y su textura.
+sonidos/      RPG Audio, de Kenney (www.kenney.nl): chop.ogg (hachazo.wav) y
+              creak1.ogg (crujido.wav), pasados a WAV con ffmpeg; footstep00.ogg
+              (paso.wav).
+musica.qoa    "Beautiful Forest [Orchestra]", de nene
+              (https://opengameart.org/content/beautiful-forest-orchestra),
+              en mono a 22 050 Hz y pasada a QOA con dunac qoa.

@@ -248,6 +248,7 @@ init {
 | `file_exists(path)` | `true` if it exists |
 | `list_dir(path)` | the names in a folder, sorted (`![]string`) |
 | `make_dir(path)` | creates the folder (and the ones above that are missing) |
+| `program_path(path)` | the path next to the program, instead of in the current folder: for the files that come with a program (chapter 16) |
 
 Reading can fail like any error of chapter 6: with `else` you give a fallback
 value. Writing into a folder that doesn't exist makes the process fail, which is

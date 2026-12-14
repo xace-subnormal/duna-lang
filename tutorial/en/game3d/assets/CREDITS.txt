@@ -1,0 +1,14 @@
+The assets of this game are by other people, under the CC0 license (public domain:
+they can be used, changed and sold without asking or giving credit; see
+LICENSES/CC0-1.0.txt). Thank you all the same:
+
+forest/       Survival Kit 2.0, by Kenney (www.kenney.nl): the pines, the stump, the
+              log, the axe, the rock and the grass, with their texture
+              (Textures/colormap.png).
+character/    Mini Characters 2.0, by Kenney (www.kenney.nl): character-male-a, with
+              its skeleton, its animations and its texture.
+sounds/       RPG Audio, by Kenney (www.kenney.nl): chop.ogg (chop.wav), creak1.ogg
+              (creak.wav) and footstep00.ogg (step.wav), turned into WAV with ffmpeg.
+music.qoa     "Beautiful Forest [Orchestra]", by nene
+              (https://opengameart.org/content/beautiful-forest-orchestra), in mono
+              at 22 050 Hz and turned into QOA with dunac qoa.

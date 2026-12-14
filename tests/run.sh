@@ -27,8 +27,12 @@ if [ "$out" = "$(cat tests/salidas/bastion.txt)" ]; then pass; else bad "bastion
 
 # Ventanas, con los drivers dummy de SDL3 (sin pantalla ni parlantes). Sin SDL3 se omiten.
 for f in tests/ventana/*.duna; do
-    ent=$(sed -n 's|^// entorno: ||p' "$f")
-    out=$(env SDL_VIDEODRIVER=dummy SDL_AUDIO_DRIVER=dummy ${ent:+"$ent"} $DUNAC run "$f" 2>&1 < /dev/null)
+    # "// entorno: VAR=valor", una línea por variable (el valor puede tener espacios)
+    set --
+    while IFS= read -r l; do [ -n "$l" ] && set -- "$@" "$l"; done <<EOF
+$(sed -n 's|^// entorno: ||p' "$f")
+EOF
+    out=$(env SDL_VIDEODRIVER=dummy SDL_AUDIO_DRIVER=dummy "$@" $DUNAC run "$f" 2>&1 < /dev/null)
     case "$out" in
         *"could not open the window"*) echo "(sin SDL3: se omite $f)"; continue ;;
     esac
@@ -79,7 +83,7 @@ rm -rf "$t"
 
 # dunac gltf: dice qué trae un modelo (exportado con Blender) o qué tiene de malo.
 out=$($DUNAC gltf tests/lib/gltf/blender/columna.glb 2>&1 < /dev/null)
-case "$out" in "tests/lib/gltf/blender/columna.glb: 0.30 × 2.00 × 0.30 m"*"a skeleton of 2 joints, 1 animations: doblar (1.04 s)") pass ;; *) bad "dunac gltf columna.glb" "$out" ;; esac
+case "$out" in "tests/lib/gltf/blender/columna.glb: 0.30 × 2.00 × 0.30 m"*"a skeleton of 2 joints: abajo, arriba"*"1 animations: doblar (1.04 s)") pass ;; *) bad "dunac gltf columna.glb" "$out" ;; esac
 out=$($DUNAC gltf tests/lib/gltf/blender/caja_jpeg.glb 2>&1 < /dev/null)
 if [ $? -eq 1 ] && case "$out" in *"is JPEG, and Duna reads PNG"*) true ;; *) false ;; esac; then pass; else bad "dunac gltf caja_jpeg.glb" "$out"; fi
 
@@ -125,6 +129,20 @@ personaje.glb") pass ;;
     esac
 else
     echo "(sin pantalla: se omite examples/bosque)"
+fi
+
+# El juego del capítulo 16 del tutorial (y su versión en inglés): cada paso y cada
+# solución de los ejercicios corre 250 cuadros con teclas inventadas (camina hasta un
+# pino, le da tres hachazos y salta) sin errores ni avisos.
+if [ -n "$DISPLAY$WAYLAND_DISPLAY" ]; then
+    for f in tutorial/juego3d/*.duna tutorial/en/game3d/*.duna; do
+        [ -f "$f" ] || continue
+        out=$(SDL_AUDIO_DRIVER=dummy DUNA_FRAMES=250 DUNA_KEYS="20-140:w;150-152:e;190-192:e;230-232:e;235-245:space" \
+            timeout 60 $DUNAC run "$f" 2>&1 < /dev/null)
+        if [ $? -eq 0 ] && [ -z "$out" ]; then pass; else bad "$f con teclas inventadas" "$out"; fi
+    done
+else
+    echo "(sin pantalla: se omite tutorial/juego3d)"
 fi
 
 # Programas de prueba: la salida (stdout y stderr) debe coincidir con el .txt.

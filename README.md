@@ -36,8 +36,9 @@ init {
 
 ## Where to start
 
-- **[Tutorial: Duna from zero to expert](tutorial/en/README.md)**: 15 chapters with
-  exercises, from the first `print` to a parallel game of life.
+- **[Tutorial: Duna from zero to expert](tutorial/en/README.md)**: 16 chapters with
+  exercises, from the first `print` to a parallel game of life and a 3D game packaged
+  to share.
 - **[The Duna bible](BIBLIA.md)** (in Spanish): the complete reference (the language,
   the library, graphics, GPU, parallelism, memory, tools and how it is built).
 - **[Examples](examples/)**: from `hola.duna` to Bastión, a 3D shooter

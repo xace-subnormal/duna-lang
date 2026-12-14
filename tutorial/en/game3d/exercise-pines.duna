@@ -1,0 +1,248 @@
+// Chapter 16, exercise 2: tall pines, that take more hits.
+use gltf
+use geom
+use three
+use physics
+use collide
+use graphics
+use sandstorm
+use audio
+use wav
+use qoa
+
+const width: int = 480
+const height: int = 270
+
+// The models, by their position in the list
+const grass: int = 0
+const rock: int = 1
+const tree: int = 2
+const stump: int = 3
+const person: int = 4
+const axe: int = 5
+const tall_tree: int = 6
+const files: []string = [
+    "assets/forest/patch-grass-large.glb",
+    "assets/forest/rock-a.glb",
+    "assets/forest/tree.glb",
+    "assets/forest/tree-trunk.glb",
+    "assets/character/character-male-a.glb",
+    "assets/forest/tool-axe.glb",
+    "assets/forest/tree-tall.glb",
+]
+
+// Kenney's models are small (the character is 0.67 m tall): they are made 2.7 times bigger.
+const size: float = 2.7
+const island_size: float = 25.0
+
+const trees: []three.V3 = [
+    three.V3(4.0, 0.0, 6.0), three.V3(-5.0, 0.0, 4.0), three.V3(7.0, 0.0, -3.0), three.V3(-3.0, 0.0, -6.0),
+    three.V3(0.0, 0.0, 10.0), three.V3(-9.0, 0.0, -1.0), three.V3(9.0, 0.0, 5.0), three.V3(3.0, 0.0, -9.0),
+]
+const rocks: []three.V3 = [three.V3(-12.0, 0.0, 0.0), three.V3(8.0, 0.0, -9.0), three.V3(2.0, 0.0, 12.0)]
+
+const start_pos: three.V3 = three.V3(0.0, 1.0, 0.0)
+const radius: float = 0.3      // the woodcutter is a capsule with a radius of 0.3 m
+const body_height: float = 1.8 // and 1.8 m tall
+const speed: float = 4.0       // meters per second
+
+// The sounds, by their position in Sounds
+const chop: int = 0
+const creak: int = 1
+
+type Woodcutter {
+    c: physics.Character
+    facing: float // where it looks: 0 is +z
+    t: float      // seconds since the start: the clock of the animations
+    swing: float  // seconds since a swing started (-1: not swinging)
+}
+
+type Tree {
+    base: three.V3
+    tall: bool // a tall pine: it takes 5 hits instead of 3
+    hits: int
+    falling: float // seconds since it started to fall (-1: standing)
+    toward: float  // where it falls
+}
+
+arena Assets {
+    data R: gltf.Resources = gltf.no_resources
+}
+
+arena Game {
+    data PhysWorld: physics.World = physics.world(three.V3(0.0, -9.8, 0.0))
+    data W: Woodcutter = Woodcutter(physics.character(start_pos), 0.0, 0.0, -1.0)
+    data Trees: []Tree = range(len(trees)) |> map(i => Tree(trees[i], i % 2 == 1, 0, -1.0, 0.0))
+    data Effects: audio.Effects = audio.effects()
+    data Music: qoa.Music = qoa.no_music
+}
+
+// ------------------------------------------------------------------ setup
+
+// An obstacle that does not move: a capsule standing at p.
+fn obstacle(p: three.V3, r: float, h: float) physics.Body = physics.static_body(collide.capsule(r, h, p + three.V3(0.0, h / 2.0, 0.0)))
+
+process setup
+    on     start
+    update PhysWorld
+    write  R, Gpu, Sounds, Music
+= {
+    let models = files |> map(n => {
+        let src = try read_bytes(program_path(n))
+        try gltf.open(n, src, gltf.needs(n, src) |> map(f => (f, try read_bytes(program_path(f)))))
+    })
+    let r = try gltf.resources(models)
+    R = r
+    Gpu = r.gpu
+    let ground = physics.with_level(PhysWorld, gltf.collision_mesh(models[grass], gltf.place(three.V3(0.0, 0.0, 0.0), 0.0, island_size)))
+    let with_trees = fold(trees, ground, (m, p) => physics.add_body(m, obstacle(p, 0.4, 4.0)))
+    PhysWorld = fold(rocks, with_trees, (m, p) => physics.add_body(m, obstacle(p, 0.7, 1.0)))
+    Sounds = ["chop", "creak"] |> map(n => try wav.decode(try read_bytes(program_path("assets/sounds/{n}.wav"))))
+    let m = try qoa.music(1, try read_bytes(program_path("assets/music.qoa")))
+    Music = qoa.music_volume(m with { looping: true, ahead: 1.0 }, 0.4, 0.0)
+}
+
+// ------------------------------------------------------------------ play
+
+fn pressed(keys: []string, k: string) bool = len(keys |> filter(x => x == k)) > 0
+
+fn axis(keys: []string, plus: string, minus: string) float =
+    (if pressed(keys, plus) { 1.0 } else { 0.0 }) - (if pressed(keys, minus) { 1.0 } else { 0.0 })
+
+// Where it wants to go with WASD: w is +z, into the screen.
+fn direction(keys: []string) three.V3 = geom.normalize_or_zero(three.V3(axis(keys, "d", "a"), 0.0, axis(keys, "w", "s")))
+
+fn walk(w: Woodcutter, mundo: physics.World, keys: []string, dt: float) Woodcutter = {
+    let swinging = w.swing >= 0.0
+    let wants = if swinging { three.V3(0.0, 0.0, 0.0) } else { direction(keys) }
+    let v = wants * speed
+    let c = physics.move_character(mundo, w.c with { vel: three.V3(v.x, w.c.vel.y, v.z) }, radius, body_height, dt, 0.8)
+    let facing = if three.length(wants) > 0.0 { atan2(wants.x, wants.z) } else { w.facing }
+    let swing = if swinging and w.swing + dt < 0.6 { w.swing + dt } else { -1.0 }
+    // if it falls off the island, back to the center
+    Woodcutter(if c.pos.y < -10.0 { physics.character(start_pos) } else { c }, facing, w.t + dt, swing)
+}
+
+process play
+    on     changed(Frame)
+    read   Frame, Keys, PhysWorld
+    update W, Trees
+= {
+    let dt = min(Frame.dt, 0.05)
+    W = walk(W, PhysWorld, Keys, dt)
+    Trees = Trees |> map(a => if a.falling >= 0.0 { a with { falling: a.falling + dt } } else { a })
+}
+
+fn ahead(w: Woodcutter) three.V3 = three.V3(sin(w.facing), 0.0, cos(w.facing))
+
+// Whether the axe reaches p: closer than 2 m, and in front of the woodcutter.
+fn reaches(w: Woodcutter, p: three.V3) bool = {
+    let d = three.V3(p.x - w.c.pos.x, 0.0, p.z - w.c.pos.z)
+    three.length(d) < 2.0 and three.dot(geom.normalize_or_zero(d), ahead(w)) > 0.5
+}
+
+// The standing tree that the axe reaches (-1 if there is none).
+fn in_reach(trees: []Tree, w: Woodcutter) int =
+    fold(range(len(trees)), -1, (chosen, i) => if trees[i].falling < 0.0 and reaches(w, trees[i].base) { i } else { chosen })
+
+// One more hit. With the last one, the tree starts to fall away from the woodcutter.
+fn strike(a: Tree, w: Woodcutter) Tree = {
+    let hits = a.hits + 1
+    let d = a.base - w.c.pos
+    let needed = if a.tall { 5 } else { 3 }
+    if hits < needed { a with { hits: hits } } else { a with { hits: hits, falling: 0.0, toward: atan2(d.x, d.z) } }
+}
+
+process controls
+    on     each(Key)
+    read   Key, Playing
+    update W, Trees, Effects
+= {
+    if Key == "esc" { exit() }
+    if Key == "e" and W.swing < 0.0 {
+        W = W with { swing: 0.0 }
+        let i = in_reach(Trees, W)
+        if i >= 0 {
+            let a = strike(Trees[i], W)
+            Trees = Trees with [i: a]
+            let fx = audio.play(audio.tidy(Effects, Playing), chop, 1.0)
+            Effects = if a.falling >= 0.0 { audio.play(fx, creak, 0.8) } else { fx }
+        }
+    }
+}
+
+// ------------------------------------------------------------------ draw
+
+fn camera_of(w: Woodcutter) three.Camera = three.Camera(w.c.pos + three.V3(0.0, 5.0, -8.0), 0.0, -0.45, 1.2)
+
+fn draw_tree(r: gltf.Resources, a: Tree, cam: geom.Mat4) []Draw = {
+    let model = if a.tall { tall_tree } else { tree }
+    if a.falling < 0.0 {
+        gltf.draw_model(r, model, gltf.place(a.base, 0.0, size), cam)
+    } else {
+        // it falls faster and faster, until it lies down (PI / 2) in one second
+        let k = min(a.falling, 1.0)
+        gltf.draw_model(r, model, gltf.lean(a.base, a.toward, k * k * PI / 2.0, size), cam)
+            + gltf.draw_model(r, stump, gltf.place(a.base, 0.0, size), cam)
+    }
+}
+
+fn pose(m: gltf.Model, w: Woodcutter) []geom.Transform =
+    if w.swing >= 0.0 { gltf.animate_once(m, "attack-melee-right", w.swing) }
+    else if three.length(three.V3(w.c.vel.x, 0.0, w.c.vel.z)) > 0.5 { gltf.animate(m, "walk", w.t) }
+    else { gltf.animate(m, "idle", w.t) }
+
+fn draw_woodcutter(r: gltf.Resources, w: Woodcutter, cam: geom.Mat4) []Draw = {
+    let m = gltf.model_of(r, person)
+    let p = pose(m, w)
+    let place = gltf.place(w.c.pos - three.V3(0.0, body_height / 2.0, 0.0), w.facing, size)
+    // the axe goes in the right hand: the node arm-right, moved to the hand and turned
+    let hand = gltf.on_node(m, p, place, "arm-right", gltf.lean(three.V3(0.25, 0.0, -0.06), 0.0, PI / 2.0, 1.5))
+    gltf.draw_model_posed(r, person, p, place, cam) + gltf.draw_model(r, axe, hand, cam)
+}
+
+process draw
+    on    changed(W)
+    read  W, Trees, R
+    write Drawing
+= {
+    let cam = gltf.camera(camera_of(W), float(width) / float(height))
+    let island = gltf.draw_model(R, grass, gltf.place(three.V3(0.0, 0.0, 0.0), 0.0, island_size), cam)
+    let stones = fold(rocks, [], (ds, p) => ds + gltf.draw_model(R, rock, gltf.place(p, 0.0, size), cam))
+    let forest = fold(Trees, [], (ds, a) => ds + draw_tree(R, a, cam))
+    Drawing = Canvas(graphics.rgb(150, 200, 240), island + stones + forest + draw_woodcutter(R, W, cam))
+}
+
+process scoreboard
+    on    start, changed(Trees)
+    read  Trees
+    write Screen
+= {
+    let felled = len(Trees |> filter(a => a.falling >= 0.0))
+    let t = graphics.text("FELLED: {felled} OF {len(Trees)}    WASD: WALK    E: CHOP", 6, 6, 1, graphics.white)
+    Screen = range(width * height) |> map(i => graphics.over_text(t, i % width, i / width, sandstorm.transparent))
+}
+
+// ------------------------------------------------------------------ sound
+
+process sound
+    on     changed(Frame)
+    read   Playing, Effects
+    update Music
+    write  Mixer
+= {
+    Music = qoa.feed(Music, Playing)
+    Mixer = Mix(Effects.voices, [Music.stream])
+}
+
+init {
+    window("The woodcutter", width, height)
+    load Assets
+    load Game
+    start setup
+    start play
+    start controls
+    start draw
+    start scoreboard
+    start sound
+}

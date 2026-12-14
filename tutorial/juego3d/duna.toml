@@ -1,0 +1,6 @@
+[package]
+name = "lenador"
+
+[dist]
+# Los archivos que el juego lee con program_path: van junto al ejecutable.
+files = "recursos"

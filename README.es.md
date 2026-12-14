@@ -36,8 +36,9 @@ init {
 
 ## Por dónde empezar
 
-- **[Tutorial: Duna de cero a experto](tutorial/README.md)**: 15 capítulos con
-  ejercicios, desde el primer `print` hasta un juego de la vida en paralelo.
+- **[Tutorial: Duna de cero a experto](tutorial/README.md)**: 16 capítulos con
+  ejercicios, desde el primer `print` hasta un juego de la vida en paralelo y un juego
+  3D empaquetado para compartir.
 - **[La biblia de Duna](BIBLIA.md)**: la referencia completa (el lenguaje, la
   biblioteca, gráficos, GPU, paralelismo, memoria, herramientas y cómo está hecho).
 - **[Ejemplos](examples/)**: desde `hola.duna` hasta Bastión, un juego de disparos

@@ -1,0 +1,6 @@
+[package]
+name = "woodcutter"
+
+[dist]
+# The files that the game reads with program_path: they go next to the executable.
+files = "assets"

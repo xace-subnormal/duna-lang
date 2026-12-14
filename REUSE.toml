@@ -19,3 +19,11 @@ path = ["**/*.md", "*.md"]
 precedence = "aggregate"
 SPDX-FileCopyrightText = "2026 xace-subnormal y los colaboradores de Duna"
 SPDX-License-Identifier = "CC-BY-4.0"
+
+# Los recursos del juego del capítulo 16 son de otros, con licencia CC0
+# (ver tutorial/juego3d/recursos/CREDITOS.txt).
+[[annotations]]
+path = ["tutorial/juego3d/recursos/**", "tutorial/en/game3d/assets/**"]
+precedence = "override"
+SPDX-FileCopyrightText = ["Kenney (www.kenney.nl)", "nene (opengameart.org)"]
+SPDX-License-Identifier = "CC0-1.0"

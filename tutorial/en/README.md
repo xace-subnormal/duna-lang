@@ -1,8 +1,8 @@
 # Duna: from zero to expert
 
-A tour of Duna in 15 chapters, from the first `print` to a program that runs in
+A tour of Duna in 16 chapters, from the first `print` to a program that runs in
 parallel, saves its state to files and recovers from failures, by way of a window
-with 2D and 3D graphics.
+with 2D and 3D graphics, up to a 3D game packaged to share.
 
 It is meant for people who know the basics of programming (variables, functions,
 conditionals) in any language. You don't need to know anything about memory,
@@ -27,7 +27,8 @@ Every program in the tutorial is checked by `make test`: if the language changes
 and an example stops working, the test suite fails.
 
 Each chapter ends with exercises. Their solutions are in
-[`solutions/`](solutions/), one per file; try them before looking.
+[`solutions/`](solutions/), one per file (those of chapter 16, next to the game, in
+[`game3d/`](game3d/)); try them before looking.
 
 ## Chapters
 
@@ -54,6 +55,7 @@ Each chapter ends with exercises. Their solutions are in
 13. [unsafe and C](13-unsafe.md): the emergency exit
 14. [Graphics](14-graphics.md): a window, keyboard and mouse, 2D and 3D, and the graphics card
 15. [Final project: the game of life](15-final-project.md): everything together
+16. [A 3D game: the woodcutter](16-a-3d-game.md): models, physics, animations, sound and packaging
 
 ## Reference
 

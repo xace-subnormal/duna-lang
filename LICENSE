@@ -11,6 +11,10 @@ Duna usa tres licencias, según la parte:
               tutorial (todos los .md). Los fragmentos de código que aparecen en
               ellos también se pueden usar bajo Apache-2.0.
 
+Los recursos del juego del capítulo 16 del tutorial (tutorial/juego3d/recursos/ y
+tutorial/en/game3d/assets/: modelos, sonidos y música) son de otras personas, con
+licencia CC0-1.0 (dominio público); los créditos están en su CREDITOS.txt.
+
 Los textos completos están en LICENSES/, y REUSE.toml dice la licencia de cada
 archivo (https://reuse.software).
 
@@ -34,6 +38,10 @@ Duna uses three licenses, by part:
   CC-BY-4.0   the prose: README.md, BIBLIA.md, the guides in docs/ and the tutorial chapters
               (every .md file); code snippets in them may also be used under
               Apache-2.0.
+
+The assets of the game in chapter 16 of the tutorial (tutorial/juego3d/recursos/ and
+tutorial/en/game3d/assets/: models, sounds and music) are by other people, under
+CC0-1.0 (public domain); the credits are in their CREDITOS.txt / CREDITS.txt.
 
 Full texts in LICENSES/; REUSE.toml gives the license of each file. Programs you
 write in Duna are yours, under any license you choose.

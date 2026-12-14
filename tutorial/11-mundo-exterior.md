@@ -250,6 +250,7 @@ init {
 | `file_exists(ruta)` | `true` si existe |
 | `list_dir(ruta)` | los nombres de una carpeta, ordenados (`![]string`) |
 | `make_dir(ruta)` | crea la carpeta (y las de arriba que falten) |
+| `program_path(ruta)` | la ruta junto al programa, en vez de en la carpeta actual: para los archivos que acompañan a un programa (capítulo 16) |
 
 Leer puede fallar como cualquier error del capítulo 6: con `else` das un valor
 alternativo. Escribir en una carpeta que no existe hace fallar al proceso, por

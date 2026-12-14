@@ -1,0 +1,144 @@
+// Chapter 16, step 2: a character that walks.
+use gltf
+use geom
+use three
+use physics
+use graphics
+use sandstorm
+
+const width: int = 480
+const height: int = 270
+
+// The models, by their position in the list
+const grass: int = 0
+const rock: int = 1
+const tree: int = 2
+const stump: int = 3
+const person: int = 4
+const axe: int = 5
+const files: []string = [
+    "assets/forest/patch-grass-large.glb",
+    "assets/forest/rock-a.glb",
+    "assets/forest/tree.glb",
+    "assets/forest/tree-trunk.glb",
+    "assets/character/character-male-a.glb",
+    "assets/forest/tool-axe.glb",
+]
+
+// Kenney's models are small (the character is 0.67 m tall): they are made 2.7 times bigger.
+const size: float = 2.7
+const island_size: float = 25.0
+
+const trees: []three.V3 = [
+    three.V3(4.0, 0.0, 6.0), three.V3(-5.0, 0.0, 4.0), three.V3(7.0, 0.0, -3.0), three.V3(-3.0, 0.0, -6.0),
+    three.V3(0.0, 0.0, 10.0), three.V3(-9.0, 0.0, -1.0), three.V3(9.0, 0.0, 5.0), three.V3(3.0, 0.0, -9.0),
+]
+const rocks: []three.V3 = [three.V3(-12.0, 0.0, 0.0), three.V3(8.0, 0.0, -9.0), three.V3(2.0, 0.0, 12.0)]
+
+const start_pos: three.V3 = three.V3(0.0, 1.0, 0.0)
+const radius: float = 0.3      // the woodcutter is a capsule with a radius of 0.3 m
+const body_height: float = 1.8 // and 1.8 m tall
+const speed: float = 4.0       // meters per second
+
+type Woodcutter {
+    c: physics.Character
+    facing: float // where it looks: 0 is +z
+    t: float      // seconds since the start: the clock of the animations
+}
+
+arena Assets {
+    data R: gltf.Resources = gltf.no_resources
+}
+
+arena Game {
+    data PhysWorld: physics.World = physics.world(three.V3(0.0, -9.8, 0.0))
+    data W: Woodcutter = Woodcutter(physics.character(start_pos), 0.0, 0.0)
+}
+
+// ------------------------------------------------------------------ setup
+
+process setup
+    on     start
+    update PhysWorld
+    write  R, Gpu
+= {
+    let models = files |> map(n => {
+        let src = try read_bytes(program_path(n))
+        try gltf.open(n, src, gltf.needs(n, src) |> map(f => (f, try read_bytes(program_path(f)))))
+    })
+    let r = try gltf.resources(models)
+    R = r
+    Gpu = r.gpu
+    PhysWorld = physics.with_level(PhysWorld, gltf.collision_mesh(models[grass], gltf.place(three.V3(0.0, 0.0, 0.0), 0.0, island_size)))
+}
+
+// ------------------------------------------------------------------ play
+
+fn pressed(keys: []string, k: string) bool = len(keys |> filter(x => x == k)) > 0
+
+fn axis(keys: []string, plus: string, minus: string) float =
+    (if pressed(keys, plus) { 1.0 } else { 0.0 }) - (if pressed(keys, minus) { 1.0 } else { 0.0 })
+
+// Where it wants to go with WASD: w is +z, into the screen.
+fn direction(keys: []string) three.V3 = geom.normalize_or_zero(three.V3(axis(keys, "d", "a"), 0.0, axis(keys, "w", "s")))
+
+fn walk(w: Woodcutter, mundo: physics.World, keys: []string, dt: float) Woodcutter = {
+    let wants = direction(keys)
+    let v = wants * speed
+    let c = physics.move_character(mundo, w.c with { vel: three.V3(v.x, w.c.vel.y, v.z) }, radius, body_height, dt, 0.8)
+    let facing = if three.length(wants) > 0.0 { atan2(wants.x, wants.z) } else { w.facing }
+    // if it falls off the island, back to the center
+    Woodcutter(if c.pos.y < -10.0 { physics.character(start_pos) } else { c }, facing, w.t + dt)
+}
+
+process play
+    on     changed(Frame)
+    read   Frame, Keys, PhysWorld
+    update W
+= {
+    W = walk(W, PhysWorld, Keys, min(Frame.dt, 0.05))
+}
+
+process quit
+    on   each(Key)
+    read Key
+= {
+    if Key == "esc" { exit() }
+}
+
+// ------------------------------------------------------------------ draw
+
+fn camera_of(w: Woodcutter) three.Camera = three.Camera(w.c.pos + three.V3(0.0, 5.0, -8.0), 0.0, -0.45, 1.2)
+
+fn pose(m: gltf.Model, w: Woodcutter) []geom.Transform =
+    if three.length(three.V3(w.c.vel.x, 0.0, w.c.vel.z)) > 0.5 { gltf.animate(m, "walk", w.t) }
+    else { gltf.animate(m, "idle", w.t) }
+
+fn draw_woodcutter(r: gltf.Resources, w: Woodcutter, cam: geom.Mat4) []Draw = {
+    let m = gltf.model_of(r, person)
+    let p = pose(m, w)
+    let place = gltf.place(w.c.pos - three.V3(0.0, body_height / 2.0, 0.0), w.facing, size)
+    gltf.draw_model_posed(r, person, p, place, cam)
+}
+
+process draw
+    on    changed(W)
+    read  W, R
+    write Drawing
+= {
+    let cam = gltf.camera(camera_of(W), float(width) / float(height))
+    let island = gltf.draw_model(R, grass, gltf.place(three.V3(0.0, 0.0, 0.0), 0.0, island_size), cam)
+    let stones = fold(rocks, [], (ds, p) => ds + gltf.draw_model(R, rock, gltf.place(p, 0.0, size), cam))
+    let forest = fold(trees, [], (ds, p) => ds + gltf.draw_model(R, tree, gltf.place(p, 0.0, size), cam))
+    Drawing = Canvas(graphics.rgb(150, 200, 240), island + stones + forest + draw_woodcutter(R, W, cam))
+}
+
+init {
+    window("The woodcutter", width, height)
+    load Assets
+    load Game
+    start setup
+    start play
+    start quit
+    start draw
+}

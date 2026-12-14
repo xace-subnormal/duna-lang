@@ -1,0 +1,144 @@
+// Capítulo 16, paso 2: un personaje que camina.
+use gltf
+use geom
+use three
+use physics
+use graphics
+use sandstorm
+
+const ancho: int = 480
+const alto: int = 270
+
+// Los modelos, por su posición en la lista
+const pasto: int = 0
+const roca: int = 1
+const arbol: int = 2
+const tocon: int = 3
+const persona: int = 4
+const hacha: int = 5
+const archivos: []string = [
+    "recursos/bosque/patch-grass-large.glb",
+    "recursos/bosque/rock-a.glb",
+    "recursos/bosque/tree.glb",
+    "recursos/bosque/tree-trunk.glb",
+    "recursos/personaje/character-male-a.glb",
+    "recursos/bosque/tool-axe.glb",
+]
+
+// Los modelos de Kenney son chicos (el personaje mide 0,67 m): se agrandan 2,7 veces.
+const tamaño: float = 2.7
+const tamaño_isla: float = 25.0
+
+const arboles: []three.V3 = [
+    three.V3(4.0, 0.0, 6.0), three.V3(-5.0, 0.0, 4.0), three.V3(7.0, 0.0, -3.0), three.V3(-3.0, 0.0, -6.0),
+    three.V3(0.0, 0.0, 10.0), three.V3(-9.0, 0.0, -1.0), three.V3(9.0, 0.0, 5.0), three.V3(3.0, 0.0, -9.0),
+]
+const rocas: []three.V3 = [three.V3(-12.0, 0.0, 0.0), three.V3(8.0, 0.0, -9.0), three.V3(2.0, 0.0, 12.0)]
+
+const inicio: three.V3 = three.V3(0.0, 1.0, 0.0)
+const radio: float = 0.3     // el leñador es una cápsula de 0,3 m de radio
+const altura: float = 1.8    // y 1,8 m de alto
+const velocidad: float = 4.0 // metros por segundo
+
+type Leñador {
+    c: physics.Character
+    mira: float // hacia dónde mira: 0 es +z
+    t: float    // segundos desde que empezó: el reloj de las animaciones
+}
+
+arena Recursos {
+    data R: gltf.Resources = gltf.no_resources
+}
+
+arena Juego {
+    data Mundo: physics.World = physics.world(three.V3(0.0, -9.8, 0.0))
+    data J: Leñador = Leñador(physics.character(inicio), 0.0, 0.0)
+}
+
+// ------------------------------------------------------------------ cargar
+
+process cargar
+    on     start
+    update Mundo
+    write  R, Gpu
+= {
+    let modelos = archivos |> map(n => {
+        let src = try read_bytes(program_path(n))
+        try gltf.open(n, src, gltf.needs(n, src) |> map(f => (f, try read_bytes(program_path(f)))))
+    })
+    let r = try gltf.resources(modelos)
+    R = r
+    Gpu = r.gpu
+    Mundo = physics.with_level(Mundo, gltf.collision_mesh(modelos[pasto], gltf.place(three.V3(0.0, 0.0, 0.0), 0.0, tamaño_isla)))
+}
+
+// ------------------------------------------------------------------ jugar
+
+fn apretada(teclas: []string, k: string) bool = len(teclas |> filter(x => x == k)) > 0
+
+fn eje(teclas: []string, mas: string, menos: string) float =
+    (if apretada(teclas, mas) { 1.0 } else { 0.0 }) - (if apretada(teclas, menos) { 1.0 } else { 0.0 })
+
+// Hacia dónde quiere ir con WASD: w es +z, hacia el fondo de la pantalla.
+fn direccion(teclas: []string) three.V3 = geom.normalize_or_zero(three.V3(eje(teclas, "d", "a"), 0.0, eje(teclas, "w", "s")))
+
+fn caminar(j: Leñador, mundo: physics.World, teclas: []string, dt: float) Leñador = {
+    let quiere = direccion(teclas)
+    let v = quiere * velocidad
+    let c = physics.move_character(mundo, j.c with { vel: three.V3(v.x, j.c.vel.y, v.z) }, radio, altura, dt, 0.8)
+    let mira = if three.length(quiere) > 0.0 { atan2(quiere.x, quiere.z) } else { j.mira }
+    // si se cae de la isla, vuelve al centro
+    Leñador(if c.pos.y < -10.0 { physics.character(inicio) } else { c }, mira, j.t + dt)
+}
+
+process jugar
+    on     changed(Frame)
+    read   Frame, Keys, Mundo
+    update J
+= {
+    J = caminar(J, Mundo, Keys, min(Frame.dt, 0.05))
+}
+
+process salir
+    on   each(Key)
+    read Key
+= {
+    if Key == "esc" { exit() }
+}
+
+// ------------------------------------------------------------------ dibujar
+
+fn camara(j: Leñador) three.Camera = three.Camera(j.c.pos + three.V3(0.0, 5.0, -8.0), 0.0, -0.45, 1.2)
+
+fn pose(m: gltf.Model, j: Leñador) []geom.Transform =
+    if three.length(three.V3(j.c.vel.x, 0.0, j.c.vel.z)) > 0.5 { gltf.animate(m, "walk", j.t) }
+    else { gltf.animate(m, "idle", j.t) }
+
+fn dibujar_leñador(r: gltf.Resources, j: Leñador, cam: geom.Mat4) []Draw = {
+    let m = gltf.model_of(r, persona)
+    let p = pose(m, j)
+    let lugar = gltf.place(j.c.pos - three.V3(0.0, altura / 2.0, 0.0), j.mira, tamaño)
+    gltf.draw_model_posed(r, persona, p, lugar, cam)
+}
+
+process dibujar
+    on    changed(J)
+    read  J, R
+    write Drawing
+= {
+    let cam = gltf.camera(camara(J), float(ancho) / float(alto))
+    let isla = gltf.draw_model(R, pasto, gltf.place(three.V3(0.0, 0.0, 0.0), 0.0, tamaño_isla), cam)
+    let piedras = fold(rocas, [], (ds, p) => ds + gltf.draw_model(R, roca, gltf.place(p, 0.0, tamaño), cam))
+    let bosque = fold(arboles, [], (ds, p) => ds + gltf.draw_model(R, arbol, gltf.place(p, 0.0, tamaño), cam))
+    Drawing = Canvas(graphics.rgb(150, 200, 240), isla + piedras + bosque + dibujar_leñador(R, J, cam))
+}
+
+init {
+    window("El leñador", ancho, alto)
+    load Recursos
+    load Juego
+    start cargar
+    start jugar
+    start salir
+    start dibujar
+}

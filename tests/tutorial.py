@@ -9,8 +9,8 @@
 - ```duna-error    un programa que no compila; su primera línea es
                    "// espera: <texto>" y el error debe contener ese texto.
 - ```duna-fragmento un trozo de un programa de tutorial/proyecto/,
-                   tutorial/ejemplos/ o examples/sandstorm/: debe aparecer tal
-                   cual en uno de ellos.
+                   tutorial/ejemplos/, tutorial/juego3d/ o examples/sandstorm/:
+                   debe aparecer tal cual en uno de ellos.
 
 Una línea "// args: ..." en un bloque duna da los argumentos del programa. Un
 bloque con tests (test "...") y sin init se corre con dunac test; los tiempos del
@@ -18,8 +18,8 @@ informe se comparan como "(0 ms)".
 Cada programa corre en una carpeta temporal propia, así que puede escribir archivos.
 
 El tutorial en inglés (tutorial/en/) usa los mismos bloques con nombres en inglés:
-```input, ```output, ```duna-fragment (de tutorial/en/project/, tutorial/en/examples/
-o examples/sandstorm/) y "// expect: <texto>"; sus mensajes, en inglés.
+```input, ```output, ```duna-fragment (de tutorial/en/project/, tutorial/en/examples/,
+tutorial/en/game3d/ o examples/sandstorm/) y "// expect: <texto>"; sus mensajes, en inglés.
 
 Uso: tests/tutorial.py ./build/dunac
 """
@@ -62,9 +62,9 @@ def correr(args, entrada="", cwd=None, idioma="es"):
 # Los nombres de los bloques en cada idioma.
 NOMBRES = {
     "es": {"entrada": "entrada", "salida": "salida", "fragmento": "duna-fragmento", "espera": "espera",
-           "fuentes": ("proyecto", "ejemplos")},
+           "fuentes": ("proyecto", "ejemplos", "juego3d")},
     "en": {"entrada": "input", "salida": "output", "fragmento": "duna-fragment", "espera": "expect",
-           "fuentes": ("project", "examples")},
+           "fuentes": ("project", "examples", "game3d")},
 }
 
 

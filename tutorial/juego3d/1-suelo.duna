@@ -1,0 +1,85 @@
+// Capítulo 16, paso 1: la isla, las rocas y los árboles.
+use gltf
+use three
+use graphics
+use sandstorm
+
+const ancho: int = 480
+const alto: int = 270
+
+// Los modelos, por su posición en la lista
+const pasto: int = 0
+const roca: int = 1
+const arbol: int = 2
+const tocon: int = 3
+const persona: int = 4
+const hacha: int = 5
+const archivos: []string = [
+    "recursos/bosque/patch-grass-large.glb",
+    "recursos/bosque/rock-a.glb",
+    "recursos/bosque/tree.glb",
+    "recursos/bosque/tree-trunk.glb",
+    "recursos/personaje/character-male-a.glb",
+    "recursos/bosque/tool-axe.glb",
+]
+
+// Los modelos de Kenney son chicos (el personaje mide 0,67 m): se agrandan 2,7 veces.
+const tamaño: float = 2.7
+const tamaño_isla: float = 25.0
+
+const arboles: []three.V3 = [
+    three.V3(4.0, 0.0, 6.0), three.V3(-5.0, 0.0, 4.0), three.V3(7.0, 0.0, -3.0), three.V3(-3.0, 0.0, -6.0),
+    three.V3(0.0, 0.0, 10.0), three.V3(-9.0, 0.0, -1.0), three.V3(9.0, 0.0, 5.0), three.V3(3.0, 0.0, -9.0),
+]
+const rocas: []three.V3 = [three.V3(-12.0, 0.0, 0.0), three.V3(8.0, 0.0, -9.0), three.V3(2.0, 0.0, 12.0)]
+
+arena Recursos {
+    data R: gltf.Resources = gltf.no_resources
+}
+
+// La cámara: en (0, 12, -22), mirando hacia +z y un poco hacia abajo.
+const vista: three.Camera = three.Camera(three.V3(0.0, 12.0, -22.0), 0.0, -0.45, 1.2)
+
+// ------------------------------------------------------------------ cargar
+
+process cargar
+    on    start
+    write R, Gpu
+= {
+    let modelos = archivos |> map(n => {
+        let src = try read_bytes(program_path(n))
+        try gltf.open(n, src, gltf.needs(n, src) |> map(f => (f, try read_bytes(program_path(f)))))
+    })
+    let r = try gltf.resources(modelos)
+    R = r
+    Gpu = r.gpu
+}
+
+process salir
+    on   each(Key)
+    read Key
+= {
+    if Key == "esc" { exit() }
+}
+
+// ------------------------------------------------------------------ dibujar
+
+process dibujar
+    on    changed(R)
+    read  R
+    write Drawing
+= {
+    let cam = gltf.camera(vista, float(ancho) / float(alto))
+    let isla = gltf.draw_model(R, pasto, gltf.place(three.V3(0.0, 0.0, 0.0), 0.0, tamaño_isla), cam)
+    let piedras = fold(rocas, [], (ds, p) => ds + gltf.draw_model(R, roca, gltf.place(p, 0.0, tamaño), cam))
+    let bosque = fold(arboles, [], (ds, p) => ds + gltf.draw_model(R, arbol, gltf.place(p, 0.0, tamaño), cam))
+    Drawing = Canvas(graphics.rgb(150, 200, 240), isla + piedras + bosque)
+}
+
+init {
+    window("El leñador", ancho, alto)
+    load Recursos
+    start cargar
+    start salir
+    start dibujar
+}
