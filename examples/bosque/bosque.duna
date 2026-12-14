@@ -1,7 +1,6 @@
 // El bosque: un juego de ejemplo del motor 3D de Duna.
 //
-//   dunac run examples/bosque/bosque.duna      (desde la raíz del repositorio;
-//                                               necesita SDL3 y OpenGL 3.3)
+//   dunac run examples/bosque/bosque.duna      (necesita SDL3 y OpenGL 3.3)
 //
 // Un leñador camina por un bosque de lomas y tala árboles. Muestra las bibliotecas
 // del motor juntas:
@@ -39,7 +38,6 @@ use "sonidos.duna"
 
 const ancho: int = 480
 const alto: int = 270
-const carpeta: string = "examples/bosque/"
 
 const radio: float = 0.3        // el leñador, para la física: una cápsula
 const altura: float = 1.8
@@ -101,12 +99,12 @@ process cargar
     Mundo = fold(lugares, base, (w, p) => physics.add_body(w, physics.static_body(collide.capsule(terreno.radio_tronco + 0.05, 2.0 * terreno.alto_tronco, p))))
     Arboles = lugares |> map(p => Arbol(p, 0, EnPie, 0.0, 0.0))
     Sounds = sonidos.todos()
-    let (modelo, e1) = match gltf.decode(read_bytes(carpeta + "personaje.glb") else [], []) { ok(m) => (m, ""), error(e) => (Lenador, "personaje.glb: {e} ") }
-    let (musica, e2) = match qoa.music(2, read_bytes(carpeta + "musica.qoa") else []) { ok(m) => (m, ""), error(e) => (Musica, "musica.qoa: {e}") }
+    let (modelo, e1) = match gltf.decode(read_bytes(program_path("personaje.glb")) else [], []) { ok(m) => (m, ""), error(e) => (Lenador, "personaje.glb: {e} ") }
+    let (musica, e2) = match qoa.music(2, read_bytes(program_path("musica.qoa")) else []) { ok(m) => (m, ""), error(e) => (Musica, "musica.qoa: {e}") }
     Lenador = modelo
     Musica = qoa.music_volume(musica with { looping: true, ahead: 1.0 }, 0.45, 0.0)
     Problema = e1 + e2
-    if e1 + e2 != "" { print("no pude cargar {e1}{e2} (¿se corrió desde la raíz del repositorio?)") }
+    if e1 + e2 != "" { print("no pude cargar {e1}{e2}") }
     let blanco = Texture(1, 1, [graphics.white], false)
     Gpu = GpuResources(
         [terreno.malla(), terreno.tocon(), terreno.arbol()] + modelo.meshes,

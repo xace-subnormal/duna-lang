@@ -786,6 +786,18 @@ static int realMain(int argc, char** argv) {
         plan(P);
         return 0;
     }
+    // program_path(): con run y jit, los archivos del programa están junto al .duna (un
+    // ejecutable armado con build los busca junto a sí mismo).
+    if (cmd == "run" || cmd == "jit") {
+        std::string abs = sys::fullPath(file);
+        size_t sl = sys::lastSlash(abs);
+        std::string dir = sl == std::string::npos ? "." : abs.substr(0, sl);
+#ifdef _WIN32
+        _putenv_s("DUNA_PROGRAM_DIR", dir.c_str());
+#else
+        setenv("DUNA_PROGRAM_DIR", dir.c_str(), 1);
+#endif
+    }
     if (vivoMode) {
         if (cmd != "run") return usage();
         std::vector<std::string> opciones = libs;

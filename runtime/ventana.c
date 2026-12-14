@@ -134,6 +134,8 @@ typedef struct {
     F(void *, SDL_CreateAudioStream, (const EspecAudio *, const EspecAudio *))             \
     F(bool, SDL_BindAudioStream, (uint32_t, void *))                                       \
     F(bool, SDL_PutAudioStreamData, (void *, const void *, int))                           \
+    F(int, SDL_GetAudioStreamData, (void *, void *, int))                                  \
+    F(uint64_t, SDL_GetTicksNS, (void))                                                    \
     F(int, SDL_GetAudioStreamQueued, (void *))                                             \
     F(bool, SDL_ClearAudioStream, (void *))                                                \
     F(bool, SDL_LoadWAV, (const char *, EspecAudio *, uint8_t **, uint32_t *))             \
@@ -161,6 +163,10 @@ FUNCIONES(DECLARAR)
 
 static void *lib, *ventana, *render, *textura, *contexto_gl;
 static uint32_t dispositivo;  // el de sonido (0: cerrado)
+// Sin dispositivo (no hay tarjeta de sonido, o SDL no tiene un driver que sirva) el
+// programa sigue sin sonido: se avisa una vez y el mezclador avanza con el reloj.
+static bool mudo;
+static uint64_t mudo_desde;  // el reloj (ns) hasta donde ya avanzó el mezclador mudo
 
 #ifdef __ANDROID__
 // El ejecutor de Android oculta su consola mientras hay una ventana (ver
@@ -299,6 +305,7 @@ void vt_cerrar(void) {
     SDL_Quit();  // destruye la ventana, el renderizador y la textura (y el sonido)
     ventana = render = textura = contexto_gl = NULL;
     dispositivo = 0;
+    mudo = false;
     olvidar_mandos();
     mezclador = NULL;
     if (habia) avisar_ventana(0);
@@ -647,19 +654,17 @@ static const EspecAudio ESPEC = {SDL_AUDIO_F32, 1, VT_HZ_SONIDO};
 static bool mezclador_suena(void);
 
 static bool abrir_audio(void) {
-    if (dispositivo) return true;
+    if (dispositivo || mudo) return true;
     if (!lib && !cargar()) return false;
     SDL_SetHint("SDL_NO_SIGNAL_HANDLERS", "1");
-    if (!SDL_InitSubSystem(SDL_INIT_AUDIO)) {
-        snprintf(error, sizeof error, M("no se pudo iniciar el sonido: %s"), SDL_GetError());
-        return false;
-    }
-    // El de salida por omisión, en estéreo (los canales mono se copian a los dos lados).
     static const EspecAudio DOS = {SDL_AUDIO_F32, 2, VT_HZ_SONIDO};
-    dispositivo = SDL_OpenAudioDevice(0xFFFFFFFFu, &DOS);
+    // El de salida por omisión, en estéreo (los canales mono se copian a los dos lados).
+    if (SDL_InitSubSystem(SDL_INIT_AUDIO)) dispositivo = SDL_OpenAudioDevice(0xFFFFFFFFu, &DOS);
     if (!dispositivo) {
-        snprintf(error, sizeof error, M("no se pudo abrir el dispositivo de sonido: %s"), SDL_GetError());
-        return false;
+        fprintf(stderr, M("aviso: no hay dispositivo de sonido (%s); el programa sigue sin sonido\n"), SDL_GetError());
+        mudo = true;
+        mudo_desde = SDL_GetTicksNS();
+        return true;
     }
     for (int i = 0; i < CANALES; i++) {
         canales[i] = SDL_CreateAudioStream(&ESPEC, &ESPEC);
@@ -675,7 +680,7 @@ static bool abrir_audio(void) {
 
 bool vt_sonar(const float *muestras, int64_t n) {
     if (!abrir_audio()) return false;
-    if (n <= 0) return true;
+    if (n <= 0 || mudo) return true;
     if (n > (int64_t)1 << 28) {
         snprintf(error, sizeof error, "%s", M("el sonido es demasiado largo"));
         return false;
@@ -702,6 +707,7 @@ void vt_callar(void) {
 }
 
 double vt_sonando(void) {
+    if (mudo) return mezclador_suena() ? 0.05 : 0;
     if (!dispositivo) return 0;
     int mas = 0;
     for (int i = 0; i < CANALES; i++) {
@@ -857,12 +863,32 @@ static bool abrir_mezclador(void) {
     if (!abrir_audio()) return false;
     mezclador = SDL_CreateAudioStream(&ESTEREO, &ESTEREO);
     if (!mezclador || !SDL_SetAudioStreamGetCallback(mezclador, mezclar, NULL) ||
-        !SDL_BindAudioStream(dispositivo, mezclador)) {
+        (!mudo && !SDL_BindAudioStream(dispositivo, mezclador))) {
         snprintf(error, sizeof error, M("no se pudo preparar el sonido: %s"), SDL_GetError());
         mezclador = NULL;
         return false;
     }
     return true;
+}
+
+// Sin dispositivo, pide al mezclador lo que habría sonado desde la última vez y lo
+// descarta: así las voces terminan y los flujos se consumen a su ritmo.
+static void avanzar_mudo(void) {
+    if (!mudo || !mezclador) return;
+    static float basura[2 * 4096];
+    SDL_LockAudioStream(mezclador);  // el lock de SDL admite tomarlo de nuevo (lo toma mezclar)
+    uint64_t ahora = SDL_GetTicksNS();
+    int64_t cuadros = (int64_t)((double)(ahora - mudo_desde) * VT_HZ_SONIDO / 1e9);
+    if (cuadros > 0) {
+        mudo_desde += (uint64_t)((double)cuadros * 1e9 / VT_HZ_SONIDO);
+        if (cuadros > VT_HZ_SONIDO) cuadros = VT_HZ_SONIDO;  // tras una pausa larga no se pone al día
+        while (cuadros > 0) {
+            int n = cuadros < 4096 ? (int)cuadros : 4096;
+            SDL_GetAudioStreamData(mezclador, basura, n * 8);
+            cuadros -= n;
+        }
+    }
+    SDL_UnlockAudioStream(mezclador);
 }
 
 static uint64_t hash_muestras(const float *m, int64_t n, int canales) {
@@ -958,6 +984,7 @@ bool vt_mezcla(const VtVoz *vs, int64_t nv, const VtFlujo *fs, int64_t nf) {
         if (fs[i].n && !canales_ok(fs[i].canales, fs[i].n, fs[i].hz, M("el flujo"), i)) return false;
     if (nv == 0 && nf == 0 && nvoces == 0 && nflujos == 0) return true;
     if (!abrir_mezclador()) return false;
+    avanzar_mudo();
     // Las partes nuevas se copian antes de tomar el lock.
     float **copias = calloc((size_t)(nf ? nf : 1), sizeof *copias);
     if (!copias) goto sin_memoria;
@@ -1049,6 +1076,7 @@ sin_memoria:
 
 int64_t vt_mezcla_estado(VtSonando *out, int64_t max) {
     if (!mezclador) return 0;
+    avanzar_mudo();
     int64_t n = 0;
     SDL_LockAudioStream(mezclador);
     for (int64_t i = 0; i < nvoces && n < max; i++) {
@@ -1073,6 +1101,7 @@ int64_t vt_mezcla_estado(VtSonando *out, int64_t max) {
 // Si el mezclador tiene algo que suena (para que el programa no termine).
 static bool mezclador_suena(void) {
     if (!mezclador) return false;
+    avanzar_mudo();
     bool si = false;
     SDL_LockAudioStream(mezclador);
     for (int64_t i = 0; i < nvoces && !si; i++)

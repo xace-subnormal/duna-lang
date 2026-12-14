@@ -1,4 +1,4 @@
-// Compone la música de fondo del bosque y la guarda en examples/bosque/musica.qoa:
+// Compone la música de fondo del bosque y la guarda en musica.qoa, a su lado:
 //
 //   dunac run examples/bosque/componer.duna
 //
@@ -74,7 +74,7 @@ process componer
     let crudo = range(n) |> map(i => muestra(float(i) / float(hz)))
     let pico = fold(crudo, 0.0, (m, x) => max(m, abs(x)))
     let muestras = crudo |> map(x => f32(x * 0.8 / pico))
-    let ruta = "examples/bosque/musica.qoa"
+    let ruta = program_path("musica.qoa")
     let bytes = qoa.encode(AudioClip(muestras, 1, hz))
     write_bytes(ruta, bytes)
     print("{ruta}: {len(bytes)} bytes, {duracion} s")

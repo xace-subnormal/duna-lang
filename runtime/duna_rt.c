@@ -49,6 +49,9 @@
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
+#ifdef __APPLE__
+#include <mach-o/dyld.h>
+#endif
 
 #include "idioma.h"
 #include "sandstorm.h"
@@ -3912,6 +3915,8 @@ static char **windows_setup(int *argc) {
 }
 #endif
 
+static void buscar_programa_dir(void);
+
 int main(int argc, char **argv) {
     en_espanol();  // el idioma de los mensajes se decide antes de crear los hilos
 #ifdef _WIN32
@@ -3967,6 +3972,7 @@ int main(int argc, char **argv) {
     nthreads = (int)(cores < (long)n ? cores : (long)n);
 
     loaded_mask |= 1ull << duna_sys_arena;  // la arena Sistema siempre está cargada
+    buscar_programa_dir();  // antes de set_env: DUNA_PROGRAM_DIR no es del programa
     set_arguments(argc, argv);
     set_env();
     vivo_iniciar();
@@ -4289,6 +4295,75 @@ static void change_case(DunaStr *o, const char *p, int64_t n, bool up) {
     o->len = n;
 }
 void duna_str_upper(DunaStr *o, const char *p, int64_t n) { change_case(o, p, n, true); }
+
+// program_path(nombre): el archivo junto al programa. Con dunac run o jit, la carpeta
+// del .duna (dunac la pasa en DUNA_PROGRAM_DIR); si no, la del ejecutable. Una ruta
+// absoluta queda igual.
+static char *programa_dir;
+
+static void buscar_programa_dir(void) {
+    const char *d = getenv("DUNA_PROGRAM_DIR");
+    if (d && *d) {
+        programa_dir = strdup(d);
+#ifdef _WIN32
+        _putenv_s("DUNA_PROGRAM_DIR", "");  // los programas que lance no la heredan
+#else
+        unsetenv("DUNA_PROGRAM_DIR");
+#endif
+        return;
+    }
+#ifdef _WIN32
+    wchar_t w[32768];
+    DWORD n = GetModuleFileNameW(NULL, w, 32768);
+    if (n > 0 && n < 32768) {
+        int len = WideCharToMultiByte(CP_UTF8, 0, w, (int)n, NULL, 0, NULL, NULL);
+        programa_dir = calloc((size_t)len + 1, 1);
+        if (programa_dir) WideCharToMultiByte(CP_UTF8, 0, w, (int)n, programa_dir, len, NULL, NULL);
+    }
+#elif defined(__APPLE__)
+    char buf[4096];
+    uint32_t tam = sizeof buf;
+    if (_NSGetExecutablePath(buf, &tam) == 0) programa_dir = realpath(buf, NULL);
+#else
+    programa_dir = realpath("/proc/self/exe", NULL);
+#endif
+    if (!programa_dir) return;
+    char *b = strrchr(programa_dir, '/');
+#ifdef _WIN32
+    char *b2 = strrchr(programa_dir, '\\');
+    if (!b || (b2 && b2 > b)) b = b2;
+#endif
+    if (b) *b = 0;
+    else programa_dir[0] = 0;
+}
+
+static bool ruta_absoluta(const char *p, int64_t n) {
+    if (n > 0 && p[0] == '/') return true;
+#ifdef _WIN32
+    if (n > 0 && p[0] == '\\') return true;
+    if (n > 1 && p[1] == ':') return true;
+#endif
+    return false;
+}
+
+void duna_str_program_path(DunaStr *o, const char *p, int64_t n) {
+    if (ruta_absoluta(p, n) || !programa_dir || !*programa_dir) {
+        char *d = scratch_bytes(n);
+        memcpy(d, p, (size_t)n);
+        o->p = d;
+        o->len = n;
+        return;
+    }
+    int64_t dn = (int64_t)strlen(programa_dir), tn = dn + (n > 0 ? 1 + n : 0);
+    char *d = scratch_bytes(tn);
+    memcpy(d, programa_dir, (size_t)dn);
+    if (n > 0) {
+        d[dn] = '/';
+        memcpy(d + dn + 1, p, (size_t)n);
+    }
+    o->p = d;
+    o->len = tn;
+}
 void duna_str_lower(DunaStr *o, const char *p, int64_t n) { change_case(o, p, n, false); }
 
 void duna_str_replace(DunaStr *o, const char *p, int64_t n, const char *a, int64_t an, const char *b, int64_t bn) {

@@ -10,7 +10,7 @@ syn keyword dunaType      int float bool string i32 u8 f32 i64 f64 soa
 syn keyword dunaTrigger   changed each when tick after
 syn match   dunaKeyword   "^test\ze \""
 syn keyword dunaBuiltin   print exit len abs sqrt min max range zip map filter sum count fold error str
-syn keyword dunaBuiltin   contains starts_with ends_with split join trim upper lower replace find keys values remove
+syn keyword dunaBuiltin   contains starts_with ends_with split join trim upper lower replace find keys values remove program_path
 syn keyword dunaBuiltin   listen send broadcast ptr as_slice is_null
 syn keyword dunaBuiltin   sin cos tan atan2 floor window capture_mouse
 syn keyword dunaBuiltin   read_file read_bytes write_file write_bytes append_file file_exists list_dir make_dir play_sound stop_sounds load_sound rumble listen_public connect disconnect
