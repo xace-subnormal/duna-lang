@@ -20,3 +20,5 @@ jobs:
         run: make -j4 test LLVM_CONFIG=llvm-config-21
       - name: make hilos
         run: make hilos LLVM_CONFIG=llvm-config-21
+      - name: make sanitize
+        run: make sanitize LLVM_CONFIG=llvm-config-21

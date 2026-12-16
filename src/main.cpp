@@ -26,6 +26,7 @@
 #include <llvm/Target/TargetMachine.h>
 #include <llvm/Target/TargetOptions.h>
 #include <llvm/TargetParser/Host.h>
+#include <llvm/Transforms/Instrumentation/AddressSanitizer.h>
 #include <llvm/Transforms/Instrumentation/ThreadSanitizer.h>
 
 // LLVM 21 recibe llvm::Triple donde LLVM 20 recibía texto.
@@ -118,6 +119,7 @@ static int usage() {
                 "  -l<lib>        enlaza una biblioteca de C (para extern fn)\n"
                 "  -- args...     (run) argumentos para el programa: dato Args\n"
                 "  --tsan         instrumenta con ThreadSanitizer para buscar carreras de datos\n"
+                "  --asan         instrumenta con AddressSanitizer para buscar errores de memoria\n"
                 "  --experimental (mlir) emite también lo experimental del dialecto (ver BIBLIA.md);\n"
                 "                 esas fn llevan el atributo duna.experimental\n"
                 "  --live         (run, experimental) recarga en caliente: al guardar un archivo,\n"
@@ -161,6 +163,7 @@ static int usage() {
                 "  -l<lib>        links a C library (for extern fn)\n"
                 "  -- args...     (run) arguments for the program: data Args\n"
                 "  --tsan         instruments with ThreadSanitizer to look for data races\n"
+                "  --asan         instruments with AddressSanitizer to look for memory errors\n"
                 "  --experimental (mlir) also emits the experimental parts of the dialect (see\n"
                 "                 BIBLIA.md); those fns carry the duna.experimental attribute\n"
                 "  --live         (run, experimental) hot reload: when a file is saved, it\n"
@@ -196,10 +199,11 @@ static std::string targetTriple;
 }
 
 // Parsea el IR, lo verifica, lo optimiza y (si objPath no es vacío) emite el objeto.
-// Con tsan, el código se instrumenta con ThreadSanitizer para detectar carreras de datos.
+// Con tsan, el código se instrumenta con ThreadSanitizer para detectar carreras de datos;
+// con asan, con AddressSanitizer para detectar accesos fuera de la memoria reservada.
 static bool native = false;  // -march=native: el procesador de esta máquina, con todas sus extensiones
 
-static std::string backend(const std::string& ir, int optLevel, const std::string& objPath, bool tsan = false) {
+static std::string backend(const std::string& ir, int optLevel, const std::string& objPath, bool tsan = false, bool asan = false) {
     llvm::InitializeNativeTarget();
     llvm::InitializeNativeTargetAsmPrinter();
     llvm::InitializeNativeTargetAsmParser();
@@ -236,11 +240,11 @@ static std::string backend(const std::string& ir, int optLevel, const std::strin
     mod->setTargetTriple(TRIPLE_ARG(triple));
     mod->setDataLayout(TM->createDataLayout());
 
-    if (tsan)
+    if (tsan || asan)
         for (llvm::Function& F : *mod)
-            if (!F.isDeclaration()) F.addFnAttr(llvm::Attribute::SanitizeThread);
+            if (!F.isDeclaration()) F.addFnAttr(tsan ? llvm::Attribute::SanitizeThread : llvm::Attribute::SanitizeAddress);
 
-    if (optLevel > 0 || tsan) {
+    if (optLevel > 0 || tsan || asan) {
         llvm::LoopAnalysisManager LAM;
         llvm::FunctionAnalysisManager FAM;
         llvm::CGSCCAnalysisManager CGAM;
@@ -253,6 +257,7 @@ static std::string backend(const std::string& ir, int optLevel, const std::strin
         PB.crossRegisterProxies(LAM, FAM, CGAM, MAM);
         llvm::ModulePassManager MPM;
         if (optLevel > 0) MPM = PB.buildPerModuleDefaultPipeline(llvm::OptimizationLevel::O2);
+        if (asan) MPM.addPass(llvm::AddressSanitizerPass(llvm::AddressSanitizerOptions{}));
         if (tsan) {
             MPM.addPass(llvm::ModuleThreadSanitizerPass());
             MPM.addPass(llvm::createModuleToFunctionPassAdaptor(llvm::ThreadSanitizerPass()));
@@ -508,7 +513,7 @@ static std::string libParaEnlazar(const std::string& l, const llvm::Triple& tt) 
     return l;
 }
 
-static int linkExe(const std::string& obj, const std::string& out, const std::vector<std::string>& libs, bool tsan) {
+static int linkExe(const std::string& obj, const std::string& out, const std::vector<std::string>& libs, bool tsan, bool asan = false) {
     std::string rt = rtPath();
     llvm::Triple tt(targetTriple.empty() ? llvm::sys::getDefaultTargetTriple() : targetTriple);
     bool windows = tt.isOSWindows();
@@ -531,6 +536,7 @@ static int linkExe(const std::string& obj, const std::string& out, const std::ve
         for (const char* f : {"-static", "-Wl,--stack,8388608", "-lws2_32", "-lwinmm"}) link.push_back(f);
     }
     if (tsan) link.push_back("-fsanitize=thread");
+    if (asan) link.push_back("-fsanitize=address,undefined");
     int rc = runCmd(link);
     remove(obj.c_str());
     if (rc != 0) {
@@ -741,7 +747,7 @@ static int realMain(int argc, char** argv) {
     std::string cmd = argv[1], file, out;
     std::vector<std::string> libs, progArgs;
     int opt = 2;
-    bool showOpt = false, tsan = false, write = false, debug = false, vivoMode = false, json = false, experimental = false;
+    bool showOpt = false, tsan = false, asan = false, write = false, debug = false, vivoMode = false, json = false, experimental = false;
     for (int i = 2; i < argc; i++) {
         std::string a = argv[i];
         if (a == "--") {  // lo que sigue son los argumentos del programa (run)
@@ -755,6 +761,7 @@ static int realMain(int argc, char** argv) {
         else if (a == "-g") debug = true;
         else if (a == "-march=native") native = true;
         else if (a == "--tsan") tsan = true;
+        else if (a == "--asan") asan = true;
         else if (a == "--live") vivoMode = true;
         else if (a == "--json" && cmd == "check") json = true;
         else if (a == "--experimental" && cmd == "mlir") experimental = true;
@@ -844,7 +851,7 @@ static int realMain(int argc, char** argv) {
     }
 
     if (cmd == "jit") {
-        if (tsan || !targetTriple.empty()) return usage();
+        if (tsan || asan || !targetTriple.empty()) return usage();
         for (auto& l : libsDePaquetes) libs.push_back(l);
         return runJit(backend(ir, opt, ""), file, progArgs, opt, libs);
     }
@@ -852,13 +859,14 @@ static int realMain(int argc, char** argv) {
     bool windows = targetWindows();
     dist::Plan plan;
     if (cmd == "dist") {
-        if (tsan || native) return usage();  // el ejecutable es para otras máquinas
+        if (tsan || asan || native) return usage();  // el ejecutable es para otras máquinas
         if (!dist::prepare(file, out, windows, plan)) return 1;
         out = plan.out + "/" + plan.name + (windows ? ".exe" : "");
     }
 
     std::string obj = tempPath(".o");
-    backend(ir, opt, obj, tsan);
+    if (tsan && asan) return usage();
+    backend(ir, opt, obj, tsan, asan);
 
     bool run = cmd == "run";
     const char* exe = windows ? ".exe" : "";
@@ -871,7 +879,7 @@ static int realMain(int argc, char** argv) {
             out = dot == std::string::npos ? base + (windows ? ".exe" : ".out") : base.substr(0, dot) + exe;
         }
     }
-    if (linkExe(obj, out, libs, tsan) != 0) return 1;
+    if (linkExe(obj, out, libs, tsan, asan) != 0) return 1;
     if (cmd == "dist") {
         // SDL3 va si el programa abre una ventana, suena o lee mandos.
         bool sdl = false;

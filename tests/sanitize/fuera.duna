@@ -1,0 +1,7 @@
+// Control de tests/sanitize.sh: con 5 argumentos lee xs[5] sin comprobar el rango
+// (unsafe). AddressSanitizer debe verlo aunque la memoria sea de un bloque de la arena.
+fn leer(xs: []int, i: int) int = unsafe { xs[i] }
+init {
+    let xs = range(5) |> map(x => x * 2)
+    print(leer(xs, len(Args)))
+}

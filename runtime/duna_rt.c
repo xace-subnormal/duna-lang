@@ -199,6 +199,7 @@ static int64_t *nruns, *nskipped;     // activaciones y when falsos, desde el ú
 static _Thread_local Buf *tl_out;     // NULL: escribir directo a stdout
 
 static void buf_add(Buf *b, const char *s, size_t n) {
+    if (n == 0) return;  // con b->p todavía NULL, memcpy(NULL, s, 0) es indefinido
     if (b->len + n > b->cap) {
         size_t c = b->cap ? b->cap * 2 : 256;
         while (c < b->len + n) c *= 2;
@@ -311,6 +312,18 @@ typedef struct Chunk {
 
 #define NO_LAST ((size_t)-1)
 
+// Con AddressSanitizer (tests/sanitize.sh), la parte libre de cada bloque queda
+// envenenada: leer o escribir después de la última reserva, o en el relleno hasta
+// múltiplo de 16, se detecta aunque la memoria sea del mismo malloc.
+#if defined(__SANITIZE_ADDRESS__)
+#include <sanitizer/asan_interface.h>
+#define VIVO(p, n) ASAN_UNPOISON_MEMORY_REGION((p), (n))
+#define MUERTO(p, n) ASAN_POISON_MEMORY_REGION((p), (n))
+#else
+#define VIVO(p, n) ((void)(p), (void)(n))
+#define MUERTO(p, n) ((void)(p), (void)(n))
+#endif
+
 #define HDR ((sizeof(Chunk) + 15) & ~(size_t)15)
 #define MAX_ARENAS 64
 
@@ -319,7 +332,7 @@ static pthread_mutex_t arena_mu[MAX_ARENAS];
 static _Thread_local Chunk *scratch;
 static uint64_t loaded_mask = 1;  // la arena 0 (temporal) siempre está cargada
 
-static void *bump(Chunk **head, size_t n) {
+static void *bump(Chunk **head, size_t n, size_t exacto) {
     Chunk *c = *head;
     if (!c || c->used + n > c->cap) {
         size_t cap = c ? c->cap * 2 : 64 * 1024;
@@ -329,9 +342,11 @@ static void *bump(Chunk **head, size_t n) {
         nc->next = c;
         nc->cap = cap;
         nc->used = 0;
+        MUERTO((unsigned char *)nc + HDR, cap);
         *head = c = nc;
     }
     void *p = (unsigned char *)c + HDR + c->used;
+    VIVO(p, exacto);
     c->last_off = c->used;
     c->last_len = n;
     c->used += n;
@@ -341,12 +356,12 @@ static void *bump(Chunk **head, size_t n) {
 void *duna_alloc(int64_t a, int64_t bytes) {
     size_t n = ((size_t)(bytes > 0 ? bytes : 0) + 15) & ~(size_t)15;
     if (a == 0) {
-        void *p = bump(&scratch, n);
+        void *p = bump(&scratch, n, (size_t)(bytes > 0 ? bytes : 0));
         scratch->last_len = (size_t)(bytes > 0 ? bytes : 0);
         return p;
     }
     mu_lock(&arena_mu[a]);
-    void *p = bump(&arena_head[a], n);
+    void *p = bump(&arena_head[a], n, (size_t)(bytes > 0 ? bytes : 0));
     mu_unlock(&arena_mu[a]);
     return p;
 }
@@ -371,6 +386,7 @@ static void chunks_reset(Chunk *c) {
     c->next = NULL;
     c->used = 0;
     c->last_off = NO_LAST;
+    MUERTO((unsigned char *)c + HDR, c->cap);
 }
 
 // Los bloques de una arena que se descargó o se volvió a cargar dentro de un proceso
@@ -493,14 +509,17 @@ void duna_scratch_keep(const Marca *m, const Guardar *g, int64_t k) {
         head->next = m->c;
         head->used = 0;
         head->last_off = NO_LAST;
+        MUERTO((unsigned char *)head + HDR, head->cap);
         if (en_cabeza >= 0) {  // se queda al principio del bloque, y puede seguir creciendo
             size_t n = (size_t)(g[en_cabeza].v->len * g[en_cabeza].esz);
+            VIVO((unsigned char *)head + HDR, n);
             head->used = round16((int64_t)n);
             head->last_off = 0;
             head->last_len = n;
         }
     }
     if (m->c) {
+        if (m->c->used > piso) MUERTO(base + piso, m->c->used - piso);
         m->c->used = piso;
         if (cruza >= 0 && piso == round16((size_t)((const unsigned char *)g[cruza].v->p - base) +
                                           (size_t)(g[cruza].v->len * g[cruza].esz))) {
@@ -583,6 +602,7 @@ static bool scratch_extend(const void *p, int64_t have, int64_t extra) {
     if (c->last_off + nw > c->cap) return false;
     c->used = c->last_off + nw;
     c->last_len = (size_t)(have + extra);
+    VIVO((unsigned char *)c + HDR + c->last_off, c->last_len);
     return true;
 }
 
@@ -592,6 +612,7 @@ static bool grow_in_place(int64_t a, void *p, size_t old, size_t nw) {
     if (!c || (unsigned char *)p + old != (unsigned char *)c + HDR + c->used) return false;
     if (c->used - old + nw > c->cap) return false;
     c->used = c->used - old + nw;
+    VIVO(p, nw);
     return true;
 }
 
@@ -607,7 +628,7 @@ static void grow_buf(void **buf, int64_t *cap, int64_t arena, int64_t n, int64_t
     // Con el mutex de la arena: otros procesos pueden estar reservando en ella.
     mu_lock(&arena_mu[arena]);
     bool inplace = *buf && grow_in_place(arena, *buf, round16(*cap * esz), round16(nc * esz));
-    if (!inplace) *buf = bump(&arena_head[arena], round16(nc * esz));
+    if (!inplace) *buf = bump(&arena_head[arena], round16(nc * esz), round16(nc * esz));
     note_reserved(arena);
     mu_unlock(&arena_mu[arena]);
     *cap = nc;

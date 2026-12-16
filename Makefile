@@ -100,6 +100,11 @@ test: all
 hilos: all
 	./tests/hilos.sh
 
+# Busca errores de memoria y comportamiento indefinido con AddressSanitizer y
+# UndefinedBehaviorSanitizer (también en el entorno glibc).
+sanitize: all
+	./tests/sanitize.sh
+
 # Dialecto MLIR duna y su herramienta duna-opt (necesita MLIR y mlir-tblgen).
 MLIR_TBLGEN ?= $(shell $(LLVM_CONFIG) --bindir)/mlir-tblgen
 MLIR_INC := mlir/DunaDialect.h.inc mlir/DunaDialect.cpp.inc mlir/DunaTypes.h.inc mlir/DunaTypes.cpp.inc mlir/DunaOps.h.inc mlir/DunaOps.cpp.inc
@@ -144,4 +149,4 @@ clean:
 windows: all
 	./tests/windows.sh
 
-.PHONY: all test hilos windows mlir install uninstall clean FORCE
+.PHONY: all test hilos sanitize windows mlir install uninstall clean FORCE
