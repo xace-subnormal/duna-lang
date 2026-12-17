@@ -15,7 +15,7 @@ formatos, sistema, red, herramientas y paquetes. La primera versión de este doc
 | Sistema | **bueno** | archivos, carpetas, `Now`, `Env`, `exec` (en Windows todavía no), `after` |
 | Red | **bueno** | TCP por líneas, binario y de flujo, servidor y cliente HTTP, TLS como cliente. El servidor no habla HTTPS |
 | Gráficos, GPU, sonido | **bueno** | ventanas, 2D, 3D, sandstorm, mezclador, mandos; un motor 3D como paquete y un juego completo en el tutorial |
-| Gestor de paquetes | **bueno, sin paquetes publicados** | `dunac pkg` al estilo de Go (versión mínima, lock, vendor). Los paquetes del proyecto (`http`, `engine`, `redis`, `websocket`, `sqlite`, `png_c`) están en `packages/`, y se usan con `[replace]` |
+| Gestor de paquetes | **bueno** | `dunac pkg` al estilo de Go (versión mínima, lock, vendor). Los paquetes del proyecto (`http`, `engine`, `redis`, `websocket`, `sqlite`, `png_c`) están en `packages/`, y publicados en repositorios propios (`duna-http`...) |
 | Estabilidad | **falta** | no está escrito qué se promete no romper; las versiones 0.x rompen programas, y lo dicen sus notas |
 
 ## Qué va dónde
@@ -48,7 +48,6 @@ copiar código de otro lado:
 
 **Para que otros lo usen**
 
-- Publicar los paquetes en repositorios propios, para usarlos sin `[replace]`.
 - `dunac doc`: la documentación de un módulo a partir de sus comentarios. La de la
   biblioteca se escribe a mano en la BIBLIA.
 - `dunac new <plantilla>`: un proyecto con `duna.toml`, una prueba y un README.

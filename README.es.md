@@ -46,7 +46,7 @@ init {
   (`examples/forest`): un leñador con esqueleto que camina con física y tala árboles,
   con sonido 3D y música, hecho con el paquete del motor 3D (`packages/engine`).
 - **[Paquetes](packages/)**: ayudas para HTTP, el motor 3D, Redis, WebSocket y SQLite,
-  que se usan con `dunac pkg` (todavía no están publicados: ver la
+  que se agregan con `dunac pkg add github.com/xace-subnormal/duna-http` (ver la
   [biblia](BIBLIA.md#paquetes-del-repositorio)).
 - [docs/diseno.md](docs/diseno.md): el documento de diseño original. [docs/playtest.md](docs/playtest.md):
   la guía para probar Duna y contar qué falló.

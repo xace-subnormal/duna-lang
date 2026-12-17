@@ -47,7 +47,7 @@ init {
   trees, with 3D sound and streamed music, made with the 3D engine
   package (`packages/engine`).
 - **[Packages](packages/)**: HTTP helpers, the 3D engine, Redis, WebSocket and SQLite,
-  used with `dunac pkg` (they are not published yet: see the
+  added with `dunac pkg add github.com/xace-subnormal/duna-http` (see the
   [bible](BIBLIA.md#paquetes-del-repositorio)).
 - [docs/diseno.md](docs/diseno.md): the original design document. [docs/playtest.md](docs/playtest.md):
   the guide for trying Duna out and reporting what broke (both in Spanish).

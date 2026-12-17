@@ -1029,7 +1029,8 @@ por este módulo. El paquete [png_c](#png_c) hace lo mismo con la zlib de C.
 ## Paquetes del repositorio
 
 Lo que no es de uso general no está en la biblioteca estándar: son paquetes normales,
-que vienen en el repositorio, en `packages/`.
+que se agregan con `dunac pkg add github.com/xace-subnormal/duna-http` (o el que sea).
+Se desarrollan en este repositorio, en `packages/`.
 
 | Paquete | Qué trae |
 |---|---|
@@ -1041,8 +1042,9 @@ que vienen en el repositorio, en `packages/`.
 | `duna-png-c` | un ejemplo de paquete con C: PNG con la zlib de C. Ver [png_c](#png_c) |
 
 Los dos últimos usan una biblioteca de C con `extern fn`, y su `duna.toml` la declara
-con `libs`, así que quien los usa no pasa `-l`; los demás son Duna puro. Desde una
-copia del repositorio se usan con `[replace]`:
+con `libs`, así que quien los usa no pasa `-l`; los demás son Duna puro. Para usar
+la copia de este repositorio en vez de la publicada, como hacen los ejemplos, está
+`[replace]`:
 
 ```toml
 [deps]

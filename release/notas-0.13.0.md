@@ -4,14 +4,14 @@ Esta versión trae **un motor 3D escrito en Duna**, paquetes para Redis, WebSock
 
 Esta versión rompe algunas cosas. Al actualizar, revisa:
 
-- **`http` ya no está en la biblioteca:** es un paquete, en `packages/http`. `use http` pasa a `use "github.com/xace-subnormal/duna-http"`, con el paquete en tu `duna.toml` (ver «Paquetes» en la BIBLIA). `http_listen`, `respond`, `http_get` y las demás funciones incluidas no cambian.
+- **`http` ya no está en la biblioteca:** es un paquete, `duna-http`. `use http` pasa a `use "github.com/xace-subnormal/duna-http"`, después de `dunac pkg add github.com/xace-subnormal/duna-http` (ver «Paquetes» en la BIBLIA). `http_listen`, `respond`, `http_get` y las demás funciones incluidas no cambian.
 - **`else` y la tubería:** `a else b |> f` ahora es `(a else b) |> f`. Antes la tubería se aplicaba solo a `b`; para eso, escribe `a else (b |> f)`.
 - **Los errores de la biblioteca están en inglés**, también cuando `dunac` habla español. Importa si comparas su texto.
 - **Nombres nuevos:** la carpeta `editores/` es `editors/`, `examples/servicio_web` es `examples/web_service`, `android/ejecutor` es `android/runner`; las variables para firmar los APK son `DUNA_SIGN_KEY` y `DUNA_SIGN_PASSWORD`. `make hilos` y `--filtro` siguen andando, y ahora también se llaman `make threads` y `--filter`.
 
 ### Juegos
 
-- **Motor 3D** (`packages/engine`): modelos glTF con esqueleto y animaciones, colisiones, cuerpos rígidos, un personaje que camina, WAV, música QOA y sonido en 3D.
+- **Motor 3D** (el paquete `duna-engine`): modelos glTF con esqueleto y animaciones, colisiones, cuerpos rígidos, un personaje que camina, WAV, música QOA y sonido en 3D.
 - **En el runtime:** mandos (`Pads`, `rumble`) y un mezclador de sonido que se maneja con datos (`Sounds`, `Mixer`, `Playing`). Sin dispositivo de sonido, el programa avisa y sigue.
 - **Capítulo 16 del tutorial:** un juego 3D paso a paso, en español e inglés, y `examples/forest`.
 - **`dunac gltf`** revisa un modelo y **`dunac qoa`** convierte un WAV.
@@ -19,7 +19,7 @@ Esta versión rompe algunas cosas. Al actualizar, revisa:
 ### Biblioteca y paquetes
 
 - Módulos nuevos: **`regex`** (en tiempo lineal), **`zlib`** y **`png`**, en Duna puro; SHA-1 en `hash`.
-- Paquetes nuevos, en `packages/`: **`redis`**, **`websocket`** (cliente y servidor) y **`sqlite`**. Todavía no tienen repositorio propio: se usan con `[replace]`, desde una copia del repositorio.
+- Paquetes nuevos: **`duna-redis`**, **`duna-websocket`** (cliente y servidor) y **`duna-sqlite`**, además de `duna-engine`, `duna-http` y `duna-png-c` (un ejemplo de paquete con C). Se agregan con `dunac pkg add github.com/xace-subnormal/duna-redis`.
 - Conexiones de flujo: `listen_stream` y `connect_stream`, para protocolos con su propio formato.
 - `dunac pkg` no mezcla versiones mayores sin avisar.
 

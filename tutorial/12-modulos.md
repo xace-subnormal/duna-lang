@@ -354,15 +354,19 @@ proyecto, en **Paquetes…**.
 ### Paquetes que usan C: sqlite
 
 Un paquete puede llamar a una biblioteca de C (capítulo 13) y declararla en su
-`duna.toml`, con `libs = "sqlite3"`: quien lo usa no tiene que hacer nada más. El
-repositorio de Duna trae uno así en `packages/sqlite`, para guardar datos en una
-base SQLite. Desde una copia del repositorio se usa con `[replace]`, que apunta a
-la carpeta en vez de descargar:
+`duna.toml`, con `libs = "sqlite3"`: quien lo usa no tiene que hacer nada más. Uno
+así es `duna-sqlite`, para guardar datos en una base SQLite (hace falta tener
+instalada la biblioteca, con sus archivos de desarrollo):
 
 ```text
-[deps]
-"github.com/xace-subnormal/duna-sqlite" = "v0.1.0"
+dunac pkg add github.com/xace-subnormal/duna-sqlite
+```
 
+Los ejemplos del repositorio de Duna usan la copia de `packages/`, con `[replace]`,
+que apunta a una carpeta en vez de descargar. Sirve también para probar un cambio en
+un paquete antes de publicarlo:
+
+```text
 [replace]
 "github.com/xace-subnormal/duna-sqlite" = "../duna/packages/sqlite"
 ```

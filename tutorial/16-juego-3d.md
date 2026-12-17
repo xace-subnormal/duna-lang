@@ -42,7 +42,8 @@ la copia que viene en el repositorio:
 "github.com/xace-subnormal/duna-engine" = "../../packages/engine"
 ```
 
-En un juego tuyo, en otra carpeta, cambia la ruta de `[replace]` por la de tu copia.
+En un juego tuyo, en otra carpeta, no hace falta `[replace]`: basta con
+`dunac pkg add github.com/xace-subnormal/duna-engine`, que lo descarga.
 
 ## Probar sin jugar
 

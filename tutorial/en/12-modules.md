@@ -354,15 +354,19 @@ the Android IDE, packages are added from the project's â‹¯ menu, in **Packagesâ€
 ### Packages that use C: sqlite
 
 A package can call a C library (chapter 13) and declare it in its `duna.toml`,
-with `libs = "sqlite3"`: whoever uses it has nothing else to do. The Duna
-repository ships one like that in `packages/sqlite`, to keep data in an SQLite
-database. From a copy of the repository you use it with `[replace]`, which points
-to the folder instead of downloading:
+with `libs = "sqlite3"`: whoever uses it has nothing else to do. One like
+that is `duna-sqlite`, to keep data in an SQLite database (the library has to be
+installed, with its development files):
 
 ```text
-[deps]
-"github.com/xace-subnormal/duna-sqlite" = "v0.1.0"
+dunac pkg add github.com/xace-subnormal/duna-sqlite
+```
 
+The examples in the Duna repository use the copy in `packages/`, with `[replace]`,
+which points to a folder instead of downloading. It is also handy to try a change to a
+package before publishing it:
+
+```text
 [replace]
 "github.com/xace-subnormal/duna-sqlite" = "../duna/packages/sqlite"
 ```

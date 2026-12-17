@@ -42,8 +42,8 @@ the engine `duna-engine`. The `duna.toml` in this folder already asks for it, an
 "github.com/xace-subnormal/duna-engine" = "../../../packages/engine"
 ```
 
-In a game of your own, in another folder, change the path in `[replace]` to the one of
-your copy.
+In a game of your own, in another folder, you do not need `[replace]`:
+`dunac pkg add github.com/xace-subnormal/duna-engine` downloads it.
 
 ## Testing without playing
 
