@@ -1,0 +1,73 @@
+// Cada dato se transforma varias veces en el mismo proceso, leyéndose a sí mismo, y se
+// compara con la misma cuenta hecha con valores en una fn.
+type P { a: int, b: float }
+
+fn rev(xs: []int) []int = range(len(xs)) |> map(i => xs[len(xs) - 1 - i])
+fn mas(xs: []int) []int = xs |> map(x => x * 3 + 1)
+fn pares(xs: []int) []int = xs |> filter(x => x % 2 == 0)
+fn vecinos(xs: []int) []int = zip(xs, xs[1:]) |> map((a, b) => b - a)
+fn textos(ss: []string) []string = range(len(ss)) |> map(i => ss[len(ss) - 1 - i] + "!")
+
+arena A {
+    data N: int = 5000
+    data X: []int = []
+    data Q: soa []P = []
+    data S: []string = []
+    data D: [int: int] = [:]
+    data Ok: []bool = []
+}
+
+process p
+    on     start
+    read   N
+    update X, Q, S, D
+    write  Ok
+= {
+    let base = range(N) |> map(i => i * 7 % 1001)
+    X = base
+    X = range(len(X)) |> map(i => X[len(X) - 1 - i])
+    let v1 = X
+    X = X |> map(x => x * 3 + 1)
+    X = range(len(X)) |> map(i => X[len(X) - 1 - i])
+    let v2 = X
+    X = X |> filter(x => x % 2 == 0)
+    X = zip(X, X[1:]) |> map((a, b) => b - a)
+    let v3 = X
+    X = X[3:] + X[:3]
+    X = X + X
+    let e1 = rev(base)
+    let e2 = rev(mas(e1))
+    let e3 = vecinos(pares(e2))
+    let e4 = (e3[3:] + e3[:3]) + (e3[3:] + e3[:3])
+
+    let ps = base |> map(x => P(x, float(x) / 2.0))
+    Q = ps
+    Q = range(len(Q)) |> map(i => Q[len(Q) - 1 - i])
+    Q = range(len(Q)) |> map(i => P(Q[len(Q) - 1 - i].a + 1, Q[i].b))
+    let q = Q |> map(x => x.a) |> sum
+    let qe = range(len(ps)) |> map(i => P(ps[i].a + 1, ps[len(ps) - 1 - i].b))
+    let iguales = range(len(qe)) |> map(i => if Q[i] == qe[i] { 0 } else { 1 }) |> sum
+
+    S = base[:50] |> map(x => str(x))
+    let s0 = S
+    S = range(len(S)) |> map(i => S[len(S) - 1 - i] + "!")
+    S = range(len(S)) |> map(i => S[len(S) - 1 - i] + "!")
+
+    D = base |> fold(D, (m, x) => m with [x: (m[x] else 0) + 1])
+    let d1 = D
+    D = keys(D) |> fold(D, (m, k) => m with [k: (D[k] else 0) + (m[k] else 0)])
+    let dd = keys(d1) |> map(k => if (D[k] else 0) == 2 * (d1[k] else 0) { 0 } else { 1 }) |> sum
+
+    Ok = [v1 == e1, v2 == e2, v3 == e3, X == e4, iguales == 0, q == (qe |> map(x => x.a) |> sum), S == textos(textos(s0)), dd == 0]
+}
+
+process ver
+    on   changed(Ok)
+    read Ok, X
+= if len(Ok) > 0 { print(Ok, len(X)) }
+
+init {
+    load A
+    start p
+    start ver
+}
