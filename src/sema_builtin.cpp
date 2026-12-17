@@ -19,6 +19,7 @@ Type Sema::builtin(Expr* e, const Type* want) {
     };
 
     if (n == "print") {
+        e->efecto = true;
         effects(l, "print");
         for (auto& a : A) {
             Type t = ex(a.get());
@@ -96,6 +97,7 @@ Type Sema::builtin(Expr* e, const Type* want) {
         {"connect_stream", {{STR, INT}, INT.orError()}},
     };
     if (auto io = IO_BUILTINS.find(n); io != IO_BUILTINS.end()) {
+        e->efecto = true;
         effects(l, n);
         IoSig sig = io->second;
         if (sig.dict >= 0) sig.args[sig.dict] = mapOf(STR, STR);
@@ -143,6 +145,7 @@ Type Sema::builtin(Expr* e, const Type* want) {
         return bad ? ERR : sig.ret;
     }
     if (n == "listen" || n == "send" || n == "broadcast") {
+        e->efecto = true;
         effects(l, n);
         std::vector<TK> want = n == "listen" ? std::vector<TK>{TK::Int}
                                : n == "send" ? std::vector<TK>{TK::Int, TK::Str}
@@ -157,6 +160,7 @@ Type Sema::builtin(Expr* e, const Type* want) {
         return VOID;
     }
     if (n == "exit") {
+        e->efecto = true;
         effects(l, "exit");
         if (!arity(0, 1)) return ERR;
         if (A.size() == 1) {
@@ -273,6 +277,7 @@ Type Sema::builtin(Expr* e, const Type* want) {
         return FLOAT;
     }
     if (n == "window") {
+        e->efecto = true;
         effects(l, "window");
         if (!arity(3, 3)) return ERR;
         Type t = ex(A[0].get());
@@ -286,6 +291,7 @@ Type Sema::builtin(Expr* e, const Type* want) {
         return VOID;
     }
     if (n == "capture_mouse") {
+        e->efecto = true;
         effects(l, "capture_mouse");
         if (!arity(1, 1)) return ERR;
         Type t = ex(A[0].get());

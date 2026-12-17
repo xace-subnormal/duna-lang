@@ -179,6 +179,9 @@ done
 n=$($DUNAC ir tests/programas/paralelo_extern.duna 2>&1 | grep -c 'call void @duna_parallel_for')
 if [ "$n" = 1 ]; then pass; else bad "paralelo_extern: repartos en el IR" "$n"; fi
 
+# Las que tienen un efecto (print, window, capture_mouse...), tampoco.
+if n=$($DUNAC ir tests/ir/efectos.duna 2>&1) && ! printf '%s' "$n" | grep -q 'call void @duna_parallel_for'; then pass; else bad "tests/ir/efectos.duna se reparte" "$(printf '%s' "$n" | grep -E 'error|call void @duna_parallel_for' | head -3)"; fi
+
 # Con recursión mutua, los dos procesos llegan a C: los dos corren solos.
 n=$($DUNAC plan tests/programas/unsafe_mutua.duna 2>&1 | grep -c 'which uses unsafe')
 if [ "$n" = 2 ]; then pass; else bad "plan unsafe_mutua: procesos que corren solos" "$n"; fi

@@ -50,6 +50,7 @@ struct Expr {
     bool tail = false;                  // llamada en posición de cola (codegen)
     bool inlineTail = false;            // llamada de cola de una fn que recibe funciones a sí misma: un salto
     bool callParam = false;             // f(x) donde f es un parámetro función
+    bool efecto = false;                // una función incluida con efectos (print, send...): la marca sema
     std::vector<Pattern> pats;          // match: un patrón por caso; a[0] es el valor y a[i+1] el caso i
     bool matchErr = false;              // match sobre un !T: los casos son ok(v) y error(e)
     // Resolución

@@ -1,0 +1,29 @@
+// Una tubería cuya lambda tiene un efecto no se reparte entre hilos: corre en orden, en
+// el hilo del proceso (run.sh mira el IR; no se ejecuta, porque abriría una ventana).
+arena A {
+    data X: int = 0
+}
+
+process p
+    on    start
+    write X
+= {
+    let a = range(100_000) |> map(i => {
+        capture_mouse(false)
+        i
+    }) |> sum
+    let b = range(100_000) |> map(i => {
+        window("a", 10, 10)
+        i
+    }) |> sum
+    let c = range(100_000) |> map(i => {
+        print(i)
+        i
+    }) |> sum
+    X = a + b + c
+}
+
+init {
+    load A
+    start p
+}

@@ -142,16 +142,8 @@ bool CG::parSafe(Expr* e, const BindMap& binds) {
         std::set<const FnDecl*> visto;
         if (b.f->k == EK::Lambda ? !parSafe(b.f->a[0].get(), b.binds) : !b.f->fn || !fnParSafe(b.f->fn, visto)) return false;
     }
-    if (e->k == EK::Call && !e->fn && !e->st) {
-        static const std::set<std::string> bad = {
-            "print",      "exit",        "error",       "listen",     "send",          "broadcast",
-            "read_file",  "read_bytes",  "write_file",  "write_bytes", "append_file",  "file_exists",
-            "list_dir",   "make_dir",    "play_sound",  "stop_sounds", "load_sound", "rumble", "listen_public", "connect", "connect_tls", "disconnect",
-            "exec",       "remove_file", "rename",      "file_info",   "http_listen", "http_listen_public",
-            "respond",    "http_get",    "http_post",   "http_request", "listen_binary", "listen_binary_public",
-            "connect_binary", "send_bytes", "broadcast_bytes", "listen_stream", "listen_stream_public", "connect_stream"};
-        if (bad.count(e->s)) return false;
-    }
+    // Los efectos van en orden y en el hilo del proceso. error corta el cálculo, como try.
+    if (e->efecto || (e->k == EK::Call && !e->fn && !e->st && e->s == "error")) return false;
     if (e->k == EK::Unary && e->s == "try") return false;
     for (auto& a : e->a)
         if (!parSafe(a.get(), binds)) return false;
