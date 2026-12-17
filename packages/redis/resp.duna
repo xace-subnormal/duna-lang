@@ -1,4 +1,4 @@
-// Biblioteca estándar de Duna: el protocolo RESP de Redis, sin red.  Uso: use resp
+// El protocolo RESP de Redis, sin red.  Uso: use "github.com/xace-subnormal/duna-redis/resp"
 // command arma los bytes de un comando y parse lee las respuestas completas de un trozo
 // de bytes (lo que sobra al final queda para cuando llegue el resto). Entiende RESP2 y
 // los tipos de RESP3. El cliente, con la conexión y los eventos, es el módulo redis.

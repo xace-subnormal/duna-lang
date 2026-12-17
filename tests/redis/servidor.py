@@ -1,4 +1,4 @@
-# Un servidor Redis falso para tests/redis_cliente.duna (no hace falta redis-server):
+# Un servidor Redis falso para tests/redis/cliente.duna (no hace falta redis-server):
 # entiende RESP y unos pocos comandos, y manda cada tanda de respuestas en trozos de
 # tamaño al azar (con semilla fija), así el cliente tiene que juntar respuestas
 # partidas y separar varias que llegan juntas. La tanda que trae QUIT se contesta

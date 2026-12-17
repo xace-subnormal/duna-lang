@@ -1,9 +1,9 @@
-// lib/redis contra tests/redis_servidor.py (un Redis falso que parte las respuestas en
+// packages/redis contra tests/redis/servidor.py (un Redis falso que parte las respuestas en
 // trozos al azar). Cada paso manda varios comandos juntos (en tubería) y espera sus
 // respuestas, que llegan como eventos en redis.Reply, una por oleada.
 // Argumento: el puerto.
-use redis
-use resp
+use "github.com/xace-subnormal/duna-redis"
+use "github.com/xace-subnormal/duna-redis/resp"
 
 const grande = 100000
 

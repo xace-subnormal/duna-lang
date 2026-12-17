@@ -1,4 +1,4 @@
-// Biblioteca estándar de Duna: cliente de Redis (protocolo RESP).  Uso: use redis
+// Cliente de Redis (protocolo RESP), en Duna puro.  Uso: use "github.com/xace-subnormal/duna-redis"
 //
 // Las respuestas llegan como eventos: cada una se publica en el dato redis.Reply, una
 // por oleada y en el orden en que llegaron, así que se leen con on each(redis.Reply).
@@ -34,7 +34,7 @@
 // Lo que no necesita la red (armar comandos, leer respuestas, los tipos de los
 // valores) está en el módulo resp, que se puede usar aparte: un módulo con procesos,
 // como este, obliga a cargar su arena (ver docs/friccion.md, 9).
-use resp
+use "resp.duna"
 
 // Una respuesta con su número: la primera que llegó por la conexión es la 1
 type Response { n: int, value: resp.Value }

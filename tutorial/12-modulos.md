@@ -78,13 +78,17 @@ distinguir mayúsculas, el patrón empieza con `(?i)`: `(?i)hola` encuentra `Hol
 
 ### Redis: respuestas como eventos
 
-`use redis` habla con un servidor Redis. Los comandos se mandan con `send_bytes` por
+Redis y WebSocket no están en la biblioteca: son paquetes del repositorio de Duna, en
+`packages/`. Cómo se agregan a un proyecto está más abajo, en
+[Paquetes](#paquetes-módulos-de-otros).
+
+El paquete `duna-redis` habla con un servidor Redis. Los comandos se mandan con `send_bytes` por
 una conexión de flujo (`connect_stream`, que deja pasar los bytes tal cual) y cada
 respuesta llega como un evento en el dato `redis.Reply`, una por oleada, así que se
 leen con `on each`:
 
 ```
-use redis
+use "github.com/xace-subnormal/duna-redis"
 
 process conectar
     on    start
@@ -113,17 +117,17 @@ módulo trae su arena (`redis.Client`) y su proceso (`redis.receive`, que junta
 los trozos que llegan por la red); el programa los carga e inicia como los suyos.
 Un error de Redis no corta nada: llega como el valor `resp.Err(...)` de esa
 respuesta. Lo que no usa la red (armar comandos, leer respuestas de unos bytes)
-está en `use resp`. Más en la BIBLIA, en «redis y resp».
+está en `use "github.com/xace-subnormal/duna-redis/resp"`. Más en la BIBLIA, en «redis y resp».
 
 ### WebSocket: un chat
 
-`use websocket` habla WebSocket, el protocolo que usa el navegador para mantener una
+El paquete `duna-websocket` habla WebSocket, el protocolo que usa el navegador para mantener una
 conexión abierta con un servidor. Como `redis`, trae una arena y procesos: los
 mensajes llegan como eventos en `websocket.Incoming` y se mandan escribiendo un
 slice en `websocket.Send`, así que reenviarle un mensaje a todos es un `map`:
 
 ```
-use websocket
+use "github.com/xace-subnormal/duna-websocket"
 
 arena Sala {
     data Gente: []int = []

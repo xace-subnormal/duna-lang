@@ -1,0 +1,9 @@
+[package]
+name = "prueba_redis"
+version = "v0.1.0"
+
+[deps]
+"github.com/xace-subnormal/duna-redis" = "v0.1.0"
+
+[replace]
+"github.com/xace-subnormal/duna-redis" = "../../packages/redis"

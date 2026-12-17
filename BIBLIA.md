@@ -14,7 +14,7 @@ Este documento está en español, con los mensajes en español.
 - [Comandos](#comandos)
 - [El lenguaje en una página](#el-lenguaje-en-una-página)
 - [Biblioteca estándar](#biblioteca-estándar)
-- [Paquetes con C](#paquetes-con-c)
+- [Paquetes del repositorio](#paquetes-del-repositorio)
 - [Gráficos](#gráficos)
 - [GPU: sandstorm](#gpu-sandstorm)
 - [Recarga en caliente (experimental)](#recarga-en-caliente-experimental)
@@ -363,8 +363,6 @@ Descarga con `git` (`https://<ruta>`; `DUNA_REPOS` cambia la base, por ejemplo
 | `json` | leer, consultar y escribir JSON: ver [Biblioteca estándar](#biblioteca-estándar) |
 | `random` | números al azar con semilla (PCG32): ver [Biblioteca estándar](#biblioteca-estándar) |
 | `regex` | expresiones regulares en tiempo lineal: `matches`, `find`, `find_all`, `replace`, `split`... ver [Biblioteca estándar](#biblioteca-estándar) |
-| `redis`, `resp` | cliente de Redis con las respuestas como eventos, y el protocolo RESP aparte: ver [Biblioteca estándar](#redis-y-resp) |
-| `websocket` | WebSocket (RFC 6455), cliente y servidor, con los mensajes como eventos: ver [Biblioteca estándar](#websocket) |
 | `time` | fechas y calendario en UTC: ver [Biblioteca estándar](#biblioteca-estándar) |
 | `html` | `escape(s)`: cambia `& < > " '` por `&amp; &lt; &gt; &quot; &#x27;`, para poner un texto dentro de HTML (como contenido o en un atributo entre comillas). Da lo mismo que `html.escape` de Python |
 | `http` | lo puro de HTTP: `url_encode`, `url_decode`, `form_decode` (con `+` como espacio), `query` (`"a=1&b=2"` a `["a": "1", "b": "2"]`), `status_text(404)`, `route("/usuarios/:id", ruta)` (`!["id": "7"]`, o un error si no coincide; `*resto` al final toma el resto) y `router(rutas, método, ruta)` (qué ruta de una lista coincidió, con sus parámetros, o 404/405). Ver [HTTP](#http) |
@@ -941,146 +939,6 @@ aquí son lineales. Si el patrón empieza con un carácter fijo, se salta hasta 
 empieza un camino). `tests/lib/regex.duna` compara 49 casos con el `re` de Python, y
 `examples/registros.duna` lee un registro de un servidor web.
 
-### redis y resp
-
-`use redis` es un cliente de Redis en Duna, sobre una conexión de flujo
-(`connect_stream`). Los comandos se mandan con `send_bytes(redis.Conn,
-redis.command([...]))` y las respuestas llegan como **eventos**: cada una se publica
-en el dato `redis.Reply` (un `redis.Response { n, value }`), una por oleada y en
-orden, así que se leen con `on each(redis.Reply)`. Redis contesta en el orden de los
-comandos: la respuesta `n` es la del comando `n` (la primera es la 1). Como con
-todo dato, al cargar la arena `each` ve una vez el valor inicial, `n = 0`: sáltalo.
-
-```duna
-use redis
-
-process conectar
-    on    start
-    write redis.Conn
-= {
-    let c = try connect_stream("127.0.0.1", 6379)
-    send_bytes(c, redis.command(["SET", "visitas", "0"]))
-    send_bytes(c, redis.command(["INCR", "visitas"]))
-    c
-}
-
-process respuesta
-    on   each(redis.Reply)
-    read redis.Reply
-= if redis.Reply.n > 0 { print(redis.Reply.n, redis.Reply.value) }   // 1 resp.Str(s: "OK"), 2 resp.Int(n: 1)
-
-init {
-    load redis.Client         // la arena con Conn, Reply y Closed
-    start redis.receive       // junta los trozos y publica las respuestas
-    start conectar
-    start respuesta
-}
-```
-
-| Nombre | Qué es |
-|---|---|
-| `redis.Client` | la arena: `Conn` (la conexión, la escribe el programa), `Reply` (cada respuesta), `Closed` (`true` cuando la conexión terminó **y** ya se publicaron todas las respuestas que llegaron antes: `on when(redis.Closed)`) |
-| `redis.receive` | el proceso que lee `Packet`; hay que iniciarlo |
-| `command(args)`, `command_bytes(args)` | los bytes de un comando (arreglo de textos, o de bytes para valores binarios) |
-| `as_text(v)`, `as_int(v)` | `!string` y `!int` de un valor; `Err` y `Nil` dan un error de Duna con el mensaje de Redis |
-| `items(v)`, `is_error(v)` | los elementos de un arreglo (o `[]`), si es un `Err` |
-
-Un comando que falla en Redis (`WRONGTYPE`, un comando que no existe) **no** es un
-error de Duna: llega como un valor `resp.Err(msg)` en su turno, así el número de
-respuesta sigue coincidiendo con el del comando. Si los bytes que llegan no son RESP,
-se publica un `Err` que empieza con `"redis: protocol:"` y se cierra la conexión.
-
-Lo que no necesita red está en `use resp` (puro, se prueba sin servidor):
-`resp.command`, `resp.parse(bytes)` (un `resp.Batch { values, used, error }`: las
-respuestas completas, cuántos bytes usaron y, si el protocolo está roto, el motivo;
-lo que sobra es una respuesta a medias) y el tipo `resp.Value`: `Str`, `Err`, `Int`,
-`Bulk` (texto), `Bytes` (un `$` que no es UTF-8), `Nil`, `Arr`, y los de RESP3
-`Bool`, `Double`, `Map` (claves y valores alternados), `Push`. Los conjuntos (`~`)
-llegan como `Arr`, los números grandes (`(`) como `Str` y los textos verbatim
-(`=`) como `Bulk`. Para nombrar `resp.Value` en un programa hay que escribir también
-`use resp`. Ver `tests/redis_cliente.duna` (contra un Redis falso en Python que
-parte las respuestas al azar), `tests/lib/resp.duna` y `examples/redis/contador.duna`.
-
-### websocket
-
-`use websocket` es WebSocket (RFC 6455) en Duna, cliente y servidor, sobre las
-conexiones de flujo (`listen_stream`, `connect_stream`). El módulo arma y lee el
-saludo HTTP (el `GET` con `Upgrade: websocket` y la respuesta `101`) y los frames;
-los mensajes llegan como **eventos** en el dato `websocket.Incoming`, uno por
-oleada, y se mandan escribiendo un slice de mensajes en `websocket.Send`.
-
-```duna
-use websocket
-
-process abrir
-    on    start
-    write websocket.Serve
-= {
-    listen_stream(8001)
-    true                      // Serve: atender a quien pida WebSocket
-}
-
-process eco
-    on    each(websocket.Incoming)
-    read  websocket.Incoming
-    write websocket.Send
-= match websocket.Incoming {
-    Text(c, s) => [websocket.text(c, "eco: {s}")]
-    else => []
-}
-
-init {
-    load websocket.Sockets
-    start websocket.receive    // lee lo que llega (y los saludos)
-    start websocket.dial       // manda el saludo de los clientes
-    start websocket.transmit   // manda lo que se escribe en Send
-    start abrir
-    start eco
-}
-```
-
-Un cliente se conecta con `connect_stream` y escribe `websocket.Connect` con un
-`websocket.Dial(conexión, host, ruta)`; cuando el servidor acepta, llega
-`Open(c, ruta)`:
-
-```duna
-process conectar
-    on    start
-    write websocket.Connect
-= websocket.Dial(try connect_stream("127.0.0.1", 8001), "127.0.0.1:8001", "/chat")
-```
-
-| Nombre | Qué es |
-|---|---|
-| `websocket.Sockets` | la arena: `Serve` (`bool`: si atiende conexiones entrantes), `Connect` (cada cliente nuevo), `Send` (cada tanda para mandar, `[]Out`) e `Incoming` (cada evento) |
-| `Event` | lo que llega: `Open(conn, path)`, `Text(conn, text)`, `Binary(conn, bytes)`, `Closed(conn, code, reason)` |
-| `text(c, s)`, `binary(c, b)`, `ping(c, b)` | un `Out` para `Send` |
-| `close(c, code, reason)` | pide cerrar; llega `Closed` cuando la otra punta contesta |
-| `conn_of(e)` | la conexión de un evento |
-| `accept_key(k)`, `encode(op, payload, mask)`, `parse(b, masked)` | lo puro, para probar o para armar frames a mano: el `Sec-WebSocket-Accept` de una clave, los bytes de un frame y los frames completos de un trozo (`Frames { frames, used, code, reason }`) |
-
-Lo que hace solo: contesta los `ping`, junta los mensajes partidos (fragmentados),
-enmascara lo que manda un cliente (con una máscara nueva por frame), contesta el
-`close` de la otra punta con el mismo código y corta. Si la otra punta no respeta el
-protocolo, le manda `close` con el código que corresponde (1002 protocolo, 1007 texto
-que no es UTF-8, 1009 más de 16 MB) y llega `Closed` con ese código y el motivo. Si
-la conexión se corta sin `close`, llega `Closed(c, 1006, ...)`. Un servidor contesta
-un saludo malo con un error HTTP (400, 426 si la versión no es 13, 431 si la
-cabecera pasa de 16 KB) y corta; un cliente cuyo servidor no acepta (un `404`, un
-`Sec-WebSocket-Accept` equivocado) recibe `Closed(c, 1002, motivo)`.
-
-Detalles: `Serve` atiende solo las conexiones de flujo entrantes que empiezan con
-`GET `, así que puede convivir con otras (como `redis`). Los mensajes a una
-conexión que no está abierta se descartan. Al cargar la arena, `each` ve una vez el
-valor inicial de `Incoming`, `Closed(0, 0, "")`: la conexión 0 no existe. La página
-y el WebSocket van en puertos distintos: `http_listen` no le pasa una conexión a
-otro protocolo. Sin TLS (`wss://`) ni extensiones (`permessage-deflate`), y las
-máscaras salen de un generador sembrado con la hora (no hay una fuente de azar del
-sistema; ver docs/friccion.md). Ver `examples/websocket/chat.duna` (un chat para el
-navegador), `tests/websocket_servidor.duna` y `tests/websocket_cliente.duna`
-(contra un cliente y un servidor escritos a mano en Python) y
-`tests/lib/websocket.duna`.
-
 ### time
 
 Fechas y calendario en UTC a partir de segundos desde la época Unix
@@ -1369,12 +1227,13 @@ así si hay pantalla, también desde otra carpeta y sin dispositivo de sonido. C
 `personaje.glb` y `musica.qoa` en `[dist]`: `dunac dist examples/forest/forest.duna`
 arma `forest-linux/`, que se juega con `forest-linux/forest` en cualquier carpeta.
 
-## Paquetes con C
+## Paquetes del repositorio
 
-Paquetes que vienen en el repositorio, en `packages/`, para lo que necesita una
-biblioteca de C: `sqlite` (bases de datos) y `png` (imágenes). Cada uno es un paquete normal (su `duna.toml` declara la biblioteca
-con `libs`, así que quien lo usa no pasa `-l`), escrito en Duna con `extern fn`. Se
-usan como cualquier paquete; desde una copia del repositorio, con `[replace]`:
+Lo que no es de uso general no está en la biblioteca estándar: son paquetes normales,
+que vienen en el repositorio, en `packages/`. `redis` y `websocket` son Duna puro;
+`sqlite` (bases de datos) y `png` (imágenes) usan una biblioteca de C con `extern fn`,
+y su `duna.toml` la declara con `libs`, así que quien los usa no pasa `-l`. Desde una
+copia del repositorio se usan con `[replace]`:
 
 ```toml
 [deps]
@@ -1384,8 +1243,148 @@ usan como cualquier paquete; desde una copia del repositorio, con `[replace]`:
 "github.com/xace-subnormal/duna-sqlite" = "../duna/packages/sqlite"
 ```
 
-Como llaman a C, un proceso que los usa corre solo, en su oleada, y no puede ser
-de fondo (ver [unsafe](#unsafe)).
+Un proceso que usa un paquete con C corre solo, en su oleada, y no puede ser de fondo
+(ver [unsafe](#unsafe)).
+
+### redis y resp
+
+El paquete `duna-redis` es un cliente de Redis, sobre una conexión de flujo
+(`connect_stream`). Los comandos se mandan con `send_bytes(redis.Conn,
+redis.command([...]))` y las respuestas llegan como **eventos**: cada una se publica
+en el dato `redis.Reply` (un `redis.Response { n, value }`), una por oleada y en
+orden, así que se leen con `on each(redis.Reply)`. Redis contesta en el orden de los
+comandos: la respuesta `n` es la del comando `n` (la primera es la 1). Como con
+todo dato, al cargar la arena `each` ve una vez el valor inicial, `n = 0`: sáltalo.
+
+```
+use "github.com/xace-subnormal/duna-redis"
+
+process conectar
+    on    start
+    write redis.Conn
+= {
+    let c = try connect_stream("127.0.0.1", 6379)
+    send_bytes(c, redis.command(["SET", "visitas", "0"]))
+    send_bytes(c, redis.command(["INCR", "visitas"]))
+    c
+}
+
+process respuesta
+    on   each(redis.Reply)
+    read redis.Reply
+= if redis.Reply.n > 0 { print(redis.Reply.n, redis.Reply.value) }   // 1 resp.Str(s: "OK"), 2 resp.Int(n: 1)
+
+init {
+    load redis.Client         // la arena con Conn, Reply y Closed
+    start redis.receive       // junta los trozos y publica las respuestas
+    start conectar
+    start respuesta
+}
+```
+
+| Nombre | Qué es |
+|---|---|
+| `redis.Client` | la arena: `Conn` (la conexión, la escribe el programa), `Reply` (cada respuesta), `Closed` (`true` cuando la conexión terminó **y** ya se publicaron todas las respuestas que llegaron antes: `on when(redis.Closed)`) |
+| `redis.receive` | el proceso que lee `Packet`; hay que iniciarlo |
+| `command(args)`, `command_bytes(args)` | los bytes de un comando (arreglo de textos, o de bytes para valores binarios) |
+| `as_text(v)`, `as_int(v)` | `!string` y `!int` de un valor; `Err` y `Nil` dan un error de Duna con el mensaje de Redis |
+| `items(v)`, `is_error(v)` | los elementos de un arreglo (o `[]`), si es un `Err` |
+
+Un comando que falla en Redis (`WRONGTYPE`, un comando que no existe) **no** es un
+error de Duna: llega como un valor `resp.Err(msg)` en su turno, así el número de
+respuesta sigue coincidiendo con el del comando. Si los bytes que llegan no son RESP,
+se publica un `Err` que empieza con `"redis: protocol:"` y se cierra la conexión.
+
+Lo que no necesita red está en `use "github.com/xace-subnormal/duna-redis/resp"` (puro, se prueba sin servidor):
+`resp.command`, `resp.parse(bytes)` (un `resp.Batch { values, used, error }`: las
+respuestas completas, cuántos bytes usaron y, si el protocolo está roto, el motivo;
+lo que sobra es una respuesta a medias) y el tipo `resp.Value`: `Str`, `Err`, `Int`,
+`Bulk` (texto), `Bytes` (un `$` que no es UTF-8), `Nil`, `Arr`, y los de RESP3
+`Bool`, `Double`, `Map` (claves y valores alternados), `Push`. Los conjuntos (`~`)
+llegan como `Arr`, los números grandes (`(`) como `Str` y los textos verbatim
+(`=`) como `Bulk`. Para nombrar `resp.Value` en un programa hay que escribir también
+ese segundo `use`. Ver `tests/redis/cliente.duna` (contra un Redis falso en Python que
+parte las respuestas al azar), `tests/redis/resp.duna` y `examples/redis/contador.duna`.
+
+### websocket
+
+El paquete `duna-websocket` es WebSocket (RFC 6455), cliente y servidor, sobre las
+conexiones de flujo (`listen_stream`, `connect_stream`). El módulo arma y lee el
+saludo HTTP (el `GET` con `Upgrade: websocket` y la respuesta `101`) y los frames;
+los mensajes llegan como **eventos** en el dato `websocket.Incoming`, uno por
+oleada, y se mandan escribiendo un slice de mensajes en `websocket.Send`.
+
+```
+use "github.com/xace-subnormal/duna-websocket"
+
+process abrir
+    on    start
+    write websocket.Serve
+= {
+    listen_stream(8001)
+    true                      // Serve: atender a quien pida WebSocket
+}
+
+process eco
+    on    each(websocket.Incoming)
+    read  websocket.Incoming
+    write websocket.Send
+= match websocket.Incoming {
+    Text(c, s) => [websocket.text(c, "eco: {s}")]
+    else => []
+}
+
+init {
+    load websocket.Sockets
+    start websocket.receive    // lee lo que llega (y los saludos)
+    start websocket.dial       // manda el saludo de los clientes
+    start websocket.transmit   // manda lo que se escribe en Send
+    start abrir
+    start eco
+}
+```
+
+Un cliente se conecta con `connect_stream` y escribe `websocket.Connect` con un
+`websocket.Dial(conexión, host, ruta)`; cuando el servidor acepta, llega
+`Open(c, ruta)`:
+
+```
+process conectar
+    on    start
+    write websocket.Connect
+= websocket.Dial(try connect_stream("127.0.0.1", 8001), "127.0.0.1:8001", "/chat")
+```
+
+| Nombre | Qué es |
+|---|---|
+| `websocket.Sockets` | la arena: `Serve` (`bool`: si atiende conexiones entrantes), `Connect` (cada cliente nuevo), `Send` (cada tanda para mandar, `[]Out`) e `Incoming` (cada evento) |
+| `Event` | lo que llega: `Open(conn, path)`, `Text(conn, text)`, `Binary(conn, bytes)`, `Closed(conn, code, reason)` |
+| `text(c, s)`, `binary(c, b)`, `ping(c, b)` | un `Out` para `Send` |
+| `close(c, code, reason)` | pide cerrar; llega `Closed` cuando la otra punta contesta |
+| `conn_of(e)` | la conexión de un evento |
+| `accept_key(k)`, `encode(op, payload, mask)`, `parse(b, masked)` | lo puro, para probar o para armar frames a mano: el `Sec-WebSocket-Accept` de una clave, los bytes de un frame y los frames completos de un trozo (`Frames { frames, used, code, reason }`) |
+
+Lo que hace solo: contesta los `ping`, junta los mensajes partidos (fragmentados),
+enmascara lo que manda un cliente (con una máscara nueva por frame), contesta el
+`close` de la otra punta con el mismo código y corta. Si la otra punta no respeta el
+protocolo, le manda `close` con el código que corresponde (1002 protocolo, 1007 texto
+que no es UTF-8, 1009 más de 16 MB) y llega `Closed` con ese código y el motivo. Si
+la conexión se corta sin `close`, llega `Closed(c, 1006, ...)`. Un servidor contesta
+un saludo malo con un error HTTP (400, 426 si la versión no es 13, 431 si la
+cabecera pasa de 16 KB) y corta; un cliente cuyo servidor no acepta (un `404`, un
+`Sec-WebSocket-Accept` equivocado) recibe `Closed(c, 1002, motivo)`.
+
+Detalles: `Serve` atiende solo las conexiones de flujo entrantes que empiezan con
+`GET `, así que puede convivir con otras (como `redis`). Los mensajes a una
+conexión que no está abierta se descartan. Al cargar la arena, `each` ve una vez el
+valor inicial de `Incoming`, `Closed(0, 0, "")`: la conexión 0 no existe. La página
+y el WebSocket van en puertos distintos: `http_listen` no le pasa una conexión a
+otro protocolo. Sin TLS (`wss://`) ni extensiones (`permessage-deflate`), y las
+máscaras salen de un generador sembrado con la hora (no hay una fuente de azar del
+sistema; ver docs/friccion.md). Ver `examples/websocket/chat.duna` (un chat para el
+navegador), `tests/websocket/servidor.duna` y `tests/websocket/cliente.duna`
+(contra un cliente y un servidor escritos a mano en Python) y
+`tests/websocket/frames.duna`.
 
 ### sqlite
 

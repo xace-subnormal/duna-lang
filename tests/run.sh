@@ -163,7 +163,7 @@ done
 # Paquetes con bibliotecas de C (packages/): sus pruebas en tests/<paquete>/ (cada
 # una con un duna.toml que usa el paquete con [replace]) y sus ejemplos, con run y con
 # jit. Si falta la biblioteca de C (libsqlite3, libz), se omiten.
-for f in tests/sqlite/*.duna tests/png/*.duna examples/agenda/agenda.duna; do
+for f in tests/sqlite/*.duna tests/png/*.duna tests/redis/resp.duna tests/websocket/frames.duna examples/agenda/agenda.duna; do
     [ -f "$f" ] || continue
     case "$f" in examples/*) base="tests/sqlite/$(basename "$f" .duna)" ;; *) base="${f%.duna}" ;; esac
     in="$base.entrada"; [ -f "$in" ] || in=/dev/null
@@ -316,7 +316,7 @@ if [ "$(./build/dunac run -march=native tests/programas/soa_paralelo.duna 2>&1)"
 # Formateador: el código ya formateado no cambia, y sin sangría se reconstruye.
 # (Con textos crudos `...` de varias líneas solo se prueba lo primero: su contenido
 # va tal cual y no se puede reconstruir.)
-for f in examples/*.duna examples/*/*.duna lib/*.duna packages/*/*.duna tests/sqlite/*.duna tests/png/*.duna tests/programas/*.duna tests/lib/*.duna tests/ventana/*.duna tests/gpu/*.duna tests/vivo/*.duna tutorial/*/*.duna tutorial/*/*/*.duna tutorial/*/*/*/*.duna; do
+for f in examples/*.duna examples/*/*.duna lib/*.duna packages/*/*.duna tests/sqlite/*.duna tests/png/*.duna tests/redis/*.duna tests/websocket/*.duna tests/programas/*.duna tests/lib/*.duna tests/ventana/*.duna tests/gpu/*.duna tests/vivo/*.duna tutorial/*/*.duna tutorial/*/*/*.duna tutorial/*/*/*/*.duna; do
     [ -f "$f" ] || continue
     t=$(mktemp)
     sed -e 's/^[ \t]*//' "$f" > "$t"
@@ -377,40 +377,40 @@ $cli"
     else bad "red binaria (tests/binario_cliente.duna)" "$out$(cat "$tmp/duna_bin.$$")"; fi
     rm -f "$tmp/duna_bin.$$"
 
-    # lib/redis con connect_stream contra un Redis falso en Python, que parte las
+    # packages/redis con connect_stream contra un Redis falso en Python, que parte las
     # respuestas en trozos al azar (con run y con jit).
     for modo in run jit; do
-        python3 -I tests/redis_servidor.py > "$tmp/duna_redis.$$" 2>&1 &
+        python3 -I tests/redis/servidor.py > "$tmp/duna_redis.$$" 2>&1 &
         py=$!
-        out=$($DUNAC $modo tests/redis_cliente.duna -- "$(listo "$tmp/duna_redis.$$")" 2>&1 < /dev/null)
+        out=$($DUNAC $modo tests/redis/cliente.duna -- "$(listo "$tmp/duna_redis.$$")" 2>&1 < /dev/null)
         wait $py
         rm -f "$tmp/duna_redis.$$"
-        if [ "$out" = "$(cat tests/salidas/redis_cliente.txt)" ]; then pass; else bad "redis $modo (tests/redis_cliente.duna)" "$out"; fi
+        if [ "$out" = "$(cat tests/redis/cliente.txt)" ]; then pass; else bad "redis $modo (tests/redis/cliente.duna)" "$out"; fi
     done
 
-    # lib/websocket en los dos papeles, con run y con jit: como servidor, contra un
-    # cliente escrito a mano en Python (tests/websocket_cliente.py), y como cliente,
-    # contra un servidor escrito a mano (tests/websocket_servidor.py). Cada lado
+    # packages/websocket en los dos papeles, con run y con jit: como servidor, contra un
+    # cliente escrito a mano en Python (tests/websocket/cliente.py), y como cliente,
+    # contra un servidor escrito a mano (tests/websocket/servidor.py). Cada lado
     # escribe lo que vio, y se comparan los dos.
     for modo in run jit; do
         p=$(python3 tests/puerto_libre.py)
-        $DUNAC $modo tests/websocket_servidor.duna -- "$p" > "$tmp/duna_ws.$$" 2>&1 < /dev/null &
+        $DUNAC $modo tests/websocket/servidor.duna -- "$p" > "$tmp/duna_ws.$$" 2>&1 < /dev/null &
         dn=$!
-        py=$(python3 -I tests/websocket_cliente.py "$p" 2>&1)
+        py=$(python3 -I tests/websocket/cliente.py "$p" 2>&1)
         wait $dn
         out="$(cat "$tmp/duna_ws.$$")
 -- cliente
 $py"
-        if [ "$out" = "$(cat tests/salidas/websocket_servidor.txt)" ]; then pass; else bad "websocket servidor $modo (tests/websocket_servidor.duna)" "$out"; fi
-        python3 -I tests/websocket_servidor.py > "$tmp/duna_ws.$$" 2>&1 &
+        if [ "$out" = "$(cat tests/websocket/servidor.txt)" ]; then pass; else bad "websocket servidor $modo (tests/websocket/servidor.duna)" "$out"; fi
+        python3 -I tests/websocket/servidor.py > "$tmp/duna_ws.$$" 2>&1 &
         py=$!
-        out=$($DUNAC $modo tests/websocket_cliente.duna -- "$(listo "$tmp/duna_ws.$$")" 2>&1 < /dev/null)
+        out=$($DUNAC $modo tests/websocket/cliente.duna -- "$(listo "$tmp/duna_ws.$$")" 2>&1 < /dev/null)
         wait $py
         out="$out
 -- servidor
 $(sed 1d "$tmp/duna_ws.$$")"
         rm -f "$tmp/duna_ws.$$"
-        if [ "$out" = "$(cat tests/salidas/websocket_cliente.txt)" ]; then pass; else bad "websocket cliente $modo (tests/websocket_cliente.duna)" "$out"; fi
+        if [ "$out" = "$(cat tests/websocket/cliente.txt)" ]; then pass; else bad "websocket cliente $modo (tests/websocket/cliente.duna)" "$out"; fi
     done
 
     # connect_tls contra un servidor TLS en Python (si Python tiene ssl y hay OpenSSL 3):

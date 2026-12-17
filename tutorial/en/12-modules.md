@@ -78,13 +78,17 @@ and `HELLO`.
 
 ### Redis: replies as events
 
-`use redis` talks to a Redis server. Commands are sent with `send_bytes` over a
+Redis and WebSocket are not in the library: they are packages in the Duna repository,
+under `packages/`. How to add them to a project is further down, in
+[Packages](#packages-other-peoples-modules).
+
+The package `duna-redis` talks to a Redis server. Commands are sent with `send_bytes` over a
 stream connection (`connect_stream`, which lets bytes through untouched) and each
 reply arrives as an event in the data `redis.Reply`, one per wave, so you read them
 with `on each`:
 
 ```
-use redis
+use "github.com/xace-subnormal/duna-redis"
 
 process connect_to_redis
     on    start
@@ -113,18 +117,18 @@ module brings its own arena (`redis.Client`) and process (`redis.receive`,
 which joins the pieces arriving from the network); the program loads and starts
 them like its own. A Redis error stops nothing: it arrives as the value
 `resp.Err(...)` of that reply. What doesn't use the network (building commands,
-reading replies from some bytes) lives in `use resp`. More in the BIBLIA, under
+reading replies from some bytes) lives in `use "github.com/xace-subnormal/duna-redis/resp"`. More in the BIBLIA, under
 "redis y resp".
 
 ### WebSocket: a chat
 
-`use websocket` speaks WebSocket, the protocol browsers use to keep a connection
+The package `duna-websocket` speaks WebSocket, the protocol browsers use to keep a connection
 open with a server. Like `redis`, it brings an arena and processes: messages arrive
 as events in `websocket.Incoming` and are sent by writing a slice to
 `websocket.Send`, so forwarding a message to everyone is a `map`:
 
 ```
-use websocket
+use "github.com/xace-subnormal/duna-websocket"
 
 arena Room {
     data People: []int = []

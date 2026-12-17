@@ -1,4 +1,4 @@
-// Biblioteca estándar de Duna: WebSocket (RFC 6455), cliente y servidor.  Uso: use websocket
+// WebSocket (RFC 6455), cliente y servidor, en Duna puro.  Uso: use "github.com/xace-subnormal/duna-websocket"
 //
 // Va sobre las conexiones de flujo (listen_stream, connect_stream), que dejan pasar
 // los bytes tal cual: el saludo HTTP (GET con Upgrade y la respuesta 101) y los

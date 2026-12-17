@@ -65,7 +65,7 @@ done
     for f in examples/*.duna; do
         e="tests/salidas/$(basename "$f" .duna).txt"; [ -f "$e" ] && echo "$f $e 0"
     done
-    for f in tests/programas/*.duna tests/lib/*.duna tutorial/soluciones/*.duna tutorial/proyecto/*.duna; do
+    for f in tests/programas/*.duna tests/lib/*.duna tests/redis/resp.duna tests/websocket/frames.duna tutorial/soluciones/*.duna tutorial/proyecto/*.duna; do
         # program_path dice dónde está el ejecutable: aquí, en una carpeta temporal.
         case "$f" in */program_path.duna) continue ;; esac
         [ -f "${f%.duna}.txt" ] && echo "$f ${f%.duna}.txt any"

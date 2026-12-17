@@ -1,5 +1,5 @@
-// lib/resp: armar comandos y leer respuestas de a trozos, sin red.
-use resp
+// packages/redis/resp.duna: armar comandos y leer respuestas de a trozos, sin red.
+use "github.com/xace-subnormal/duna-redis/resp"
 
 fn b(s: string) []u8 = bytes(s)
 

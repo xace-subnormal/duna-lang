@@ -4,7 +4,7 @@
 //
 //   redis-server &      (o cualquier Redis en el puerto 6379)
 //   printf 'ana\nbeto\nana\n' | dunac run examples/redis/contador.duna
-use redis
+use "github.com/xace-subnormal/duna-redis"
 
 arena Visitas {
     data Nombres: []string = []

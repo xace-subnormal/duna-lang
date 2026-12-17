@@ -1,4 +1,4 @@
-# Servidor WebSocket escrito a mano para tests/websocket_cliente.duna: atiende cinco
+# Servidor WebSocket escrito a mano para tests/websocket/cliente.duna: atiende cinco
 # conexiones seguidas, cada una con un caso (normal, Accept equivocado, 404, cierre
 # pedido por el cliente, frame enmascarado), y escribe lo que comprobó del cliente.
 import base64, hashlib, os, socket, struct, sys

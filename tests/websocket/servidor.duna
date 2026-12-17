@@ -1,8 +1,8 @@
-// lib/websocket como servidor, contra tests/websocket_cliente.py (un cliente escrito a
+// packages/websocket como servidor, contra tests/websocket/cliente.py (un cliente escrito a
 // mano que prueba saludos buenos y malos, frames partidos, ping, cierres y errores).
 // Contesta "eco: ..." a cada texto y devuelve cada binario; "cerrar" pide cerrar y
 // "salir" termina. Argumento: el puerto.
-use websocket
+use "github.com/xace-subnormal/duna-websocket"
 
 process abrir
     on    start

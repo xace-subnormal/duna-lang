@@ -1,6 +1,6 @@
-// lib/websocket sin red: la clave del saludo, armar frames y leerlos de a trozos.
-// (La red está en tests/websocket_servidor.duna y tests/websocket_cliente.duna.)
-use websocket
+// packages/websocket sin red: la clave del saludo, armar frames y leerlos de a trozos.
+// (La red está en tests/websocket/servidor.duna y tests/websocket/cliente.duna.)
+use "github.com/xace-subnormal/duna-websocket"
 
 const mask = [u8(0x37), u8(0xfa), u8(0x21), u8(0x3d)]
 

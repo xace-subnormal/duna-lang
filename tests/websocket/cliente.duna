@@ -1,8 +1,8 @@
-// lib/websocket como cliente, contra tests/websocket_servidor.py (un servidor escrito
+// packages/websocket como cliente, contra tests/websocket/servidor.py (un servidor escrito
 // a mano). Cinco conexiones seguidas: cada una empieza cuando se cerró la anterior.
 // Contesta "recibí: ..." a cada texto y devuelve cada binario.
 // Argumento: el puerto.
-use websocket
+use "github.com/xace-subnormal/duna-websocket"
 
 arena Prueba {
     data Intento: int = 1

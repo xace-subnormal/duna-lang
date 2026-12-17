@@ -1,4 +1,4 @@
-# Cliente WebSocket escrito a mano para tests/websocket_servidor.duna: cada caso abre
+# Cliente WebSocket escrito a mano para tests/websocket/servidor.duna: cada caso abre
 # una conexión, manda bytes exactos (buenos y malos) y escribe lo que contestó el
 # servidor. Argumento: el puerto.
 import base64, hashlib, os, socket, struct, sys, time

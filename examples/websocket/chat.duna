@@ -4,7 +4,7 @@
 //
 //   dunac run examples/websocket/chat.duna
 //   y abrir http://127.0.0.1:8000 en dos pestañas
-use websocket
+use "github.com/xace-subnormal/duna-websocket"
 
 const pagina = `<!doctype html>
 <meta charset="utf-8"><title>Chat en Duna</title>
