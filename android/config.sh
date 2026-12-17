@@ -17,17 +17,17 @@ VERSION=0.12.0
 VERSION_CODIGO=1200
 
 # La firma. Sin más, la llave de prueba (se crea sola; no sirve para publicar). Para
-# un release: DUNA_FIRMA=<llave .jks> y DUNA_FIRMA_CLAVE=<su contraseña> en el
+# un release: DUNA_SIGN_KEY=<llave .jks> y DUNA_SIGN_PASSWORD=<su contraseña> en el
 # entorno (ver android/firma-release.sh).
 FIRMA_PRUEBA="$ANDROID_TOOLCHAIN/firma/duna-prueba.jks"
 
 # firmar <apk alineado> <apk firmado>
 firmar() {
     _bt=/opt/android-sdk/build-tools/$BUILD_TOOLS
-    if [ -n "${DUNA_FIRMA:-}" ]; then
-        [ -n "${DUNA_FIRMA_CLAVE:-}" ] || { echo "falta DUNA_FIRMA_CLAVE (la contraseña de $DUNA_FIRMA)" >&2; return 1; }
-        "$ENTORNO" $_bt/apksigner sign --ks "$DUNA_FIRMA" --ks-pass env:DUNA_FIRMA_CLAVE --out "$2" "$1"
-        echo "firmado con $DUNA_FIRMA"
+    if [ -n "${DUNA_SIGN_KEY:-}" ]; then
+        [ -n "${DUNA_SIGN_PASSWORD:-}" ] || { echo "falta DUNA_SIGN_PASSWORD (la contraseña de $DUNA_SIGN_KEY)" >&2; return 1; }
+        "$ENTORNO" $_bt/apksigner sign --ks "$DUNA_SIGN_KEY" --ks-pass env:DUNA_SIGN_PASSWORD --out "$2" "$1"
+        echo "firmado con $DUNA_SIGN_KEY"
     else
         if [ ! -f "$FIRMA_PRUEBA" ]; then
             mkdir -p "$(dirname "$FIRMA_PRUEBA")"

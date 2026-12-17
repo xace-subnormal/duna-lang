@@ -7,8 +7,8 @@
 # keytool pide la contraseña y los datos del certificado. Después, para armar los APK
 # firmados con ella:
 #
-#   DUNA_FIRMA=~/duna-release.jks DUNA_FIRMA_CLAVE='...' android/apk-ejecutor.sh
-#   DUNA_FIRMA=~/duna-release.jks DUNA_FIRMA_CLAVE='...' android/apk-ide.sh
+#   DUNA_SIGN_KEY=~/duna-release.jks DUNA_SIGN_PASSWORD='...' android/apk-runner.sh
+#   DUNA_SIGN_KEY=~/duna-release.jks DUNA_SIGN_PASSWORD='...' android/apk-ide.sh
 #
 # Guarda la llave y su contraseña fuera del repositorio, con una copia de respaldo.
 # Las dos apps tienen que ir firmadas con la misma: el IDE usa el revisor del

@@ -37,7 +37,7 @@ En el sistema hacen falta `cmake`, `ninja`, `bwrap`, `llvm-ar`, `llvm-nm` y un
 ```sh
 android/llvm.sh                      # una vez: LLVM para Android (~40 min con 8 núcleos)
 make -f android/Makefile             # build/android/dunac
-android/apk-ejecutor.sh              # build/android/duna-ejecutor.apk (~17 MB)
+android/apk-runner.sh              # build/android/duna-ejecutor.apk (~17 MB)
 android/apk-ide.sh                   # build/android/duna-ide.apk (~200 KB)
 ```
 
@@ -84,7 +84,7 @@ adb shell am start -n io.github.xace_subnormal.duna.ejecutor/org.duna.ejecutor.L
 ```
 
 `libmain.so` es dunac como biblioteca con el runtime adentro; exporta solo lo que
-busca Java (`ejecutor/exporta.map`), así el enlazador descarta lo que no se usa de LLVM.
+busca Java (`runner/exporta.map`), así el enlazador descarta lo que no se usa de LLVM.
 
 ## El IDE
 
@@ -93,7 +93,7 @@ un WebView con CodeMirror 6, empaquetado en un solo archivo con esbuild (funcion
 internet). El código está en `ide/`:
 
 - `ide/web/`: la página (`index.html`, `estilo.css`), el resaltado de Duna
-  (`src/duna.js`, las mismas palabras que `editores/vim`) y la interfaz
+  (`src/duna.js`, las mismas palabras que `editors/vim`) y la interfaz
   (`src/editor.js`): proyectos, pestañas, una barra con los símbolos que cuestan en
   el teclado del teléfono (`{ } |> =>`...), deshacer, buscar y tamaño de letra.
   Las versiones de CodeMirror están fijas en `package-lock.json`; `apk-ide.sh` las
@@ -139,7 +139,7 @@ paquetes, de repositorios git locales con `git archive`): que `dunac` acepte el
 ## Versión, íconos y firma
 
 La versión de las dos apps está en `config.sh` (`VERSION`, `VERSION_CODIGO`); los
-íconos son vectores adaptables en `ejecutor/res` e `ide/res` (dunas de noche, con ▶
+íconos son vectores adaptables en `runner/res` e `ide/res` (dunas de noche, con ▶
 o con `< >`).
 
 Sin más, los APK se firman con una **llave de prueba** que se crea sola en
@@ -158,7 +158,7 @@ android/release.sh ~/duna-release.jks     # pide la contraseña sin mostrarla
 
 que arma los dos APK, comprueba que lleven la misma firma y los deja en
 `build/android/release/` con sus sumas SHA-256. (También se puede firmar a mano:
-`DUNA_FIRMA=... DUNA_FIRMA_CLAVE=... android/apk-ide.sh`.)
+`DUNA_SIGN_KEY=... DUNA_SIGN_PASSWORD=... android/apk-ide.sh`.)
 
 Las dos apps van con la misma llave (el IDE usa el revisor del ejecutor con un
 permiso de firma). Un teléfono con las versiones de prueba instaladas tiene que

@@ -2354,7 +2354,7 @@ int duna_jit_atexit(void (*f)(void)) {
 }
 
 #ifdef __ANDROID__
-// El ejecutor de Android (android/ejecutor) muestra el final en su consola y espera
+// El ejecutor de Android (android/runner) muestra el final en su consola y espera
 // a que cierren la actividad; en dunac por adb no existe y se sale como siempre.
 __attribute__((weak)) void duna_android_fin(int codigo);
 #endif

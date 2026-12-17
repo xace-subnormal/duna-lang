@@ -20,18 +20,18 @@ LLVM_LIBS = -Wl,--start-group $(wildcard $(LLVM_ANDROID)/lib/libLLVM*.a) -Wl,--e
 
 all: build/android/dunac build/android/libmain.so
 
-# El ejecutor (APK): dunac como biblioteca, con SDL_main en android/ejecutor/main.cpp.
+# El ejecutor (APK): dunac como biblioteca, con SDL_main en android/runner/main.cpp.
 # Usa la libc++ compartida, la misma que libSDL3.so.
 OBJ_LIB := $(filter-out $(O)/main.o,$(OBJ)) $(O)/main_lib.o $(O)/ejecutor.o
 
-build/android/libmain.so: $(OBJ_LIB) $(RT) $(O)/rtjit_simbolos.o android/ejecutor/exporta.map
-	$(CXX) -shared -Wl,-z,defs -Wl,--version-script=android/ejecutor/exporta.map -Wl,--gc-sections \
+build/android/libmain.so: $(OBJ_LIB) $(RT) $(O)/rtjit_simbolos.o android/runner/exporta.map
+	$(CXX) -shared -Wl,-z,defs -Wl,--version-script=android/runner/exporta.map -Wl,--gc-sections \
 	    -Wl,--exclude-libs,ALL -Wl,--icf=all -Wl,-O2 $(filter %.o,$^) -o $@ $(LLVM_LIBS) -ldl -lm -llog $(PAGINAS)
 
 $(O)/main_lib.o: src/main.cpp src/*.h src/*.inc | $(O)
 	$(CXX) $(CXXFLAGS) -Dmain=dunac_main -c $< -o $@
 
-$(O)/ejecutor.o: android/ejecutor/main.cpp | $(O)
+$(O)/ejecutor.o: android/runner/main.cpp | $(O)
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 
 build/android/dunac: $(OBJ) $(RT) $(O)/rtjit_simbolos.o

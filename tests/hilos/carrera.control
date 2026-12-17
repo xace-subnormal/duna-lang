@@ -1,4 +1,4 @@
-// Control para tests/hilos.sh: w escribe A y r lee A, así que el compilador los
+// Control para tests/threads.sh: w escribe A y r lee A, así que el compilador los
 // pone en niveles distintos. El script fuerza ambos al mismo nivel editando el IR
 // y TSan debe detectar la carrera. No es un programa de prueba normal.
 arena X {

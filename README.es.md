@@ -98,7 +98,7 @@ sudo make install                     # o para todos, en /usr/local
 | `dunac build prog.duna -o p`  | genera un ejecutable                            |
 | `dunac check prog.duna`       | solo revisa errores y avisos                    |
 | `dunac fmt -w prog.duna`      | formatea                                        |
-| `dunac lsp`                   | servidor LSP para el editor (ver `editores/`)   |
+| `dunac lsp`                   | servidor LSP para el editor (ver `editors/`)   |
 
 Todos los comandos y opciones: [BIBLIA.md](BIBLIA.md#comandos).
 
@@ -131,7 +131,7 @@ Licencia mixta (ver [LICENSE](LICENSE)):
 
 - **MPL-2.0**: el compilador y el IDE (`src/`, `mlir/`, `android/ide/`).
 - **Apache-2.0**: el runtime, la biblioteca estándar y el ejecutor de Android
-  (`runtime/`, `lib/`, `android/ejecutor/`), más el código de los ejemplos, las
+  (`runtime/`, `lib/`, `android/runner/`), más el código de los ejemplos, las
   pruebas y las herramientas.
 - **CC-BY-4.0**: los textos (este README, la biblia, el tutorial y las guías).
 

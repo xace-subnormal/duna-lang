@@ -1,7 +1,7 @@
-# Arma examples/bosque/personaje.glb: un leñador hecho de cajas, con esqueleto de
+# Arma examples/forest/personaje.glb: un leñador hecho de cajas, con esqueleto de
 # 11 huesos y tres animaciones ("quieto", "caminar" y "hachazo"). Cada caja sigue a
 # un hueso; las rodillas y los codos mezclan dos para que no se abran al doblarse.
-# Uso: python3 examples/bosque/personaje.py (solo usa la biblioteca estándar).
+# Uso: python3 examples/forest/personaje.py (solo usa la biblioteca estándar).
 import json, math, os, struct
 
 aqui = os.path.dirname(os.path.abspath(__file__))
@@ -242,7 +242,7 @@ for i, (nom, padre, t) in enumerate(huesos):
     nodos.append(nodo)
 nodos.append({"name": "leñador", "mesh": 0, "skin": 0})
 gltf = {
-    "asset": {"version": "2.0", "generator": "examples/bosque/personaje.py"},
+    "asset": {"version": "2.0", "generator": "examples/forest/personaje.py"},
     "scene": 0,
     "scenes": [{"nodes": [0, len(nodos) - 1]}],
     "nodes": nodos,

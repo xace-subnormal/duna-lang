@@ -397,7 +397,7 @@ use "github.com/xace-subnormal/duna-png"
 let img = try png.decode(try read_bytes("pasto.png"))
 ```
 
-`examples/cubo_png/` pone una imagen en las caras de un cubo que gira.
+`examples/png_cube/` pone una imagen en las caras de un cubo que gira.
 
 ## Pruebas: dunac test
 
@@ -433,7 +433,7 @@ FALLA promedio de uno (0 ms)
 código, también dentro de un módulo (`dunac test mimodulo.duna`). Si prefieres
 separarlos, ponlos en un archivo que termine en `_test.duna`, que use el módulo y
 no necesite `init`. `dunac test carpeta` busca en la carpeta (y sus subcarpetas)
-todos los archivos con tests. Con `--filtro texto` corre solo los tests cuyo nombre
+todos los archivos con tests. Con `--filter texto` corre solo los tests cuyo nombre
 lo contiene, y `-j 2` limita cuántos corren a la vez.
 
 ## Ejercicios

@@ -1,4 +1,4 @@
-// El resaltado de Duna para CodeMirror: las mismas palabras que editores/vim.
+// El resaltado de Duna para CodeMirror: las mismas palabras que editors/vim.
 import { StreamLanguage } from "@codemirror/language";
 
 const palabras = (s) => new Set(s.split(/\s+/).filter(Boolean));

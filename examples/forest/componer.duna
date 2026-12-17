@@ -1,6 +1,6 @@
 // Compone la música de fondo del bosque y la guarda en musica.qoa, a su lado:
 //
-//   dunac run examples/bosque/componer.duna
+//   dunac run examples/forest/componer.duna
 //
 // Ocho compases en la menor a 90 negras por minuto (La menor, Fa, Do y Sol, dos
 // compases cada uno): una melodía punteada, un bajo y un colchón de acordes. Cada

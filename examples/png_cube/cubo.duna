@@ -2,7 +2,7 @@
 // graphics.Image, y el sombreador de three la muestrea con graphics.sample. Donde
 // la imagen es transparente se ve el fondo.
 //
-//   dunac run examples/cubo_png/cubo.duna -- foto.png      (necesita SDL3; Esc sale)
+//   dunac run examples/png_cube/cubo.duna -- foto.png      (necesita SDL3; Esc sale)
 //
 // Sin argumentos usa tests/png/grande_512.png (desde la raíz del repositorio).
 use "github.com/xace-subnormal/duna-png"

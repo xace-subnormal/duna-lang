@@ -97,8 +97,11 @@ test: all
 
 # Busca carreras de datos con ThreadSanitizer y Helgrind en un entorno glibc
 # (prepararlo una vez con tests/glibc/preparar.sh)
-hilos: all
-	./tests/hilos.sh
+threads: all
+	./tests/threads.sh
+
+# El nombre de antes.
+hilos: threads
 
 # Busca errores de memoria y comportamiento indefinido con AddressSanitizer y
 # UndefinedBehaviorSanitizer (también en el entorno glibc).
@@ -154,4 +157,4 @@ clean:
 windows: all
 	./tests/windows.sh
 
-.PHONY: all test hilos sanitize fuzz windows mlir install uninstall clean FORCE
+.PHONY: all test threads hilos sanitize fuzz windows mlir install uninstall clean FORCE

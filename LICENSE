@@ -5,8 +5,8 @@ Duna usa tres licencias, según la parte:
   Apache-2.0  el runtime, la biblioteca estándar y el ejecutor, que son lo que
               acompaña a los programas escritos en Duna; y el código de los
               ejemplos, las pruebas, el tutorial y las herramientas
-              runtime/, lib/, android/ejecutor/, examples/, tests/, bench/,
-              editores/, tutorial/ (los .duna y .txt), Makefile, android/*.sh...
+              runtime/, lib/, android/runner/, examples/, tests/, bench/,
+              editors/, tutorial/ (los .duna y .txt), Makefile, android/*.sh...
   CC-BY-4.0   los textos: README.md, BIBLIA.md, las guías de docs/ y los capítulos del
               tutorial (todos los .md). Los fragmentos de código que aparecen en
               ellos también se pueden usar bajo Apache-2.0.
