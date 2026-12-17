@@ -18,10 +18,10 @@ true false
 2026-12-07T04:00:00Z
 2027-01-01T02:30:00Z
 1969-12-31T23:59:59Z
-runtime error (process 'leer'): line 201: fecha ISO inválida: "2026-02-30" no existe; the process keeps running
-runtime error (process 'leer'): line 201: fecha ISO inválida: "2026-13-01" no existe; the process keeps running
-runtime error (process 'leer'): line 201: fecha ISO inválida: "2026-12-07T25:00" no existe; the process keeps running
-runtime error (process 'leer'): line 166: fecha ISO inválida: "2026-12-07X" (se espera T después de la fecha); the process keeps running
-runtime error (process 'leer'): line 161: fecha ISO inválida: "2026-1-07" (se espera AAAA-MM-DD); the process keeps running
-runtime error (process 'leer'): line 170: fecha ISO inválida: faltan los minutos en "2026-12-07T10"; the process keeps running
-runtime error (process 'leer'): line 151: fecha ISO inválida: falta la hora de la zona en "2026-12-07T10:05+2"; the process keeps running
+runtime error (process 'leer'): line 201: invalid ISO date: "2026-02-30" does not exist; the process keeps running
+runtime error (process 'leer'): line 201: invalid ISO date: "2026-13-01" does not exist; the process keeps running
+runtime error (process 'leer'): line 201: invalid ISO date: "2026-12-07T25:00" does not exist; the process keeps running
+runtime error (process 'leer'): line 166: invalid ISO date: "2026-12-07X" (expected T after the date); the process keeps running
+runtime error (process 'leer'): line 161: invalid ISO date: "2026-1-07" (expected YYYY-MM-DD); the process keeps running
+runtime error (process 'leer'): line 170: invalid ISO date: missing the minutes in "2026-12-07T10"; the process keeps running
+runtime error (process 'leer'): line 151: invalid ISO date: missing the time zone hour in "2026-12-07T10:05+2"; the process keeps running

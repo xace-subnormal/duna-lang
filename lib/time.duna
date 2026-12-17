@@ -148,7 +148,7 @@ fn format_iso_offset(d: Date, minutos: int) string = {
 
 private fn digitos(s: string, a: int, n: int, que: string) !int = {
     let t = if a + n <= len(s) { s[a:a + n] } else { "" }
-    if len(t) != n or not lists_digits(t) { error("fecha ISO inválida: falta {que} en \"{s}\"") } else { int(t) else 0 }
+    if len(t) != n or not lists_digits(t) { error("invalid ISO date: missing {que} in \"{s}\"") } else { int(t) else 0 }
 }
 private fn lists_digits(t: string) bool = split(t, "") |> filter(c => c < "0" or c > "9") |> count == 0
 
@@ -157,19 +157,19 @@ private fn lists_digits(t: string) bool = split(t, "") |> filter(c => c < "0" or
 // espacio en lugar de la T. El resultado queda en UTC.
 fn parse_iso(s0: string) !Date = {
     let s = trim(s0)
-    let y = try digitos(s, 0, 4, "el año")
-    if len(s) < 10 or s[4] != "-" or s[7] != "-" { error("fecha ISO inválida: \"{s}\" (se espera AAAA-MM-DD)") } else {
-        let m = try digitos(s, 5, 2, "el mes")
-        let d = try digitos(s, 8, 2, "el día")
+    let y = try digitos(s, 0, 4, "the year")
+    if len(s) < 10 or s[4] != "-" or s[7] != "-" { error("invalid ISO date: \"{s}\" (expected YYYY-MM-DD)") } else {
+        let m = try digitos(s, 5, 2, "the month")
+        let d = try digitos(s, 8, 2, "the day")
         let base = Date(y, m, d, 0, 0, 0)
         if len(s) == 10 { validar(base, s) } else if s[10] != "T" and s[10] != " " and s[10] != "t" {
-            error("fecha ISO inválida: \"{s}\" (se espera T después de la fecha)")
+            error("invalid ISO date: \"{s}\" (expected T after the date)")
         } else {
-            let h = try digitos(s, 11, 2, "la hora")
-            let mi = if len(s) > 13 and s[13] == ":" { try digitos(s, 14, 2, "los minutos") } else { -1 }
-            if mi < 0 { error("fecha ISO inválida: faltan los minutos en \"{s}\"") } else {
+            let h = try digitos(s, 11, 2, "the hour")
+            let mi = if len(s) > 13 and s[13] == ":" { try digitos(s, 14, 2, "the minutes") } else { -1 }
+            if mi < 0 { error("invalid ISO date: missing the minutes in \"{s}\"") } else {
                 let con_seg = len(s) > 16 and s[16] == ":"
-                let sec = if con_seg { try digitos(s, 17, 2, "los segundos") } else { 0 }
+                let sec = if con_seg { try digitos(s, 17, 2, "the seconds") } else { 0 }
                 let p0 = if con_seg { 19 } else { 16 }
                 let p = saltar_fraccion(s, p0)
                 let off = try zona(s, p)
@@ -189,13 +189,13 @@ private fn zona(s: string, p: int) !int = {
     let fin = p == len(s) or ((s[p] == "Z" or s[p] == "z") and p + 1 == len(s))
     if fin { 0 } else if s[p] == "+" or s[p] == "-" {
         let signo = if s[p] == "-" { -1 } else { 1 }
-        let h = try digitos(s, p + 1, 2, "la hora de la zona")
+        let h = try digitos(s, p + 1, 2, "the time zone hour")
         let resto = s[p + 3:]
         let m = if len(resto) == 0 { 0 } else if len(resto) == 3 and resto[0] == ":" {
-            try digitos(resto, 1, 2, "los minutos de la zona")
-        } else if len(resto) == 2 { try digitos(resto, 0, 2, "los minutos de la zona") } else { -1 }
-        if m < 0 or m >= 60 or h > 23 { error("fecha ISO inválida: zona mal escrita en \"{s}\"") } else { signo * (h * 60 + m) }
-    } else { error("fecha ISO inválida: sobra \"{s[p:]}\" en \"{s}\"") }
+            try digitos(resto, 1, 2, "the time zone minutes")
+        } else if len(resto) == 2 { try digitos(resto, 0, 2, "the time zone minutes") } else { -1 }
+        if m < 0 or m >= 60 or h > 23 { error("invalid ISO date: malformed time zone in \"{s}\"") } else { signo * (h * 60 + m) }
+    } else { error("invalid ISO date: unexpected \"{s[p:]}\" in \"{s}\"") }
 }
 
-private fn validar(d: Date, s: string) !Date = if is_valid(d) { d } else { error("fecha ISO inválida: \"{s}\" no existe") }
+private fn validar(d: Date, s: string) !Date = if is_valid(d) { d } else { error("invalid ISO date: \"{s}\" does not exist") }

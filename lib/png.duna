@@ -29,23 +29,23 @@ const max_pixels = 100_000_000
 // La cabecera, sin leer la imagen
 fn info(b: []u8) !Info = {
     if len(b) < 8 or b[:8] != firma {
-        error("png: no es un PNG (la firma no coincide)")
+        error("png: not a PNG (the signature does not match)")
     } else if len(b) < 33 or be32(b, 12) != ihdr {
-        error("png: falta la cabecera IHDR al principio")
+        error("png: the IHDR header is missing at the start")
     } else if be32(b, 8) != 13 {
-        error("png: la cabecera IHDR mide {be32(b, 8)} bytes, no 13")
+        error("png: the IHDR header is {be32(b, 8)} bytes long, not 13")
     } else if not crc_ok(b, 8, 13) {
-        error("png: el CRC del chunk IHDR no coincide (archivo dañado)")
+        error("png: the CRC of the IHDR chunk does not match (damaged file)")
     } else {
         let i = Info(be32(b, 16), be32(b, 20), int(b[24]), int(b[25]), b[28] == u8(1))
         if i.width == 0 or i.height == 0 {
-            error("png: la imagen mide {i.width}×{i.height}")
+            error("png: the image measures {i.width}×{i.height}")
         } else if i.width > 2147483647 or i.height > 2147483647 or i.width * i.height > max_pixels {
-            error("png: la imagen es demasiado grande ({i.width}×{i.height})")
+            error("png: the image is too big ({i.width}×{i.height})")
         } else if not depth_ok(i.color, i.depth) {
-            error("png: {i.depth} bits no vale con el tipo de color {i.color}")
+            error("png: {i.depth} bits is not valid with color type {i.color}")
         } else if b[26] != u8(0) or b[27] != u8(0) or int(b[28]) > 1 {
-            error("png: compresión, filtro o entrelazado desconocidos ({b[26]}, {b[27]}, {b[28]})")
+            error("png: unknown compression, filter or interlacing ({b[26]}, {b[27]}, {b[28]})")
         } else { i }
     }
 }
@@ -59,7 +59,7 @@ fn decode(b: []u8) !graphics.Image = {
     let comprimido = cs |> filter(c => c.kind == idat) |> fold([], (acc, c) => acc + b[c.at:c.at + c.size])
     let ps = passes(i)
     let total = ps |> map(p => p.h * (1 + stride(i, p.w))) |> sum
-    if len(cs |> filter(c => c.kind == idat)) == 0 { error("png: no hay datos de imagen (IDAT)") } else {
+    if len(cs |> filter(c => c.kind == idat)) == 0 { error("png: there is no image data (IDAT)") } else {
         let raw = try inflate(comprimido, total)
         pixeles(raw, i, ps, paleta, trns)
     }
@@ -68,12 +68,12 @@ fn decode(b: []u8) !graphics.Image = {
 private fn pixeles(raw: []u8, i: Info, ps: []Pass, paleta: []i32, trns: []int) !graphics.Image = {
     let malos = ps |> map(p => filtros_malos(raw, i, p)) |> sum
     if malos > 0 {
-        error("png: hay filas con un tipo de filtro desconocido")
+        error("png: there are rows with an unknown filter type")
     } else {
         let imgs = ps |> map(p => pasada(raw, i, p, paleta, trns))
         let fuera = imgs |> map(m => m.fuera) |> sum
         if fuera > 0 {
-            error("png: {if fuera == 1 { "1 píxel usa" } else { "{fuera} píxeles usan" }} un color que no está en la paleta")
+            error("png: {if fuera == 1 { "1 pixel uses" } else { "{fuera} pixels use" }} a color that is not in the palette")
         } else if not i.interlaced {
             graphics.Image(i.width, i.height, imgs[0].px)
         } else {
@@ -149,18 +149,18 @@ private fn nombre(b: []u8, pos: int) string = from_bytes(b[pos + 4:pos + 8]) els
 // Todos los chunks hasta IEND, con sus CRC revisados
 private fn leer_chunks(b: []u8, pos: int, acc: []Chunk) ![]Chunk =
     if pos + 12 > len(b) {
-        error("png: el archivo termina antes del chunk IEND (¿cortado?)")
+        error("png: the file ends before the IEND chunk (cut short?)")
     } else {
         let n = be32(b, pos)
         let kind = be32(b, pos + 4)
         if n > len(b) - pos - 12 {
-            error("png: el chunk {nombre(b, pos)} dice medir {n} bytes y el archivo termina antes")
+            error("png: the {nombre(b, pos)} chunk says it is {n} bytes long and the file ends before that")
         } else if not crc_ok(b, pos, n) {
-            error("png: el CRC del chunk {nombre(b, pos)} no coincide (archivo dañado)")
+            error("png: the CRC of the {nombre(b, pos)} chunk does not match (damaged file)")
         } else if kind == iend {
             acc + [Chunk(kind, pos + 8, n)]
         } else if band(int(b[pos + 4]), 32) == 0 and kind != ihdr and kind != plte and kind != idat {
-            error("png: el chunk {nombre(b, pos)} es obligatorio y no lo conozco")
+            error("png: the {nombre(b, pos)} chunk is required and unknown")
         } else {
             leer_chunks(b, pos + 12 + n, acc + [Chunk(kind, pos + 8, n)])
         }
@@ -170,11 +170,11 @@ private fn leer_chunks(b: []u8, pos: int, acc: []Chunk) ![]Chunk =
 private fn palette(b: []u8, cs: []Chunk, i: Info) ![]i32 = {
     let ps = cs |> filter(c => c.kind == plte)
     if len(ps) == 0 {
-        if i.color == 3 { error("png: la imagen usa paleta y no tiene PLTE") } else { [] }
+        if i.color == 3 { error("png: the image uses a palette and has no PLTE") } else { [] }
     } else {
         let c = ps[0]
         if c.size % 3 != 0 or c.size == 0 or c.size > 768 {
-            error("png: la paleta mide {c.size} bytes (debe ser de 3 a 768, de 3 en 3)")
+            error("png: the palette is {c.size} bytes long (it must be 3 to 768, in threes)")
         } else {
             range(c.size / 3) |> map(k => graphics.rgb(int(b[c.at + 3 * k]), int(b[c.at + 3 * k + 1]), int(b[c.at + 3 * k + 2])))
         }
@@ -189,24 +189,24 @@ private fn transparency(b: []u8, cs: []Chunk, i: Info, npal: int) ![]int = {
         let t = ts[0]
         let bs = range(t.size) |> map(k => int(b[t.at + k]))
         if i.color == 3 {
-            if t.size > npal { error("png: tRNS tiene {t.size} entradas y la paleta {npal}") } else { bs }
+            if t.size > npal { error("png: tRNS has {t.size} entries and the palette {npal}") } else { bs }
         } else if i.color == 0 {
-            if t.size != 2 { error("png: tRNS mide {t.size} bytes y en gris son 2") } else { [bs[0] * 256 + bs[1]] }
+            if t.size != 2 { error("png: tRNS is {t.size} bytes long and in gray it is 2") } else { [bs[0] * 256 + bs[1]] }
         } else if i.color == 2 {
-            if t.size != 6 { error("png: tRNS mide {t.size} bytes y en RGB son 6") } else { [bs[0] * 256 + bs[1], bs[2] * 256 + bs[3], bs[4] * 256 + bs[5]] }
+            if t.size != 6 { error("png: tRNS is {t.size} bytes long and in RGB it is 6") } else { [bs[0] * 256 + bs[1], bs[2] * 256 + bs[3], bs[4] * 256 + bs[5]] }
         } else {
-            error("png: tRNS no vale con el tipo de color {i.color} (ya tiene alfa)")
+            error("png: tRNS is not valid with color type {i.color} (it already has alpha)")
         }
     }
 }
 
 // Descomprime con lib/zlib; deben salir exactamente n bytes
 private fn inflate(src: []u8, n: int) ![]u8 = match zlib.decompress(src) {
-    ok(out) => if len(out) > n { error("png: sobran datos después de la imagen") } else if len(out) < n {
-        error("png: faltan datos de la imagen (se esperaban {n} bytes)")
+    ok(out) => if len(out) > n { error("png: extra data after the image") } else if len(out) < n {
+        error("png: image data is missing (expected {n} bytes)")
     } else { out }
-    error(e) => if contains(e, "cut") or contains(e, "missing") { error("png: faltan datos de la imagen (se esperaban {n} bytes)") } else {
-        error("png: los datos comprimidos están dañados")
+    error(e) => if contains(e, "cut") or contains(e, "missing") { error("png: image data is missing (expected {n} bytes)") } else {
+        error("png: the compressed data is damaged")
     }
 }
 

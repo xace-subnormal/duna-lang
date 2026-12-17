@@ -7,7 +7,7 @@
 1 texto: penultimo
 1 texto: ultimo
 1 cerrada: 1001 me voy
-2 cerrada: 1002 websocket: Sec-WebSocket-Accept no coincide con la clave
+2 cerrada: 1002 websocket: Sec-WebSocket-Accept does not match the key
 3 cerrada: 1002 websocket: el servidor no aceptó: 'HTTP/1.1 404 Not Found'
 4 abierta: /prueba/4
 4 texto: junto con el saludo

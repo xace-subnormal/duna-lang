@@ -214,7 +214,7 @@ private fn pide_websocket(b: []u8) bool =
     len(b) > 0 and range(min(4, len(b))) |> filter(k => b[k] != bytes("GET ")[k]) |> count == 0
 
 private fn cortada(p: Peer, c: int) Paso =
-    Paso(p, if p.state == esperando and not p.client { [] } else { [Closed(c, 1006, "la conexión se cortó")] }, [], true)
+    Paso(p, if p.state == esperando and not p.client { [] } else { [Closed(c, 1006, "the connection was cut")] }, [], true)
 
 private fn recibir(p: Peer, c: int, b: []u8) Paso = {
     let q = p with { pending: p.pending + b }
@@ -234,7 +234,7 @@ private fn fin_cabecera(b: []u8, i: int) int =
 private fn saludo(p: Peer, c: int) Paso = {
     let fin = fin_cabecera(p.pending, 0)
     if fin < 0 {
-        if len(p.pending) > max_cabecera { rechazo(p, c, 431, "la cabecera pasa de 16 KB") } else { Paso(p, [], [], false) }
+        if len(p.pending) > max_cabecera { rechazo(p, c, 431, "the header is over 16 KB") } else { Paso(p, [], [], false) }
     } else {
         let cabecera = from_bytes(p.pending[:fin]) else ""
         let resto = p.pending[fin:]
@@ -268,15 +268,15 @@ private fn pedido_del_cliente(p: Peer, c: int, primera: string, campos: [string:
         error(_) => false
     }
     if len(partes) != 3 or partes[0] != "GET" or partes[2] != "HTTP/1.1" {
-        rechazo(p, c, 400, "se esperaba GET ... HTTP/1.1")
+        rechazo(p, c, 400, "expected GET ... HTTP/1.1")
     } else if not tiene(campos, "upgrade", "websocket") {
-        rechazo(p, c, 400, "falta Upgrade: websocket")
+        rechazo(p, c, 400, "missing Upgrade: websocket")
     } else if not tiene(campos, "connection", "upgrade") {
-        rechazo(p, c, 400, "falta Connection: Upgrade")
+        rechazo(p, c, 400, "missing Connection: Upgrade")
     } else if (campos["sec-websocket-version"] else "") != "13" {
-        rechazo(p, c, 426, "solo la versión 13")
+        rechazo(p, c, 426, "only version 13")
     } else if not clave_ok {
-        rechazo(p, c, 400, "Sec-WebSocket-Key tiene que ser 16 bytes en base64")
+        rechazo(p, c, 400, "Sec-WebSocket-Key must be 16 bytes in base64")
     } else {
         let respuesta = "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {accept_key(key)}\r\n\r\n"
         let q = p with { state: abierta, pending: resto, path: partes[1] }
@@ -298,13 +298,13 @@ private fn rechazo(p: Peer, c: int, estado: int, motivo: string) Paso = {
 private fn respuesta_del_servidor(p: Peer, c: int, primera: string, campos: [string: string], resto: []u8) Paso = {
     let partes = split(primera, " ")
     if len(partes) < 2 or partes[1] != "101" {
-        rechazo(p, c, 0, "el servidor no aceptó: '{primera}'")
+        rechazo(p, c, 0, "the server did not accept: '{primera}'")
     } else if not tiene(campos, "upgrade", "websocket") or not tiene(campos, "connection", "upgrade") {
-        rechazo(p, c, 0, "la respuesta 101 no trae Upgrade: websocket y Connection: Upgrade")
+        rechazo(p, c, 0, "the 101 response lacks Upgrade: websocket and Connection: Upgrade")
     } else if (campos["sec-websocket-accept"] else "") != p.accept {
-        rechazo(p, c, 0, "Sec-WebSocket-Accept no coincide con la clave")
+        rechazo(p, c, 0, "Sec-WebSocket-Accept does not match the key")
     } else if contains(campos, "sec-websocket-extensions") {
-        rechazo(p, c, 0, "el servidor pidió una extensión que no se pidió")
+        rechazo(p, c, 0, "the server asked for an extension that was not requested")
     } else {
         let q = p with { state: abierta, pending: resto }
         frames_de(q, c, Paso(q, [Open(c, p.path)], [], false))
@@ -337,14 +337,14 @@ private fn un_frame(r: Paso, c: int, f: Frame) Paso = {
     } else if f.op == op_close {
         cierre(r, c, f.payload)
     } else if f.op == op_continuation {
-        if p.frag_op == 0 { fallo(r, c, 1002, "un frame de continuación sin mensaje partido") } else {
+        if p.frag_op == 0 { fallo(r, c, 1002, "a continuation frame without a fragmented message") } else {
             let junto = p.frag + f.payload
-            if len(junto) > max_message { fallo(r, c, 1009, "el mensaje pasa de 16 MB") } else if f.fin {
+            if len(junto) > max_message { fallo(r, c, 1009, "the message is over 16 MB") } else if f.fin {
                 mensaje(r with { peer: p with { frag: [], frag_op: 0 } }, c, p.frag_op, junto)
             } else { r with { peer: p with { frag: junto } } }
         }
     } else if p.frag_op != 0 {
-        fallo(r, c, 1002, "un mensaje nuevo antes de terminar el partido")
+        fallo(r, c, 1002, "a new message before the fragmented one ended")
     } else if f.fin {
         mensaje(r, c, f.op, f.payload)
     } else { r with { peer: p with { frag: f.payload, frag_op: f.op } } }
@@ -354,7 +354,7 @@ private fn mensaje(r: Paso, c: int, op: int, datos: []u8) Paso =
     if op == op_binary { r with { events: r.events + [Binary(c, datos)] } } else {
         match from_bytes(datos) {
             ok(s) => r with { events: r.events + [Text(c, s)] }
-            error(_) => fallo(r, c, 1007, "un mensaje de texto que no es UTF-8")
+            error(_) => fallo(r, c, 1007, "a text message that is not UTF-8")
         }
     }
 
@@ -366,10 +366,10 @@ private fn cierre(r: Paso, c: int, cuerpo: []u8) Paso = {
         error(_) => false
     }
     let razon = if len(cuerpo) > 2 { from_bytes(cuerpo[2:]) else "" } else { "" }
-    if len(cuerpo) == 1 { fallo(r, c, 1002, "un close de 1 byte") } else if len(cuerpo) >= 2 and not codigo_valido(code) {
-        fallo(r, c, 1002, "código de cierre inválido: {code}")
+    if len(cuerpo) == 1 { fallo(r, c, 1002, "a 1-byte close") } else if len(cuerpo) >= 2 and not codigo_valido(code) {
+        fallo(r, c, 1002, "invalid close code: {code}")
     } else if not razon_ok {
-        fallo(r, c, 1007, "el motivo del cierre no es UTF-8")
+        fallo(r, c, 1007, "the close reason is not UTF-8")
     } else if r.peer.state == cerrando {
         r with { events: r.events + [Closed(c, code, razon)], cerrar: true }
     } else {
@@ -453,11 +453,11 @@ private fn motivo(b: []u8, i: int, masked: bool) string = {
     let b0 = int(b[i])
     let op = band(b0, 15)
     let enmascarado = band(int(b[i + 1]), 128) != 0
-    if band(b0, 112) != 0 { "bits RSV sin una extensión que los use" } else if not (op <= 2 or (op >= 8 and op <= 10)) { "opcode desconocido: {op}" } else if op >= 8 and band(b0, 128) == 0 {
-        "un frame de control partido"
-    } else if op >= 8 and band(int(b[i + 1]), 127) > 125 { "un frame de control de más de 125 bytes" } else if enmascarado != masked {
-        if masked { "un frame del cliente sin máscara" } else { "un frame del servidor con máscara" }
-    } else { "el mensaje pasa de 16 MB" }
+    if band(b0, 112) != 0 { "RSV bits without an extension that uses them" } else if not (op <= 2 or (op >= 8 and op <= 10)) { "unknown opcode: {op}" } else if op >= 8 and band(b0, 128) == 0 {
+        "a fragmented control frame"
+    } else if op >= 8 and band(int(b[i + 1]), 127) > 125 { "a control frame over 125 bytes" } else if enmascarado != masked {
+        if masked { "an unmasked client frame" } else { "a masked server frame" }
+    } else { "the message is over 16 MB" }
 }
 
 // Las posiciones de los frames completos desde i, y al final la del que quedó a medias

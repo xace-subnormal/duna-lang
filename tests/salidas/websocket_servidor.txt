@@ -39,12 +39,12 @@ listo
 14 cerrada: 1009 el mensaje pasa de 16 MB
 18 abierta: /eco
 18 texto: y me voy
-18 cerrada: 1006 la conexión se cortó
+18 cerrada: 1006 the connection was cut
 19 abierta: /eco
 19 texto: uno
 19 texto: dos
 19 texto: tres
-19 cerrada: 1006 la conexión se cortó
+19 cerrada: 1006 the connection was cut
 20 abierta: /eco
 20 texto: salir
 -- cliente
@@ -89,7 +89,7 @@ close 1009 '' | cortó: True
 == sin Upgrade
 HTTP/1.1 400 Bad Request | 'websocket: falta Upgrade: websocket' | cortó: True
 == versión 12
-['Sec-WebSocket-Version: 13'] HTTP/1.1 426 Upgrade Required | 'websocket: solo la versión 13' | cortó: True
+['Sec-WebSocket-Version: 13'] HTTP/1.1 426 Upgrade Required | 'websocket: only version 13' | cortó: True
 == cabecera enorme
 HTTP/1.1 431 Request Header Fields Too Large | 'websocket: la cabecera pasa de 16 KB' | cortó: True
 == se corta

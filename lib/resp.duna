@@ -58,17 +58,17 @@ fn as_text(v: Value) !string = match v {
     Int(n) => "{n}"
     Double(x) => "{x}"
     Err(m) => error("redis: {m}")
-    Nil => error("redis: no hay valor (nil)")
-    else => error("redis: se esperaba un texto, pero es {kind_name(v)}")
+    Nil => error("redis: there is no value (nil)")
+    else => error("redis: expected a string, but it is {kind_name(v)}")
 }
 
 // Int, o un texto con un número (GET de un contador da Bulk("3"))
 fn as_int(v: Value) !int = match v {
     Int(n) => n
-    Bulk(s) => int(s) else error("redis: '{s}' no es un entero")
-    Str(s) => int(s) else error("redis: '{s}' no es un entero")
+    Bulk(s) => int(s) else error("redis: '{s}' is not an integer")
+    Str(s) => int(s) else error("redis: '{s}' is not an integer")
     Err(m) => error("redis: {m}")
-    else => error("redis: se esperaba un entero, pero es {kind_name(v)}")
+    else => error("redis: expected an integer, but it is {kind_name(v)}")
 }
 
 // Los elementos de un Arr, Map o Push ([] en los demás)
@@ -210,6 +210,6 @@ private fn texto(b: []u8) Value = match from_bytes(b) {
 private fn motivo(b: []u8, i: int) string = {
     let t = int(b[i])
     if not (t == 43 or t == 45 or t == 58 or t == 36 or t == 42 or t == 95 or t == 35 or t == 44 or t == 40 or t == 61 or t == 33 or t == 126 or t == 62 or t == 37) {
-        "tipo desconocido '{char(t)}' en el byte {i}"
-    } else { "valor mal formado en el byte {i}" }
+        "unknown type '{char(t)}' at byte {i}"
+    } else { "malformed value at byte {i}" }
 }

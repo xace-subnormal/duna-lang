@@ -73,7 +73,7 @@ process receive
     } else {
         Pending = Pending + Packet.bytes
         let r = resp.parse(Pending)
-        let fallo = if r.error == "" { [] } else { [resp.Err("redis: protocolo: {r.error}")] }
+        let fallo = if r.error == "" { [] } else { [resp.Err("redis: protocol: {r.error}")] }
         Pending = if r.error == "" { Pending[r.used:] } else { [] }
         if len(r.values) + len(fallo) > 0 {
             Queue = Queue + r.values + fallo

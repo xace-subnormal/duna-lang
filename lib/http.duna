@@ -109,7 +109,7 @@ private fn parametros(ps: []string, xs: []string) [string: string] = {
 fn route(pattern: string, path: string) ![string: string] = {
     let ps = split(pattern, "/")
     let xs = split(path, "/")
-    if calza(ps, xs) { parametros(ps, xs) } else { error("'{path}' no coincide con '{pattern}'") }
+    if calza(ps, xs) { parametros(ps, xs) } else { error("'{path}' does not match '{pattern}'") }
 }
 
 // Lo que encontró router:

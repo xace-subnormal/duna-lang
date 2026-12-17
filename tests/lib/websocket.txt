@@ -9,12 +9,12 @@ ida y vuelta: [true, true, true, true, true, true]
 cortes en dos que fallan: 0 de 330
 de a un byte: true
 websocket.Frames(frames: [], used: 0, code: 0, reason: "") 0 websocket.Frames(frames: [], used: 0, code: 0, reason: "")
-1002 un frame del cliente sin máscara
-1002 bits RSV sin una extensión que los use
-1002 opcode desconocido: 3
-1002 un frame de control partido
-1002 un frame de control de más de 125 bytes
-1009 el mensaje pasa de 16 MB
+1002 an unmasked client frame
+1002 RSV bits without an extension that uses them
+1002 unknown opcode: 3
+1002 a fragmented control frame
+1002 a control frame over 125 bytes
+1009 the message is over 16 MB
 4 1002
-un frame del servidor con máscara
+a masked server frame
 websocket.Out(conn: 3, op: 1, payload: [104, 111, 108, 97]) [3, 232, 99, 104, 97, 117] 7

@@ -63,11 +63,11 @@ fn parse(texto: string) !Json = arbol(try leer(texto))
 private fn leer(texto: string) !Doc = {
     let b = bytes(texto)
     let control = primero(range(len(b)) |> filter(i => int(b[i]) < 32 and int(b[i]) != 9 and int(b[i]) != 10 and int(b[i]) != 13))
-    if control >= 0 { error("json: carácter de control (byte {int(b[control])}) {lugar(b, control)}") } else {
+    if control >= 0 { error("json: control character (byte {int(b[control])}) {lugar(b, control)}") } else {
         let piezas = split(replace(replace(texto, "\\\\", "\x01\x01"), "\\\"", "\x02\x02"), "\"")
         if len(piezas) % 2 == 0 {
             let abre = fold(piezas[:len(piezas) - 1], 0, (acc, p) => acc + len(bytes(p))) + len(piezas) - 2
-            error("json: texto sin cerrar {lugar(b, abre)}")
+            error("json: unclosed string {lugar(b, abre)}")
         } else {
             let crudo = range(len(piezas)) |> map(k => if k % 2 == 0 { piezas[k] } else { "\x03\"" + str(k) + "\x03" }) |> join("")
             let toks = split(separar(crudo), "\x03")
@@ -177,10 +177,10 @@ private fn leer_tokens(b: []u8, piezas: []string, toks: []string, sig: []int) !D
     let st = band(ult.a, 15)
     if st == st_error {
         let obj = ult.ab >= 0 and t[ult.ab] == "{{"
-        let que = if ult.k == st_listo { "sobra {mostrar(t[ult.x])} después del valor" } else { "{esperado(ult.k, obj)}, pero hay {mostrar(t[ult.x])}" }
+        let que = if ult.k == st_listo { "unexpected {mostrar(t[ult.x])} after the value" } else { "{esperado(ult.k, obj)}, but found {mostrar(t[ult.x])}" }
         error("json: {que} {lugar(b, desplazamiento(piezas, toks, sig[ult.x]))}")
     } else if st != st_listo {
-        let msj = if len(t) == 0 { "no hay ningún valor" } else { "el texto termina antes de cerrar todo {lugar(b, len(b))}" }
+        let msj = if len(t) == 0 { "there is no value" } else { "the text ends before everything is closed {lugar(b, len(b))}" }
         error("json: {msj}")
     } else {
         let vals = range(len(t)) |> filter(s => es_valor[s])
@@ -223,7 +223,7 @@ private fn armar(t: []string, vals: []int, clave_tok: []int, regs: []Reg, piezas
     let kids = hijos |> map(h => h.nodo)
     let nodos = range(n) |> map(j => nodo(t[vals[j]], clave_tok[j], t, piezas, cuenta[j], primeros[j]) with { parent: padre(regs, vals[j]), end: despues[j] })
     let fuera = primero(range(n) |> filter(j => nodos[j].kind == KNum and nodos[j].num != nodos[j].num))
-    if fuera >= 0 { error("json: número fuera de rango '{nodos[fuera].text}' {lugar(b, desplazamiento(piezas, toks, sig[vals[fuera]]))}") } else {
+    if fuera >= 0 { error("json: number out of range '{nodos[fuera].text}' {lugar(b, desplazamiento(piezas, toks, sig[vals[fuera]]))}") } else {
         Doc(nodos, kids)
     }
 }
@@ -244,23 +244,23 @@ private fn nodo(x: string, kt: int, t: []string, piezas: []string, hijos: int, p
 private fn num_pieza(t: string) int = int(t[1:]) else 0
 
 private fn esperado(st: int, obj: bool) string = match st {
-    0 => "se esperaba un valor"
-    1 => "se esperaba un valor o ]"
-    2 => "se esperaba una clave entre comillas"
-    3 => "se esperaba una clave entre comillas o }}"
-    4 => "se esperaba :"
-    5 => if obj { "se esperaba , o }}" } else { "se esperaba , o ]" }
-    else => if obj { "se esperaba }} para cerrar el objeto" } else { "se esperaba ] para cerrar el arreglo" }
+    0 => "expected a value"
+    1 => "expected a value or ]"
+    2 => "expected a quoted key"
+    3 => "expected a quoted key or }}"
+    4 => "expected :"
+    5 => if obj { "expected , or }}" } else { "expected , or ]" }
+    else => if obj { "expected }} to close the object" } else { "expected ] to close the array" }
 }
 
-private fn mostrar(t: string) string = if starts_with(t, "\"") { "un texto" } else { "'{t}'" }
+private fn mostrar(t: string) string = if starts_with(t, "\"") { "a string" } else { "'{t}'" }
 
 // ¿Es un literal, un número o un texto bien escrito?
 private fn escalar_valido(t: string, piezas: []string) bool =
     t == "[" or t == "{{" or t == "true" or t == "false" or t == "null" or (starts_with(t, "\"") and texto_valido(piezas[num_pieza(t)])) or numero_valido(t)
 
 private fn problema(t: string, piezas: []string) string =
-    if starts_with(t, "\"") { "texto mal escrito ({problema_texto(piezas[num_pieza(t)])})" } else { "valor inválido '{t}'" }
+    if starts_with(t, "\"") { "malformed string ({problema_texto(piezas[num_pieza(t)])})" } else { "invalid value '{t}'" }
 
 // La gramática de los números de JSON: -?(0|[1-9][0-9]*)(.[0-9]+)?([eE][+-]?[0-9]+)?
 private fn numero_valido(t: string) bool = {
@@ -285,10 +285,10 @@ private fn texto_valido(p: string) bool = problema_texto(p) == ""
 
 // "" si el contenido de un texto (con las marcas de \\ y \") está bien escrito
 private fn problema_texto(p: string) string = {
-    if contains(p, "\n") or contains(p, "\t") or contains(p, "\r") { "salto de línea o tabulador sin escapar" } else if not contains(p, "\\") { "" } else {
+    if contains(p, "\n") or contains(p, "\t") or contains(p, "\r") { "unescaped newline or tab" } else if not contains(p, "\\") { "" } else {
         let partes = split(p, "\\")
         let malas = partes[1:] |> filter(q => not escape_valido(q))
-        if len(malas) == 0 { "" } else { "escape inválido \\{malas[0][:min(len(malas[0]), 5)]}" }
+        if len(malas) == 0 { "" } else { "invalid escape \\{malas[0][:min(len(malas[0]), 5)]}" }
     }
 }
 
@@ -347,7 +347,7 @@ private fn lugar(b: []u8, p: int) string = {
     let linea = 1 + (antes |> filter(c => c == u8(10)) |> count)
     let ultimo = fold(range(len(antes)), -1, (m, i) => if antes[i] == u8(10) { i } else { m })
     let columna = len(from_bytes(antes[ultimo + 1:]) else "") + 1
-    "en la línea {linea}, columna {columna}"
+    "on line {linea}, column {columna}"
 }
 
 // ---- armar el árbol ----
@@ -356,7 +356,7 @@ private fn arbol(d: Doc) !Json = {
     // La profundidad de cada nodo (su padre siempre está antes)
     let prof = fold(range(1, len(d.nodes)), [0], (acc, j) => acc + [acc[d.nodes[j].parent] + 1])
     let hondo = fold(prof, 0, (m, p) => max(m, p))
-    if hondo >= max_depth { error("json: más de {max_depth} niveles de anidamiento") } else { armar_nodo(d, 0) }
+    if hondo >= max_depth { error("json: more than {max_depth} levels of nesting") } else { armar_nodo(d, 0) }
 }
 
 private fn armar_nodo(d: Doc, n: int) Json = {
@@ -416,14 +416,14 @@ fn keys(j: Json) []string = match j {
 
 // El elemento i de un arreglo
 fn at(j: Json, i: int) !Json = match j {
-    Arr(items) => if i < 0 or i >= len(items) { error("json: posición {i} fuera de rango (el arreglo tiene {len(items)})") } else { items[i] }
-    else => error(no_es(j, "un arreglo"))
+    Arr(items) => if i < 0 or i >= len(items) { error("json: index {i} out of range (the array has {len(items)})") } else { items[i] }
+    else => error(no_es(j, "an array"))
 }
 
 // El valor de una clave de un objeto
 fn get(j: Json, clave: string) !Json = match j {
-    Obj(fields) => fields[clave] else error("json: no hay \"{clave}\" en el objeto")
-    else => error(no_es(j, "un objeto"))
+    Obj(fields) => fields[clave] else error("json: there is no \"{clave}\" in the object")
+    else => error(no_es(j, "an object"))
 }
 
 fn has(j: Json, clave: string) bool = match j {
@@ -433,25 +433,25 @@ fn has(j: Json, clave: string) bool = match j {
 
 fn as_str(j: Json) !string = match j {
     Str(s) => s
-    else => error(no_es(j, "un texto"))
+    else => error(no_es(j, "a string"))
 }
 // Un número: Int o Num
 fn as_num(j: Json) !float = match j {
     Num(v) => v
     Int(n) => float(n)
-    else => error(no_es(j, "un número"))
+    else => error(no_es(j, "a number"))
 }
 // Un número entero: un Int, o un Num sin parte decimal
 fn as_int(j: Json) !int = match j {
     Int(n) => n
-    Num(v) => if v == floor(v) and abs(v) < 9.2e18 { int(v) } else { error("json: {v} no es un número entero") }
-    else => error(no_es(j, "un número"))
+    Num(v) => if v == floor(v) and abs(v) < 9.2e18 { int(v) } else { error("json: {v} is not a whole number") }
+    else => error(no_es(j, "a number"))
 }
 fn as_bool(j: Json) !bool = match j {
     Bool(b) => b
     else => error(no_es(j, "true ni false"))
 }
-private fn no_es(j: Json, que: string) string = "json: el valor es {kind_name(j)}, no {que}"
+private fn no_es(j: Json, que: string) string = "json: the value is {kind_name(j)}, not {que}"
 
 fn get_str(j: Json, clave: string) !string = as_str(try get(j, clave))
 fn get_num(j: Json, clave: string) !float = as_num(try get(j, clave))
@@ -463,7 +463,7 @@ fn find(j: Json, camino: []string) !Json = buscar(j, camino)
 private fn buscar(j: Json, camino: []string) !Json = {
     if len(camino) == 0 { j } else {
         let sig = match j {
-            Arr(items) => try at(j, int(camino[0]) else error("json: \"{camino[0]}\" no es una posición del arreglo"))
+            Arr(items) => try at(j, int(camino[0]) else error("json: \"{camino[0]}\" is not an index of the array"))
             else => try get(j, camino[0])
         }
         buscar(sig, camino[1:])

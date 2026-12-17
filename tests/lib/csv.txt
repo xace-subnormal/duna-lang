@@ -15,7 +15,7 @@ normal
 true "1;2";3
  true
 sin nada "con ""comillas"""
-runtime error (process 'separador'): line 25: csv: el separador debe ser un carácter distinto de comilla y salto de línea, no '"'; the process keeps running
-runtime error (process 'malos'): line 29: csv: comilla sin cerrar en la línea 1; the process keeps running
-runtime error (process 'malos'): line 29: csv: comilla sin cerrar en la línea 3; the process keeps running
+runtime error (process 'separador'): line 25: csv: the separator must be one character other than a quote or a newline, not '"'; the process keeps running
+runtime error (process 'malos'): line 29: csv: unclosed quote on line 1; the process keeps running
+runtime error (process 'malos'): line 29: csv: unclosed quote on line 3; the process keeps running
 [csv.Row(fields: ["ok", "bien"])]

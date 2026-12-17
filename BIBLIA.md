@@ -988,7 +988,7 @@ init {
 Un comando que falla en Redis (`WRONGTYPE`, un comando que no existe) **no** es un
 error de Duna: llega como un valor `resp.Err(msg)` en su turno, así el número de
 respuesta sigue coincidiendo con el del comando. Si los bytes que llegan no son RESP,
-se publica un `Err` que empieza con `"redis: protocolo:"` y se cierra la conexión.
+se publica un `Err` que empieza con `"redis: protocol:"` y se cierra la conexión.
 
 Lo que no necesita red está en `use resp` (puro, se prueba sin servidor):
 `resp.command`, `resp.parse(bytes)` (un `resp.Batch { values, used, error }`: las
