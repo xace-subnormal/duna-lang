@@ -5,33 +5,13 @@ regex, redis y websocket). Cada una con un ejemplo mínimo, qué pasa, cómo se
 esquivó y qué ayudaría. No son errores del compilador (salvo donde se dice): son
 lugares donde el lenguaje obliga a dar un rodeo.
 
-## 1. Un puntero de C no puede guardarse, y no se convierte a `int`
+## 1. Un puntero de C no podía guardarse (resuelto)
 
-```duna
-extern fn malloc(n: int) *u8
-arena A {
-    data P: *u8 = malloc(8)     // error: un dato no puede ser un puntero
-}
-```
-
-Tampoco hay `int(p)` («'int' necesita un número, pero recibió *u8»), ni punteros a
-punteros (`**u8`: «se esperaba el tipo al que apunta»). Una biblioteca de C que
-devuelve un objeto (`sqlite3*`, `sqlite3_stmt*`) no tiene dónde dejarlo entre una
-llamada y otra, y las funciones que lo devuelven por un parámetro
-(`sqlite3_open(ruta, &db)`) piden un `sqlite3**`.
-
-**Cómo se esquivó** (`packages/sqlite`): el objeto se declara como `int` en los
-`extern fn` (`extern fn sqlite3_step(st: int) i32`), que en 64 bits se pasa igual
-que un puntero; el `sqlite3**` es una celda de 8 bytes de `malloc` vista como
-`*int`, y el objeto se guarda en un struct (`type Db { handle: int }`), que sí puede
-ir en un dato. Funciona, pero el compilador ya no distingue un número de un
-puntero, y el que devuelve un `char*` por parámetro (como `pzTail` de
-`sqlite3_prepare_v2`) no se puede leer como texto: se usó `sqlite3_sql(st)` para
-saber dónde terminó la sentencia.
-
-**Qué ayudaría:** un tipo opaco para objetos de C que pueda ir en datos (como un
-`int` con nombre propio, sin aritmética), o al menos `int(p)` y `*u8(n)` dentro de
-`unsafe`, y `**T`.
+`extern type Sqlite` declara un objeto de C: ocupa lo que un puntero y puede ir en
+datos, campos y slices, pero no es un número (antes `packages/sqlite` los declaraba
+como `int`, y el compilador no distinguía uno del otro). `Sqlite()` es el nulo, y un
+`sqlite3**` es un `*Sqlite`, así que no hizo falta `**T` ni `int(p)`. Ver la sección
+unsafe de la BIBLIA y `tests/programas/extern_tipo.duna`.
 
 ## 2. Un `!T` no puede ser parámetro (resuelto)
 

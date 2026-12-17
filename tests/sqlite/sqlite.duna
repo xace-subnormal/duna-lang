@@ -18,7 +18,7 @@ fn guion(db: sqlite.Db, sql: string) string = match sqlite.script(db, sql) {
 }
 
 init {
-    let db = sqlite.open(":memory:") else sqlite.Db(0, "")
+    let db = sqlite.open(":memory:") else sqlite.Db(path: "")
     print("abierta:", sqlite.is_open(db), len(split(sqlite.version(), ".")) == 3)
 
     // Un esquema: varias sentencias de una vez
@@ -100,9 +100,9 @@ init {
 
     // En un archivo: lo escrito sigue ahí al abrirla de nuevo
     let ruta = "{Env["TMPDIR"] else "/tmp"}/duna_sqlite_{int(Now * 1000000.0)}.db"
-    let a = sqlite.open(ruta) else sqlite.Db(0, "")
+    let a = sqlite.open(ruta) else sqlite.Db(path: "")
     print(guion(a, "create table k(v text); insert into k values ('guardado');"))
-    let b = sqlite.open(ruta) else sqlite.Db(0, "")
+    let b = sqlite.open(ruta) else sqlite.Db(path: "")
     print(consulta(b, "select v from k", []))
     print(sqlite.is_open(sqlite.close(a)), sqlite.is_open(sqlite.close(b)))
     remove_file(ruta)

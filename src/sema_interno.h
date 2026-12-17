@@ -119,6 +119,7 @@ inline Type valueOf(const Type& t) {
 }
 
 // Un T se puede usar donde se espera !T (es el caso sin error).
+inline bool opaco(const Type& t) { return t.isStruct() && t.s->isOpaque; }
 inline bool assignable(const Type& from, const Type& to) {
     if (from.err() || to.err()) return true;
     // *u8 es el puntero genérico (como void* en C): se convierte a cualquier *T y al revés.

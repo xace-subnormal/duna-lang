@@ -302,6 +302,10 @@ Type Sema::field(Expr* e) {
                    M("los elementos se cuentan desde 0: de .0 a .") + std::to_string(b.s->fields.size() - 1));
         return ERR;
     }
+    if (idx < 0 && b.s->isOpaque) {
+        diag.error(e->loc, "'" + typeName(b) + M("' es un objeto de C: solo se guarda, se compara con == y se pasa a funciones extern"));
+        return ERR;
+    }
     if (idx < 0) {
         std::vector<std::string> c;
         for (auto& f : b.s->fields) c.push_back(f.name);
@@ -422,6 +426,10 @@ Type Sema::structBinary(Expr* e, Type lt, Type rt) {
             return ERR;
         }
         return BOOL;
+    }
+    if (opaco(lt) || opaco(rt)) {
+        diag.error(e->loc, "'" + typeName(opaco(lt) ? lt : rt) + M("' es un objeto de C: solo se guarda, se compara con == y se pasa a funciones extern"));
+        return ERR;
     }
     if (op == "+" || op == "-") {
         if (lt != rt) {
@@ -868,6 +876,11 @@ void Sema::checkExternUse(FnDecl* f, Loc l) {
 
 Type Sema::construct(Expr* e, const StructDecl* st, const std::vector<Type>* pre) {
     e->st = st;
+    if (st->isOpaque && !e->a.empty()) {
+        diag.error(e->loc, "'" + st->name + M("' es un objeto de C: solo lo crean sus funciones extern"),
+                   M("el objeto nulo se escribe ") + st->name + "()");
+        return ERR;
+    }
     bool named = false, positional = false;
     for (size_t i = 0; i < e->a.size(); i++) {
         if (i < e->argNames.size() && !e->argNames[i].empty()) named = true;

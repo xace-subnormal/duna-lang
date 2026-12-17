@@ -372,7 +372,7 @@ sentencias llevan `?` y los valores van aparte, en una lista:
 use "github.com/xace-subnormal/duna-sqlite"
 
 init {
-    let db = sqlite.open(":memory:") else sqlite.Db(0, "")
+    let db = sqlite.open(":memory:") else sqlite.Db(path: "")
     let _ = sqlite.script(db, "create table gente(nombre text, nota real)") else 0
     let _ = sqlite.exec(db, "insert into gente values (?, ?)", [sqlite.Text("Ana"), sqlite.Real(7.5)]) else 0
     let rs = sqlite.query(db, "select nombre from gente where nota > ?", [sqlite.Real(5.0)]) else sqlite.Rows([], [])

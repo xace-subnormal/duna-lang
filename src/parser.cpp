@@ -93,6 +93,7 @@ private:
     void arena(Program& P);
     void structDecl(Program& P);
     void fn(Program& P, bool isExtern);
+    void externType(Program& P);
     void constDecl(Program& P);
     void process(Program& P, bool isUnsafe);
     Trigger trigger();
@@ -154,8 +155,9 @@ Program Parser::program() {
             else if (is("fn")) fn(P, false);
             else if (is("const")) constDecl(P);
             else if (accept("extern")) {
-                if (!is("fn")) fail(cur().loc, M("se esperaba 'fn' después de extern"));
-                fn(P, true);
+                if (is("type")) externType(P);
+                else if (is("fn")) fn(P, true);
+                else fail(cur().loc, M("se esperaba 'fn' o 'type' después de extern"));
             } else if (is("process")) process(P, false);
             else {
                 p++;  // unsafe
@@ -171,8 +173,9 @@ Program Parser::program() {
         else if (is("fn")) fn(P, false);
         else if (is("const")) constDecl(P);
         else if (accept("extern")) {
-            if (!is("fn")) fail(cur().loc, M("se esperaba 'fn' después de extern"), M("por ejemplo: extern fn cos(x: float) float"));
-            fn(P, true);
+            if (is("type")) externType(P);
+            else if (is("fn")) fn(P, true);
+            else fail(cur().loc, M("se esperaba 'fn' o 'type' después de extern"), M("por ejemplo: extern fn cos(x: float) float"));
         } else if (is("process")) process(P, false);
         else if (cur().t == Tk::Ident && cur().s == "test" && p + 1 < T.size() && T[p + 1].t == Tk::Str) {
             p++;  // test "nombre" { ... }
@@ -530,6 +533,24 @@ void Parser::process(Program& P, bool isUnsafe) {
 }
 
 // ---------------------------------------------------------------- expresiones
+
+// extern type Sqlite: un objeto de C que Duna solo guarda y pasa.
+void Parser::externType(Program& P) {
+    auto S = std::make_unique<StructDecl>();
+    S->loc = cur().loc;
+    p++;
+    S->name = ident(M("el nombre del tipo"));
+    if (is("{") || is("[")) fail(cur().loc, M("un extern type no tiene campos ni tipos genéricos"), M("por ejemplo: extern type Sqlite"));
+    S->isOpaque = true;
+    Field f;
+    f.loc = S->loc;
+    f.name = "$";
+    f.ann.name = "int";
+    f.ann.loc = S->loc;
+    f.ann.present = true;
+    S->fields.push_back(f);
+    P.structs.push_back(std::move(S));
+}
 
 ExprP Parser::expr() {
     Hondo h(*this);

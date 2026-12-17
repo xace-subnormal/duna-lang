@@ -372,7 +372,7 @@ statements carry `?` and the values go separately, in a list:
 use "github.com/xace-subnormal/duna-sqlite"
 
 init {
-    let db = sqlite.open(":memory:") else sqlite.Db(0, "")
+    let db = sqlite.open(":memory:") else sqlite.Db(path: "")
     let _ = sqlite.script(db, "create table people(name text, grade real)") else 0
     let _ = sqlite.exec(db, "insert into people values (?, ?)", [sqlite.Text("Ana"), sqlite.Real(7.5)]) else 0
     let rs = sqlite.query(db, "select name from people where grade > ?", [sqlite.Real(5.0)]) else sqlite.Rows([], [])

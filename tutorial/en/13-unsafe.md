@@ -110,7 +110,9 @@ init {
 
 Pointers can be in variables and parameters, but never in data, fields or slices:
 that way they don't outlive the activation of the process that created them, and
-they can't be left pointing into an unloaded arena.
+they can't be left pointing into an unloaded arena. To keep an object from a C
+library (an open database, for example) there is `extern type Base`: a type that can
+only be stored, compared and passed to `extern` functions. `Base()` is the null one.
 
 ## Cycles on purpose: unsafe process
 

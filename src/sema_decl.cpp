@@ -184,10 +184,10 @@ void Sema::checkFn(FnDecl* f) {
     if (f->isExtern) {
         f->state = 2;
         for (auto& p : f->params)
-            if (!p.ty.scalar() && p.ty.k != TK::RawPtr && !p.ty.err())
-                diag.error(p.ann.loc, M("los parámetros de una función extern solo pueden ser números o bool"));
-        if (f->retAnn.present && !f->ret.scalar() && f->ret.k != TK::RawPtr && !f->ret.err())
-            diag.error(f->retAnn.loc, M("una función extern solo puede devolver int, float o bool"));
+            if (!p.ty.scalar() && p.ty.k != TK::RawPtr && !p.ty.err() && !opaco(p.ty))
+                diag.error(p.ann.loc, M("los parámetros de una función extern solo pueden ser números, bool, punteros o un extern type"));
+        if (f->retAnn.present && !f->ret.scalar() && f->ret.k != TK::RawPtr && !f->ret.err() && !opaco(f->ret))
+            diag.error(f->retAnn.loc, M("una función extern solo puede devolver un número, bool, un puntero o un extern type"));
         if (!f->retAnn.present) f->ret = VOID;
         return;
     }

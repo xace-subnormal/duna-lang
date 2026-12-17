@@ -4,11 +4,15 @@
 //
 // Por dentro llama a la biblioteca de C con extern fn, dentro de unsafe: un proceso
 // que usa este paquete corre solo (nunca desde dos hilos a la vez), y no puede ser
-// de fondo. Los punteros de C (la base, la sentencia) se guardan como int: así
-// la base puede ir en un dato de una arena (los *T no pueden).
+// de fondo. Los objetos de C (la base, la sentencia) son extern type: la base puede ir
+// en un dato de una arena (un *T no puede), y no se confunde con un número.
 
-// Una base abierta. handle es el sqlite3* de C; 0 es una base cerrada.
-type Db { handle: int, path: string }
+// Los objetos de la biblioteca de C: sqlite3* y sqlite3_stmt*
+extern type Handle
+extern type Stmt
+
+// Una base abierta. Con handle nulo, Handle(), es una base cerrada.
+type Db { handle: Handle, path: string }
 
 // Un valor de SQLite: los cinco tipos que guarda
 type Value {
@@ -23,33 +27,33 @@ type Value {
 // con un valor por columna
 type Rows { columns: []string, rows: [][]Value }
 
-extern fn sqlite3_open_v2(path: *u8, db: *int, flags: i32, vfs: int) i32
-extern fn sqlite3_close_v2(db: int) i32
-extern fn sqlite3_errmsg(db: int) *u8
+extern fn sqlite3_open_v2(path: *u8, db: *Handle, flags: i32, vfs: int) i32
+extern fn sqlite3_close_v2(db: Handle) i32
+extern fn sqlite3_errmsg(db: Handle) *u8
 extern fn sqlite3_errstr(rc: i32) *u8
 extern fn sqlite3_libversion() *u8
-extern fn sqlite3_prepare_v2(db: int, sql: *u8, n: i32, st: *int, tail: int) i32
-extern fn sqlite3_sql(st: int) *u8
-extern fn sqlite3_exec(db: int, sql: *u8, callback: int, arg: int, errmsg: int) i32
-extern fn sqlite3_total_changes64(db: int) int
-extern fn sqlite3_finalize(st: int) i32
-extern fn sqlite3_step(st: int) i32
-extern fn sqlite3_bind_parameter_count(st: int) i32
-extern fn sqlite3_bind_null(st: int, i: i32) i32
-extern fn sqlite3_bind_int64(st: int, i: i32, v: int) i32
-extern fn sqlite3_bind_double(st: int, i: i32, v: float) i32
-extern fn sqlite3_bind_text(st: int, i: i32, p: *u8, n: i32, destructor: int) i32
-extern fn sqlite3_bind_blob(st: int, i: i32, p: *u8, n: i32, destructor: int) i32
-extern fn sqlite3_bind_zeroblob(st: int, i: i32, n: i32) i32
-extern fn sqlite3_column_count(st: int) i32
-extern fn sqlite3_column_name(st: int, i: i32) *u8
-extern fn sqlite3_column_type(st: int, i: i32) i32
-extern fn sqlite3_column_int64(st: int, i: i32) int
-extern fn sqlite3_column_double(st: int, i: i32) float
-extern fn sqlite3_column_text(st: int, i: i32) *u8
-extern fn sqlite3_column_blob(st: int, i: i32) *u8
-extern fn sqlite3_column_bytes(st: int, i: i32) i32
-extern fn sqlite3_last_insert_rowid(db: int) int
+extern fn sqlite3_prepare_v2(db: Handle, sql: *u8, n: i32, st: *Stmt, tail: int) i32
+extern fn sqlite3_sql(st: Stmt) *u8
+extern fn sqlite3_exec(db: Handle, sql: *u8, callback: int, arg: int, errmsg: int) i32
+extern fn sqlite3_total_changes64(db: Handle) int
+extern fn sqlite3_finalize(st: Stmt) i32
+extern fn sqlite3_step(st: Stmt) i32
+extern fn sqlite3_bind_parameter_count(st: Stmt) i32
+extern fn sqlite3_bind_null(st: Stmt, i: i32) i32
+extern fn sqlite3_bind_int64(st: Stmt, i: i32, v: int) i32
+extern fn sqlite3_bind_double(st: Stmt, i: i32, v: float) i32
+extern fn sqlite3_bind_text(st: Stmt, i: i32, p: *u8, n: i32, destructor: int) i32
+extern fn sqlite3_bind_blob(st: Stmt, i: i32, p: *u8, n: i32, destructor: int) i32
+extern fn sqlite3_bind_zeroblob(st: Stmt, i: i32, n: i32) i32
+extern fn sqlite3_column_count(st: Stmt) i32
+extern fn sqlite3_column_name(st: Stmt, i: i32) *u8
+extern fn sqlite3_column_type(st: Stmt, i: i32) i32
+extern fn sqlite3_column_int64(st: Stmt, i: i32) int
+extern fn sqlite3_column_double(st: Stmt, i: i32) float
+extern fn sqlite3_column_text(st: Stmt, i: i32) *u8
+extern fn sqlite3_column_blob(st: Stmt, i: i32) *u8
+extern fn sqlite3_column_bytes(st: Stmt, i: i32) i32
+extern fn sqlite3_last_insert_rowid(db: Handle) int
 extern fn malloc(n: int) *u8
 extern fn free(p: *u8)
 extern fn strlen(p: *u8) int
@@ -64,30 +68,30 @@ fn version() string = unsafe { c_text(sqlite3_libversion()) }
 
 // Abre (o crea) la base de ese archivo; ":memory:" es una base en memoria
 fn open(path: string) !Db = unsafe {
-    let out: *int = malloc(8)
-    out[0] = 0
+    let out: *Handle = malloc(8)
+    out[0] = Handle()
     let rc = int(sqlite3_open_v2(ptr(c_str(path)), out, i32(open_flags), 0))
     let h = out[0]
     free(out)
     if rc == 0 {
         Db(h, path)
     } else {
-        let m = if h != 0 { c_text(sqlite3_errmsg(h)) } else { c_text(sqlite3_errstr(i32(rc))) }
+        let m = if h != Handle() { c_text(sqlite3_errmsg(h)) } else { c_text(sqlite3_errstr(i32(rc))) }
         let _ = sqlite3_close_v2(h)
         error("sqlite: no se pudo abrir '{path}': {m}")
     }
 }
 
-// Cierra la base y devuelve la base cerrada (handle 0), para guardarla en lugar de
+// Cierra la base y devuelve la base cerrada (handle nulo), para guardarla en lugar de
 // la abierta: Base = sqlite.close(Base). Usar una copia de la base abierta después de
 // cerrarla es usar memoria liberada, como en C. Cerrar una cerrada no hace nada.
 fn close(db: Db) Db = {
-    let _ = if db.handle == 0 { 0 } else { unsafe { int(sqlite3_close_v2(db.handle)) } }
-    Db(0, db.path)
+    let _ = if db.handle == Handle() { 0 } else { unsafe { int(sqlite3_close_v2(db.handle)) } }
+    Db(Handle(), db.path)
 }
 
 // Si la base está abierta
-fn is_open(db: Db) bool = db.handle != 0
+fn is_open(db: Db) bool = db.handle != Handle()
 
 // Ejecuta una sentencia que no devuelve filas (CREATE, INSERT, UPDATE, DELETE...)
 // con sus parámetros; devuelve cuántas filas cambió. Si la sentencia devuelve
@@ -184,34 +188,40 @@ private fn c_str(s: string) []u8 = bytes(s) + [u8(0)]
 
 private fn c_text(p: *u8) string = unsafe { if is_null(p) { "" } else { from_bytes(as_slice(p, strlen(p))) else "" } }
 
-private fn total_changes(db: Db) int = if db.handle == 0 { 0 } else { unsafe { sqlite3_total_changes64(db.handle) } }
+private fn total_changes(db: Db) int = if db.handle == Handle() { 0 } else { unsafe { sqlite3_total_changes64(db.handle) } }
 
 private fn errmsg(db: Db) string = unsafe { c_text(sqlite3_errmsg(db.handle)) }
 
-private fn abierta(db: Db) !int = if db.handle == 0 { error("sqlite: la base está cerrada") } else { db.handle }
+private fn abierta(db: Db) !Handle = if db.handle == Handle() { error("sqlite: la base está cerrada") } else { db.handle }
 
 // Prepara la primera sentencia del texto desde el byte desde; devuelve el
-// sqlite3_stmt* (0 si solo había espacios o comentarios) y cuántos bytes usó
-private fn prepare(db: Db, sql: []u8, desde: int) !(int, int) = unsafe {
+// sentencia (nula si solo había espacios o comentarios) y cuántos bytes usó
+private fn prepare(db: Db, sql: []u8, desde: int) !(Stmt, int) = unsafe {
     let h = try abierta(db)
-    let out: *int = malloc(8)
-    out[0] = 0
+    let out: *Stmt = malloc(8)
+    out[0] = Stmt()
     let rc = int(sqlite3_prepare_v2(h, ptr(sql) + desde, i32(len(sql) - desde), out, 0))
     let st = out[0]
     free(out)
-    if rc != 0 { error("sqlite: {errmsg(db)}") } else if st == 0 { (0, len(sql) - desde) } else { (st, strlen(sqlite3_sql(st))) }
+    if rc != 0 { error("sqlite: {errmsg(db)}") } else if st == Stmt() { (st, len(sql) - desde) } else { (st, strlen(sqlite3_sql(st))) }
 }
 
 // Corre una sentencia completa: prepara, liga, recorre y finaliza
 private fn run(db: Db, sql: string, params: []Value, filas: bool) !Rows = unsafe {
     let texto = bytes(sql)
     let (st, usados) = try prepare(db, texto, 0)
-    let (resto, _) = if st == 0 { (0, 0) } else { prepare(db, texto, usados) else (-1, 0) }
-    if st == 0 {
+    // ¿Queda otra sentencia en el texto? (También si lo que sigue está mal escrito.)
+    let (resto, hay_otra) = if st == Stmt() { (st, false) } else {
+        match prepare(db, texto, usados) {
+            ok(r) => (r.0, r.0 != Stmt())
+            error(_) => (Stmt(), true)
+        }
+    }
+    if st == Stmt() {
         error("sqlite: no hay ninguna sentencia en el texto")
-    } else if resto != 0 {
+    } else if hay_otra {
         let _ = sqlite3_finalize(st)
-        if resto > 0 { let _ = sqlite3_finalize(resto) }
+        let _ = sqlite3_finalize(resto)      // con el nulo no hace nada
         error("sqlite: hay más de una sentencia; para eso está sqlite.script (sin parámetros)")
     } else {
         let n = int(sqlite3_bind_parameter_count(st))
@@ -223,7 +233,7 @@ private fn run(db: Db, sql: string, params: []Value, filas: bool) !Rows = unsafe
         } else {
             let ncol = int(sqlite3_column_count(st))
             let nombres = range(ncol) |> map(i => c_text(sqlite3_column_name(st, i32(i))))
-            let r: (int, [][]Value) = if filas and ncol > 0 { leer(st, ncol) } else { (avanzar(st), []) }
+            let r: (int, [][]Value) = if filas and ncol > 0 { leer(st, ncol, []) } else { (avanzar(st), []) }
             let (fin, rs) = r
             let m = errmsg(db)
             let _ = sqlite3_finalize(st)
@@ -232,13 +242,13 @@ private fn run(db: Db, sql: string, params: []Value, filas: bool) !Rows = unsafe
     }
 }
 
-private fn bind_all(st: int, ps: []Value, i: int) int =
+private fn bind_all(st: Stmt, ps: []Value, i: int) int =
     if i >= len(ps) { 0 } else {
         let rc = bind(st, i32(i + 1), ps[i])
         if rc != 0 { rc } else { bind_all(st, ps, i + 1) }
     }
 
-private fn bind(st: int, i: i32, v: Value) int = unsafe {
+private fn bind(st: Stmt, i: i32, v: Value) int = unsafe {
     int(match v {
         Null => sqlite3_bind_null(st, i)
         Int(n) => sqlite3_bind_int64(st, i, n)
@@ -252,45 +262,20 @@ private fn bind(st: int, i: i32, v: Value) int = unsafe {
 }
 
 // Avanza hasta que la sentencia termina, sin leer filas; devuelve el último código
-private fn avanzar(st: int) int = {
+private fn avanzar(st: Stmt) int = {
     let rc = unsafe { int(sqlite3_step(st)) }
     if rc == row_ready { avanzar(st) } else { rc }
 }
 
-// Lee todas las filas; devuelve el último código y las filas. Las lee en tandas
-// de 64, 128, 256... filas, cada una con un map: acc + [fila] en un bucle copiaría
-// acc entero en cada vuelta (la fila nueva reserva memoria después de acc, así que
-// acc no puede crecer en su lugar; ver docs/friccion.md). Al final se juntan las
-// tandas, que ya existen, así que ese fold sí agrega en su lugar. fin es una celda
-// de C donde paso anota el código con que terminó la sentencia (0 mientras sigue).
-private fn leer(st: int, ncol: int) (int, [][]Value) = unsafe {
-    let fin: *int = malloc(8)
-    fin[0] = 0
-    let tandas = tandas_desde(st, ncol, fin, 64, [])
-    let rc = fin[0]
-    free(fin)
-    (rc, fold(tandas, [], (acc, t) => acc + t))
+// Lee todas las filas; devuelve el último código y las filas
+private fn leer(st: Stmt, ncol: int, acc: [][]Value) (int, [][]Value) = {
+    let rc = unsafe { int(sqlite3_step(st)) }
+    if rc == row_ready { leer(st, ncol, acc + [fila(st, ncol)]) } else { (rc, acc) }
 }
 
-private fn tandas_desde(st: int, ncol: int, fin: *int, n: int, acc: [][][]Value) [][][]Value = {
-    let tanda = range(n) |> map(_ => paso(st, ncol, fin)) |> filter(f => len(f) > 0)
-    if unsafe { fin[0] } != 0 { acc + [tanda] } else { tandas_desde(st, ncol, fin, n * 2, acc + [tanda]) }
-}
+private fn fila(st: Stmt, ncol: int) []Value = range(ncol) |> map(i => valor(st, i32(i)))
 
-// Una fila, o [] si la sentencia ya terminó (y entonces anota el código en fin)
-private fn paso(st: int, ncol: int, fin: *int) []Value = unsafe {
-    if fin[0] != 0 { [] } else {
-        let rc = int(sqlite3_step(st))
-        if rc == row_ready { fila(st, ncol) } else {
-            fin[0] = rc
-            []
-        }
-    }
-}
-
-private fn fila(st: int, ncol: int) []Value = range(ncol) |> map(i => valor(st, i32(i)))
-
-private fn valor(st: int, i: i32) Value = unsafe {
+private fn valor(st: Stmt, i: i32) Value = unsafe {
     match int(sqlite3_column_type(st, i)) {
         1 => Int(sqlite3_column_int64(st, i))
         2 => Real(sqlite3_column_double(st, i))

@@ -145,6 +145,9 @@ struct StructDecl {
     // Una tupla (int, string) es una versión de una plantilla del sistema "(2)" con
     // campos 0, 1...: se escribe y se imprime entre paréntesis.
     bool isTuple = false;
+    // extern type Sqlite: un objeto de C (un puntero) del que Duna no sabe nada. Por
+    // dentro es un struct con un solo campo int, "$", que no se puede nombrar.
+    bool isOpaque = false;
     const StructDecl* variant(const std::string& n) const {
         for (auto& v : variants)
             if (v->name == n) return v.get();

@@ -4,6 +4,8 @@ cd "$(dirname "$0")/.." || exit 1
 DUNAC="timeout 60 ./build/dunac"
 # Los mensajes, en inglés (el idioma por omisión), aunque el sistema esté en español.
 export DUNA_LANG=en
+# Un mando conectado al equipo no cuenta: las pruebas usan solo el virtual.
+export SDL_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT=0x0001/0x0001
 ok=0; fail=0
 pass() { ok=$((ok + 1)); }
 bad()  { fail=$((fail + 1)); echo "FALLA: $1"; [ -n "$2" ] && printf '%s\n' "$2" | sed 's/^/    /'; }

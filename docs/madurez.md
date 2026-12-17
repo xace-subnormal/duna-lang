@@ -136,13 +136,9 @@ sesiones de trabajo como las de este proyecto.
   slice (`csv.Row { fields }`).
 - ~~**Tipos recursivos a través de slices y diccionarios**~~: hechos, y `json`
   ya es un enum recursivo (`json.Json`).
-- **Varios slices que crecen a la vez:** `acc + [x]` crece en su lugar solo si es
-  lo último que se reservó. Un `fold` o una recursión de cola con *un* acumulador
-  slice o texto son lineales, pero con dos o más alternados se copia: con
-  `(pares, impares)` y 80 000 elementos, 13,5 s contra 0,004 s con uno solo. Hace
-  falta capacidad propia por slice. Grande y riesgoso (cambia la representación de
-  los slices en el codegen, el runtime, MLIR y soa): una etapa propia antes de 1.0.
-  Mientras, se esquiva con `group_by` o dos `filter`.
+- ~~**Varios slices que crecen a la vez**~~: hecho, sin cambiar la representación de
+  los slices: el runtime recuerda los últimos resultados de `+` y les deja capacidad
+  de sobra. Con `(pares, impares)` y 80 000 elementos, de 9,3 s a 0,002 s.
 - **Leer JSON directo a un struct**, generado por el compilador, como el guardado
   de las arenas: `let n: Nota = try json.decode(texto)` y `json.encode(n)`.
   Mediano (una o dos sesiones): un lector de JSON en el runtime guiado por el

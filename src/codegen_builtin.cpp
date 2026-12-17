@@ -57,7 +57,7 @@ void CG::printVal(const Val& v, bool quoted) {
             }
             emit("call void @duna_print_str(ptr " + str((d->shown.empty() ? d->name : d->shown) + "(") + ")");
             for (size_t i = 0; i < d->fields.size(); i++) {
-                emit("call void @duna_print_str(ptr " + str((i ? ", " : "") + d->fields[i].name + ": ") + ")");
+                if (!d->isOpaque) emit("call void @duna_print_str(ptr " + str((i ? ", " : "") + d->fields[i].name + ": ") + ")");
                 printVal(extract(v, (int)i), true);
             }
             emit("call void @duna_print_str(ptr " + str(")") + ")");

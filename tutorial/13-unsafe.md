@@ -110,7 +110,9 @@ init {
 
 Los punteros pueden estar en variables y parámetros, pero nunca en datos, campos
 ni slices: así no sobreviven a la activación del proceso que los creó, ni
-pueden quedar apuntando a una arena descargada.
+pueden quedar apuntando a una arena descargada. Para guardar un objeto de una
+biblioteca de C (una base abierta, por ejemplo) está `extern type Base`: un tipo que
+solo se guarda, se compara y se pasa a funciones `extern`. `Base()` es el nulo.
 
 ## Ciclos a propósito: unsafe process
 

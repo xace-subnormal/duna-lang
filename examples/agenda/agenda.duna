@@ -5,7 +5,7 @@
 use "github.com/xace-subnormal/duna-sqlite"
 
 arena Agenda {
-    data Base: sqlite.Db = sqlite.Db(0, "")
+    data Base: sqlite.Db = sqlite.Db(path: "")
 }
 
 fn mostrar(rs: sqlite.Rows) string =

@@ -1,0 +1,52 @@
+// extern type: un objeto de C que se guarda en datos, campos y slices, sin ser un número.
+extern type Bloque
+extern fn realloc(p: Bloque, n: int) Bloque
+extern fn free(p: Bloque)
+extern fn malloc(n: int) *u8
+
+type Caja { nombre: string, bloque: Bloque }
+
+arena A {
+    data Actual: Bloque = Bloque()
+    data Cajas: []Caja = []
+}
+
+fn pedir(n: int) !Bloque = {
+    let b = unsafe { realloc(Bloque(), n) }
+    if b == Bloque() { error("sin memoria") } else { b }
+}
+
+// Como sqlite3_open(ruta, &db): el objeto llega por un parámetro de salida.
+fn por_parametro() Bloque = unsafe {
+    let out: *Bloque = malloc(8)
+    out[0] = realloc(Bloque(), 16)
+    let b = out[0]
+    b
+}
+
+unsafe process abrir
+    on    start
+    write Actual, Cajas
+= {
+    Actual = try pedir(16)
+    Cajas = [Caja("uno", try pedir(8)), Caja("dos", Bloque())]
+}
+
+unsafe process cerrar
+    on     changed(Cajas)
+    read   Cajas
+    update Actual
+= {
+    print(Actual != Bloque(), Cajas |> map(c => c.bloque == Bloque()))
+    unsafe { free(Actual) }
+    unsafe { free(Cajas[0].bloque) }
+    Actual = Bloque()
+    exit(0)
+}
+
+init {
+    print(Bloque(), por_parametro() == Bloque())
+    load A
+    start abrir
+    start cerrar
+}

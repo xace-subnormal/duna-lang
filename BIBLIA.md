@@ -1414,7 +1414,7 @@ let cerrada = sqlite.close(db)
 | Función | Resultado |
 |---|---|
 | `open(ruta)` | `!Db`: abre o crea la base (`":memory:"`, una en memoria). El error trae el motivo de SQLite |
-| `close(db)` | la base cerrada (`handle` 0), para guardarla en lugar de la abierta: `Base = sqlite.close(Base)`. Una copia de la abierta usada después es memoria liberada, como en C |
+| `close(db)` | la base cerrada (`handle` nulo), para guardarla en lugar de la abierta: `Base = sqlite.close(Base)`. Una copia de la abierta usada después es memoria liberada, como en C |
 | `is_open(db)`, `version()` | si está abierta; la versión de la biblioteca (`"3.45.1"`) |
 | `exec(db, sql, params)` | `!int`: una sentencia sin filas (`insert`, `update`, `create`...), y cuántas filas cambió |
 | `query(db, sql, params)` | `!Rows`: todas las filas, con los nombres de las columnas |
@@ -1432,10 +1432,9 @@ texto con más de una sentencia (para eso está `script`; la segunda no se ejecu
 y usar una base cerrada. Un texto de la base que no es UTF-8 llega como `Blob`.
 Las transacciones son sentencias: `exec(db, "begin", [])` ... `"commit"`.
 
-Las filas se leen en tandas de 64, 128, 256... (cada una con un `map`) que se juntan
-al final: crear y leer un millón de filas con un número y un texto toma menos de un
-segundo. La base es un `int` con el
-puntero de C (`Db { handle, path }`), así que puede ir en un dato. Ver
+Crear y leer un millón de filas con un número y un texto toma menos de un segundo. La
+base lleva adentro el objeto de C (`Db { handle, path }`, con un `extern type`), así que
+puede ir en un dato; una cerrada se escribe `sqlite.Db(path: "")`. Ver
 `examples/agenda/` y `tests/sqlite/`.
 
 ### png
@@ -1971,7 +1970,7 @@ fn rapido(xs: []float, i: int) float = unsafe { xs[i] }  // sin comprobar rangos
   con un error. Ver `examples/unsafe.duna` (método de Newton).
 - **extern fn:** declara una función de C. Los parámetros y el retorno son
   números (`int` es `int64_t`, `i32` es `int32_t`, `u8` es `uint8_t`, `f32` es
-  `float`...), `bool` o punteros; sin tipo de retorno, devuelve nada.
+  `float`...), `bool`, punteros o un `extern type`; sin tipo de retorno, devuelve nada.
   Un `extern fn` puede llevar el nombre de un builtin (`extern fn exp`, de antes
   de que `exp` viniera incluida): en ese programa, la llamada va a la de C.
 - **Bibliotecas de C:** `examples/cripta/` es un juego en 3D estilo raycaster
@@ -2005,8 +2004,23 @@ fn rapido(xs: []float, i: int) float = unsafe { xs[i] }  // sin comprobar rangos
   ```
 
   Los punteros pueden estar en variables, parámetros y funciones `extern`, pero no
-  en datos, campos ni slices. Escribir con un puntero en la memoria de un dato
+  en datos, campos ni slices (para eso, `extern type`). Escribir con un puntero en la memoria de un dato
   saltea la publicación atómica: es responsabilidad de quien lo hace.
+- **extern type:** un objeto de una biblioteca de C (`sqlite3*`, `FILE*`...), del
+  que Duna no sabe nada:
+
+  ```
+  extern type Sqlite
+  extern fn sqlite3_open(ruta: *u8, db: *Sqlite) i32     // sqlite3**: *Sqlite
+  extern fn sqlite3_close(db: Sqlite) i32
+
+  arena Base { data Db: Sqlite = Sqlite() }              // Sqlite() es el nulo
+  ```
+
+  Ocupa lo mismo que un puntero y puede ir en variables, datos, campos y slices.
+  Solo se guarda, se compara con `==` y se pasa a funciones `extern`: no se hacen
+  cuentas con él ni se mezcla con un número ni con otro `extern type`. Guardar la
+  arena en un archivo guarda la dirección, que no sirve en otra corrida.
 
 ## Archivos
 
