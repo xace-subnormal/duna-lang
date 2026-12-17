@@ -341,14 +341,18 @@ static void *conectar(const char *hp, int64_t hn, int64_t port, int64_t line, in
         fd = socket(a->ai_family, a->ai_socktype, a->ai_protocol);
         if (fd == BAD_SOCK) continue;
         if (connect(fd, a->ai_addr, (int)a->ai_addrlen) == 0) break;
+#ifdef _WIN32
+        err = WSAGetLastError();  // antes de cerrar: closesocket lo cambia
+#else
         err = errno;
+#endif
         sock_close(fd);
         fd = BAD_SOCK;
     }
     freeaddrinfo(res);
     if (fd == BAD_SOCK) {
 #ifdef _WIN32
-        snprintf(m, sizeof m, M("no pude conectarme a %s:%lld: error de Winsock %d"), host, (long long)port, WSAGetLastError());
+        snprintf(m, sizeof m, M("no pude conectarme a %s:%lld: error de Winsock %d"), host, (long long)port, err);
 #else
         snprintf(m, sizeof m, M("no pude conectarme a %s:%lld: %s"), host, (long long)port, strerror(err ? err : ECONNREFUSED));
 #endif

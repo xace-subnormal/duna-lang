@@ -268,7 +268,8 @@ const char *duna_M(const char *es) {
 }
 
 // La pila alterna para el desbordamiento de pila (ver on_segv), en cada hilo.
-#if !defined(_WIN32) && !defined(__ANDROID__) && !defined(__SANITIZE_ADDRESS__) && !defined(__SANITIZE_THREAD__)
+#if (defined(_WIN32) && !defined(__SANITIZE_ADDRESS__)) || \
+    (!defined(_WIN32) && !defined(__ANDROID__) && !defined(__SANITIZE_ADDRESS__) && !defined(__SANITIZE_THREAD__))
 static void pila_alterna(void);
 #define PILA_ALTERNA_HILO() pila_alterna()
 #else

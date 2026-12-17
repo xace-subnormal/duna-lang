@@ -14,7 +14,7 @@ struct Unsupported {
 
 struct V {
     std::string r, ty;  // valor SSA y tipo MLIR
-    std::string elem;   // en un slice ({ ptr, i64 }), el tipo MLIR de sus elementos
+    std::string elem = "";  // en un slice ({ ptr, i64 }), el tipo MLIR de sus elementos
 };
 
 const char* const SliceTy = "!llvm.struct<(ptr, i64)>";

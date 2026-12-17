@@ -442,7 +442,7 @@
 {"por ejemplo: data ", "for example: data "},
 {", pero su valor inicial es ", ", but its initial value is "},
 {"no hay bloque init: el programa no hará nada", "there is no init block: the program will do nothing"},
-{"agrega init { load MiArena  start miProceso }", "add init { load MyArena  start myProcess }"},
+{"agrega un bloque init que cargue las arenas y arranque los procesos: init { load MiArena; start miProceso }", "add an init block that loads the arenas and starts the processes: init { load MyArena; start myProcess }"},
 {"un programa no puede leer Line y Key a la vez", "a program cannot read Line and Key at the same time"},
 {"Line lee la entrada línea por línea; Key, tecla por tecla ('", "Line reads the input line by line; Key, key by key ('"},
 {"' usa Line)", "' uses Line)"},

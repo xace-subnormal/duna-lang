@@ -327,3 +327,34 @@ static void read_input(void) {
         line_buf.len = 0;
     }
 }
+
+// En Windows, la pila desbordada llega como la excepción EXCEPTION_STACK_OVERFLOW.
+// Cada hilo se reserva 64 KiB al final de su pila para que el manejador pueda correr.
+#if defined(_WIN32) && !defined(__SANITIZE_ADDRESS__)
+#define PILA_ALTERNA 1
+static char msg_pila[256];
+static int msg_pila_n;
+
+static LONG WINAPI on_excepcion(EXCEPTION_POINTERS *e) {
+    if (e->ExceptionRecord->ExceptionCode != EXCEPTION_STACK_OVERFLOW) return EXCEPTION_CONTINUE_SEARCH;
+    DWORD w;
+    WriteFile(GetStdHandle(STD_ERROR_HANDLE), msg_pila, (DWORD)msg_pila_n, &w, NULL);
+    // Sin _exit: con la pila agotada, la limpieza de la biblioteca de C puede fallar.
+    TerminateProcess(GetCurrentProcess(), 101);
+    return EXCEPTION_CONTINUE_SEARCH;
+}
+
+static void pila_alterna(void) {
+    ULONG g = 65536;
+    SetThreadStackGuarantee(&g);
+}
+
+static void instalar_pila_alterna(void) {
+    msg_pila_n = snprintf(msg_pila, sizeof msg_pila, "%s: %s\n", M("\nerror en tiempo de ejecución"),
+                          M("se desbordó la pila: ¿una recursión sin fin o demasiado profunda?"));
+    if (msg_pila_n < 0) msg_pila_n = 0;
+    if (msg_pila_n >= (int)sizeof msg_pila) msg_pila_n = (int)sizeof msg_pila - 1;
+    pila_alterna();
+    AddVectoredExceptionHandler(1, on_excepcion);
+}
+#endif

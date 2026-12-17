@@ -1065,7 +1065,7 @@ void Sema::run() {
         ctxs.pop_back();
     } else if (!P.testMode && P.tests.empty()) {
         diag.warning(Loc{}, M("no hay bloque init: el programa no hará nada"),
-                     M("agrega init { load MiArena  start miProceso }"));
+                     M("agrega un bloque init que cargue las arenas y arranque los procesos: init { load MiArena; start miProceso }"));
     }
     // Los tests: como init, pero sin procesos y con assert.
     std::set<std::string> testNames;
