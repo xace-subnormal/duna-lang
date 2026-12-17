@@ -86,9 +86,9 @@ jobs:
           out=$(cd / && "$t/movido/leer.exe" | tr -d '\r')
           echo "$out"
           [ "$out" = "$(head -2 tests/dist/leer.txt | tr -d '\r')" ]
-          "$d/bin/dunac.exe" dist examples/bosque/bosque.duna -o "$t/bosque"
-          ls -R "$t/bosque"
-          for f in bosque.exe SDL3.dll personaje.glb musica.qoa LICENSES/duna.txt LICENSES/SDL3.txt; do test -f "$t/bosque/$f"; done
+          "$d/bin/dunac.exe" dist examples/forest/forest.duna -o "$t/forest"
+          ls -R "$t/forest"
+          for f in forest.exe SDL3.dll personaje.glb musica.qoa LICENSES/duna.txt LICENSES/SDL3.txt; do test -f "$t/forest/$f"; done
       - uses: actions/upload-artifact@v7
         with:
           name: windows-x86_64

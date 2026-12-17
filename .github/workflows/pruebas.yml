@@ -18,7 +18,7 @@ jobs:
           sudo apt-get install -y llvm-21-dev libzstd-dev zlib1g-dev valgrind
       - name: make test
         run: make -j4 test LLVM_CONFIG=llvm-config-21
-      - name: make hilos
-        run: make hilos LLVM_CONFIG=llvm-config-21
+      - name: make threads
+        run: make threads LLVM_CONFIG=llvm-config-21
       - name: make sanitize
         run: make sanitize LLVM_CONFIG=llvm-config-21

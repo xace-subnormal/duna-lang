@@ -23,27 +23,27 @@ abierta: true true
 50000 1250025000
 sqlite: no such table: nada
 sqlite: near "selec": syntax error
-sqlite: la sentencia pide 1 parámetro y se pasaron 0
-sqlite: la sentencia pide 0 parámetros y se pasaron 1
-sqlite: no hay ninguna sentencia en el texto
-sqlite: no hay ninguna sentencia en el texto
-sqlite: hay más de una sentencia; para eso está sqlite.script (sin parámetros)
+sqlite: the statement takes 1 parameter and 0 were given
+sqlite: the statement takes 0 parameters and 1 were given
+sqlite: there is no statement in the text
+sqlite: there is no statement in the text
+sqlite: there is more than one statement; use sqlite.script for that (without parameters)
 ["count(*)"] [[sqlite.Int(n: 5)]]
 ["1"] [[sqlite.Int(n: 1)]]
 sqlite: UNIQUE constraint failed: gente.nombre
 sqlite: NOT NULL constraint failed: gente.nombre
 sqlite: no such table: nada
 ["nombre"] [[sqlite.Text(s: "Caro")]]
-sqlite: la consulta no devolvió filas
+sqlite: the query returned no rows
 2 -1 3.0
-sqlite: se esperaba un texto, pero es integer
-sqlite: se esperaban bytes, pero es null [195, 177]
-sqlite: no hay una columna 'edad'
+sqlite: expected a string, but it is integer
+sqlite: expected bytes, but it is null [195, 177]
+sqlite: there is no column 'edad'
 true false blob
-sqlite: no se pudo abrir '/no/existe/x.db': unable to open database file
+sqlite: could not open '/no/existe/x.db': unable to open database file
 abierta: false
-sqlite: la base está cerrada
-sqlite: la base está cerrada
+sqlite: the database is closed
+sqlite: the database is closed
 false
 1 cambios
 ["v"] [[sqlite.Text(s: "guardado")]]

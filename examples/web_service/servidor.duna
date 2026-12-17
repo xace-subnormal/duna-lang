@@ -1,7 +1,7 @@
 // Servicio web de notas: un servidor HTTP con rutas que responde JSON y guarda las
 // notas en una arena. Las rutas están en notas.duna (puro); aquí solo hay red y datos.
 //
-//     dunac run examples/servicio_web/servidor.duna -- [puerto] [archivo]
+//     dunac run examples/web_service/servidor.duna -- [puerto] [archivo]
 //
 // Escucha en 127.0.0.1 (8080 por omisión). Si se le da un archivo, carga la arena de
 // ahí al empezar y la guarda ahí al apagarse (POST /apagar). cliente.duna lo consulta.

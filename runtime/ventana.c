@@ -188,7 +188,7 @@ static uint64_t mudo_desde;  // el reloj (ns) hasta donde ya avanzó el mezclado
 
 #ifdef __ANDROID__
 // El ejecutor de Android oculta su consola mientras hay una ventana (ver
-// android/ejecutor/main.cpp); en dunac por adb no existe.
+// android/runner/main.cpp); en dunac por adb no existe.
 __attribute__((weak)) void duna_android_ventana(int abierta);
 static void avisar_ventana(int abierta) {
     if (duna_android_ventana) duna_android_ventana(abierta);
@@ -551,10 +551,10 @@ static double eje(void *m, int k) {
     return v < 0 ? v / 32768.0 : v / 32767.0;
 }
 
-// Para las pruebas: DUNA_MANDO_VIRTUAL="ix iy dx dy gi gd;botón botón..." conecta
+// Para las pruebas: DUNA_VIRTUAL_PAD="ix iy dx dy gi gd;botón botón..." conecta
 // un mando virtual de SDL con esas palancas (y hacia arriba), gatillos y botones.
 static void mando_virtual(void) {
-    const char *v = getenv("DUNA_MANDO_VIRTUAL");
+    const char *v = getenv("DUNA_VIRTUAL_PAD");
     if (!v) return;
     DescVirtual d = {0};
     d.version = sizeof d;
@@ -565,7 +565,7 @@ static void mando_virtual(void) {
     uint32_t id = SDL_AttachVirtualJoystick(&d);
     void *j = id ? SDL_OpenJoystick(id) : NULL;
     if (!j) {
-        fprintf(stderr, "DUNA_MANDO_VIRTUAL: %s\n", SDL_GetError());
+        fprintf(stderr, "DUNA_VIRTUAL_PAD: %s\n", SDL_GetError());
         return;
     }
     double e[6] = {0};

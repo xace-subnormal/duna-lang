@@ -988,7 +988,7 @@ init {
 Un comando que falla en Redis (`WRONGTYPE`, un comando que no existe) **no** es un
 error de Duna: llega como un valor `resp.Err(msg)` en su turno, así el número de
 respuesta sigue coincidiendo con el del comando. Si los bytes que llegan no son RESP,
-se publica un `Err` que empieza con `"redis: protocolo:"` y se cierra la conexión.
+se publica un `Err` que empieza con `"redis: protocol:"` y se cierra la conexión.
 
 Lo que no necesita red está en `use resp` (puro, se prueba sin servidor):
 `resp.command`, `resp.parse(bytes)` (un `resp.Batch { values, used, error }`: las
@@ -1347,9 +1347,9 @@ Sonido para juegos, en Duna puro. Los tres dan o usan un `AudioClip { samples:
   cambia si se acercan o se alejan (Doppler). También ayuda con los mandos:
   `audio.pressed(pad, "a")` y `audio.stick(x, y, zona_muerta)`.
 
-### El juego de ejemplo: examples/bosque
+### El juego de ejemplo: examples/forest
 
-`dunac run examples/bosque/bosque.duna` (desde cualquier carpeta: busca sus archivos
+`dunac run examples/forest/forest.duna` (desde cualquier carpeta: busca sus archivos
 con `program_path`) junta las
 bibliotecas del motor en un juego chico: un leñador camina por un bosque de lomas y
 tala árboles. El leñador es `personaje.glb` (lo arma `personaje.py`: cajas atadas a
@@ -1366,8 +1366,8 @@ Con `-- demo N` juega solo (camina hasta el árbol más cercano, salta si algo l
 traba, lo tala) y sale a los N cuadros diciendo cuántos taló; `tests/run.sh` lo corre
 así si hay pantalla, también desde otra carpeta y sin dispositivo de sonido. Corre a
 60 cuadros por segundo con unos 4 ms de CPU por cuadro. Su `duna.toml` declara
-`personaje.glb` y `musica.qoa` en `[dist]`: `dunac dist examples/bosque/bosque.duna`
-arma `bosque-linux/`, que se juega con `bosque-linux/bosque` en cualquier carpeta.
+`personaje.glb` y `musica.qoa` en `[dist]`: `dunac dist examples/forest/forest.duna`
+arma `forest-linux/`, que se juega con `forest-linux/forest` en cualquier carpeta.
 
 ## Paquetes con C
 
@@ -1479,7 +1479,7 @@ Deshacer los filtros es un `fold` que agrega un byte a la vez y lee los que ya a
 lineal. Una imagen RGBA de 2048 × 2048 con el filtro más caro (Paeth) en todas las
 filas se lee en ~0,6 s. `tests/png/generar.py` arma las imágenes de prueba (todos
 los tipos, filtros y archivos dañados) y calcula los píxeles esperados sin pasar
-por este paquete. Ejemplo: `examples/cubo_png/` (un cubo que gira con la imagen en
+por este paquete. Ejemplo: `examples/png_cube/` (un cubo que gira con la imagen en
 sus caras, con transparencia).
 
 ## Gráficos
@@ -1513,7 +1513,7 @@ de abajo, `"b"` el de la derecha, `"x"` el de la izquierda, `"y"` el de arriba, 
 `"back"`, `"guide"`, `"start"`, `"left_stick"`, `"right_stick"`, `"left_shoulder"`,
 `"right_shoulder"`, `"up"`, `"down"`, `"left"` y `"right"` (la cruz).
 `rumble(id, grave, agudo, segundos)` hace vibrar el mando `id` (motores de 0 a 1). Para probar sin
-un mando, `DUNA_MANDO_VIRTUAL="0.5 1 0 0 0 1;a start"` conecta uno virtual de SDL con
+un mando, `DUNA_VIRTUAL_PAD="0.5 1 0 0 0 1;a start"` conecta uno virtual de SDL con
 esas palancas (izquierda x y, derecha x y), gatillos y botones
 (`tests/ventana/mandos.duna`).
 
@@ -1896,7 +1896,7 @@ reciben eventos con `each`, y debe dar la misma salida con 1 y con 4 hilos.
 
 ### Verificación de hilos
 
-`make hilos` busca carreras de datos con **ThreadSanitizer** y **Helgrind** dentro
+`make threads` busca carreras de datos con **ThreadSanitizer** y **Helgrind** dentro
 de un entorno glibc. En musl, TSan no arranca y Helgrind no reconoce los mutex.
 El entorno se prepara una vez, sin root, con `tests/glibc/preparar.sh`: descarga
 el rootfs oficial de Void (glibc), verifica su SHA-256 e instala gcc y valgrind
@@ -2216,7 +2216,7 @@ init {
 }
 ```
 
-`examples/servicio_web/notas.duna` atiende así todas sus rutas.
+`examples/web_service/notas.duna` atiende así todas sus rutas.
 
 **Cliente.** `http_get(url)`, `http_post(url, tipo, cuerpo)` y
 `http_request(método, url, cabeceras, cuerpo)` devuelven `!HttpResponse { status: int,
@@ -2248,7 +2248,7 @@ process consultar
 }
 ```
 
-**Un servicio completo:** `examples/servicio_web/` es un servicio de notas con rutas
+**Un servicio completo:** `examples/web_service/` es un servicio de notas con rutas
 que responde JSON (`use json`) y guarda en una arena. Las rutas son una `fn` pura
 (`notas.atender`: de las notas y la petición, a la respuesta y las notas nuevas),
 probada con `dunac test` sin abrir puertos. El servidor solo la conecta a `Request`
@@ -2404,7 +2404,7 @@ test "doble" {
 - **`dunac test carpeta`** (por omisión, la actual) busca en ella y en sus
   subcarpetas los `*_test.duna` y los `.duna` con bloques `test` (sin entrar en
   `vendor/`, `build/` ni carpetas ocultas). Un `*_test.duna` no necesita `init`.
-- Opciones: `--filtro texto` (o `--filter`) corre solo los tests cuyo nombre lo
+- Opciones: `--filter texto` (o `--filtro`) corre solo los tests cuyo nombre lo
   contiene; `-j N` limita los procesos a la vez (por omisión, los núcleos);
   `--json` da una lista de `{file, name, ok, ms, output}` para un editor.
 - `dunac run`, `build` y `jit` no generan los tests (sí los revisa `check`), y los
@@ -2428,7 +2428,7 @@ test "doble" {
   incluidos), y formatea el documento como `dunac fmt`. En Neovim, por ejemplo:
   `vim.lsp.start({ name = "dunac", cmd = { "dunac", "lsp" } })` en un autocmd de
   `FileType duna`.
-- Resaltado de sintaxis: `editores/vim` (copiarlo a `~/.vim/`) y `editores/vscode`
+- Resaltado de sintaxis: `editors/vim` (copiarlo a `~/.vim/`) y `editors/vscode`
   (una gramática TextMate, que también sirve para otros editores).
 
 ## Dialecto MLIR
@@ -2527,8 +2527,8 @@ necesita cada proceso y cuáles deben correr solos) que el runtime recorre. Las 
 comprimir y publicar), y que anda sin instalar Duna:
 
 ```
-bosque-linux/
-  bosque            el ejecutable (bosque.exe en Windows)
+forest-linux/
+  forest            el ejecutable (forest.exe en Windows)
   libSDL3.so.0      SDL3, si el programa abre una ventana, suena o lee mandos (SDL3.dll en Windows)
   personaje.glb     los archivos del juego, de [dist] files
   musica.qoa
@@ -2542,7 +2542,7 @@ tienen respecto del `.duna`, así que el programa los encuentra con
 
 ```toml
 [package]
-name = "bosque"            # el nombre del ejecutable y de la carpeta (si no, el del .duna)
+name = "forest"            # el nombre del ejecutable y de la carpeta (si no, el del .duna)
 
 [dist]
 files = "personaje.glb musica.qoa modelos"
@@ -2565,7 +2565,7 @@ files = "personaje.glb musica.qoa modelos"
   hay que armarlo en una distribución con glibc no muy nueva.
 
 `tests/run.sh` arma `tests/dist/leer.duna`, mueve la carpeta y lo corre desde otra;
-con pantalla, hace lo mismo con `examples/bosque` y su demo. `tests/windows.sh` lo
+con pantalla, hace lo mismo con `examples/forest` y su demo. `tests/windows.sh` lo
 prueba con wine, y el CI, en Windows de verdad.
 
 ## Plataformas

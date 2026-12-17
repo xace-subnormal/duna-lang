@@ -45,30 +45,30 @@ null
 {"esc":"\"\\/\b\f\n\r\tAé€😀","raro":"a\\\"b\\\\"}
 ["\\","\\\\","\"","\\\"","a\\"]
 {"n":[0,-0.0,100000.0,1e-05,123456789012345678,3.141592653589793,0.0025]}
-runtime error (process 'leer'): line 181: json: se esperaba un valor, pero hay ']' en la línea 1, columna 4; the process keeps running
-runtime error (process 'leer'): line 181: json: se esperaba , o ], pero hay '2' en la línea 1, columna 4; the process keeps running
-runtime error (process 'leer'): line 181: json: se esperaba :, pero hay '1' en la línea 1, columna 6; the process keeps running
-runtime error (process 'leer'): line 181: json: se esperaba una clave entre comillas, pero hay '}' en la línea 1, columna 9; the process keeps running
-runtime error (process 'leer'): line 181: json: se esperaba una clave entre comillas o }, pero hay '1' en la línea 1, columna 2; the process keeps running
-runtime error (process 'leer'): line 181: json: se esperaba ] para cerrar el arreglo, pero hay '}' en la línea 1, columna 3; the process keeps running
-runtime error (process 'leer'): line 181: json: se esperaba un valor o ], pero hay '}' en la línea 1, columna 8; the process keeps running
-runtime error (process 'leer'): line 193: json: valor inválido '01' en la línea 1, columna 2; the process keeps running
-runtime error (process 'leer'): line 193: json: valor inválido '1.' en la línea 1, columna 2; the process keeps running
-runtime error (process 'leer'): line 193: json: valor inválido '.5' en la línea 1, columna 2; the process keeps running
-runtime error (process 'leer'): line 193: json: valor inválido '-' en la línea 1, columna 2; the process keeps running
-runtime error (process 'leer'): line 193: json: valor inválido '+1' en la línea 1, columna 2; the process keeps running
-runtime error (process 'leer'): line 193: json: valor inválido '0x10' en la línea 1, columna 2; the process keeps running
-runtime error (process 'leer'): line 193: json: valor inválido 'NaN' en la línea 1, columna 2; the process keeps running
-runtime error (process 'leer'): line 193: json: valor inválido 'tru' en la línea 1, columna 2; the process keeps running
-runtime error (process 'leer'): line 70: json: texto sin cerrar en la línea 1, columna 2; the process keeps running
-runtime error (process 'leer'): line 193: json: texto mal escrito (salto de línea o tabulador sin escapar) en la línea 1, columna 2; the process keeps running
-runtime error (process 'leer'): line 193: json: texto mal escrito (escape inválido \x) en la línea 1, columna 2; the process keeps running
-runtime error (process 'leer'): line 193: json: texto mal escrito (escape inválido \u12) en la línea 1, columna 2; the process keeps running
-runtime error (process 'leer'): line 226: json: número fuera de rango '1e400' en la línea 1, columna 2; the process keeps running
-runtime error (process 'leer'): line 181: json: sobra 'x' después del valor en la línea 1, columna 10; the process keeps running
-runtime error (process 'leer'): line 181: json: se esperaba un valor, pero hay ',' en la línea 3, columna 6; the process keeps running
-runtime error (process 'leer'): line 184: json: el texto termina antes de cerrar todo en la línea 3, columna 1; the process keeps running
+runtime error (process 'leer'): line 181: json: expected a value, but found ']' on line 1, column 4; the process keeps running
+runtime error (process 'leer'): line 181: json: expected , or ], but found '2' on line 1, column 4; the process keeps running
+runtime error (process 'leer'): line 181: json: expected :, but found '1' on line 1, column 6; the process keeps running
+runtime error (process 'leer'): line 181: json: expected a quoted key, but found '}' on line 1, column 9; the process keeps running
+runtime error (process 'leer'): line 181: json: expected a quoted key or }, but found '1' on line 1, column 2; the process keeps running
+runtime error (process 'leer'): line 181: json: expected ] to close the array, but found '}' on line 1, column 3; the process keeps running
+runtime error (process 'leer'): line 181: json: expected a value or ], but found '}' on line 1, column 8; the process keeps running
+runtime error (process 'leer'): line 193: json: invalid value '01' on line 1, column 2; the process keeps running
+runtime error (process 'leer'): line 193: json: invalid value '1.' on line 1, column 2; the process keeps running
+runtime error (process 'leer'): line 193: json: invalid value '.5' on line 1, column 2; the process keeps running
+runtime error (process 'leer'): line 193: json: invalid value '-' on line 1, column 2; the process keeps running
+runtime error (process 'leer'): line 193: json: invalid value '+1' on line 1, column 2; the process keeps running
+runtime error (process 'leer'): line 193: json: invalid value '0x10' on line 1, column 2; the process keeps running
+runtime error (process 'leer'): line 193: json: invalid value 'NaN' on line 1, column 2; the process keeps running
+runtime error (process 'leer'): line 193: json: invalid value 'tru' on line 1, column 2; the process keeps running
+runtime error (process 'leer'): line 70: json: unclosed string on line 1, column 2; the process keeps running
+runtime error (process 'leer'): line 193: json: malformed string (unescaped newline or tab) on line 1, column 2; the process keeps running
+runtime error (process 'leer'): line 193: json: malformed string (invalid escape \x) on line 1, column 2; the process keeps running
+runtime error (process 'leer'): line 193: json: malformed string (invalid escape \u12) on line 1, column 2; the process keeps running
+runtime error (process 'leer'): line 226: json: number out of range '1e400' on line 1, column 2; the process keeps running
+runtime error (process 'leer'): line 181: json: unexpected 'x' after the value on line 1, column 10; the process keeps running
+runtime error (process 'leer'): line 181: json: expected a value, but found ',' on line 3, column 6; the process keeps running
+runtime error (process 'leer'): line 184: json: the text ends before everything is closed on line 3, column 1; the process keeps running
 {"edad":30,"nombre":"Ana"}
-runtime error (process 'leer'): line 66: json: carácter de control (byte 1) en la línea 1, columna 10; the process keeps running
-runtime error (process 'leer'): line 181: json: sobra ']' después del valor en la línea 1, columna 8; the process keeps running
-runtime error (process 'leer'): line 181: json: se esperaba ] para cerrar el arreglo, pero hay '}' en la línea 1, columna 8; the process keeps running
+runtime error (process 'leer'): line 66: json: control character (byte 1) on line 1, column 10; the process keeps running
+runtime error (process 'leer'): line 181: json: unexpected ']' after the value on line 1, column 8; the process keeps running
+runtime error (process 'leer'): line 181: json: expected ] to close the array, but found '}' on line 1, column 8; the process keeps running

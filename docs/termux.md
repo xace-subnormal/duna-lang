@@ -13,7 +13,7 @@ mensaje completo (ver al final).
 | Funciona | No funciona (todavía) |
 |---|---|
 | `dunac run`, `check`, `build`, `fmt`, `plan` | ventanas (`window`, `Screen`), sandstorm y Bastión: Android no tiene SDL3 ni OpenGL 3.3 |
-| capítulos 1 a 13 del tutorial: consola, procesos, paralelismo, archivos, `Key` y `Line` | `make hilos` (necesita ThreadSanitizer y Valgrind) |
+| capítulos 1 a 13 del tutorial: consola, procesos, paralelismo, archivos, `Key` y `Line` | `make threads` (necesita ThreadSanitizer y Valgrind) |
 | la red local (`listen`, capítulo 11) y `--live` | `make windows` |
 
 ## Instalar
@@ -59,7 +59,7 @@ mensaje completo (ver al final).
   micro hola.duna
   ```
 
-  Si prefieres Vim, el resaltado de Duna está en `editores/vim` (copia sus carpetas
+  Si prefieres Vim, el resaltado de Duna está en `editors/vim` (copia sus carpetas
   a `~/.vim/`).
 - **Teclas.** Termux muestra una fila con Esc, Ctrl, Tab y las flechas encima del
   teclado; sirven para `examples/pong.duna` y los programas que leen `Key`.

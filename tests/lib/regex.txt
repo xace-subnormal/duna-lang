@@ -55,23 +55,23 @@ a(?i:b)c | matches false | find 0-3 [] | all 0-3 4-7 | "<abc> <aBc> ABC abC"
 (?i)straße | matches false | find 8-14 [] | all 8-14 15-21 | "STRASSE <straße> <STRAßE>"
 (?i)(\w+)@X\.COM | matches false | find 0-9 ["ana"] | all 0-9 10-20 | "<ana@x.com> <BETO@X.COM>"
 -- errores
-regex: falta ')' para el '(' de la posición 0
-regex: ')' sin abrir en la posición 2 de "ab)"
-regex: dos cuantificadores seguidos en la posición 2
-regex: '*' sin nada que repetir en la posición 0
-regex: en {3,1} el máximo es menor que el mínimo
-regex: falta ']' para el '[' de la posición 0
-regex: el rango z-a está al revés
-regex: falta ']' para el '[' de la posición 0
-regex: '\' al final del patrón
-regex: no conozco el escape \q (posición 0)
-regex: no conozco (?x en la posición 0 (sí (?:, (?<nombre>, (?i) y (?i:)
-regex: el grupo 'n' está dos veces
-regex: una repetición puede llegar a 1000
-regex: \x lleva dos dígitos hexadecimales (posición 0)
-regex: no se puede repetir una ancla (posición 1)
-regex: el nombre del grupo en la posición 0 no se cierra con >
-regex: (?i) va al principio del patrón (posición 1); para una parte, (?i:...)
+regex: missing ')' for the '(' at position 0
+regex: unopened ')' at position 2 of "ab)"
+regex: two quantifiers in a row at position 2
+regex: '*' with nothing to repeat at position 0
+regex: in {3,1} the maximum is less than the minimum
+regex: missing ']' for the '[' at position 0
+regex: the range z-a is backwards
+regex: missing ']' for the '[' at position 0
+regex: '\' at the end of the pattern
+regex: unknown escape \q (position 0)
+regex: unknown (?x at position 0 (known: (?:, (?<name>, (?i) and (?i:)
+regex: the group 'n' appears twice
+regex: a repetition can go up to 1000
+regex: \x takes two hexadecimal digits (position 0)
+regex: an anchor cannot be repeated (position 1)
+regex: the group name at position 0 is not closed with >
+regex: (?i) goes at the start of the pattern (position 1); for one part, (?i:...)
 -- reemplazos
 del 12/12/2026 al 05/01/2027
 12.12.2026 (2026-12-12) $5  $x
@@ -79,7 +79,7 @@ del 12/12/2026 al 05/01/2027
 ["uno", "dos", "tres", "", "cuatro"] [""] ["solo"]
 1\+1=2\? \(sí\) \[a\] \{b\} \^\$ a\|b \\ \.
 true false
-regex: el texto no empieza con "a\.b\*c"
+regex: the text does not start with "a\.b\*c"
 -- lineal
 true
 20 19999

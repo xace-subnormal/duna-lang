@@ -1,6 +1,6 @@
-// Pads con un mando virtual de SDL3 (DUNA_MANDO_VIRTUAL lo conecta): palancas,
+// Pads con un mando virtual de SDL3 (DUNA_VIRTUAL_PAD lo conecta): palancas,
 // gatillos y botones apretados, rumble y las ayudas de lib/audio.
-// entorno: DUNA_MANDO_VIRTUAL=0.5 1 -0.25 0 0 1;a start up
+// entorno: DUNA_VIRTUAL_PAD=0.5 1 -0.25 0 0 1;a start up
 use audio
 
 process ver

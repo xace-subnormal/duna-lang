@@ -1,6 +1,6 @@
 // Procesos de fondo: las copias de lo que leen no se rompen aunque el hilo
 // principal reescriba esos datos (con strings, slices, tuplas y diccionarios) en
-// cada oleada. make hilos lo corre con ThreadSanitizer.
+// cada oleada. make threads lo corre con ThreadSanitizer.
 type Ficha { nombre: string, puntos: []int, par: (int, string) }
 
 arena A {

@@ -66,9 +66,9 @@ private fn decodificar(s: string, c62: int, c63: int) ![]u8 = {
     let v = datos |> map(c => valor(int(c), c62, c63))
     let malo = primero_malo(v)
     if malo >= 0 {
-        error("base64: carácter inválido {str_byte(datos[malo])} en el byte {posicion_en(s, malo)}")
+        error("base64: invalid character {str_byte(datos[malo])} at byte {posicion_en(s, malo)}")
     } else if len(v) % 4 == 1 or (iguales > 0 and (len(v) + iguales) % 4 != 0) {
-        error("base64: largo inválido ({len(v)} caracteres y {iguales} de relleno)")
+        error("base64: invalid length ({len(v)} characters and {iguales} of padding)")
     } else { range(len(v) * 3 / 4) |> map(j => byte_de(v, j)) }
 }
 

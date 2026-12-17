@@ -1,4 +1,4 @@
-" Resaltado de sintaxis de Duna.  Instalar: copiar editores/vim/* a ~/.vim/
+" Resaltado de sintaxis de Duna.  Instalar: copiar editors/vim/* a ~/.vim/
 if exists("b:current_syntax") | finish | endif
 
 syn keyword dunaDecl      type arena data fn const extern process init use

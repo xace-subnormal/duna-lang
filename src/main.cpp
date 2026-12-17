@@ -98,7 +98,7 @@ static int usage() {
                 "  dist    arma una carpeta para distribuir el programa: el ejecutable, los archivos\n"
                 "          de [dist] files en duna.toml, SDL3 y las licencias (-o carpeta)\n"
                 "  check   solo revisa errores\n"
-                "  test    corre los bloques test \"...\" de un archivo o carpeta (--filtro texto, -j N, --json)\n"
+                "  test    corre los bloques test \"...\" de un archivo o carpeta (--filter texto, -j N, --json)\n"
                 "  ir      muestra el LLVM IR generado (--opt para verlo optimizado)\n"
                 "  plan    muestra en qué orden corren los procesos y cuáles van en paralelo\n"
                 "  mlir    emite las fn numéricas en el dialecto MLIR duna (ver mlir/)\n"

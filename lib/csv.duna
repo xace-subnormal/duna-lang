@@ -22,11 +22,11 @@ fn parse(texto: string) ![]Row = parse_sep(texto, ",")
 fn parse_sep(texto: string, sep: string) ![]Row = {
     let trozos = split(texto, "\"")
     if len(sep) != 1 or sep == "\"" or sep == "\n" or sep == "\r" {
-        error("csv: el separador debe ser un carácter distinto de comilla y salto de línea, no '{sep}'")
+        error("csv: the separator must be one character other than a quote or a newline, not '{sep}'")
     } else if len(trozos) % 2 == 0 {
         // Cantidad impar de comillas: la última abre un campo que nunca se cierra
         let antes = trozos[:len(trozos) - 1] |> join("\"")
-        error("csv: comilla sin cerrar en la línea {len(split(antes, "\n"))}")
+        error("csv: unclosed quote on line {len(split(antes, "\n"))}")
     } else {
         let marcado = range(len(trozos)) |> map(i => marcar(trozos, i, sep)) |> join("")
         let registros = split(marcado, "\eR")
@@ -50,7 +50,7 @@ fn parse_table(texto: string) !Table = parse_table_sep(texto, ",")
 
 fn parse_table_sep(texto: string, sep: string) !Table = {
     let filas = try parse_sep(texto, sep)
-    if len(filas) == 0 { error("csv: no hay encabezado") } else { Table(filas[0].fields, filas[1:]) }
+    if len(filas) == 0 { error("csv: there is no header") } else { Table(filas[0].fields, filas[1:]) }
 }
 
 // Posición de la columna, o -1
@@ -61,14 +61,14 @@ private fn posicion(xs: []string, x: string, i: int) int =
 // Toda una columna (en las filas cortas, "")
 fn column(t: Table, nombre: string) ![]string = {
     let i = index(t, nombre)
-    if i < 0 { error("csv: no hay columna \"{nombre}\"") } else { t.rows |> map(r => if i < len(r.fields) { r.fields[i] } else { "" }) }
+    if i < 0 { error("csv: there is no column \"{nombre}\"") } else { t.rows |> map(r => if i < len(r.fields) { r.fields[i] } else { "" }) }
 }
 
 // El campo de una fila por el nombre de su columna
 fn field(t: Table, fila: Row, nombre: string) !string = {
     let i = index(t, nombre)
-    if i < 0 { error("csv: no hay columna \"{nombre}\"") } else if i >= len(fila.fields) {
-        error("csv: la fila tiene {len(fila.fields)} campos y falta \"{nombre}\"")
+    if i < 0 { error("csv: there is no column \"{nombre}\"") } else if i >= len(fila.fields) {
+        error("csv: the row has {len(fila.fields)} fields and lacks \"{nombre}\"")
     } else { fila.fields[i] }
 }
 

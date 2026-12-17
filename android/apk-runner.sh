@@ -30,15 +30,15 @@ for ej in bastion bastion_gpu; do mkdir -p "$o/assets/ejemplos/$ej" && cp "$r"/e
 "$d/licencias.sh" ejecutor "$o/assets/licencias.txt"
 
 # Java → dex
-find "$SDL_ANDROID/java" "$d/ejecutor/java" -name '*.java' > "$o/fuentes.txt"
+find "$SDL_ANDROID/java" "$d/runner/java" -name '*.java' > "$o/fuentes.txt"
 "$E" javac -nowarn --release 11 -encoding UTF-8 -classpath "$JAR" -d "$o/clases" @"$o/fuentes.txt" \
     > "$o/javac.log" 2>&1 || { grep -v "^warning: \[options\]" "$o/javac.log"; exit 1; }
 "$E" sh -c "cd '$o/clases' && $BT/d8 --release --min-api $ANDROID_API --lib $JAR --output '$o' \$(find . -name '*.class')"
 
 # Manifiesto + assets → apk; después el dex y las nativas.
 # Los recursos (el ícono, en vectores).
-"$E" $BT/aapt2 compile --dir "$d/ejecutor/res" -o "$o/res.zip"
-"$E" $BT/aapt2 link -o "$o/base.apk" --manifest "$d/ejecutor/AndroidManifest.xml" -I "$JAR" -R "$o/res.zip" --auto-add-overlay \
+"$E" $BT/aapt2 compile --dir "$d/runner/res" -o "$o/res.zip"
+"$E" $BT/aapt2 link -o "$o/base.apk" --manifest "$d/runner/AndroidManifest.xml" -I "$JAR" -R "$o/res.zip" --auto-add-overlay \
     --min-sdk-version $ANDROID_API --target-sdk-version 36 \
     --version-name $VERSION --version-code $VERSION_CODIGO -A "$o/assets"
 python3 - "$o" <<'PY'

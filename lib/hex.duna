@@ -18,8 +18,8 @@ fn decode(s: string) ![]u8 = {
     let b = bytes(s)
     let v = b |> map(c => valor(int(c)))
     let malo = range(len(v)) |> filter(i => v[i] < 0) |> fold(-1, (m, i) => if m < 0 { i } else { m })
-    if malo >= 0 { error("hex: carácter inválido {mostrar(b[malo])} en el byte {malo}") } else if len(v) % 2 != 0 {
-        error("hex: cantidad impar de dígitos ({len(v)})")
+    if malo >= 0 { error("hex: invalid character {mostrar(b[malo])} at byte {malo}") } else if len(v) % 2 != 0 {
+        error("hex: odd number of digits ({len(v)})")
     } else { range(len(v) / 2) |> map(i => u8(v[2 * i] * 16 + v[2 * i + 1])) }
 }
 
@@ -44,7 +44,7 @@ fn format_fixed(x: int, n: int) string = {
 fn parse_int(s0: string) !int = {
     let s = if starts_with(s0, "0x") or starts_with(s0, "0X") { s0[2:] } else { s0 }
     let v = bytes(s) |> map(c => valor(int(c)))
-    if len(v) == 0 or len(v) > 16 or (v |> filter(x => x < 0) |> count) > 0 { error("hex: número inválido \"{s0}\"") } else {
+    if len(v) == 0 or len(v) > 16 or (v |> filter(x => x < 0) |> count) > 0 { error("hex: invalid number \"{s0}\"") } else {
         fold(v, 0, (acc, x) => bor(shl(acc, 4), x))
     }
 }

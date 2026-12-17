@@ -1,4 +1,4 @@
-// dunac test examples/servicio_web: las rutas, sin red.
+// dunac test examples/web_service: las rutas, sin red.
 use "notas.duna"
 
 fn con(ns: []notas.Nota, metodo: string, ruta: string, cuerpo: string) notas.Resultado = notas.atender(ns, len(ns) + 1, metodo, ruta, "", cuerpo)

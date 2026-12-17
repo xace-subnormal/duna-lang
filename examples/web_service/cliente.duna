@@ -2,8 +2,8 @@
 // al final apaga el servidor. Si el servidor guarda en un archivo, una segunda vuelta
 // encuentra las notas de la primera.
 //
-//     dunac run examples/servicio_web/servidor.duna -- 8080 &
-//     dunac run examples/servicio_web/cliente.duna -- http://127.0.0.1:8080
+//     dunac run examples/web_service/servidor.duna -- 8080 &
+//     dunac run examples/web_service/cliente.duna -- http://127.0.0.1:8080
 //
 // Las peticiones son bloqueantes, así que van en un proceso de fondo: la oleada no
 // espera la red.

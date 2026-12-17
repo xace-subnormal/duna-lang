@@ -397,7 +397,7 @@ use "github.com/xace-subnormal/duna-png"
 let img = try png.decode(try read_bytes("grass.png"))
 ```
 
-`examples/cubo_png/` puts an image on the faces of a spinning cube.
+`examples/png_cube/` puts an image on the faces of a spinning cube.
 
 ## Tests: dunac test
 

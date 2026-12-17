@@ -1,27 +1,27 @@
 #!/bin/sh
 # Arma los dos APK firmados con la llave de release (ver firma-release.sh) y los deja
 # en build/android/release/, listos para publicar. Pide la contraseña sin mostrarla
-# (o la toma de DUNA_FIRMA_CLAVE).
+# (o la toma de DUNA_SIGN_PASSWORD).
 #
 #   android/release.sh [~/duna-release.jks]
 set -eu
 d=$(cd "$(dirname "$0")" && pwd)
 r=$(cd "$d/.." && pwd)
 . "$d/config.sh"
-llave="${1:-${DUNA_FIRMA:-$HOME/duna-release.jks}}"
+llave="${1:-${DUNA_SIGN_KEY:-$HOME/duna-release.jks}}"
 [ -f "$llave" ] || { echo "no está $llave (se crea con android/firma-release.sh)" >&2; exit 1; }
-if [ -z "${DUNA_FIRMA_CLAVE:-}" ]; then
+if [ -z "${DUNA_SIGN_PASSWORD:-}" ]; then
     printf 'Contraseña de %s: ' "$llave"
     trap 'stty echo' EXIT INT TERM
     stty -echo
-    read -r DUNA_FIRMA_CLAVE
+    read -r DUNA_SIGN_PASSWORD
     stty echo
     echo
 fi
-DUNA_FIRMA="$llave"
-export DUNA_FIRMA DUNA_FIRMA_CLAVE
+DUNA_SIGN_KEY="$llave"
+export DUNA_SIGN_KEY DUNA_SIGN_PASSWORD
 
-"$d/apk-ejecutor.sh"
+"$d/apk-runner.sh"
 "$d/apk-ide.sh"
 
 # Las dos tienen que llevar la misma llave (el IDE usa el revisor del ejecutor).

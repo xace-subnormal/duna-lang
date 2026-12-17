@@ -96,42 +96,42 @@ out=$($DUNAC dist tests/dist/leer.duna -o "$t/armado" 2>&1 < /dev/null) && mv "$
 if [ "$out" = "$(cat tests/dist/leer.txt)" ]; then pass; else bad "dunac dist tests/dist/leer.duna" "$out"; fi
 rm -rf "$t"
 
-# El juego de ejemplo (examples/bosque) en modo demo: camina hasta los árboles, los
+# El juego de ejemplo (examples/forest) en modo demo: camina hasta los árboles, los
 # tala y sale. Cuántos tala depende de los cuadros por segundo: al menos uno. Una vez
 # como siempre, y otra desde otra carpeta (encuentra sus archivos con program_path) y
 # sin dispositivo de sonido (un driver que no existe): avisa y sigue sin sonido.
 if [ -n "$DISPLAY$WAYLAND_DISPLAY" ]; then
-    out=$($DUNAC run examples/bosque/bosque.duna -- demo 600 2>&1 < /dev/null)
+    out=$($DUNAC run examples/forest/forest.duna -- demo 600 2>&1 < /dev/null)
     case "$out" in
-        *"could not open the window"*|*"could not use the GPU"*) echo "(sin OpenGL o SDL3: se omite examples/bosque)" ;;
+        *"could not open the window"*|*"could not use the GPU"*) echo "(sin OpenGL o SDL3: se omite examples/forest)" ;;
         "demo: 600 cuadros"*", "[1-9]*" árboles talados"|"warning: there is no sound device ("*"); the program goes on without sound
 demo: 600 cuadros"*", "[1-9]*" árboles talados") pass
             raiz=$(pwd); t=$(mktemp -d)
-            out=$(cd "$t" && SDL_AUDIO_DRIVER=ninguno timeout 60 "$raiz/build/dunac" run "$raiz/examples/bosque/bosque.duna" -- demo 300 2>&1 < /dev/null)
+            out=$(cd "$t" && SDL_AUDIO_DRIVER=ninguno timeout 60 "$raiz/build/dunac" run "$raiz/examples/forest/forest.duna" -- demo 300 2>&1 < /dev/null)
             rmdir "$t"
             case "$out" in
                 "warning: there is no sound device ("*"); the program goes on without sound
 demo: 300 cuadros"*", "*" árboles talados") pass ;;
-                *) bad "examples/bosque demo sin sonido, desde otra carpeta" "$out" ;;
+                *) bad "examples/forest demo sin sonido, desde otra carpeta" "$out" ;;
             esac
             # Empaquetado con dunac dist (con su SDL3), movido y corrido desde otra carpeta.
             t=$(mktemp -d)
-            out=$($DUNAC dist examples/bosque/bosque.duna -o "$t/armado" 2>&1 < /dev/null) && mv "$t/armado" "$t/movido" &&
-                out=$(cd / && timeout 60 "$t/movido/bosque" demo 200 2>&1 < /dev/null; ls "$t/movido")
+            out=$($DUNAC dist examples/forest/forest.duna -o "$t/armado" 2>&1 < /dev/null) && mv "$t/armado" "$t/movido" &&
+                out=$(cd / && timeout 60 "$t/movido/forest" demo 200 2>&1 < /dev/null; ls "$t/movido")
             rm -rf "$t"
             case "$out" in
                 "demo: 200 cuadros"*"talados
 LICENSES
-bosque
+forest
 libSDL3.so.0
 musica.qoa
 personaje.glb") pass ;;
-                *) bad "examples/bosque con dunac dist" "$out" ;;
+                *) bad "examples/forest con dunac dist" "$out" ;;
             esac ;;
-        *) bad "examples/bosque demo" "$out" ;;
+        *) bad "examples/forest demo" "$out" ;;
     esac
 else
-    echo "(sin pantalla: se omite examples/bosque)"
+    echo "(sin pantalla: se omite examples/forest)"
 fi
 
 # El juego del capítulo 16 del tutorial (y su versión en inglés): cada paso y cada
@@ -267,11 +267,11 @@ for f in tests/test/*_test.duna; do
     case "$f" in *mal_test.duna) want=1 ;; *) want=0 ;; esac
     if [ "$rc" = "$want" ] && [ "$out" = "$(cat "$exp")" ]; then pass; else bad "test $f (código $rc)" "$out"; fi
 done
-out=$($DUNAC test tests/test --filtro o 2>&1)
-case "$out" in *"3 passed, 3 failed"*) pass ;; *) bad "test tests/test --filtro" "$out" ;; esac
-# El núcleo puro del servicio web (examples/servicio_web/notas.duna), sin red.
-out=$($DUNAC test examples/servicio_web 2>&1)
-if [ $? -eq 0 ]; then pass; else bad "dunac test examples/servicio_web" "$out"; fi
+out=$($DUNAC test tests/test --filter o 2>&1)
+case "$out" in *"3 passed, 3 failed"*) pass ;; *) bad "test tests/test --filter" "$out" ;; esac
+# El núcleo puro del servicio web (examples/web_service/notas.duna), sin red.
+out=$($DUNAC test examples/web_service 2>&1)
+if [ $? -eq 0 ]; then pass; else bad "dunac test examples/web_service" "$out"; fi
 out=$($DUNAC test tests/test/bien_test.duna --json --filter textos 2>&1)
 case "$out" in *'"name": "textos", "ok": true'*) pass ;; *) bad "test --json" "$out" ;; esac
 
@@ -429,17 +429,17 @@ $(sed 1d "$tmp/duna_ws.$$")"
         rm -f "$tmp/duna_tls.$$"
     fi
 
-    # Proyecto de referencia 2 (examples/servicio_web): el servidor de notas y su
+    # Proyecto de referencia 2 (examples/web_service): el servidor de notas y su
     # cliente, dos vueltas con el mismo archivo (la segunda encuentra lo guardado).
     arch="$tmp/duna_notas.$$.txt"
     rm -f "$arch"
     out=""
     for vuelta in 1 2; do
         rm -f "$tmp/duna_web.$$"  # que listo no lea el puerto de la vuelta anterior
-        $DUNAC run examples/servicio_web/servidor.duna -- "$(python3 -I tests/puerto_libre.py)" "$arch" > "$tmp/duna_web.$$" 2>&1 < /dev/null &
+        $DUNAC run examples/web_service/servidor.duna -- "$(python3 -I tests/puerto_libre.py)" "$arch" > "$tmp/duna_web.$$" 2>&1 < /dev/null &
         srv=$!
         p=$(listo "$tmp/duna_web.$$")
-        cli=$($DUNAC run examples/servicio_web/cliente.duna -- "http://127.0.0.1:$p" 2>&1 < /dev/null)
+        cli=$($DUNAC run examples/web_service/cliente.duna -- "http://127.0.0.1:$p" 2>&1 < /dev/null)
         wait $srv
         out="$out$cli
 $(grep -v '^listo ' "$tmp/duna_web.$$")
@@ -447,7 +447,7 @@ $(grep -v '^listo ' "$tmp/duna_web.$$")
     done
     rm -f "$tmp/duna_web.$$" "$arch"
     if [ "$out" = "$(cat tests/salidas/servicio_web.txt)
-" ]; then pass; else bad "servicio web (examples/servicio_web)" "$out"; fi
+" ]; then pass; else bad "servicio web (examples/web_service)" "$out"; fi
 
     # HTTP: el servidor de Duna con un cliente en Python, y el cliente de Duna con un
     # servidor en Python (en http, y en https con el certificado de tests/tls).

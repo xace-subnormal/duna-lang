@@ -9,14 +9,14 @@ fafbfcfdfeff ABCD c3b1
 true hola [171, 205]
 ff 0 ffffffffffffffff 00ff 00
 255 9223372036854775807 -1
-runtime error (process 'malos'): line 69: base64: carácter inválido '!' en el byte 4; the process keeps running
-runtime error (process 'malos'): line 71: base64: largo inválido (5 caracteres y 0 de relleno); the process keeps running
-runtime error (process 'malos'): line 69: base64: carácter inválido '=' en el byte 3; the process keeps running
-runtime error (process 'malos'): line 71: base64: largo inválido (8 caracteres y 1 de relleno); the process keeps running
-runtime error (process 'malos'): line 69: base64: carácter inválido '+' en el byte 2; the process keeps running
-runtime error (process 'malos'): line 69: base64: carácter inválido '-' en el byte 2; the process keeps running
-runtime error (process 'malos'): line 22: hex: cantidad impar de dígitos (3); the process keeps running
-runtime error (process 'malos'): line 21: hex: carácter inválido 'z' en el byte 0; the process keeps running
-runtime error (process 'malos'): line 47: hex: número inválido "12345678901234567"; the process keeps running
-runtime error (process 'malos'): line 47: hex: número inválido "0x"; the process keeps running
+runtime error (process 'malos'): line 69: base64: invalid character '!' at byte 4; the process keeps running
+runtime error (process 'malos'): line 71: base64: invalid length (5 characters and 0 of padding); the process keeps running
+runtime error (process 'malos'): line 69: base64: invalid character '=' at byte 3; the process keeps running
+runtime error (process 'malos'): line 71: base64: invalid length (8 characters and 1 of padding); the process keeps running
+runtime error (process 'malos'): line 69: base64: invalid character '+' at byte 2; the process keeps running
+runtime error (process 'malos'): line 69: base64: invalid character '-' at byte 2; the process keeps running
+runtime error (process 'malos'): line 22: hex: odd number of digits (3); the process keeps running
+runtime error (process 'malos'): line 21: hex: invalid character 'z' at byte 0; the process keeps running
+runtime error (process 'malos'): line 47: hex: invalid number "12345678901234567"; the process keeps running
+runtime error (process 'malos'): line 47: hex: invalid number "0x"; the process keeps running
 [102, 111, 111]

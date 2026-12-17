@@ -43,7 +43,7 @@ init {
   the library, graphics, GPU, parallelism, memory, tools and how it is built).
 - **[Examples](examples/)**: from `hola.duna` to Bastión, a 3D shooter
   (`examples/bastion`, and `bastion_gpu` on the graphics card), and the forest
-  (`examples/bosque`): a lumberjack with a skeleton who walks with physics and fells
+  (`examples/forest`): a lumberjack with a skeleton who walks with physics and fells
   trees, with 3D sound and streamed music, made with the 3D engine libraries.
 - [docs/diseno.md](docs/diseno.md): the original design document. [docs/playtest.md](docs/playtest.md):
   the guide for trying Duna out and reporting what broke (both in Spanish).
@@ -100,7 +100,7 @@ sudo make install                     # or for everyone, in /usr/local
 | `dunac build prog.duna -o p`  | builds an executable                            |
 | `dunac check prog.duna`       | only checks for errors and warnings             |
 | `dunac fmt -w prog.duna`      | formats                                         |
-| `dunac lsp`                   | LSP server for your editor (see `editores/`)    |
+| `dunac lsp`                   | LSP server for your editor (see `editors/`)    |
 
 Error messages come in Spanish or English (`--lang=en`, `DUNA_LANG`, or the system
 language). All the commands and options: [BIBLIA.md](BIBLIA.md#comandos).
@@ -134,7 +134,7 @@ Mixed license (see [LICENSE](LICENSE)):
 
 - **MPL-2.0**: the compiler and the IDE (`src/`, `mlir/`, `android/ide/`).
 - **Apache-2.0**: the runtime, the standard library and the Android runner
-  (`runtime/`, `lib/`, `android/ejecutor/`), plus the code of the examples, the
+  (`runtime/`, `lib/`, `android/runner/`), plus the code of the examples, the
   tests and the tools.
 - **CC-BY-4.0**: the texts (this README, the bible, the tutorial and the guides).
 
