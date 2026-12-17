@@ -1,0 +1,7 @@
+// Una recursión sin fin desborda la pila: un error de ejecución, no «Segmentation fault».
+// espera: the stack overflowed
+fn f(n: int) int = if n < 0 { 0 } else { 1 + f(n + 1) * 2 }
+
+init {
+    print(f(0))
+}

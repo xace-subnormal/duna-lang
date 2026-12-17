@@ -664,7 +664,7 @@ private:
         Type et = v.ty.elem(0);
         Val p = extract(v, 0), n = extract(v, 1);
         Val bytes = op("mul i64 " + n.r + ", " + std::to_string(soaSize(et)), T_INT);
-        Val buf = op("call ptr @duna_alloc(i64 0, i64 " + bytes.r + ")", T_PTR);
+        Val buf = op("call ptr @duna_alloc_n(i64 0, i64 " + n.r + ", i64 " + std::to_string(soaSize(et)) + ")", T_PTR);
         loop(intV(0), n, [&](const Val& i) { return std::vector<Val>{i}; },
              [&](std::vector<Val>& el, const std::string&) {
                  Val e = op("load " + lty(et) + ", ptr " + elemPtr(et, p.r, el[0].r).r, et);
@@ -676,7 +676,7 @@ private:
         Type et = v.ty.elem(0);
         Val p = extract(v, 0), n = extract(v, 1);
         Val bytes = op("mul i64 " + n.r + ", " + std::to_string(sizeOf(et)), T_INT);
-        Val buf = op("call ptr @duna_alloc(i64 0, i64 " + bytes.r + ")", T_PTR);
+        Val buf = op("call ptr @duna_alloc_n(i64 0, i64 " + n.r + ", i64 " + std::to_string(sizeOf(et)) + ")", T_PTR);
         loop(intV(0), n, [&](const Val& i) { return std::vector<Val>{i}; },
              [&](std::vector<Val>& el, const std::string&) {
                  Val e = soaLoad(et, p.r, n.r, el[0].r);
@@ -701,7 +701,7 @@ private:
                                  ", i64 " + std::to_string(s->arena->id) + ", i64 " + n.r + ", i64 " + std::to_string(ssz) + ")",
                              T_PTR).r;
                 else
-                    buf = op("call ptr @duna_alloc(i64 0, i64 " + op("mul i64 " + n.r + ", " + std::to_string(ssz), T_INT).r + ")",
+                    buf = op("call ptr @duna_alloc_n(i64 0, i64 " + n.r + ", i64 " + std::to_string(ssz) + ")",
                              T_PTR).r;
                 emit("store i64 0, ptr " + outLen);
                 emit("store i64 " + n.r + ", ptr " + cap);
@@ -1313,7 +1313,7 @@ Val CG::expr0(Expr* e) {
                 std::string buf = p.r;  // en un fold que es dueño del acumulador, se cambia en su lugar
                 if (!withSliceEnLugar.count(e)) {
                     Val bytes = op("mul i64 " + n.r + ", " + std::to_string(sizeOf(et)), T_INT);
-                    buf = op("call ptr @duna_alloc(i64 0, i64 " + bytes.r + ")", T_PTR).r;
+                    buf = op("call ptr @duna_alloc_n(i64 0, i64 " + n.r + ", i64 " + std::to_string(sizeOf(et)) + ")", T_PTR).r;
                     emit("call void @llvm.memcpy.p0.p0.i64(ptr " + buf + ", ptr " + p.r + ", i64 " + bytes.r + ", i1 false)");
                 }
                 for (auto& [i, x] : cambios) emit("store " + lty(et) + " " + x.r + ", ptr " + elemPtr(et, buf, i.r).r);
@@ -2271,7 +2271,7 @@ Val CG::parallelMap(Expr* e, Slot* s, bool soaOut) {
                      std::to_string(s->arena->id) + ", i64 " + n.r + ", i64 " + std::to_string(esz) + ")",
                  T_PTR).r;
     else
-        buf = op("call ptr @duna_alloc(i64 0, i64 " + op("mul i64 " + n.r + ", " + std::to_string(esz), T_INT).r + ")",
+        buf = op("call ptr @duna_alloc_n(i64 0, i64 " + n.r + ", i64 " + std::to_string(esz) + ")",
                  T_PTR).r;
 
     Val src0 = isRange ? rlo : sv;
@@ -2309,7 +2309,7 @@ Val CG::collectInto(Expr* e, Slot* s) {
                           .r;
             } else {
                 Val bytes = op("mul i64 " + n.r + ", " + std::to_string(sizeOf(et)), T_INT);
-                buf = op("call ptr @duna_alloc(i64 0, i64 " + bytes.r + ")", T_PTR).r;
+                buf = op("call ptr @duna_alloc_n(i64 0, i64 " + n.r + ", i64 " + std::to_string(sizeOf(et)) + ")", T_PTR).r;
             }
             emit("store i64 0, ptr " + outLen);
         },
@@ -2875,7 +2875,7 @@ Val CG::builtin(Expr* e) {
         std::string kp = p.r;
         if (A.size() == 2) {  // las claves: f(x) de cada elemento, en un buffer temporal
             Val bytes = op("mul i64 " + len.r + ", " + std::to_string(sizeOf(kt)), T_INT);
-            kp = op("call ptr @duna_alloc(i64 0, i64 " + bytes.r + ")", T_PTR).r;
+            kp = op("call ptr @duna_alloc_n(i64 0, i64 " + len.r + ", i64 " + std::to_string(sizeOf(kt)) + ")", T_PTR).r;
             Expr* f = A[1].get();
             loop(intV(0), len,
                  [&](const Val& i) {
@@ -2933,7 +2933,7 @@ Val CG::builtin(Expr* e) {
             Type et = init.ty.elem(0);
             Val p = extract(init, 0), n = extract(init, 1);
             Val bytes = op("mul i64 " + n.r + ", " + std::to_string(sizeOf(et)), T_INT);
-            Val buf = op("call ptr @duna_alloc(i64 0, i64 " + bytes.r + ")", T_PTR);
+            Val buf = op("call ptr @duna_alloc_n(i64 0, i64 " + n.r + ", i64 " + std::to_string(sizeOf(et)) + ")", T_PTR);
             emit("call void @llvm.memcpy.p0.p0.i64(ptr " + buf.r + ", ptr " + p.r + ", i64 " + bytes.r + ", i1 false)");
             init = makeSlice(buf.r, n.r, et);
             for (const Expr* w : enLugar) withSliceEnLugar.insert(w);
@@ -3719,6 +3719,7 @@ std::string CG::run(const std::string& src) {
     }
     out += R"(declare noalias ptr @duna_alloc(i64, i64) nounwind
 declare noalias ptr @duna_alloc_fijo(i64) nounwind
+declare noalias ptr @duna_alloc_n(i64, i64, i64) nounwind
 declare void @duna_changed(i64) nounwind
 declare void @duna_slot_commit(ptr, ptr, ptr, ptr, i64, ptr, i64, i64) nounwind
 declare ptr @duna_bg_begin(i64, i64) nounwind

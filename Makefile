@@ -105,6 +105,11 @@ hilos: all
 sanitize: all
 	./tests/sanitize.sh
 
+# Fuzzing de dunac por mutaciones (5 minutos; FUZZ_SEGUNDOS=n para otro tiempo).
+FUZZ_SEGUNDOS ?= 300
+fuzz: all
+	python3 -I tests/fuzz.py $(FUZZ_SEGUNDOS)
+
 # Dialecto MLIR duna y su herramienta duna-opt (necesita MLIR y mlir-tblgen).
 MLIR_TBLGEN ?= $(shell $(LLVM_CONFIG) --bindir)/mlir-tblgen
 MLIR_INC := mlir/DunaDialect.h.inc mlir/DunaDialect.cpp.inc mlir/DunaTypes.h.inc mlir/DunaTypes.cpp.inc mlir/DunaOps.h.inc mlir/DunaOps.cpp.inc
@@ -149,4 +154,4 @@ clean:
 windows: all
 	./tests/windows.sh
 
-.PHONY: all test hilos sanitize windows mlir install uninstall clean FORCE
+.PHONY: all test hilos sanitize fuzz windows mlir install uninstall clean FORCE

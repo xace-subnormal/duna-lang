@@ -1,0 +1,8 @@
+// range(n) |> map con n × 8 bytes que no entra en 64 bits: falla en vez de reservar
+// de menos y escribir fuera.
+// espera: out of memory
+init {
+    let n = 2305843009213693952
+    let xs = range(n) |> map(x => x + 1)
+    print(len(xs))
+}

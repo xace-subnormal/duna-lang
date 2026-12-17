@@ -1,0 +1,17 @@
+// Lo mismo dentro de un proceso, que corre en otro hilo.
+// espera: the stack overflowed
+fn f(n: int) int = if n < 0 { 0 } else { 1 + f(n + 1) * 2 }
+
+arena A {
+    data X: int = 0
+}
+
+process p
+    on    start
+    write X
+= f(0)
+
+init {
+    load A
+    start p
+}

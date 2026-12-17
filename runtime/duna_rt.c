@@ -65,6 +65,8 @@
 #include <signal.h>
 #include <sys/socket.h>
 #include <sys/uio.h>
+#include <sys/resource.h>
+#include <sys/syscall.h>
 #include <termios.h>
 #endif
 
@@ -265,6 +267,14 @@ const char *duna_M(const char *es) {
     return es;
 }
 
+// La pila alterna para el desbordamiento de pila (ver on_segv), en cada hilo.
+#if !defined(_WIN32) && !defined(__ANDROID__) && !defined(__SANITIZE_ADDRESS__) && !defined(__SANITIZE_THREAD__)
+static void pila_alterna(void);
+#define PILA_ALTERNA_HILO() pila_alterna()
+#else
+#define PILA_ALTERNA_HILO() ((void)0)
+#endif
+
 static void fatal(const char *msg) {
     if (tl_out) flush_buf(tl_out);
     fflush(stdout);
@@ -364,6 +374,14 @@ void *duna_alloc(int64_t a, int64_t bytes) {
     void *p = bump(&arena_head[a], n, (size_t)(bytes > 0 ? bytes : 0));
     mu_unlock(&arena_mu[a]);
     return p;
+}
+
+// n elementos de esz bytes en la memoria temporal. El largo puede venir del programa
+// (range(n) |> map(...)): si n × esz no entra en 64 bits, falla en vez de reservar
+// de menos y escribir fuera.
+void *duna_alloc_n(int64_t a, int64_t n, int64_t esz) {
+    if (n < 0 || (esz > 0 && n > INT64_MAX / esz)) failure(M("sin memoria"));
+    return duna_alloc(a, n * esz);
 }
 
 // Memoria que dura todo el programa: las constantes de tipo slice o diccionario,
@@ -622,9 +640,13 @@ static bool grow_in_place(int64_t a, void *p, size_t old, size_t nw) {
 // si se mueve.
 static void grow_buf(void **buf, int64_t *cap, int64_t arena, int64_t n, int64_t esz) {
     if (n <= *cap && *buf) return;
-    int64_t nc = *cap * 2;
+    int64_t nc = *cap > INT64_MAX / 2 ? INT64_MAX : *cap * 2;
     if (nc < n) nc = n;
     if (nc < 4) nc = 4;
+    if (esz > 0 && nc > INT64_MAX / esz) {  // como en duna_alloc_n
+        if (n > INT64_MAX / esz) failure(M("sin memoria"));
+        nc = n;
+    }
     // Con el mutex de la arena: otros procesos pueden estar reservando en ella.
     mu_lock(&arena_mu[arena]);
     bool inplace = *buf && grow_in_place(arena, *buf, round16(*cap * esz), round16(nc * esz));
@@ -1072,6 +1094,7 @@ static void par_run(bool helper) {
 
 static void *par_helper(void *arg) {
     (void)arg;
+    PILA_ALTERNA_HILO();
     unsigned long seen = 0;
     for (;;) {
         mu_lock(&par_mu);
@@ -1195,6 +1218,7 @@ static void work(void) {
 
 static void *worker(void *arg) {
     (void)arg;
+    PILA_ALTERNA_HILO();
     unsigned long seen = 0;
     for (;;) {
         mu_lock(&pool_mu);
@@ -1572,6 +1596,81 @@ static void on_signal(int sig) {
     signal(sig, SIG_DFL);
     raise(sig);
 }
+
+// Una recursión sin fin desborda la pila: en vez de morir con «Segmentation fault»
+// sin explicación, el programa termina como en cualquier error de ejecución (código
+// 101) y dice qué pasó. El manejador corre en una pila aparte de cada hilo (la del
+// hilo ya no tiene lugar). No en Android (ART usa SIGSEGV para sus propias
+// comprobaciones) ni con los sanitizadores, que también la usan.
+#if !defined(__ANDROID__) && !defined(__SANITIZE_ADDRESS__) && !defined(__SANITIZE_THREAD__)
+#define PILA_ALTERNA 1
+static _Thread_local char pila_alterna_mem[32768];
+static _Thread_local uintptr_t pila_baja;  // el comienzo de la pila del hilo (o 0)
+static char msg_pila[256], msg_memoria[256];
+static size_t msg_pila_n, msg_memoria_n;
+
+static void on_segv(int sig, siginfo_t *si, void *ctx) {
+    (void)ctx;
+    restore_terminal();
+    uintptr_t a = (uintptr_t)si->si_addr;
+    // La página de guarda está justo debajo de la pila (se mira hasta 1 MiB de margen).
+    bool pila = pila_baja && a < pila_baja + 65536 && a + (1u << 20) > pila_baja;
+    if (pila) {
+        if (write(STDERR_FILENO, msg_pila, msg_pila_n) < 0) {}
+    } else {
+        if (write(STDERR_FILENO, msg_memoria, msg_memoria_n) < 0) {}
+    }
+    (void)sig;
+    _exit(101);
+}
+
+// Cada hilo que corre código del programa la llama al empezar.
+static void pila_alterna_de(void) {
+    stack_t st = {0};
+    st.ss_sp = pila_alterna_mem;
+    st.ss_size = sizeof pila_alterna_mem;
+    sigaltstack(&st, NULL);
+#if defined(__APPLE__)
+    pila_baja = (uintptr_t)pthread_get_stackaddr_np(pthread_self()) - pthread_get_stacksize_np(pthread_self());
+#elif defined(__linux__)
+    // El hilo principal (en dunac jit el programa corre en otro hilo de dunac).
+    if (getpid() == (pid_t)syscall(SYS_gettid)) {
+        // La pila del hilo principal crece a pedido: pthread_getattr_np da lo que ya
+        // está en uso. Su límite es RLIMIT_STACK por debajo de donde empezó main.
+        struct rlimit rl;
+        char aqui;
+        if (getrlimit(RLIMIT_STACK, &rl) == 0 && rl.rlim_cur != RLIM_INFINITY && rl.rlim_cur < (uintptr_t)&aqui)
+            pila_baja = (uintptr_t)&aqui - (uintptr_t)rl.rlim_cur;
+        return;
+    }
+    pthread_attr_t at;
+    void *base = NULL;
+    size_t tam = 0;
+    if (pthread_getattr_np(pthread_self(), &at) == 0) {
+        if (pthread_attr_getstack(&at, &base, &tam) == 0) pila_baja = (uintptr_t)base;
+        pthread_attr_destroy(&at);
+    }
+#endif
+}
+
+static void pila_alterna(void) { pila_alterna_de(); }
+
+static void instalar_pila_alterna(void) {
+    msg_pila_n = (size_t)snprintf(msg_pila, sizeof msg_pila, "%s: %s\n", M("\nerror en tiempo de ejecución"),
+                                  M("se desbordó la pila: ¿una recursión sin fin o demasiado profunda?"));
+    msg_memoria_n = (size_t)snprintf(msg_memoria, sizeof msg_memoria, "%s: %s\n", M("\nerror en tiempo de ejecución"),
+                                     M("acceso a memoria inválida (¿un puntero de unsafe o una función de C?)"));
+    if (msg_pila_n >= sizeof msg_pila) msg_pila_n = sizeof msg_pila - 1;
+    if (msg_memoria_n >= sizeof msg_memoria) msg_memoria_n = sizeof msg_memoria - 1;
+    pila_alterna_de();
+    struct sigaction sa = {0};
+    sa.sa_sigaction = on_segv;
+    sa.sa_flags = SA_SIGINFO | SA_ONSTACK;
+    sigemptyset(&sa.sa_mask);
+    sigaction(SIGSEGV, &sa, NULL);
+    sigaction(SIGBUS, &sa, NULL);
+}
+#endif
 
 static void start_input(void) {
     input_open = USED(SYS_LINEA) || USED(SYS_FIN) || TECLA_DE_TERMINAL;
@@ -2697,6 +2796,7 @@ static void bg_finish(Job *j) {
 
 static void *bg_thread(void *arg) {
     Job *j = arg;
+    PILA_ALTERNA_HILO();
     bg_calc(j);
     bg_finish(j);
     return NULL;
@@ -3989,6 +4089,9 @@ static void leer_pruebas(void);
 
 int main(int argc, char **argv) {
     en_espanol();  // el idioma de los mensajes se decide antes de crear los hilos
+#ifdef PILA_ALTERNA
+    instalar_pila_alterna();
+#endif
 #ifdef _WIN32
     char **wargv = windows_setup(&argc);
     if (wargv) argv = wargv;
