@@ -1016,7 +1016,9 @@ void Sema::run() {
     // corre solo, como si tuviera el unsafe adentro: el código de C no se llama desde
     // dos hilos a la vez. Un proceso de fondo no puede llamarla.
     {
-        std::map<const FnDecl*, int> estado;  // 0 sin ver, 1 viendo, 2 no usa, 3 usa
+        // Con recursión mutua, que una fn «no usa C» solo se sabe al terminar de recorrer
+        // todo lo que alcanza: se recuerdan las que sí, y lo visto vale para una búsqueda.
+        std::set<const FnDecl*> siUsan, vistas;
         std::function<bool(const FnDecl*)> usaC;
         std::function<const FnDecl*(const Expr*)> buscar = [&](const Expr* e) -> const FnDecl* {
             if (!e) return nullptr;
@@ -1042,15 +1044,14 @@ void Sema::run() {
             return false;
         };
         usaC = [&](const FnDecl* f) {
-            int& st = estado[f];
-            if (st == 1) return false;  // recursión: lo decide la primera llamada
-            if (st >= 2) return st == 3;
-            st = 1;
+            if (siUsan.count(f)) return true;
+            if (!vistas.insert(f).second) return false;  // ya se recorrió, o se está recorriendo
             bool usa = f->isExtern || tieneUnsafe(f->body.get()) || buscar(f->body.get()) != nullptr;
-            estado[f] = usa ? 3 : 2;
+            if (usa) siUsan.insert(f);
             return usa;
         };
         for (auto& pr : P.procs) {
+            vistas.clear();
             const FnDecl* f = buscar(pr->body.get());
             for (auto& tr : pr->triggers)
                 if (!f) f = buscar(tr.cond.get());

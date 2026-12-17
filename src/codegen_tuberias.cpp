@@ -102,8 +102,8 @@ Val CG::collect(Expr* e) { return collectInto(e, nullptr); }
 // Con un dato: escribe el flujo directamente en su buffer de trabajo, en su arena.
 // ¿Se puede calcular esta expresión en otro hilo? Sin efectos ni fallos posibles
 // que dependan del orden (los fallos de índice se vuelven a lanzar al terminar).
-// resolver da la lambda a la que está ligado un parámetro función (o null si es
-// una fn con nombre, que siempre es pura).
+// binds dice a qué función está ligado cada parámetro función; uno sin ligar no se
+// puede revisar, así que no se reparte.
 // ¿Se puede llamar a esta fn desde otro hilo? No, si es extern, si tiene un bloque
 // unsafe (C puede tener estado o no ser seguro entre hilos) o si llama a otra que
 // no se puede. Una fn que se está revisando (recursión) se da por buena: lo decide
@@ -126,7 +126,7 @@ static bool fnParSafe(const FnDecl* f, std::set<const FnDecl*>& visto) {
     return bien(f->body.get());
 }
 
-static bool parSafe(Expr* e, const std::function<Expr*(const std::string&)>& resolver) {
+bool CG::parSafe(Expr* e, const BindMap& binds) {
     if (!e) return true;
     if (e->isUnsafe) return false;
     if (e->fn) {  // una llamada a fn, o una fn pasada por nombre (map(f))
@@ -134,8 +134,13 @@ static bool parSafe(Expr* e, const std::function<Expr*(const std::string&)>& res
         if (!fnParSafe(e->fn, visto)) return false;
     }
     if (e->callParam) {
-        Expr* f = resolver(e->s);
-        if (f && f->k == EK::Lambda && !parSafe(f->a[0].get(), [](const std::string&) { return nullptr; })) return false;
+        auto it = binds.find(e->s);
+        if (it == binds.end()) return false;
+        // La función ligada puede llamar a su vez a otras recibidas por parámetro: se
+        // buscan en el entorno donde se escribió.
+        const Binding& b = *it->second;
+        std::set<const FnDecl*> visto;
+        if (b.f->k == EK::Lambda ? !parSafe(b.f->a[0].get(), b.binds) : !b.f->fn || !fnParSafe(b.f->fn, visto)) return false;
     }
     if (e->k == EK::Call && !e->fn && !e->st) {
         static const std::set<std::string> bad = {
@@ -149,13 +154,13 @@ static bool parSafe(Expr* e, const std::function<Expr*(const std::string&)>& res
     }
     if (e->k == EK::Unary && e->s == "try") return false;
     for (auto& a : e->a)
-        if (!parSafe(a.get(), resolver)) return false;
+        if (!parSafe(a.get(), binds)) return false;
     for (auto& st : e->stmts) {
         if (st->k != SK::Let && st->k != SK::Expr) return false;
-        if (!parSafe(st->e.get(), resolver)) return false;
+        if (!parSafe(st->e.get(), binds)) return false;
     }
     for (auto& pt : e->pats)
-        if (!parSafe(pt.lit.get(), resolver)) return false;
+        if (!parSafe(pt.lit.get(), binds)) return false;
     return true;
 }
 
@@ -294,18 +299,9 @@ void CG::parallelFor(const std::vector<Val>& extra, const Val& n, const std::fun
 Val CG::parallelReduce(Expr* e, const std::string& n, const Type& T, const Val* init) {
     const Val none{"", Type::of(TK::Void)};
     if (parDepth > 0 || !T.isInt() || T.fallible) return none;
-    bool unbound = false;
-    auto resolver = [&](const std::string& nm) -> Expr* {
-        auto it = binds.find(nm);
-        if (it == binds.end()) {
-            unbound = true;
-            return nullptr;
-        }
-        return it->second->f;
-    };
     auto puro = [&](Expr* f) {
         if (!(f->k == EK::Lambda || (f->k == EK::Name && f->fn && !f->fn->isInline))) return false;
-        return parSafe(f->k == EK::Lambda ? f->a[0].get() : f, resolver) && !unbound;
+        return parSafe(f->k == EK::Lambda ? f->a[0].get() : f, binds);
     };
     // ⊕ y g. Para fold: la forma de la lambda; si no calza, va en orden.
     std::string opr = n == "count" ? "+" : n == "sum" ? "+" : n;  // +, *, min, max
@@ -339,7 +335,7 @@ Val CG::parallelReduce(Expr* e, const std::string& n, const Type& T, const Val* 
         if (esAcc(l) && !usa(r)) g = r;
         else if (esAcc(r) && !usa(l)) g = l;
         else return none;
-        if (!parSafe(g, resolver) || unbound) return none;
+        if (!parSafe(g, binds)) return none;
     }
     // Las etapas (de adentro hacia afuera) y la fuente.
     std::vector<std::pair<bool, Expr*>> etapas;  // (es filter, función)
@@ -502,21 +498,12 @@ Val CG::parallelMap(Expr* e, Slot* s, bool soaOut) {
     if (s && s->soa != soaOut) return none;
     // Una lambda ligada a un parámetro función de una fn expandida: sin efectos, por
     // lo mismo que el cuerpo del map. (Si no tiene ligadura, no sabemos: no se reparte.)
-    bool unbound = false;
-    auto resolver = [&](const std::string& n) -> Expr* {
-        auto it = binds.find(n);
-        if (it == binds.end()) {
-            unbound = true;
-            return nullptr;
-        }
-        return it->second->f;
-    };
     std::vector<Expr*> maps;
     Expr* src = e;
     while (src->k == EK::Call && !src->fn && !src->st && src->s == "map") {
         Expr* f = src->a[1].get();
         if (!(f->k == EK::Lambda || (f->k == EK::Name && f->fn && !f->fn->isInline))) return none;
-        if (!parSafe(f->k == EK::Lambda ? f->a[0].get() : f, resolver) || unbound) return none;
+        if (!parSafe(f->k == EK::Lambda ? f->a[0].get() : f, binds)) return none;
         maps.insert(maps.begin(), f);
         src = src->a[0].get();
     }

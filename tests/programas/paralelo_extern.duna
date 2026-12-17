@@ -7,6 +7,9 @@ fn hilo(i: int) int = unsafe { pthread_self() }
 fn indirecta(i: int) int = hilo(i) + 0
 fn recursiva(n: int) int = if n == 0 { hilo(0) } else { recursiva(n - 1) }
 fn pura(i: int) int = i * 2
+// La función llega por uno o dos parámetros: también se revisa lo que hace.
+fn uno(f: fn(int) int, base: int) int = range(100000) |> map(i => f(i)) |> filter(h => h != base) |> count
+fn dos(g: fn(int) int, base: int) int = uno(i => g(i), base)
 
 init {
     let base = unsafe { pthread_self() }
@@ -14,5 +17,7 @@ init {
     print(range(100000) |> map(i => if indirecta(i) == base { 0 } else { 1 }) |> sum)
     print(range(100000) |> map(i => if recursiva(i % 3) == base { 0 } else { 1 }) |> sum)
     print(range(100000) |> map(hilo) |> filter(h => h != base) |> count)
+    print(uno(hilo, base), uno(i => unsafe { pthread_self() }, base))
+    print(dos(hilo, base), dos(i => unsafe { pthread_self() }, base))
     print(range(100000) |> map(i => pura(i)) |> sum)
 }

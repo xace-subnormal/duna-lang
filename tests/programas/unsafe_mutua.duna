@@ -1,0 +1,31 @@
+// Recursión mutua: par llama a impar antes que a C, e impar llama a par. Un proceso que
+// llama a cualquiera de las dos corre solo (run.sh lo revisa con dunac plan).
+extern fn abs(x: i32) i32
+
+fn par(n: int) int = if n == 0 { 0 } else { impar(n - 1) + unsafe_abs(n) }
+fn impar(n: int) int = if n == 0 { 1 } else { par(n - 1) }
+fn unsafe_abs(n: int) int = unsafe { int(abs(i32(n))) }
+
+arena A {
+    data X: int = 4
+    data R1: int = 0
+    data R2: int = 0
+}
+
+process llama_par
+    on    changed(X)
+    read  X
+    write R1
+= { R1 = par(X) }
+
+process llama_impar
+    on    changed(X)
+    read  X
+    write R2
+= { R2 = impar(X) }
+
+init {
+    load A
+    start llama_par
+    start llama_impar
+}

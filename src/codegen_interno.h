@@ -128,6 +128,7 @@ private:
         BindMap binds;
     };
     BindMap binds;
+    static bool parSafe(Expr* e, const BindMap& binds);
     Val applyBinding(const Binding& b, std::vector<Val> args) {
         if (b.f->k != EK::Lambda) return callFn(b.f->fn, args);
         auto savedScopes = std::move(scopes);

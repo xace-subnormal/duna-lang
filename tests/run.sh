@@ -179,6 +179,10 @@ done
 n=$($DUNAC ir tests/programas/paralelo_extern.duna 2>&1 | grep -c 'call void @duna_parallel_for')
 if [ "$n" = 1 ]; then pass; else bad "paralelo_extern: repartos en el IR" "$n"; fi
 
+# Con recursión mutua, los dos procesos llegan a C: los dos corren solos.
+n=$($DUNAC plan tests/programas/unsafe_mutua.duna 2>&1 | grep -c 'which uses unsafe')
+if [ "$n" = 2 ]; then pass; else bad "plan unsafe_mutua: procesos que corren solos" "$n"; fi
+
 # Un proceso que llama a una fn con unsafe (también indirecta) corre solo; uno puro, no.
 out=$($DUNAC plan tests/programas/unsafe_indirecto.duna 2>&1)
 case "$out" in
