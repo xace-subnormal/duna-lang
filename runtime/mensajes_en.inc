@@ -86,6 +86,7 @@
 {"el trazo %lld tiene copias pero no dice su forma (por_copia está vacío)", "draw %lld has instances but does not say their layout (per_instance is empty)"},
 {"el trazo %lld tiene %lld valores de copias, que no es múltiplo de %lld", "draw %lld has %lld instance values, which is not a multiple of %lld"},
 {"el trazo %lld usa la textura %lld, pero Gpu tiene %lld", "draw %lld uses texture %lld, but Gpu has %lld"},
+{"no se pudo cargar la %s que está junto al programa: %s. Instala lo que falta, o el paquete SDL3 de tu distribución", "could not load the %s next to the program: %s. Install what is missing, or your distribution's SDL3 package"},
 {"falta la biblioteca SDL3 (%s). En Linux, instala el paquete SDL3 de tu distribución; en Windows, SDL3.dll debe estar junto al programa o en el PATH", "the SDL3 library is missing (%s). On Linux, install your distribution's SDL3 package; on Windows, SDL3.dll must be next to the program or in the PATH"},
 {"la biblioteca SDL3 no tiene %s (¿versión muy vieja?)", "the SDL3 library does not have %s (version too old?)"},
 {"ya hay una ventana abierta", "a window is already open"},

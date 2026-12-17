@@ -33,6 +33,7 @@ static const char *const LIBS[] = {"libSDL3.so.0", "libSDL3.so", NULL};
 
 // Primero la SDL3 que viene junto al ejecutable (dunac dist la pone ahí); en Windows,
 // LoadLibrary ya busca primero en la carpeta del programa.
+static char error_junto[320];  // la copia junto al ejecutable está, pero no se pudo cargar: por qué
 #ifdef __linux__
 #include <unistd.h>
 static void *abrir_junto(void) {
@@ -43,7 +44,10 @@ static void *abrir_junto(void) {
     char *b = strrchr(ruta, '/');
     if (!b) return NULL;
     strcpy(b + 1, LIBS[0]);
-    return abrir_lib(ruta);
+    void *l = abrir_lib(ruta);
+    const char *por = l || access(ruta, F_OK) != 0 ? NULL : dlerror();
+    if (por) snprintf(error_junto, sizeof error_junto, "%s", por);
+    return l;
 }
 #else
 static void *abrir_junto(void) { return NULL; }
@@ -220,6 +224,12 @@ static void *mezclador;  // el SDL_AudioStream del mezclador (NULL: no se abrió
 static bool cargar(void) {
     lib = abrir_junto();
     for (int i = 0; LIBS[i] && !lib; i++) lib = abrir_lib(LIBS[i]);
+    if (!lib && error_junto[0]) {
+        snprintf(error, sizeof error,
+                 M("no se pudo cargar la %s que está junto al programa: %s. Instala lo que falta, o el paquete SDL3 de tu distribución"),
+                 LIBS[0], error_junto);
+        return false;
+    }
     if (!lib) {
         snprintf(error, sizeof error,
                  M("falta la biblioteca SDL3 (%s). En Linux, instala el paquete SDL3 de tu distribución; en Windows, SDL3.dll debe estar junto al programa o en el PATH"),

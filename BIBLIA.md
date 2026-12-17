@@ -2578,6 +2578,9 @@ files = "personaje.glb musica.qoa modelos"
 - SDL3 se copia de la del sistema (en Linux, la que carga `libSDL3.so.0`; en Windows,
   la `SDL3.dll` junto a `dunac.exe` o en el `PATH`), o de `DUNA_SDL3=ruta`. El
   ejecutable la busca primero en su carpeta. OpenGL es el del sistema de quien juega.
+  La SDL3 de algunas distribuciones (Void, por ejemplo) necesita a su vez X11, Wayland,
+  PulseAudio y otras (`ldd libSDL3.so.0` las muestra): si a quien juega le falta alguna,
+  el programa dice cuál. La que se compila de su código fuente carga solo las que haya.
 - Las bibliotecas de C de los paquetes (`libs`) no se copian: avisa que quien juegue
   debe tenerlas instaladas.
 - Igual que `dunac build`, necesita el compilador de C para enlazar (`cc`; en Windows,
