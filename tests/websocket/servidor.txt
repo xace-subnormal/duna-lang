@@ -16,27 +16,27 @@ listo
 3 texto: ya no se lee
 3 cerrada: 1000 
 4 abierta: /eco
-4 cerrada: 1002 un frame del cliente sin máscara
+4 cerrada: 1002 an unmasked client frame
 5 abierta: /eco
-5 cerrada: 1007 un mensaje de texto que no es UTF-8
+5 cerrada: 1007 a text message that is not UTF-8
 6 abierta: /eco
-6 cerrada: 1002 bits RSV sin una extensión que los use
+6 cerrada: 1002 RSV bits without an extension that uses them
 7 abierta: /eco
-7 cerrada: 1002 opcode desconocido: 3
+7 cerrada: 1002 unknown opcode: 3
 8 abierta: /eco
-8 cerrada: 1002 un frame de control de más de 125 bytes
+8 cerrada: 1002 a control frame over 125 bytes
 9 abierta: /eco
-9 cerrada: 1002 un frame de control partido
+9 cerrada: 1002 a fragmented control frame
 10 abierta: /eco
-10 cerrada: 1002 un frame de continuación sin mensaje partido
+10 cerrada: 1002 a continuation frame without a fragmented message
 11 abierta: /eco
-11 cerrada: 1002 un mensaje nuevo antes de terminar el partido
+11 cerrada: 1002 a new message before the fragmented one ended
 12 abierta: /eco
-12 cerrada: 1002 un close de 1 byte
+12 cerrada: 1002 a 1-byte close
 13 abierta: /eco
-13 cerrada: 1002 código de cierre inválido: 1005
+13 cerrada: 1002 invalid close code: 1005
 14 abierta: /eco
-14 cerrada: 1009 el mensaje pasa de 16 MB
+14 cerrada: 1009 the message is over 16 MB
 18 abierta: /eco
 18 texto: y me voy
 18 cerrada: 1006 the connection was cut
@@ -87,11 +87,11 @@ close 1002 '' | cortó: True
 == largo de más de 16 MB
 close 1009 '' | cortó: True
 == sin Upgrade
-HTTP/1.1 400 Bad Request | 'websocket: falta Upgrade: websocket' | cortó: True
+HTTP/1.1 400 Bad Request | 'websocket: missing Upgrade: websocket' | cortó: True
 == versión 12
 ['Sec-WebSocket-Version: 13'] HTTP/1.1 426 Upgrade Required | 'websocket: only version 13' | cortó: True
 == cabecera enorme
-HTTP/1.1 431 Request Header Fields Too Large | 'websocket: la cabecera pasa de 16 KB' | cortó: True
+HTTP/1.1 431 Request Header Fields Too Large | 'websocket: the header is over 16 KB' | cortó: True
 == se corta
 texto 'eco: y me voy'
 == tres y se corta

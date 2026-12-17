@@ -8,12 +8,12 @@
 1 texto: ultimo
 1 cerrada: 1001 me voy
 2 cerrada: 1002 websocket: Sec-WebSocket-Accept does not match the key
-3 cerrada: 1002 websocket: el servidor no aceptó: 'HTTP/1.1 404 Not Found'
+3 cerrada: 1002 websocket: the server did not accept: 'HTTP/1.1 404 Not Found'
 4 abierta: /prueba/4
 4 texto: junto con el saludo
 4 cerrada: 1000 
 5 abierta: /prueba/5
-5 cerrada: 1002 un frame del servidor con máscara
+5 cerrada: 1002 a masked server frame
 -- servidor
 pedido: GET /prueba/1 HTTP/1.1 | cabecera bien: True
 texto 'recibí: bienvenida, ñandú'
