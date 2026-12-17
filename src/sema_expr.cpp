@@ -553,8 +553,8 @@ Type Sema::ifE(Expr* e, const Type* want) {
     std::set<Arena*> before = initLoaded;
     pendingAllow = allow;
     // if c { [] } else { xs }: sin tipo esperado, la rama vacía toma el de la otra.
-    bool late = e->a.size() == 3 && pureEmpty(e->a[1].get()) && !pureEmpty(e->a[2].get()) &&
-                !(want && want->base().k == TK::Slice);
+    bool late = e->a.size() == 3 && faltaTipo(e->a[1].get()) && !faltaTipo(e->a[2].get()) &&
+                !(want && daTipo(want->base()));
     Type t1 = late ? ERR : ex(e->a[1].get(), want);
     std::set<Arena*> after1 = initLoaded;
     initLoaded = before;
@@ -565,11 +565,11 @@ Type Sema::ifE(Expr* e, const Type* want) {
     }
     pendingAllow = allow;
     Type v1 = valueOf(t1);
-    Type t2 = ex(e->a[2].get(), want ? want : (t1.numeric() || v1.k == TK::Slice ? &v1 : nullptr));
+    Type t2 = ex(e->a[2].get(), want ? want : (t1.numeric() || v1.k == TK::Slice || (daTipo(v1) && faltaTipo(e->a[2].get())) ? &v1 : nullptr));
     if (late) {
         Type v2 = valueOf(t2);
         pendingAllow = allow;
-        t1 = ex(e->a[1].get(), v2.k == TK::Slice ? &v2 : nullptr);
+        t1 = ex(e->a[1].get(), daTipo(v2) ? &v2 : nullptr);
     }
     std::set<Arena*> both;
     for (Arena* a : initLoaded)
@@ -698,8 +698,8 @@ Type Sema::matchE(Expr* e, const Type* want) {
         initLoaded = before;
         pendingAllow = allow;
         Type guide = valueOf(res);
-        bool guided = have && (res.numeric() || guide.k == TK::Slice);
-        if (!want && !guided && pureEmpty(e->a[i + 1].get())) later.push_back(i);
+        bool guided = have && (res.numeric() || guide.k == TK::Slice || (daTipo(guide) && faltaTipo(e->a[i + 1].get())));
+        if (!want && !guided && faltaTipo(e->a[i + 1].get())) later.push_back(i);
         Type at = later.size() && later.back() == i ? ERR : ex(e->a[i + 1].get(), want ? want : guided ? &guide : nullptr);
         C().scopes.pop_back();
         if (firstArm) common = initLoaded;
@@ -727,7 +727,7 @@ Type Sema::matchE(Expr* e, const Type* want) {
     }
     for (size_t i : later) {
         Type guide = valueOf(res);
-        Type at = ex(e->a[i + 1].get(), have && guide.k == TK::Slice ? &guide : nullptr);
+        Type at = ex(e->a[i + 1].get(), have && daTipo(guide) ? &guide : nullptr);
         if (at.err()) bad = true;
         else if (!have) {
             res = at;

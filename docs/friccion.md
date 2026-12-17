@@ -33,71 +33,35 @@ saber dónde terminó la sentencia.
 `int` con nombre propio, sin aritmética), o al menos `int(p)` y `*u8(n)` dentro de
 `unsafe`, y `**T`.
 
-## 2. Un `!T` no puede ser parámetro
+## 2. Un `!T` no puede ser parámetro (resuelto)
 
-```duna
-fn mostrar(r: !int) string = match r {      // error: un parámetro no puede ser !int
-    ok(n) => "{n}"
-    error(e) => e
-}
-```
+Un `!T` ya puede ser parámetro de una `fn`, también genérica (`fn o_valor[T](r: !T,
+otro: T) T = r else otro`), así que un solo `mostrar(r)` sirve para todas las llamadas
+de una biblioteca. Sigue sin poder guardarse en datos ni variables. Ver
+`tests/programas/error_parametro.duna`.
 
-Para probar una biblioteca hay que imprimir el error de muchas llamadas distintas.
-Como el resultado no se puede pasar a una función que lo muestre, cada llamada
-repite su `match ... { ok(x) => ..., error(e) => e }`, o se escribe un envoltorio por
-cada función de la biblioteca (`tests/sqlite/sqlite.duna` tiene `consulta`,
-`ejecutar` y `guion`, que solo se diferencian en qué llaman).
-
-**Qué ayudaría:** aceptar `!T` como parámetro (el valor ya está manejado por quien
-llama: es un dato más), o una función incluida `describe(r)` que dé el valor o el
-mensaje.
-
-## 3. `acc + [x]` copia todo `acc` cuando `x` reserva memoria
+## 3. `acc + [x]` copiaba todo `acc` cuando `x` reserva memoria (resuelto)
 
 ```duna
 fn crecer(n: int, acc: [][]int) [][]int = if n == 0 { acc } else { crecer(n - 1, acc + [[n]]) }
-init { print(len(crecer(20000, []))) }    // ~1 s; con 50 000, «sin memoria»
+init { print(len(crecer(20000, []))) }    // antes ~1 s; ahora 1 ms
 ```
 
-`acc + [x]` agrega en su lugar solo si `acc` es lo último reservado en la memoria
-temporal (`duna_slice_concat`). Con `[]int`, `[]string` de literales o structs sin
-slices, eso se cumple y tres millones de vueltas toman 0,1 s. Pero si calcular `x`
-reserva memoria (un slice, un texto leído, un `[]Value` con textos), `x` queda
-después de `acc`, y cada vuelta copia `acc` entero: cuadrático en tiempo y en
-memoria. Leer las filas de una consulta de SQLite así se quedaba sin memoria a las
-50 000 filas.
+`acc + [x]` agregaba en su lugar solo si `acc` era lo último reservado en la memoria
+temporal; si calcular `x` reservaba algo, cada vuelta copiaba `acc` entero. Ahora el
+runtime recuerda los últimos resultados de `+` en la memoria temporal, y si uno
+vuelve a crecer lo copia una vez con capacidad de sobra (`crecer`, en
+`runtime/duna_rt.c`). Vale igual para textos (`s + "{n}"`). Los valores que comparten
+el principio de un buffer no se ven afectados: solo crece en su lugar el que termina
+donde termina lo escrito. Ver `tests/programas/crecer_reservando.duna` y
+`crecer_compartido.duna`.
 
-**Cómo se esquivó** (`sqlite.leer`): las filas se leen en tandas de 64, 128,
-256... con un `map` por tanda (cada `map` arma su slice de una vez), y al final un
-`fold(tandas, [], (acc, t) => acc + t)` junta las tandas, que ya existen, así que
-ese sí agrega en su lugar. Un millón de filas: 0,8 s. Como el `map` no puede parar
-a la mitad, una celda de C (`*int`) anota cuándo terminó la sentencia y las vueltas
-que sobran no hacen nada.
+## 4. `[]` dentro de una tupla no tomaba el tipo de la otra rama (resuelto)
 
-**Qué ayudaría:** que `acc + [x]` copie solo `x` al final cuando `acc` es del bucle
-(como el `with` de un `fold` dueño del acumulador), o un constructor de slices con
-capacidad (ya anotado en `docs/madurez.md`).
-
-## 4. `[]` dentro de una tupla no toma el tipo de la otra rama
-
-```duna
-fn g() (int, []int) = (1, [2])
-init {
-    let (a, b) = if true { g() } else { (0, []) }
-    print(a, b)
-}
-```
-
-```text
-error: no puedo deducir $1 al crear (2): los argumentos no lo dicen
-  = ayuda: escribe el tipo donde lo guardas, por ejemplo: let x: (2)[int, int] = ...
-```
-
-Un `[]` suelto en una rama sí toma el tipo de la otra; dentro de una tupla, no. Y
-el mensaje muestra nombres internos (`$1`, `(2)`): la tupla es un struct genérico
-del sistema por dentro, y el error habla de él. **Esto sí parece un error del
-compilador** (del mensaje, al menos). Se esquivó anotando:
-`let r: (int, [][]Value) = if ... ; let (fin, filas) = r`.
+`let (a, b) = if c { g() } else { (0, []) }` ya compila: el `[]` toma el tipo que tiene
+ese elemento en la otra rama (o en los otros casos de un `match`). Y si nada lo dice,
+el error habla del slice vacío y no de los nombres internos de la tupla. Ver
+`tests/programas/vacio_en_tupla.duna`.
 
 ## 5. Un proceso de fondo no puede llamar a C
 
@@ -110,28 +74,13 @@ biblioteca de C se puede llamar desde un hilo de fondo».
 **Qué ayudaría:** una marca para `extern fn` seguras entre hilos (o por paquete,
 en `duna.toml`), que permita usarlas en procesos de fondo.
 
-## 6. `else` atrapa la tubería que sigue
+## 6. `else` atrapaba la tubería que sigue (resuelto)
 
-```duna
-fn xs() ![]int = [3, 1, 2]
-init {
-    print(xs() else [] |> map(x => x * 2))
-}
-```
-
-```text
-error: no puedo saber de qué tipo es este slice vacío
-```
-
-Se lee como `xs() else ([] |> map(...))`: el valor alternativo se lleva la tubería
-entera, y la tubería no se aplica al resultado bueno. Con un valor alternativo que
-no es `[]` compila, y entonces el error pasa en silencio: `nums() else [0] |>
-map(f)` aplica `f` solo cuando falla. Se esquivó con paréntesis:
-`(list_dir(carpeta) else []) |> filter(...)` (`tests/png/png.duna`), y en
-`tests/sqlite` con un `let` anotado.
-
-**Qué ayudaría:** que `|>` ate más fuerte que `else` del lado derecho, o un aviso
-cuando el valor alternativo de un `else` empieza una tubería.
+`xs() else [] |> map(f)` se lee `(xs() else []) |> map(f)`: la tubería se aplica al
+resultado, falle o no. Antes era `xs() else ([] |> map(f))`, y `f` se aplicaba en
+silencio solo cuando fallaba. **Cambia el significado de programas que ya compilaban**;
+para lo de antes, paréntesis en el valor alternativo. Ver
+`tests/programas/else_tuberia.duna`.
 
 ## 7. Las llaves de un patrón se interpolan en silencio
 
@@ -251,12 +200,6 @@ se pisa, y en un archivo de salida esperada queda un byte invisible.
 imprimir.
 
 **Qué ayudaría:** escapar `\r` y `\t` (y los demás controles) igual que `\n`.
-
-Una nota más sobre la 3: en `lib/resp.duna`, `saltar` leía el largo de cada valor
-con `parse_int(from_bytes(...))`, que arma un texto. Con eso el acumulador de
-`posiciones` dejaba de crecer en su lugar y leer 200 000 respuestas tardaba 50 s; leer
-el número directamente de los bytes (sin reservar nada) lo bajó a 0,3 s. Nada avisa
-que una función llamada en el paso cambió la complejidad del todo.
 
 ## 13. `each` ve el valor inicial al cargar la arena
 

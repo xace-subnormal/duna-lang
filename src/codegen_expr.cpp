@@ -504,7 +504,7 @@ Val CG::callFn(FnDecl* f, const std::vector<Val>& args) {
     std::string al;
     for (size_t i = 0; i < args.size(); i++) {
         if (i) al += ", ";
-        al += lty(f->params[i].ty) + " " + args[i].r;
+        al += lty(f->params[i].ty) + " " + coerce(args[i], f->params[i].ty).r;
     }
     std::string callee = f->isExtern ? "@\"" + (f->cname.empty() ? f->name : f->cname) + "\""
                          : constFija(f)  ? g("constget.", f->name)

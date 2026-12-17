@@ -120,6 +120,7 @@
 {"' necesita un ", "' needs a "},
 {"el operador '", "the operator '"},
 {"' no se puede usar con ", "' cannot be used with "},
+{"anota el tipo de la tupla donde la guardas, por ejemplo: let t: (int, []int) = (0, [])", "annotate the type of the tuple where you store it, for example: let t: (int, []int) = (0, [])"},
 {"no puedo saber de qué tipo es este slice vacío", "cannot tell the type of this empty slice"},
 {"anota el tipo, por ejemplo: let xs: []int = []", "annotate the type, for example: let xs: []int = []"},
 {"un slice solo puede contener números, bool, string, structs, enums u otros slices, pero esto es ", "a slice can only contain numbers, bool, string, structs, enums or other slices, but this is "},

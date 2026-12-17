@@ -259,8 +259,11 @@ void Sema::declareParams(FnDecl* F) {
             continue;
         }
         p.ty = resolve(p.ann);
-        noFallible(p.ty, p.ann, M("un parámetro"));
-        if (p.ty.fallible) p.ty = ERR;
+        // Un !T sí puede ser parámetro: quien lo recibe lo separa con match, else o try.
+        if (p.ty.fallible && (F->isExtern || p.ty.base().isVoid())) {
+            noFallible(p.ty, p.ann, M("un parámetro"));
+            p.ty = ERR;
+        }
     }
     if (F->retAnn.present) F->ret = resolve(F->retAnn);
 }
@@ -284,6 +287,7 @@ FnDecl* Sema::instantiate(FnDecl* g, Expr* e, std::vector<Type>& pre, std::vecto
         // [] o [:] no dicen su tipo: se revisan después, con el de la versión.
         if (!a.fn && e->a[i]->k == EK::SliceLit && e->a[i]->a.empty() && mentions(a, isTP)) continue;
         if (!a.fn && !a.args.empty() && mentions(a, isTP)) {  // Par[T, int], []Opcion[T]...
+            pendingAllow = a.fallible;
             Type t = ex(e->a[i].get());
             pre[i] = t;
             checked[i] = true;
@@ -304,8 +308,10 @@ FnDecl* Sema::instantiate(FnDecl* g, Expr* e, std::vector<Type>& pre, std::vecto
         Type t;
         if (b.count(a.name)) {
             Type want = a.slice ? Type::sliceOf(b[a.name]) : b[a.name];
+            if (a.fallible) want = want.orError();
             t = ex(e->a[i].get(), &want);
         } else {
+            pendingAllow = a.fallible;  // fn f[T](r: !T)
             t = ex(e->a[i].get());
         }
         pre[i] = t;

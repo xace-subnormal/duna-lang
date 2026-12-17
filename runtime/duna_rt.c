@@ -422,7 +422,50 @@ static void retirar(Chunk *c) {
     }
 }
 
+// Los últimos textos y slices que salieron de copiar con + en la memoria temporal.
+// Si uno de ellos vuelve a crecer, la copia siguiente lleva capacidad de sobra y
+// desde ahí acc + [x] solo escribe x, aunque calcular x haya reservado memoria (ver
+// crecer). Solo crece en su lugar un valor que termina justo donde termina lo escrito:
+// los demás valores que comparten el buffer no ven lo nuevo.
+typedef struct {
+    const unsigned char *p;
+    size_t used, cap;  // bytes escritos y bytes reservados
+} Creciente;
+
+#define CRECIENTES 8
+static _Thread_local Creciente crecientes[CRECIENTES];
+static _Thread_local unsigned creciente_sig;
+
+// Cómo quedó la memoria temporal al terminar el último duna_scratch_keep, y de qué
+// bucle era. Si no se reservó nada desde entonces (los acumuladores solo crecieron en
+// su lugar), no hay nada que liberar.
+static _Thread_local struct {
+    const void *m;            // la marca del bucle, y lo que decía: un bucle anidado tiene otra
+    const Chunk *mc, *head;
+    size_t mused, last_off;
+} asentado;
+
+// Al liberar o cambiar la memoria temporal: sus direcciones se pueden reutilizar.
+static void crecientes_olvidar(void) {
+    memset(crecientes, 0, sizeof crecientes);
+    asentado.m = NULL;
+}
+
+static Creciente *creciente_de(const void *p) {
+    for (int i = 0; p && i < CRECIENTES; i++)
+        if (crecientes[i].p == p) return &crecientes[i];
+    return NULL;
+}
+
+// Anota un buffer (o cambia lo anotado del que empieza en el mismo lugar).
+static void creciente_poner(const void *p, size_t used, size_t cap) {
+    Creciente *e = creciente_de(p);
+    if (!e) e = &crecientes[creciente_sig++ % CRECIENTES];
+    *e = (Creciente){p, used, cap};
+}
+
 static void scratch_reset(void) {
+    crecientes_olvidar();
     chunks_reset(scratch);
     while (retirados) {
         Chunk *nx = retirados->next;
@@ -457,16 +500,31 @@ typedef struct {
     int64_t esz;   // bytes por elemento
 } Guardar;
 
-void duna_scratch_keep(const Marca *m, const Guardar *g, int64_t k) {
+// Olvida los buffers reservados después de la marca, que se van a liberar. Los de antes
+// siguen: el acumulador de un bucle no pierde su capacidad porque otro, adentro, libere.
+static void crecientes_liberar(const Marca *m) {
+    asentado.m = NULL;
+    for (int i = 0; i < CRECIENTES; i++) {
+        const unsigned char *p = crecientes[i].p;
+        if (!p) continue;
+        bool libre = m->c && p >= (unsigned char *)m->c + HDR + m->used && p < (unsigned char *)m->c + HDR + m->c->cap;
+        for (Chunk *c = scratch; c && c != m->c && !libre; c = c->next)
+            libre = p >= (unsigned char *)c + HDR && p < (unsigned char *)c + HDR + c->cap;
+        if (libre) crecientes[i].p = NULL;
+    }
+}
+
+// fin: la función termina y g es su resultado. No hay vuelta siguiente: se libera ya,
+// y sin dejar capacidad de sobra.
+static void conservar(const Marca *m, const Guardar *g, int64_t k, bool fin) {
     Chunk *head = scratch;
     if (!head) return;
     // La vuelta no reservó nada (lo común en un bucle de números): no hay nada que
-    // liberar ni que mover. Es lo mismo que haría el camino largo.
-    if (head == m->c && head->used == m->used) {
-        head->last_off = m->last_off;
-        head->last_len = m->last_len;
+    // liberar ni que mover.
+    if (head == m->c && head->used == m->used) return;
+    if (!fin && asentado.m == m && asentado.head == head && asentado.last_off == head->last_off && asentado.mc == m->c &&
+        asentado.mused == m->used)
         return;
-    }
     size_t piso = m->used;      // lo que queda en el bloque marcado
     int64_t cruza = -1, nuevos = 0;
     size_t total = 0;
@@ -476,8 +534,11 @@ void duna_scratch_keep(const Marca *m, const Guardar *g, int64_t k) {
     // Un argumento que ya está al principio de lo que se libera (justo en el piso
     // del bloque marcado, o al principio del bloque más nuevo) se deja donde está: así
     // un acumulador que crece en su lugar (acc + [x]) no se copia en cada vuelta.
+    // Su capacidad de sobra (ver crecer) también se conserva.
     bool fresco[16];
+    Creciente queda = {0}, en_piso = {0};
     int64_t en_cabeza = -1;
+    size_t n_cabeza = 0;
     if (k > 16) return;
     for (int64_t i = 0; i < k; i++) {
         fresco[i] = false;
@@ -486,6 +547,9 @@ void duna_scratch_keep(const Marca *m, const Guardar *g, int64_t k) {
         if (!p || n == 0) continue;
         if (head != m->c && p == (unsigned char *)head + HDR) {
             en_cabeza = i;
+            if (n > n_cabeza) n_cabeza = n;  // puede haber varios que empiezan ahí
+            Creciente *e = fin ? NULL : creciente_de(p);
+            if (e && e->cap >= n) queda = *e;
             continue;
         }
         bool nuevo = false;
@@ -495,7 +559,9 @@ void duna_scratch_keep(const Marca *m, const Guardar *g, int64_t k) {
             size_t off = (size_t)(p - base);
             if (off > m->used) nuevo = true;
             else if (off + n > piso) {
-                piso = round16(off + n);
+                Creciente *e = fin ? NULL : creciente_de(p);
+                en_piso = e && e->cap >= n ? *e : (Creciente){p, n, n};
+                piso = round16(off + en_piso.cap);
                 cruza = i;
             }
         }
@@ -505,6 +571,22 @@ void duna_scratch_keep(const Marca *m, const Guardar *g, int64_t k) {
             total += round16(n);
         }
     }
+    // Compactar copia `total` bytes. Con un acumulador que crece (ver crecer) se espera
+    // a que haya mucho más que eso para liberar: así no se copia en cada vuelta, y lo
+    // que queda sin liberar no pasa de un múltiplo de lo que está en uso. El margen
+    // cubre el buffer abandonado y la capacidad de sobra del que lo reemplaza.
+    // Uno chico se compacta enseguida: queda en el piso del bucle, donde agregarle en
+    // su lugar no obliga a revisar nada en cada vuelta.
+    bool crece[16] = {false};
+    bool alguno = false;
+    for (int64_t i = 0; i < k; i++)
+        if (!fin && fresco[i] && creciente_de(g[i].v->p)) crece[i] = alguno = true;
+    if (alguno && total > 256) {
+        size_t reservado = m->c ? m->c->used - m->used : 0;
+        for (Chunk *c = head; c && c != m->c; c = c->next) reservado += c->used;
+        if (reservado / 4 < total) return;
+    }
+    crecientes_liberar(m);
     unsigned char *tmp = NULL, pila[4096];
     if (nuevos) {
         tmp = total <= sizeof pila ? pila : malloc(total);
@@ -530,24 +612,24 @@ void duna_scratch_keep(const Marca *m, const Guardar *g, int64_t k) {
         head->last_off = NO_LAST;
         MUERTO((unsigned char *)head + HDR, head->cap);
         if (en_cabeza >= 0) {  // se queda al principio del bloque, y puede seguir creciendo
-            size_t n = (size_t)(g[en_cabeza].v->len * g[en_cabeza].esz);
-            VIVO((unsigned char *)head + HDR, n);
-            head->used = round16((int64_t)n);
+            if (queda.cap < n_cabeza) queda = (Creciente){(unsigned char *)head + HDR, n_cabeza, n_cabeza};
+            VIVO((unsigned char *)head + HDR, queda.used);
+            head->used = round16((int64_t)queda.cap);
             head->last_off = 0;
-            head->last_len = n;
+            head->last_len = queda.cap;
+            creciente_poner(queda.p, queda.used, queda.cap);
         }
     }
     if (m->c) {
         if (m->c->used > piso) MUERTO(base + piso, m->c->used - piso);
         m->c->used = piso;
-        if (cruza >= 0 && piso == round16((size_t)((const unsigned char *)g[cruza].v->p - base) +
-                                          (size_t)(g[cruza].v->len * g[cruza].esz))) {
-            m->c->last_off = (size_t)((const unsigned char *)g[cruza].v->p - base);  // sigue pudiendo crecer
-            m->c->last_len = (size_t)(g[cruza].v->len * g[cruza].esz);
-        } else if (piso == m->used) {
-            m->c->last_off = m->last_off;
-            m->c->last_len = m->last_len;
-        } else {
+        if (cruza >= 0) {  // sigue pudiendo crecer
+            m->c->last_off = (size_t)(en_piso.p - base);
+            m->c->last_len = en_piso.cap;
+            creciente_poner(en_piso.p, en_piso.used, en_piso.cap);
+        } else if (m->c->last_off != m->last_off) {
+            // Lo último de antes de la marca pudo crecer dentro de su redondeo, y no se
+            // sabe cuánto: no se vuelve a agrandar en su lugar (pisaría a quien creció).
             m->c->last_off = NO_LAST;
         }
     }
@@ -556,14 +638,29 @@ void duna_scratch_keep(const Marca *m, const Guardar *g, int64_t k) {
         for (int64_t i = 0; i < k; i++)
             if (fresco[i]) {
                 size_t n = (size_t)(g[i].v->len * g[i].esz);
-                void *d = duna_alloc(0, (int64_t)n);
+                size_t cap = crece[i] && n > 256 ? n * 2 : n;  // sigue creciendo sin copiarse
+                unsigned char *d = duna_alloc(0, (int64_t)cap);
                 memcpy(d, tmp + o, n);
+                MUERTO(d + n, cap - n);
                 g[i].v->p = d;
+                if (crece[i]) creciente_poner(d, n, cap);
                 o += round16(n);
             }
         if (tmp != pila) free(tmp);
     }
+    if (!fin && scratch->last_off != NO_LAST) {
+        asentado.m = m;
+        asentado.mc = m->c;
+        asentado.mused = m->used;
+        asentado.head = scratch;
+        asentado.last_off = scratch->last_off;
+    }
 }
+
+void duna_scratch_keep(const Marca *m, const Guardar *g, int64_t k) { conservar(m, g, k, false); }
+
+// Al salir de una función con un bucle así: de lo que reservó solo queda su resultado.
+void duna_scratch_fin(const Marca *m, const Guardar *g, int64_t k) { conservar(m, g, k, true); }
 
 // Cuántas veces se cargó o descargó cada arena: un trabajo de fondo no publica si
 // una de sus arenas cambió mientras calculaba.
@@ -623,6 +720,38 @@ static bool scratch_extend(const void *p, int64_t have, int64_t extra) {
     c->last_len = (size_t)(have + extra);
     VIVO((unsigned char *)c + HDR + c->last_off, c->last_len);
     return true;
+}
+
+// p (have bytes) seguido de los extra bytes de q, en la memoria temporal: lo que hace +
+// con textos y slices cuando p no es lo último reservado (eso ya lo probó quien llama,
+// con scratch_extend). Crece en su lugar si su buffer tiene capacidad de sobra; si no,
+// copia.
+static inline void copia_corta(unsigned char *d, const unsigned char *s, size_t n);
+
+static void *crecer(const void *p, int64_t have, const void *q, int64_t extra) {
+    if (extra > INT64_MAX / 4 - have) failure(M("sin memoria"));
+    size_t n = (size_t)(have + extra), cap = n;
+    Creciente *e = have > 0 ? creciente_de(p) : NULL;
+    if (e) {
+        if (e->used == (size_t)have && n <= e->cap) {
+            VIVO(p, n);
+            copia_corta((unsigned char *)p + have, q, (size_t)extra);
+            e->used = n;
+            return (void *)p;
+        }
+        // Ya creció antes: que la próxima no copie. Si es lo último reservado, solo se
+        // llenó el bloque: el siguiente es más grande y scratch_extend sigue alcanzando.
+        Chunk *c = scratch;
+        bool ultimo = c && c->last_off != NO_LAST && p == (unsigned char *)c + HDR + c->last_off &&
+                      c->last_len == (size_t)have;
+        if (!ultimo) cap = n * 2;
+    }
+    unsigned char *d = duna_alloc(0, (int64_t)cap);
+    if (have > 0) memcpy(d, p, (size_t)have);
+    if (extra > 0) memcpy(d + have, q, (size_t)extra);
+    MUERTO(d + n, cap - n);
+    creciente_poner(d, n, cap);
+    return d;
 }
 
 // Si p es lo último que se reservó en la arena y hay espacio, lo agranda sin moverlo.
@@ -1666,6 +1795,7 @@ void *duna_bg_begin(int64_t i, int64_t size) {
     bg_job[i] = j;
     bg_saved_scratch = scratch;
     scratch = NULL;
+    crecientes_olvidar();
     j->rec = duna_alloc(0, size);
     return j->rec;
 }
@@ -1676,6 +1806,7 @@ static void bg_calc(Job *j) {
     int64_t saved_cur = current;
     duna_jmp_buf jb, *saved_jmp = fail_jmp;
     scratch = j->mem;
+    crecientes_olvidar();
     tl_out = &j->out;
     current = j->proc;
     fail_jmp = &jb;
@@ -1687,6 +1818,7 @@ static void bg_calc(Job *j) {
     }
     j->mem = scratch;
     scratch = saved;
+    crecientes_olvidar();
     tl_out = saved_out;
     current = saved_cur;
     fail_jmp = saved_jmp;
@@ -1722,6 +1854,7 @@ void duna_bg_launch(int64_t i, void *rec, void *calc, void *commit) {
     j->commit = (BgFn)commit;
     j->mem = scratch;
     scratch = bg_saved_scratch;
+    crecientes_olvidar();
     memcpy(j->gen, arena_gen, sizeof arena_gen);
     bg_running++;
     if (!bg_wait) {

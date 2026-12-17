@@ -615,6 +615,22 @@ void CG::genFn(FnDecl* f) {
     label(tailStart);
     curFn = f;
     Val v = coerce(expr(f->body.get()), f->ret);
+    // Al salir, de lo que reservó el bucle solo hace falta el resultado.
+    const Type& rt = f->ret;
+    bool texto = !rt.fallible && rt.k == TK::Str, trozo = !rt.fallible && rt.k == TK::Slice && rt.width != 2 && plano(rt.elem(0));
+    if (!tailMarca.empty() && v.r != "poison" && !rt.isVoid() && (plano(rt) || texto || trozo)) {
+        if (plano(rt)) {
+            emit("call void @duna_scratch_fin(ptr " + tailMarca + ", ptr null, i64 0)");
+        } else {
+            std::string res = reservaLocal(lty(rt)), lista = reservaLocal("{ ptr, i64 }");
+            emit("store " + lty(rt) + " " + v.r + ", ptr " + res);
+            emit("store ptr " + res + ", ptr " + lista);
+            Val ge = op("getelementptr { ptr, i64 }, ptr " + lista + ", i32 0, i32 1", Type::of(TK::Int));
+            emit("store i64 " + std::to_string(texto ? 1 : sizeOf(rt.elem(0))) + ", ptr " + ge.r);
+            emit("call void @duna_scratch_fin(ptr " + tailMarca + ", ptr " + lista + ", i64 1)");
+            v = op("load " + lty(rt) + ", ptr " + res, rt);
+        }
+    }
     emit("ret " + lty(f->ret) + " " + v.r);
     endFn("define internal " + lty(f->ret) + " " + g("fn.", f->name) + "(" + params + ")");
 }
@@ -1164,6 +1180,7 @@ declare void @duna_capture_begin() nounwind
 declare void @duna_str_int(ptr, i64) nounwind
 declare void @duna_scratch_mark(ptr) nounwind
 declare void @duna_scratch_keep(ptr, ptr, i64) nounwind
+declare void @duna_scratch_fin(ptr, ptr, i64) nounwind
 declare void @duna_capture_end(ptr) nounwind
 declare zeroext i1 @duna_str_eq(ptr, i64, ptr, i64) nounwind willreturn memory(argmem: read)
 declare i64 @duna_str_cmp(ptr, i64, ptr, i64) nounwind willreturn memory(argmem: read)

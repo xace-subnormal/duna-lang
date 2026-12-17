@@ -116,7 +116,9 @@ literal (`[[1], []]`), el tipo anotado del `let`, el que devuelve la función, e
 del parámetro o campo que lo recibe, la otra rama de un `if` o los otros casos de
 un `match`, el otro lado de `==` o `+`, y en `fold([], f)` lo que `f` hace con el
 acumulador (`fold([], (acc, x) => acc + [x * x])`, `fold([:], (m, w) => m with
-[w: (m[w] else 0) + 1])`). Si nada lo dice, es un error que pide anotarlo.
+[w: (m[w] else 0) + 1])`). Dentro de una tupla también: en
+`if ok { g() } else { (0, []) }`, el `[]` toma el tipo del segundo elemento de
+`g()`. Si nada lo dice, es un error que pide anotarlo.
 Para ahorrar memoria hay `i32`, `u8` (de 0 a 255) y `f32`: un `[]u8` ocupa un
 byte por elemento. Un número literal toma el tipo que hace falta (`x * 2` con
 `x: float`, `b + 1` con `b: u8`), y es un error si no cabe (`let b: u8 = 300`).
@@ -533,6 +535,21 @@ fn describir(x: float) string = match raiz(x) {
 `error(e)` (o `else`), los dos obligatorios; `_` o no poner paréntesis ignora el
 valor. Una rama puede propagar el error con otro mensaje:
 `error(e) => error("leyendo {ruta}: {e}")`.
+
+Un `!T` puede ser parámetro de una `fn`: quien lo recibe decide qué hacer con el
+error, y quien llama le pasa el resultado tal cual (o un valor común, que cuenta
+como éxito):
+
+```
+fn mostrar(r: !float) string = match r { ok(v) => "{v}", error(e) => "falló: {e}" }
+mostrar(raiz(x))
+fn o_valor[T](r: !T, otro: T) T = r else otro
+```
+
+`else` ata más fuerte que la tubería que le sigue: `leer() else [] |> map(f)` es
+`(leer() else []) |> map(f)`, así que `f` se aplica al resultado, falle o no. Para
+que la tubería sea solo del valor alternativo, va entre paréntesis:
+`leer() else ([0] |> map(f))`.
 
 El compilador obliga a manejar todo `!T` con `try`, `else` o `match`: un `!T` no se puede
 guardar en un dato ni en una variable. En un proceso, `try` y `error("...")` hacen
@@ -2293,7 +2310,7 @@ de 67 s a 0,05 s; un millón tarda 0,6 s.
   cuenta dentro de ese `if`), y es un error que un proceso use una arena que
   nunca se carga.
 - **Errores:** todo `!T` se maneja con `try`, `else` o `match` (`ok(v)` / `error(e)`); `try` solo en funciones que
-  devuelven `!T` (o en procesos); `!T` no se guarda en datos ni variables.
+  devuelven `!T` (o en procesos); `!T` puede ser parámetro de una `fn`, pero no se guarda en datos ni variables.
 - `var` solo dentro de procesos; `let` no se reasigna.
 - **Ciclos:** si los procesos forman un ciclo de dependencias, es un error (salvo
   con `unsafe process`), y el mensaje indica qué dato causa cada paso del ciclo.

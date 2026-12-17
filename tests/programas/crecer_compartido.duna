@@ -1,0 +1,25 @@
+// Valores que comparten el principio de un buffer: hacer crecer uno no cambia a los
+// demás, tampoco después de un bucle que libera la memoria temporal.
+fn rep(n: int, acc: string) string = if n == 0 { acc } else { rep(n - 1, acc + "x") }
+fn sumar(n: int, acc: []u8) []u8 = if n == 0 { acc } else { sumar(n - 1, acc + [u8(n)]) }
+fn dos(n: int, a: []int, b: []int) int =
+    if n == 0 { (a |> sum) * 1000 + (b |> sum) } else {
+        let c = range(20_000) |> map(i => i % 3)
+        dos(n - 1, c, c[0:2])
+    }
+fn dentro(n: int, acc: []int) []int = if n == 0 { acc } else { dentro(n - 1, acc + [len("n{n}")]) }
+fn fuera(n: int, acc: []int) []int = if n == 0 { acc } else { fuera(n - 1, acc + [dentro(3, []) |> sum]) }
+
+init {
+    let n = len("uno")
+    let b = "ab{n}"
+    let r = rep(3, b)
+    let z = b + "Z"
+    print(b, r, z)
+    let xs = range(n) |> map(i => u8(i))
+    let ys = sumar(4, xs)
+    let zs = xs + [u8(99)]
+    print(xs, ys, zs)
+    print(dos(5, [], []))
+    print(fuera(100_000, []) |> sum)
+}

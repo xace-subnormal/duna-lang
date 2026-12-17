@@ -347,6 +347,14 @@ const StructDecl* Sema::genericCtor(Expr* e, const StructDecl* st, const Type* w
         example += (k ? ", " : "") + (b.count(tp) ? typeName(b[tp]) : std::string("int"));
     }
     example += "]";
+    if (!missing.empty() && g->isTuple) {  // sin los nombres internos de la tupla
+        Loc l = e->loc;
+        for (auto& x : e->a)
+            if (pureEmpty(x.get())) { l = x->loc; break; }
+        diag.error(l, M("no puedo saber de qué tipo es este slice vacío"),
+                   M("anota el tipo de la tupla donde la guardas, por ejemplo: let t: (int, []int) = (0, [])"));
+        return nullptr;
+    }
     if (!missing.empty()) {
         diag.error(e->loc, M("no puedo deducir ") + missing + M(" al crear ") + (e->qual.empty() ? "" : e->qual + ".") + e->s +
                                M(": los argumentos no lo dicen"),

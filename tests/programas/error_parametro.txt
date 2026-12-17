@@ -1,0 +1,8 @@
+12
+falló: "x" is not a whole number
+7
+0 5
+42
+falló: nada
+40 10 4
+9 ["a"]

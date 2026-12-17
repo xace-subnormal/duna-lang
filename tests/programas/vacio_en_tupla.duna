@@ -1,0 +1,18 @@
+// Un [] dentro de una tupla toma el tipo de la otra rama, como uno suelto.
+fn g() (int, []int) = (1, [2])
+fn si(n: int) bool = n == 1
+
+init {
+    let (a, b) = if si(1) { g() } else { (0, []) }
+    print(a, b)
+    let (c, d) = if si(0) { (0, []) } else { g() }
+    print(c, d)
+    let t = match a {
+        0 => (0, [])
+        1 => g()
+        else => (2, [])
+    }
+    print(t)
+    let anidada = if a == 5 { (1, (2, [3])) } else { (4, (5, [])) }
+    print(anidada)
+}

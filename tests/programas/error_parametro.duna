@@ -1,0 +1,24 @@
+// Un !T como parámetro: quien lo recibe decide qué hacer con el error.
+fn leer(s: string) !int = int(s)
+fn mostrar(r: !int) string = match r {
+    ok(n) => "{n}"
+    error(e) => "falló: {e}"
+}
+fn o_cero(r: !int) int = r else 0
+fn doble(r: !int) !int = (try r) * 2
+fn o_valor[T](r: !T, otro: T) T = r else otro
+fn textos() ![]string = error("sin textos")
+fn con(r: !int, f: fn(int) int) int = f(r else 1)
+
+init {
+    print(mostrar(leer("12")))
+    print(mostrar(leer("x")))
+    print(mostrar(7))
+    print(o_cero(leer("x")), o_cero(leer("5")))
+    print(mostrar(doble(leer("21"))))
+    print(mostrar(doble(error_de("nada"))))
+    print(con(leer("4"), x => x * 10), con(leer("x"), x => x * 10), con(3, x => x + 1))
+    print(o_valor(leer("x"), 9), o_valor(textos(), ["a"]))
+}
+
+fn error_de(m: string) !int = error(m)

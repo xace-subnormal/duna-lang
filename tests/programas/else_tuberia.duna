@@ -1,0 +1,12 @@
+// a else b |> f es (a else b) |> f: la tubería se aplica al resultado, falle o no.
+fn xs(bien: bool) ![]int = if bien { [3, 1, 2] } else { error("no hay") }
+
+init {
+    print(xs(true) else [] |> map(x => x * 2))
+    print(xs(false) else [] |> map(x => x * 2))
+    print(xs(false) else [5] |> map(x => x * 2) |> sum)
+    print(xs(false) else xs(true) else [] |> map(x => x + 1))
+    // Entre paréntesis, la tubería sigue siendo del valor alternativo.
+    print(xs(true) else ([5] |> map(x => x * 2)))
+    print(xs(false) else ([5] |> map(x => x * 2)))
+}

@@ -101,13 +101,9 @@ void duna_str_concat(DunaStr *o, const char *a, int64_t an, const char *b, int64
     if (scratch_extend(a, an, bn)) {
         memmove((char *)a + an, b, (size_t)bn);
         o->p = a;
-        o->len = an + bn;
-        return;
+    } else {
+        o->p = crecer(a, an, b, bn);
     }
-    char *d = scratch_bytes(an + bn);
-    if (an) memcpy(d, a, (size_t)an);
-    if (bn) memcpy(d + an, b, (size_t)bn);
-    o->p = d;
     o->len = an + bn;
 }
 
@@ -571,16 +567,12 @@ static inline void copia_corta(unsigned char *d, const unsigned char *s, size_t 
 }
 
 void duna_slice_concat(DunaSlice *o, const void *a, int64_t an, const void *b, int64_t bn, int64_t esz) {
-    if (scratch_extend(a, an * esz, bn * esz)) {
+    if (scratch_extend(a, an * esz, bn * esz)) {  // lo común: a es lo último reservado
         copia_corta((unsigned char *)a + an * esz, b, (size_t)(bn * esz));
         o->p = (void *)a;
-        o->len = an + bn;
-        return;
+    } else {
+        o->p = crecer(a, an * esz, b, bn * esz);
     }
-    unsigned char *d = duna_alloc(0, (an + bn) * esz);
-    if (an) memcpy(d, a, (size_t)(an * esz));
-    if (bn) memcpy(d + an * esz, b, (size_t)(bn * esz));
-    o->p = d;
     o->len = an + bn;
 }
 

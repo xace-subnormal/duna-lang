@@ -101,6 +101,8 @@ private:
 
     ExprP expr();
     ExprP pipe();
+    ExprP pipeTail(ExprP l);
+    bool sinTuberia = false;  // el valor alternativo de un else no se lleva la tubería que sigue
     ExprP orE();
     ExprP andE();
     ExprP notE();
@@ -531,21 +533,31 @@ void Parser::process(Program& P, bool isUnsafe) {
 
 ExprP Parser::expr() {
     Hondo h(*this);
+    bool enElse = sinTuberia;  // a else b else c |> f: la tubería es de todo, no de (b else c)
     ExprP l = orE();
     if (is("else") && !(T[p + 1].t == Tk::Punct && T[p + 1].s == "=>")) {  // "else =>" es un caso de match
         // f(x) else 0: el valor de la derecha reemplaza a un error.
         ExprP b = mk(EK::Binary, cur().loc);
         b->s = T[p++].s;
         b->a.push_back(std::move(l));
+        // a else b |> f es (a else b) |> f: la tubería se aplica al resultado, falle o no.
+        sinTuberia = true;
         b->a.push_back(expr());
-        return b;
+        sinTuberia = false;
+        return is("|>") && !enElse ? pipeTail(std::move(b)) : std::move(b);
     }
     return l;
 }
 
 ExprP Parser::pipe() {
-    Hondo h(*this, false);
+    bool no = sinTuberia;
+    sinTuberia = false;  // solo vale para este operando: adentro de paréntesis o llaves, no
     ExprP l = add();
+    return no ? std::move(l) : pipeTail(std::move(l));
+}
+
+ExprP Parser::pipeTail(ExprP l) {
+    Hondo h(*this, false);
     while (is("|>")) {
         h.paso();
         p++;

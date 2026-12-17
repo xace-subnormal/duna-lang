@@ -1,0 +1,20 @@
+// acc + [x] no copia todo acc aunque calcular x reserve memoria, y los valores que
+// comparten el principio de un buffer no se pisan.
+fn filas(n: int, acc: [][]int) [][]int = if n == 0 { acc } else { filas(n - 1, acc + [[n]]) }
+fn texto(n: int, acc: string) string = if n == 0 { acc } else { texto(n - 1, acc + "{n % 10}") }
+fn largos(n: int, acc: []int) []int = if n == 0 { acc } else { largos(n - 1, acc + [len("n{n}")]) }
+
+init {
+    let f = filas(200_000, [])
+    print(len(f), f[0], f[199_999], f |> map(x => x[0]) |> sum)
+    let t = texto(200_000, "")
+    print(len(t), t[0:12])
+    print(largos(200_000, []) |> sum)
+
+    let base = filas(50, [])
+    let a = base + [[1000]]
+    let b = base + [[2000]]
+    let c = a + [[3000]]
+    let d = a + [[4000]]
+    print(len(base), a[50], b[50], c[50], c[51], d[50], d[51])
+}

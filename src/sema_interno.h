@@ -136,6 +136,18 @@ inline bool pureEmpty(const Expr* e) {
         return !e->isUnsafe && e->stmts.size() == 1 && e->stmts[0]->k == SK::Expr && pureEmpty(e->stmts[0]->e.get());
     return false;
 }
+// Una rama cuyo tipo sale de las otras: [], o una tupla con un [] adentro, como (0, []).
+inline bool faltaTipo(const Expr* e) {
+    if (pureEmpty(e)) return true;
+    if (e->k == EK::Block)
+        return !e->isUnsafe && e->stmts.size() == 1 && e->stmts[0]->k == SK::Expr && faltaTipo(e->stmts[0]->e.get());
+    if (e->k != EK::Call || e->s.empty() || e->s[0] != '(') return false;
+    for (auto& x : e->a)
+        if (faltaTipo(x.get())) return true;
+    return false;
+}
+// ¿t le da su tipo a un [] (o a una tupla con uno)?
+inline bool daTipo(const Type& t) { return t.k == TK::Slice || (t.k == TK::Struct && t.s->isTuple); }
 inline bool emptyIsMap(const Expr* e) { return e->k == EK::SliceLit ? e->isMap : emptyIsMap(e->stmts[0]->e.get()); }
 
 // Una copia del árbol tal como sale del parser (sin anotaciones de sema), para
