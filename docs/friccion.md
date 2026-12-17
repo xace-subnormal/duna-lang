@@ -91,7 +91,7 @@ es palabra clave: `fn match(...)` da «'match' es una palabra reservada». Lo mi
 con un campo `start` (`Match { start, end }`, como en Python): `start` también es
 palabra clave, y `m.start` no se puede escribir. En `packages/png_c` pasó con
 `Chunk { start }`. Quedaron `regex.matches` y `Match { begin, end }`. En
-`lib/websocket.duna`, la variante `Binary(conn, data)` tampoco se pudo escribir
+`packages/websocket`, la variante `Binary(conn, data)` tampoco se pudo escribir
 (`data` es palabra clave): quedó `Binary(conn, bytes)`.
 
 Dentro de un módulo, el nombre siempre va con prefijo (`regex.match`) o detrás de un
@@ -102,11 +102,11 @@ que siempre se usan con prefijo o después de `.`.
 
 ## 9. Un módulo con procesos obliga a cargar su arena, y no reexporta tipos
 
-`lib/redis.duna` tiene una arena (`Client`) y procesos. Un programa que solo quiere
+`packages/redis` tiene una arena (`Client`) y procesos. Un programa que solo quiere
 armar un comando o leer bytes de RESP, sin red, no puede usarlo:
 
 ```duna
-use redis
+use "github.com/xace-subnormal/duna-redis"
 init { print(redis.command(["PING"])) }
 ```
 
@@ -115,10 +115,10 @@ error: el proceso 'redis.deliver' usa datos de la arena 'redis.Client', pero esa
 arena nunca se carga, así que el proceso nunca correría
 ```
 
-**Cómo se esquivó:** lo puro quedó en otro módulo, `lib/resp.duna`, y `redis` lo
+**Cómo se esquivó:** lo puro quedó en otro módulo, `resp.duna`, y `redis` lo
 usa. Pero un módulo no puede reexportar los tipos de otro, así que quien nombra
 `resp.Value` (en una firma o en un `match` con prefijo) tiene que escribir
-`use redis` **y** `use resp`. `redis` repite a mano las funciones más usadas
+los dos `use` (el de `duna-redis` y el de `duna-redis/resp`). `redis` repite a mano las funciones más usadas
 (`fn as_int(v: resp.Value) !int = resp.as_int(v)`).
 
 **Qué ayudaría:** que un proceso de un módulo cuya arena no se carga sea un aviso
@@ -176,7 +176,7 @@ asignar un slice a un dato `event` y que cada elemento sea una activación de
 `\nb")`: el `\n` sale escapado, pero el `\r` sale crudo. En una terminal la línea
 se pisa, y en un archivo de salida esperada queda un byte invisible.
 
-**Cómo se esquivó:** `tests/redis_cliente.duna` cambia `"\r"` por `"\\r"` antes de
+**Cómo se esquivó:** `tests/redis/cliente.duna` cambia `"\r"` por `"\\r"` antes de
 imprimir.
 
 **Qué ayudaría:** escapar `\r` y `\t` (y los demás controles) igual que `\n`.

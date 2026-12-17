@@ -42,7 +42,12 @@ init {
 - **[La biblia de Duna](BIBLIA.md)**: la referencia completa (el lenguaje, la
   biblioteca, gráficos, GPU, paralelismo, memoria, herramientas y cómo está hecho).
 - **[Ejemplos](examples/)**: desde `hola.duna` hasta Bastión, un juego de disparos
-  en 3D (`examples/bastion`, y `bastion_gpu` con la tarjeta gráfica).
+  en 3D (`examples/bastion`, y `bastion_gpu` con la tarjeta gráfica), y el bosque
+  (`examples/forest`): un leñador con esqueleto que camina con física y tala árboles,
+  con sonido 3D y música, hecho con el paquete del motor 3D (`packages/engine`).
+- **[Paquetes](packages/)**: ayudas para HTTP, el motor 3D, Redis, WebSocket y SQLite,
+  que se usan con `dunac pkg` (todavía no están publicados: ver la
+  [biblia](BIBLIA.md#paquetes-del-repositorio)).
 - [docs/diseno.md](docs/diseno.md): el documento de diseño original. [docs/playtest.md](docs/playtest.md):
   la guía para probar Duna y contar qué falló.
 
@@ -122,16 +127,19 @@ FreeBSD tienen el código pero falta probarlos. Detalles:
   (también sandstorm).
 - sandstorm: dibujar a una textura y un segundo motor sobre
   la API de GPU de SDL3 (Vulkan, Direct3D 12, Metal).
-- `dunac run --live` en Windows.
-- Ampliar el dialecto MLIR más allá de las tuberías puras sobre `range`.
+- `exec` y `dunac run --live` en Windows.
+- Publicar los paquetes de `packages/` en repositorios propios.
+- Leer JSON directo a un struct, y `dunac doc`.
+
+La lista completa, con lo que ya hay: [docs/madurez.md](docs/madurez.md).
 
 ## Licencia
 
 Licencia mixta (ver [LICENSE](LICENSE)):
 
 - **MPL-2.0**: el compilador y el IDE (`src/`, `mlir/`, `android/ide/`).
-- **Apache-2.0**: el runtime, la biblioteca estándar y el ejecutor de Android
-  (`runtime/`, `lib/`, `android/runner/`), más el código de los ejemplos, las
+- **Apache-2.0**: el runtime, la biblioteca estándar, los paquetes y el ejecutor de
+  Android (`runtime/`, `lib/`, `packages/`, `android/runner/`), más el código de los ejemplos, las
   pruebas y las herramientas.
 - **CC-BY-4.0**: los textos (este README, la biblia, el tutorial y las guías).
 

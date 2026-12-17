@@ -44,7 +44,11 @@ init {
 - **[Examples](examples/)**: from `hola.duna` to Bastión, a 3D shooter
   (`examples/bastion`, and `bastion_gpu` on the graphics card), and the forest
   (`examples/forest`): a lumberjack with a skeleton who walks with physics and fells
-  trees, with 3D sound and streamed music, made with the 3D engine libraries.
+  trees, with 3D sound and streamed music, made with the 3D engine
+  package (`packages/engine`).
+- **[Packages](packages/)**: HTTP helpers, the 3D engine, Redis, WebSocket and SQLite,
+  used with `dunac pkg` (they are not published yet: see the
+  [bible](BIBLIA.md#paquetes-del-repositorio)).
 - [docs/diseno.md](docs/diseno.md): the original design document. [docs/playtest.md](docs/playtest.md):
   the guide for trying Duna out and reporting what broke (both in Spanish).
 
@@ -125,8 +129,12 @@ FreeBSD have the code but have not been tested yet. Details:
   Windows machine.
 - sandstorm: render to a texture, and a second engine on SDL3's GPU API (Vulkan,
   Direct3D 12, Metal).
-- `dunac run --live` on Windows.
-- Extend the MLIR dialect beyond pure pipelines over `range`.
+- `exec` and `dunac run --live` on Windows.
+- Publish the packages in `packages/` in repositories of their own.
+- Read JSON straight into a struct, and `dunac doc`.
+
+The full list, with what is already there: [docs/madurez.md](docs/madurez.md) (in
+Spanish).
 
 ## License
 
