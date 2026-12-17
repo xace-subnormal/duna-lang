@@ -70,7 +70,8 @@ done
         case "$f" in */program_path.duna) continue ;; esac
         [ -f "${f%.duna}.txt" ] && echo "$f ${f%.duna}.txt any"
     done
-    for f in tests/ejecucion/*.duna; do echo "$f - 101"; done
+    # Las de pila desbordada no: ahí AddressSanitizer avisa él mismo (y es lo esperado).
+    for f in tests/ejecucion/*.duna; do case "$f" in */pila*) continue ;; esac; echo "$f - 101"; done
 } > "$tmp/lista"
 # tests/sanitize.sh texto: solo los programas cuyo nombre lo contiene.
 if [ -n "$1" ]; then grep -F -- "$1" "$tmp/lista" > "$tmp/l2"; mv "$tmp/l2" "$tmp/lista"; fi
