@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Genera los PNG de prueba de packages/png y la salida esperada (png.txt).
+"""Genera los PNG de prueba de lib/png y packages/png_c, y la salida esperada (png.txt).
 
 Codifica cada imagen a mano (zlib y struct, sin bibliotecas de imágenes): todos los
 tipos de color y profundidades, los cinco filtros, Adam7, paleta con tRNS, claves
@@ -231,7 +231,7 @@ def main():
             salida.append(f"{nombre}: {caso[2]}")
     # Lo que png.duna imprime al final: la cabecera de c3_4_i y la opacidad de cada
     # píxel de a_rgba_chica
-    salida.append("png.Info(width: 13, height: 11, depth: 4, color: 3, interlaced: true) palette")
+    salida.append("png_c.Info(width: 13, height: 11, depth: 4, color: 3, interlaced: true) palette")
     salida.append("[" + ", ".join(str(p[3]) for fila in m for p in fila) + "]")
     with open(os.path.join(AQUI, "png.txt"), "w") as f:
         f.write("\n".join(salida) + "\n")

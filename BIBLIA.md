@@ -972,7 +972,7 @@ let f = try time.parse_iso("2026-12-07T10:05:30+02:00")   // queda en UTC: 08:05
 Las zonas horarias con nombre (`America/Santiago`) y la hora del reloj (`Now`)
 no son parte del módulo.
 
-### zlib y png
+### zlib
 
 `use zlib` descomprime DEFLATE en Duna puro: `zlib.inflate(b)` (DEFLATE crudo),
 `zlib.decompress(b)` (el formato zlib, con su Adler-32) y `zlib.gunzip(b)` (un
@@ -983,8 +983,48 @@ escribe la salida con `out + [x]` en una recursión de cola, que crece en su lug
 16 MB comprimidos se leen en ~0,3 s. Las pruebas (`tests/lib/zlib/`) comprimen con
 el zlib de Python: bloques guardados, fijos, dinámicos, gzip y datos dañados.
 
-`use png` es el paquete [png](#png) dentro de la biblioteca estándar, sin C: usa
-`zlib` para descomprimir. La misma interfaz (`png.decode`, `png.info`...).
+### png
+
+Lee imágenes PNG a una `graphics.Image` (`{ width, height, px: []i32 }`), la que
+usan `graphics` (`sample`, `texel`), `three` (en un sombreador) y `sandstorm`
+(`sandstorm.texture_of(img, true)`). Todo es Duna, también
+descomprimir (con `zlib`).
+
+```
+use png
+
+let img = try png.decode(try read_bytes("pasto.png"))
+let tex = sandstorm.texture_of(img, true)
+let i = try png.info(try read_bytes("pasto.png"))    // solo la cabecera: png.Info
+```
+
+| Función | Resultado |
+|---|---|
+| `decode(bytes)` | `!graphics.Image` |
+| `info(bytes)` | `!Info { width, height, depth, color, interlaced }`: la cabecera, sin leer la imagen |
+| `alpha(c)` | la opacidad de un píxel, de 0 (invisible) a 255 (opaco) |
+| `color_name(color)` | `"gray"`, `"rgb"`, `"palette"`, `"gray+alpha"` o `"rgba"` |
+
+Lee todo el estándar: gris, RGB, paleta, gris con alfa y RGBA, de 1, 2, 4, 8 y 16
+bits, con o sin entrelazado (Adam7), y la transparencia de `tRNS` (por entrada de la
+paleta, o el color transparente en gris y RGB). Los píxeles son `0xRRGGBB` con la
+transparencia en el byte alto, como los colores de `sandstorm` (0 opaco, 255
+invisible): un píxel opaco es el mismo número que `graphics.rgb(r, g, b)`. Con 16
+bits por canal se toma el byte alto. Los chunks auxiliares que no conoce (`tEXt`,
+`gAMA`...) se saltan; la corrección de gama y los perfiles de color no se aplican.
+
+Errores (`png: ...`): no es un PNG, archivo cortado, CRC que no coincide, chunk
+obligatorio desconocido, profundidad que no vale con el tipo de color, paleta que
+falta o índice fuera de ella, filtro desconocido, datos comprimidos dañados,
+datos de más o de menos, y más de `png.max_pixels` (100 millones) píxeles, que se
+rechaza antes de reservar memoria.
+
+Deshacer los filtros es un `fold` que agrega un byte a la vez y lee los que ya armó
+(el de la izquierda, el de arriba): el acumulador crece en su lugar, así que es
+lineal. Una imagen RGBA de 2048 × 2048 con el filtro más caro (Paeth) en todas las
+filas se lee en ~0,6 s con `png_c`. `tests/png/generar.py` arma las imágenes de prueba (todos
+los tipos, filtros y archivos dañados) y calcula los píxeles esperados sin pasar
+por este módulo. El paquete [png_c](#png_c) hace lo mismo con la zlib de C.
 
 ## Paquetes del repositorio
 
@@ -998,7 +1038,7 @@ que vienen en el repositorio, en `packages/`.
 | `duna-redis` | un cliente de Redis: ver [redis y resp](#redis-y-resp) |
 | `duna-websocket` | cliente y servidor: ver [websocket](#websocket) |
 | `duna-sqlite` | bases de datos, con la biblioteca de C: ver [sqlite](#sqlite) |
-| `duna-png` | imágenes, con zlib en C: ver [png](#png) |
+| `duna-png-c` | un ejemplo de paquete con C: PNG con la zlib de C. Ver [png_c](#png_c) |
 
 Los dos últimos usan una biblioteca de C con `extern fn`, y su `duna.toml` la declara
 con `libs`, así que quien los usa no pasa `-l`; los demás son Duna puro. Desde una
@@ -1453,50 +1493,16 @@ base lleva adentro el objeto de C (`Db { handle, path }`, con un `extern type`),
 puede ir en un dato; una cerrada se escribe `sqlite.Db(path: "")`. Ver
 `examples/agenda/` y `tests/sqlite/`.
 
-### png
+### png_c
 
-Lee imágenes PNG a una `graphics.Image` (`{ width, height, px: []i32 }`), la que
-usan `graphics` (`sample`, `texel`), `three` (en un sombreador) y `sandstorm`
-(`sandstorm.texture_of(img, true)`). Descomprimir lo hace zlib (`libs = "z"`); el
-resto es Duna: separar los chunks y revisar su CRC, deshacer los filtros de cada
-fila y armar los colores.
-
-```
-use "github.com/xace-subnormal/duna-png"
-
-let img = try png.decode(try read_bytes("pasto.png"))
-let tex = sandstorm.texture_of(img, true)
-let i = try png.info(try read_bytes("pasto.png"))    // solo la cabecera: png.Info
-```
-
-| Función | Resultado |
-|---|---|
-| `decode(bytes)` | `!graphics.Image` |
-| `info(bytes)` | `!Info { width, height, depth, color, interlaced }`: la cabecera, sin leer la imagen |
-| `alpha(c)` | la opacidad de un píxel, de 0 (invisible) a 255 (opaco) |
-| `color_name(color)` | `"gray"`, `"rgb"`, `"palette"`, `"gray+alpha"` o `"rgba"` |
-
-Lee todo el estándar: gris, RGB, paleta, gris con alfa y RGBA, de 1, 2, 4, 8 y 16
-bits, con o sin entrelazado (Adam7), y la transparencia de `tRNS` (por entrada de la
-paleta, o el color transparente en gris y RGB). Los píxeles son `0xRRGGBB` con la
-transparencia en el byte alto, como los colores de `sandstorm` (0 opaco, 255
-invisible): un píxel opaco es el mismo número que `graphics.rgb(r, g, b)`. Con 16
-bits por canal se toma el byte alto. Los chunks auxiliares que no conoce (`tEXt`,
-`gAMA`...) se saltan; la corrección de gama y los perfiles de color no se aplican.
-
-Errores (`png: ...`): no es un PNG, archivo cortado, CRC que no coincide, chunk
-obligatorio desconocido, profundidad que no vale con el tipo de color, paleta que
-falta o índice fuera de ella, filtro desconocido, datos comprimidos dañados,
-datos de más o de menos, y más de `png.max_pixels` (100 millones) píxeles, que se
-rechaza antes de reservar memoria.
-
-Deshacer los filtros es un `fold` que agrega un byte a la vez y lee los que ya armó
-(el de la izquierda, el de arriba): el acumulador crece en su lugar, así que es
-lineal. Una imagen RGBA de 2048 × 2048 con el filtro más caro (Paeth) en todas las
-filas se lee en ~0,6 s. `tests/png/generar.py` arma las imágenes de prueba (todos
-los tipos, filtros y archivos dañados) y calcula los píxeles esperados sin pasar
-por este paquete. Ejemplo: `examples/png_cube/` (un cubo que gira con la imagen en
-sus caras, con transparencia).
+Un ejemplo de paquete con una biblioteca de C: hace lo mismo que el módulo
+[png](#png) de la biblioteca estándar, con la misma interfaz (`png_c.decode`,
+`png_c.info`...), pero descomprime con la zlib de C (`libs = "z"`, y `extern fn` para
+`uncompress` y `crc32`). Para leer imágenes en un programa usa `use png`, que no
+necesita nada instalado; este sirve para ver cómo se envuelve una biblioteca de C
+(memoria reservada y liberada en la misma `fn`, errores de C pasados a `error(...)`).
+Ejemplo: `examples/png_cube/` (un cubo que gira con la imagen en sus caras, con
+transparencia).
 
 ## Gráficos
 

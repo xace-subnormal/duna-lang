@@ -5,7 +5,7 @@
 // entrelazado (Adam7), y la transparencia de tRNS.
 //
 // Todo en Duna, sin C: descomprimir lo hace lib/zlib. (El paquete
-// github.com/xace-subnormal/duna-png hace lo mismo con la zlib de C, más rápido
+// github.com/xace-subnormal/duna-png-c hace lo mismo con la zlib de C, más rápido
 // para imágenes grandes.)
 //
 // Los colores van como en graphics: 0xRRGGBB, con la transparencia en el byte alto

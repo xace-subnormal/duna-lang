@@ -133,8 +133,8 @@ FreeBSD have the code but have not been tested yet. Details:
 Mixed license (see [LICENSE](LICENSE)):
 
 - **MPL-2.0**: the compiler and the IDE (`src/`, `mlir/`, `android/ide/`).
-- **Apache-2.0**: the runtime, the standard library and the Android runner
-  (`runtime/`, `lib/`, `android/runner/`), plus the code of the examples, the
+- **Apache-2.0**: the runtime, the standard library, the packages and the Android
+  runner (`runtime/`, `lib/`, `packages/`, `android/runner/`), plus the code of the examples, the
   tests and the tools.
 - **CC-BY-4.0**: the texts (this README, the bible, the tutorial and the guides).
 

@@ -1,5 +1,10 @@
-// Paquete de Duna: leer imágenes PNG.  Uso: use "github.com/xace-subnormal/duna-png"
-// png.decode(bytes) da una graphics.Image, la que usan graphics, three y sandstorm
+// Paquete de Duna: un ejemplo de cómo usar una biblioteca de C (zlib) desde Duna.
+// Uso: use "github.com/xace-subnormal/duna-png-c"
+//
+// Para leer PNG en un programa está use png, de la biblioteca estándar, que hace lo
+// mismo sin C. Este queda para comparar los dos, y para quien necesite más velocidad.
+//
+// png_c.decode(bytes) da una graphics.Image, la que usan graphics, three y sandstorm
 // (sandstorm.texture_of). Lee todos los PNG del estándar: gris, RGB, paleta, gris
 // con alfa y RGBA, de 1, 2, 4, 8 y 16 bits, con o sin entrelazado (Adam7), y la
 // transparencia de tRNS.

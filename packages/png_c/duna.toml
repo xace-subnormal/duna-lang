@@ -1,4 +1,4 @@
 [package]
-name = "png"
+name = "png_c"
 version = "v0.1.0"
 libs = "z"

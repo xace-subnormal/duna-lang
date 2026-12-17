@@ -89,7 +89,7 @@ interpolar algo (`"^{prefijo}\\d+"`) vuelve a tener el problema: hay que escribi
 `regex.match(re, s)` era el nombre natural (el pedido decía `match`), pero `match`
 es palabra clave: `fn match(...)` da «'match' es una palabra reservada». Lo mismo
 con un campo `start` (`Match { start, end }`, como en Python): `start` también es
-palabra clave, y `m.start` no se puede escribir. En `packages/png` pasó con
+palabra clave, y `m.start` no se puede escribir. En `packages/png_c` pasó con
 `Chunk { start }`. Quedaron `regex.matches` y `Match { begin, end }`. En
 `lib/websocket.duna`, la variante `Binary(conn, data)` tampoco se pudo escribir
 (`data` es palabra clave): quedó `Binary(conn, bytes)`.

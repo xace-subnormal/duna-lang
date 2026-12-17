@@ -2,10 +2,10 @@ Duna usa tres licencias, según la parte:
 
   MPL-2.0     el compilador y el IDE
               src/, mlir/, android/ide/
-  Apache-2.0  el runtime, la biblioteca estándar y el ejecutor, que son lo que
+  Apache-2.0  el runtime, la biblioteca estándar, los paquetes y el ejecutor, que son lo que
               acompaña a los programas escritos en Duna; y el código de los
               ejemplos, las pruebas, el tutorial y las herramientas
-              runtime/, lib/, android/runner/, examples/, tests/, bench/,
+              runtime/, lib/, packages/, android/runner/, examples/, tests/, bench/,
               editors/, tutorial/ (los .duna y .txt), Makefile, android/*.sh...
   CC-BY-4.0   los textos: README.md, BIBLIA.md, las guías de docs/ y los capítulos del
               tutorial (todos los .md). Los fragmentos de código que aparecen en
@@ -32,7 +32,7 @@ Copyright 2026 xace-subnormal y los colaboradores de Duna.
 Duna uses three licenses, by part:
 
   MPL-2.0     the compiler and the IDE: src/, mlir/, android/ide/
-  Apache-2.0  the runtime, the standard library and the Android runner (what
+  Apache-2.0  the runtime, the standard library, the packages and the Android runner (what
               ships inside programs written in Duna), plus the code of the
               examples, tests, tutorial and tools
   CC-BY-4.0   the prose: README.md, BIBLIA.md, the guides in docs/ and the tutorial chapters

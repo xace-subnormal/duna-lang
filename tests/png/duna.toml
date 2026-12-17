@@ -3,7 +3,7 @@ name = "prueba_png"
 version = "v0.1.0"
 
 [deps]
-"github.com/xace-subnormal/duna-png" = "v0.1.0"
+"github.com/xace-subnormal/duna-png-c" = "v0.1.0"
 
 [replace]
-"github.com/xace-subnormal/duna-png" = "../../packages/png"
+"github.com/xace-subnormal/duna-png-c" = "../../packages/png_c"

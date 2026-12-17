@@ -1,11 +1,11 @@
-// Un cubo que gira con una imagen PNG en cada cara: png.decode da una
+// Un cubo que gira con una imagen PNG en cada cara: png_c.decode da una
 // graphics.Image, y el sombreador de three la muestrea con graphics.sample. Donde
 // la imagen es transparente se ve el fondo.
 //
 //   dunac run examples/png_cube/cubo.duna -- foto.png      (necesita SDL3; Esc sale)
 //
 // Sin argumentos usa tests/png/grande_512.png (desde la raíz del repositorio).
-use "github.com/xace-subnormal/duna-png"
+use "github.com/xace-subnormal/duna-png-c"
 use graphics
 use three
 
@@ -23,7 +23,7 @@ process cargar
     write Textura
 = {
     let ruta = if len(Args) > 0 { Args[0] } else { "tests/png/grande_512.png" }
-    let img = try png.decode(try read_bytes(ruta))
+    let img = try png_c.decode(try read_bytes(ruta))
     print("{ruta}: {img.width}×{img.height}")
     img
 }
@@ -51,7 +51,7 @@ fn sombrear(f: three.Fragment, img: graphics.Image) i32 =
     if f.tri < 0 { fondo(f.x, f.y) } else {
         let c = graphics.sample(img, f.u, f.v)
         let luz = 0.55 + 0.45 * abs(three.dot(f.normal, three.normalize(three.v3(0.4, 0.9, -0.3))))
-        let k = float(png.alpha(c)) / 255.0
+        let k = float(png_c.alpha(c)) / 255.0
         graphics.mix_color(fondo(f.x, f.y), graphics.scale_color(band(c, 0xFF_FFFF), luz), k)
     }
 
