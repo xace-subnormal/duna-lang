@@ -26,9 +26,24 @@ dunac run 1-ground.duna
 ```
 
 It uses chapter 14 (the window, `Keys`, `Screen`, `Gpu` and `Drawing`) and introduces
-the libraries that a game like this needs: `gltf` (3D models), `physics` and
+the modules that a game like this needs: `gltf` (3D models), `physics` and
 `collide` (collisions), `geom` (positions and turns), and `audio`, `wav` and `qoa`
 (sound). The chapter shows every part that changes in each step.
+
+Those modules are not in the standard library: they are a **package** (chapter 12),
+the engine `duna-engine`. The `duna.toml` in this folder already asks for it, and with
+`[replace]` it uses the copy that comes in the repository:
+
+```text
+[deps]
+"github.com/xace-subnormal/duna-engine" = "v0.1.0"
+
+[replace]
+"github.com/xace-subnormal/duna-engine" = "../../../packages/engine"
+```
+
+In a game of your own, in another folder, change the path in `[replace]` to the one of
+your copy.
 
 ## Testing without playing
 
@@ -116,7 +131,7 @@ parts and in order (in Duna the order of the declarations does not matter, but t
 reads better). It starts with the libraries and the size of the window:
 
 ```duna-fragment
-use gltf
+use "github.com/xace-subnormal/duna-engine/gltf"
 use three
 use graphics
 use sandstorm
@@ -282,7 +297,8 @@ with WASD, moves its legs and the camera follows it.
 
 ### The state
 
-At the top, `use geom` and `use physics` are added, and some constants:
+At the top, the `use` of `geom` and `physics` are added, also from `duna-engine`, and
+some constants:
 
 ```duna-fragment
 const start_pos: three.V3 = three.V3(0.0, 1.0, 0.0)
@@ -467,7 +483,7 @@ and comes back to the center. But it walks through the pines.
 
 In [`3-trees.duna`](game3d/3-trees.duna) the pines and the rocks are **bodies** of
 the physical world, and `move_character` does not let the woodcutter walk through
-them. At the top, `use collide` is added, and:
+them. At the top, the `use` of `collide` is added, and:
 
 ```duna-fragment
 // An obstacle that does not move: a capsule standing at p.
@@ -724,7 +740,7 @@ and it is handled with data, like the graphics card:
 
 `Sounds`, `Mixer` and `Playing` are system data, like `Gpu`: they are not declared.
 
-[`5-sound.duna`](game3d/5-sound.duna) adds `use audio`, `use wav` and `use qoa`, and
+[`5-sound.duna`](game3d/5-sound.duna) adds the `use` of `audio`, `wav` and `qoa`, and
 two data to the arena `Game`: the effects that are playing and the music.
 
 ```duna-fragment

@@ -364,8 +364,6 @@ Descarga con `git` (`https://<ruta>`; `DUNA_REPOS` cambia la base, por ejemplo
 | `random` | números al azar con semilla (PCG32): ver [Biblioteca estándar](#biblioteca-estándar) |
 | `regex` | expresiones regulares en tiempo lineal: `matches`, `find`, `find_all`, `replace`, `split`... ver [Biblioteca estándar](#biblioteca-estándar) |
 | `time` | fechas y calendario en UTC: ver [Biblioteca estándar](#biblioteca-estándar) |
-| `html` | `escape(s)`: cambia `& < > " '` por `&amp; &lt; &gt; &quot; &#x27;`, para poner un texto dentro de HTML (como contenido o en un atributo entre comillas). Da lo mismo que `html.escape` de Python |
-| `http` | lo puro de HTTP: `url_encode`, `url_decode`, `form_decode` (con `+` como espacio), `query` (`"a=1&b=2"` a `["a": "1", "b": "2"]`), `status_text(404)`, `route("/usuarios/:id", ruta)` (`!["id": "7"]`, o un error si no coincide; `*resto` al final toma el resto) y `router(rutas, método, ruta)` (qué ruta de una lista coincidió, con sus parámetros, o 404/405). Ver [HTTP](#http) |
 | `path` | rutas, sin tocar el disco: `join` (`path.join("datos", "a.txt")` es `"datos/a.txt"`; si la segunda es absoluta, gana), `join_all`, `base` (`"a.txt"`), `dir` (`"datos"`, o `"."` si no hay carpeta), `ext` (`".txt"`, con el punto; `".bashrc"` no tiene), `stem` (`"a"`), `is_abs`. Une con `/` y acepta `\` al leer |
 
 **Constantes:** `const nombre = valor` o `const nombre: tipo = valor`, fuera de
@@ -988,6 +986,44 @@ el zlib de Python: bloques guardados, fijos, dinámicos, gzip y datos dañados.
 `use png` es el paquete [png](#png) dentro de la biblioteca estándar, sin C: usa
 `zlib` para descomprimir. La misma interfaz (`png.decode`, `png.info`...).
 
+## Paquetes del repositorio
+
+Lo que no es de uso general no está en la biblioteca estándar: son paquetes normales,
+que vienen en el repositorio, en `packages/`.
+
+| Paquete | Qué trae |
+|---|---|
+| `duna-http` | lo puro de HTTP y `escape` para HTML: ver [http y html](#http-y-html) |
+| `duna-engine` | un motor 3D para juegos: [geom](#geom), [gltf](#gltf), [collide](#collide), [physics](#physics) y [wav, qoa y audio](#wav-qoa-y-audio). Cada uno se usa por separado: `use "github.com/xace-subnormal/duna-engine/gltf"` |
+| `duna-redis` | un cliente de Redis: ver [redis y resp](#redis-y-resp) |
+| `duna-websocket` | cliente y servidor: ver [websocket](#websocket) |
+| `duna-sqlite` | bases de datos, con la biblioteca de C: ver [sqlite](#sqlite) |
+| `duna-png` | imágenes, con zlib en C: ver [png](#png) |
+
+Los dos últimos usan una biblioteca de C con `extern fn`, y su `duna.toml` la declara
+con `libs`, así que quien los usa no pasa `-l`; los demás son Duna puro. Desde una
+copia del repositorio se usan con `[replace]`:
+
+```toml
+[deps]
+"github.com/xace-subnormal/duna-sqlite" = "v0.1.0"
+
+[replace]
+"github.com/xace-subnormal/duna-sqlite" = "../duna/packages/sqlite"
+```
+
+Un proceso que usa un paquete con C corre solo, en su oleada, y no puede ser de fondo
+(ver [unsafe](#unsafe)).
+
+### http y html
+
+`use "github.com/xace-subnormal/duna-http"` trae lo puro de HTTP: `url_encode`, `url_decode`, `form_decode` (con `+` como espacio), `query` (`"a=1&b=2"` a `["a": "1", "b": "2"]`), `status_text(404)`, `route("/usuarios/:id", ruta)` (`!["id": "7"]`, o un error si no coincide; `*resto` al final toma el resto) y `router(rutas, método, ruta)` (qué ruta de una lista coincidió, con sus parámetros, o 404/405). Los efectos (`http_listen`,
+`respond`, `http_get`...) son funciones incluidas: ver [HTTP](#http).
+
+`use "github.com/xace-subnormal/duna-http/html"` trae `escape(s)`, que cambia `& < > " '` por `&amp; &lt; &gt;
+&quot; &#x27;`, para poner un texto dentro de HTML (como contenido o en un atributo
+entre comillas). Da lo mismo que `html.escape` de Python.
+
 ### geom
 
 Matemática 3D para juegos, sobre los `V3` de `three` (que se suman, restan y
@@ -1013,7 +1049,7 @@ binario) o `.gltf` (JSON, con archivos al lado). Leer archivos es un efecto, as�
 el proceso lee y `gltf` hace el resto:
 
 ```
-use gltf
+use "github.com/xace-subnormal/duna-engine/gltf"
 use path
 
 let src = try read_bytes("modelos/pato.glb")
@@ -1137,8 +1173,8 @@ después, con gravedad, choques, fricción y rebotes.
 
 ```
 use three
-use collide
-use physics
+use "github.com/xace-subnormal/duna-engine/collide"
+use "github.com/xace-subnormal/duna-engine/physics"
 
 arena Juego {
     data Mundo: physics.World = physics.world(three.V3(0.0, -9.8, 0.0))
@@ -1176,10 +1212,10 @@ Sonido para juegos, en Duna puro. Los tres dan o usan un `AudioClip { samples:
 []f32, channels: int, rate: int }` (muestras de -1 a 1, intercaladas), el tipo de
 [El mezclador](#el-mezclador).
 
-- **`use wav`**: `wav.decode(b)` lee PCM de 8, 16, 24 y 32 bits y reales de 32 bits
+- **`wav`**: `wav.decode(b)` lee PCM de 8, 16, 24 y 32 bits y reales de 32 bits
   (también `WAVE_FORMAT_EXTENSIBLE`; con más de 2 canales se queda con los dos
   primeros); `wav.encode(clip)` escribe PCM de 16 bits.
-- **`use qoa`**: [QOA](https://qoaformat.org), audio comprimido a 3,2 bits por
+- **`qoa`**: [QOA](https://qoaformat.org), audio comprimido a 3,2 bits por
   muestra con una calidad cercana al original, para música. `qoa.decode(b)` lee el
   archivo entero (~36 millones de muestras por segundo), `qoa.info(b)` la cabecera
   y dónde empieza cada frame, `qoa.decode_frames(b, info, primero, cuántos)` un
@@ -1191,7 +1227,7 @@ Sonido para juegos, en Duna puro. Los tres dan o usan un `AudioClip { samples:
   la parte siguiente cuando quedan menos de `m.ahead` segundos en la cola (ver el
   ejemplo de abajo). `qoa.no_music` es una música que no suena, para el valor
   inicial de una arena.
-- **`use audio`**: `audio.voice(id, sonido)` arma una `Voice` (y `looping`,
+- **`audio`**: `audio.voice(id, sonido)` arma una `Voice` (y `looping`,
   `volume`, `panned`, `pitched`), `audio.ended(Playing, id)`, `audio.time_of`,
   `audio.mono(clip)` y `audio.tone(hz, segundos, volumen)`. Para **efectos** que
   suenan una vez sin llevar los ids a mano: `audio.effects()` da un `audio.Effects
@@ -1226,25 +1262,6 @@ así si hay pantalla, también desde otra carpeta y sin dispositivo de sonido. C
 60 cuadros por segundo con unos 4 ms de CPU por cuadro. Su `duna.toml` declara
 `personaje.glb` y `musica.qoa` en `[dist]`: `dunac dist examples/forest/forest.duna`
 arma `forest-linux/`, que se juega con `forest-linux/forest` en cualquier carpeta.
-
-## Paquetes del repositorio
-
-Lo que no es de uso general no está en la biblioteca estándar: son paquetes normales,
-que vienen en el repositorio, en `packages/`. `redis` y `websocket` son Duna puro;
-`sqlite` (bases de datos) y `png` (imágenes) usan una biblioteca de C con `extern fn`,
-y su `duna.toml` la declara con `libs`, así que quien los usa no pasa `-l`. Desde una
-copia del repositorio se usan con `[replace]`:
-
-```toml
-[deps]
-"github.com/xace-subnormal/duna-sqlite" = "v0.1.0"
-
-[replace]
-"github.com/xace-subnormal/duna-sqlite" = "../duna/packages/sqlite"
-```
-
-Un proceso que usa un paquete con C corre solo, en su oleada, y no puede ser de fondo
-(ver [unsafe](#unsafe)).
 
 ### redis y resp
 
@@ -1606,8 +1623,8 @@ una oleada de casi un segundo (`tests/audio/` lo revisa con el driver `disk` de
 SDL, que escribe el sonido a un archivo). `qoa.music` y `qoa.feed` lo hacen:
 
 ```
-use audio
-use qoa
+use "github.com/xace-subnormal/duna-engine/audio"
+use "github.com/xace-subnormal/duna-engine/qoa"
 
 arena Juego {
     data Musica: qoa.Music = ...    // qoa.music(2, bytes) al empezar
@@ -2128,7 +2145,8 @@ print(r.stdout)
 ## HTTP
 
 HTTP/1.1 sobre el TCP del runtime, sin TLS en el servidor; el cliente también habla
-`https://`. Lo puro (URLs, consultas, rutas con parámetros) está en `use http`.
+`https://`. Lo puro (URLs, consultas, rutas con parámetros) está en el
+paquete `duna-http` (ver [http y html](#http-y-html)).
 
 **Servidor.** `http_listen(puerto)` abre un puerto en esta máquina y
 `http_listen_public(puerto)` en todas las interfaces (hasta 8 puertos, y conviven con
@@ -2153,7 +2171,7 @@ Límites: 64 KB de cabecera (si no, 431), 16 MB de cuerpo (413) y 64 conexiones 
 vez (503).
 
 ```
-use http
+use "github.com/xace-subnormal/duna-http"
 
 process api
     on each(Request)
@@ -2188,7 +2206,7 @@ y acepta el método (`HEAD` usa las rutas `GET`). Devuelve un
   (`"GET, DELETE"`), para la cabecera `Allow`.
 
 ```
-use http
+use "github.com/xace-subnormal/duna-http"
 
 fn rutas() []string = ["GET /usuarios", "GET /usuarios/:id", "DELETE /usuarios/:id", "GET /archivos/*resto"]
 

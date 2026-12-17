@@ -26,9 +26,23 @@ dunac run 1-suelo.duna
 ```
 
 Usa lo del capítulo 14 (la ventana, `Keys`, `Screen`, `Gpu` y `Drawing`) y presenta
-las bibliotecas que hacen falta para un juego así: `gltf` (modelos 3D), `physics` y
+los módulos que hacen falta para un juego así: `gltf` (modelos 3D), `physics` y
 `collide` (choques), `geom` (posiciones y giros), y `audio`, `wav` y `qoa` (sonido).
 El capítulo muestra todo lo que cambia en cada paso.
+
+Esos módulos no están en la biblioteca estándar: son un **paquete** (capítulo 12), el
+motor `duna-engine`. El `duna.toml` de esta carpeta ya lo pide, y con `[replace]` usa
+la copia que viene en el repositorio:
+
+```text
+[deps]
+"github.com/xace-subnormal/duna-engine" = "v0.1.0"
+
+[replace]
+"github.com/xace-subnormal/duna-engine" = "../../packages/engine"
+```
+
+En un juego tuyo, en otra carpeta, cambia la ruta de `[replace]` por la de tu copia.
 
 ## Probar sin jugar
 
@@ -115,7 +129,7 @@ orden (en Duna el orden de las declaraciones no importa, pero así se lee mejor)
 Empieza con las bibliotecas y el tamaño de la ventana:
 
 ```duna-fragmento
-use gltf
+use "github.com/xace-subnormal/duna-engine/gltf"
 use three
 use graphics
 use sandstorm
@@ -281,7 +295,8 @@ WASD, mueve las piernas y la cámara lo sigue.
 
 ### El estado
 
-Arriba se agregan `use geom` y `use physics`, y unas constantes:
+Arriba se agregan los `use` de `geom` y `physics`, también de `duna-engine`, y unas
+constantes:
 
 ```duna-fragmento
 const inicio: three.V3 = three.V3(0.0, 1.0, 0.0)
@@ -463,7 +478,7 @@ y vuelve al centro. Pero atraviesa los pinos.
 
 En [`3-arboles.duna`](juego3d/3-arboles.duna) los pinos y las rocas son **cuerpos**
 del mundo físico, y `move_character` no deja que el leñador los atraviese. Arriba se
-agrega `use collide`, y:
+agrega el `use` de `collide`, y:
 
 ```duna-fragmento
 // Un obstáculo que no se mueve: una cápsula parada en p.
@@ -719,7 +734,7 @@ sonidos a la vez, música larga y saber cuándo termina cada uno. Para eso está
 
 `Sounds`, `Mixer` y `Playing` son datos del sistema, como `Gpu`: no se declaran.
 
-[`5-sonido.duna`](juego3d/5-sonido.duna) agrega `use audio`, `use wav` y `use qoa`, y
+[`5-sonido.duna`](juego3d/5-sonido.duna) agrega los `use` de `audio`, `wav` y `qoa`, y
 dos datos a la arena `Juego`: los efectos que están sonando y la música.
 
 ```duna-fragmento
