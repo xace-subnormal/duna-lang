@@ -190,31 +190,31 @@ def main():
 
     # Archivos dañados
     base = png(4, 4, 2, 8, aleatorias(rnd, 4, 4, 3, 255), extra=False)
-    mal("x_no_png", b"GIF89a esto no es un png", "png: no es un PNG (la firma no coincide)")
-    mal("x_vacio", b"", "png: no es un PNG (la firma no coincide)")
-    mal("x_cortado", base[:len(base) // 2], "png: el chunk IDAT dice medir {} bytes y el archivo termina antes".format(struct.unpack(">I", base[33:37])[0]))
+    mal("x_no_png", b"GIF89a esto no es un png", "png: not a PNG (the signature does not match)")
+    mal("x_vacio", b"", "png: not a PNG (the signature does not match)")
+    mal("x_cortado", base[:len(base) // 2], "png: the IDAT chunk says it is {} bytes long and the file ends before that".format(struct.unpack(">I", base[33:37])[0]))
     roto = bytearray(base)
     roto[45] ^= 0xFF                              # un byte de IDAT: el CRC ya no coincide
-    mal("x_crc", bytes(roto), "png: el CRC del chunk IDAT no coincide (archivo dañado)")
+    mal("x_crc", bytes(roto), "png: the CRC of the IDAT chunk does not match (damaged file)")
 
     def con_idat(w, h, tipo, prof, datos_crudos, extra_chunks=b""):
         return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, prof, tipo, 0, 0, 0)) + extra_chunks +
                 chunk(b"IDAT", datos_crudos) + chunk(b"IEND", b""))
 
-    mal("x_zlib", con_idat(4, 4, 2, 8, b"\x78\x9c no es deflate"), "png: los datos comprimidos están dañados")
-    mal("x_faltan", con_idat(4, 4, 2, 8, zlib.compress(bytes(20))), "png: faltan datos de la imagen (se esperaban 52 bytes)")
-    mal("x_sobran", con_idat(4, 4, 2, 8, zlib.compress(bytes(60))), "png: sobran datos después de la imagen")
-    mal("x_filtro", con_idat(2, 1, 0, 8, zlib.compress(bytes([7, 1, 2]))), "png: hay filas con un tipo de filtro desconocido")
+    mal("x_zlib", con_idat(4, 4, 2, 8, b"\x78\x9c no es deflate"), "png: the compressed data is damaged")
+    mal("x_faltan", con_idat(4, 4, 2, 8, zlib.compress(bytes(20))), "png: image data is missing (expected 52 bytes)")
+    mal("x_sobran", con_idat(4, 4, 2, 8, zlib.compress(bytes(60))), "png: extra data after the image")
+    mal("x_filtro", con_idat(2, 1, 0, 8, zlib.compress(bytes([7, 1, 2]))), "png: there are rows with an unknown filter type")
     mal("x_paleta_fuera", con_idat(2, 1, 3, 8, zlib.compress(bytes([0, 0, 5])), chunk(b"PLTE", bytes(6))),
-        "png: 1 píxel usa un color que no está en la paleta")
-    mal("x_sin_plte", con_idat(2, 1, 3, 8, zlib.compress(bytes([0, 0, 0]))), "png: la imagen usa paleta y no tiene PLTE")
-    mal("x_profundidad", con_idat(2, 1, 2, 4, zlib.compress(bytes(3))), "png: 4 bits no vale con el tipo de color 2")
-    mal("x_critico", con_idat(1, 1, 0, 8, zlib.compress(bytes(2)), chunk(b"ABCD", b"")), "png: el chunk ABCD es obligatorio y no lo conozco")
-    mal("x_ancho_cero", con_idat(0, 1, 0, 8, zlib.compress(b"")), "png: la imagen mide 0×1")
-    mal("x_enorme", con_idat(100000, 100000, 0, 8, zlib.compress(b"")), "png: la imagen es demasiado grande (100000×100000)")
+        "png: 1 pixel uses a color that is not in the palette")
+    mal("x_sin_plte", con_idat(2, 1, 3, 8, zlib.compress(bytes([0, 0, 0]))), "png: the image uses a palette and has no PLTE")
+    mal("x_profundidad", con_idat(2, 1, 2, 4, zlib.compress(bytes(3))), "png: 4 bits is not valid with color type 2")
+    mal("x_critico", con_idat(1, 1, 0, 8, zlib.compress(bytes(2)), chunk(b"ABCD", b"")), "png: the ABCD chunk is required and unknown")
+    mal("x_ancho_cero", con_idat(0, 1, 0, 8, zlib.compress(b"")), "png: the image measures 0×1")
+    mal("x_enorme", con_idat(100000, 100000, 0, 8, zlib.compress(b"")), "png: the image is too big (100000×100000)")
     sin_idat = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 1, 1, 8, 0, 0, 0, 0)) + chunk(b"IEND", b"")
-    mal("x_sin_idat", sin_idat, "png: no hay datos de imagen (IDAT)")
-    mal("x_trns_alfa", con_idat(1, 1, 6, 8, zlib.compress(bytes(5)), chunk(b"tRNS", bytes(2))), "png: tRNS no vale con el tipo de color 6 (ya tiene alfa)")
+    mal("x_sin_idat", sin_idat, "png: there is no image data (IDAT)")
+    mal("x_trns_alfa", con_idat(1, 1, 6, 8, zlib.compress(bytes(5)), chunk(b"tRNS", bytes(2))), "png: tRNS is not valid with color type 6 (it already has alpha)")
 
     salida = []
     for caso in sorted(casos, key=lambda c: c[0]):

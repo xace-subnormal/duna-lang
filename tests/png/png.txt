@@ -36,21 +36,21 @@ c6_8_i: 13×11 73831098018
 clave_gris: 6×5 6468224692
 clave_rgb16: 6×5 3822202954
 grande_512: 512×512 131054977683979
-x_ancho_cero: png: la imagen mide 0×1
-x_cortado: png: el chunk IDAT dice medir 63 bytes y el archivo termina antes
-x_crc: png: el CRC del chunk IDAT no coincide (archivo dañado)
-x_critico: png: el chunk ABCD es obligatorio y no lo conozco
-x_enorme: png: la imagen es demasiado grande (100000×100000)
-x_faltan: png: faltan datos de la imagen (se esperaban 52 bytes)
-x_filtro: png: hay filas con un tipo de filtro desconocido
-x_no_png: png: no es un PNG (la firma no coincide)
-x_paleta_fuera: png: 1 píxel usa un color que no está en la paleta
-x_profundidad: png: 4 bits no vale con el tipo de color 2
-x_sin_idat: png: no hay datos de imagen (IDAT)
-x_sin_plte: png: la imagen usa paleta y no tiene PLTE
-x_sobran: png: sobran datos después de la imagen
-x_trns_alfa: png: tRNS no vale con el tipo de color 6 (ya tiene alfa)
-x_vacio: png: no es un PNG (la firma no coincide)
-x_zlib: png: los datos comprimidos están dañados
+x_ancho_cero: png: the image measures 0×1
+x_cortado: png: the IDAT chunk says it is 63 bytes long and the file ends before that
+x_crc: png: the CRC of the IDAT chunk does not match (damaged file)
+x_critico: png: the ABCD chunk is required and unknown
+x_enorme: png: the image is too big (100000×100000)
+x_faltan: png: image data is missing (expected 52 bytes)
+x_filtro: png: there are rows with an unknown filter type
+x_no_png: png: not a PNG (the signature does not match)
+x_paleta_fuera: png: 1 pixel uses a color that is not in the palette
+x_profundidad: png: 4 bits is not valid with color type 2
+x_sin_idat: png: there is no image data (IDAT)
+x_sin_plte: png: the image uses a palette and has no PLTE
+x_sobran: png: extra data after the image
+x_trns_alfa: png: tRNS is not valid with color type 6 (it already has alpha)
+x_vacio: png: not a PNG (the signature does not match)
+x_zlib: png: the compressed data is damaged
 png_c.Info(width: 13, height: 11, depth: 4, color: 3, interlaced: true) palette
 [255, 128, 0, 255, 255, 200]
