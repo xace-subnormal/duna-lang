@@ -1,7 +1,7 @@
 // Pads con un mando virtual de SDL3 (DUNA_VIRTUAL_PAD lo conecta): palancas,
-// gatillos y botones apretados, rumble y las ayudas de lib/audio.
+// gatillos y botones apretados, rumble y las ayudas de packages/engine/audio.duna.
 // entorno: DUNA_VIRTUAL_PAD=0.5 1 -0.25 0 0 1;a start up
-use audio
+use "github.com/xace-subnormal/duna-engine/audio"
 
 process ver
     on changed(Frame)

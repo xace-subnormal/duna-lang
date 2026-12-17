@@ -1,9 +1,9 @@
 // Capítulo 16, paso 4: talar los árboles.
-use gltf
-use geom
+use "github.com/xace-subnormal/duna-engine/gltf"
+use "github.com/xace-subnormal/duna-engine/geom"
 use three
-use physics
-use collide
+use "github.com/xace-subnormal/duna-engine/physics"
+use "github.com/xace-subnormal/duna-engine/collide"
 use graphics
 use sandstorm
 

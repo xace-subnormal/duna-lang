@@ -1,14 +1,14 @@
 // Capítulo 16, ejercicio 3: saltar con la barra espaciadora.
-use gltf
-use geom
+use "github.com/xace-subnormal/duna-engine/gltf"
+use "github.com/xace-subnormal/duna-engine/geom"
 use three
-use physics
-use collide
+use "github.com/xace-subnormal/duna-engine/physics"
+use "github.com/xace-subnormal/duna-engine/collide"
 use graphics
 use sandstorm
-use audio
-use wav
-use qoa
+use "github.com/xace-subnormal/duna-engine/audio"
+use "github.com/xace-subnormal/duna-engine/wav"
+use "github.com/xace-subnormal/duna-engine/qoa"
 
 const ancho: int = 480
 const alto: int = 270

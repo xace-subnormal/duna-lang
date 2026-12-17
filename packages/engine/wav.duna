@@ -1,0 +1,104 @@
+// Duna game engine: WAV audio.  Usage: use "github.com/xace-subnormal/duna-engine/wav"
+//
+//     wav.decode(b) !AudioClip     PCM of 8, 16, 24 or 32 bits, or 32-bit float
+//     wav.encode(clip) []u8        16-bit PCM
+//
+// AudioClip has the samples as f32 from -1 to 1, interleaved (left, right, left...),
+// ready for Sounds. A file with more than 2 channels keeps the first two (front
+// left and right), because the mixer plays 1 or 2.
+
+private fn le16(b: []u8, p: int) int = int(b[p]) + int(b[p + 1]) * 256
+private fn le32(b: []u8, p: int) int = le16(b, p) + le16(b, p + 2) * 65536
+
+// "RIFF", "WAVE", "fmt " and "data", read as little-endian numbers
+const riff = 0x46464952
+const wave = 0x45564157
+const fmt_ = 0x20746d66
+const data_ = 0x61746164
+
+private type Format { code: int, channels: int, rate: int, align: int, bits: int }
+
+fn decode(b: []u8) !AudioClip = {
+    let n = len(b)
+    if n < 12 or le32(b, 0) != riff or le32(b, 8) != wave { error("wav: not a WAV file") } else {
+        let f = try find_format(b, 12)
+        let d = try find_data(b, 12)
+        if f.code != 1 and f.code != 3 { error("wav: format {f.code} is not supported (only PCM and float)") } else if f.channels == 0 or f.align == 0 {
+            error("wav: the format chunk is damaged")
+        } else if f.code == 3 and f.bits != 32 {
+            error("wav: {f.bits}-bit float is not supported")
+        } else if f.code == 1 and f.bits != 8 and f.bits != 16 and f.bits != 24 and f.bits != 32 {
+            error("wav: {f.bits}-bit PCM is not supported")
+        } else if f.align < f.channels * (f.bits / 8) {
+            error("wav: the block size is smaller than the samples")
+        } else {
+            let at = d.0
+            let frames = min(d.1, n - at) / f.align
+            let oc = min(f.channels, 2)
+            let size = f.bits / 8
+            let float = f.code == 3
+            let samples = range(frames * oc) |> map(k => sample(b, at + k / oc * f.align + k % oc * size, size, float))
+            AudioClip(samples, oc, f.rate)
+        }
+    }
+}
+
+private fn sample(b: []u8, p: int, size: int, float: bool) f32 =
+    if float { f32(float32_of_bits(le32(b, p))) } else if size == 1 { f32(float(int(b[p]) - 128) / 128.0) } else if size == 2 {
+        let v = le16(b, p)
+        f32(float(if v >= 32768 { v - 65536 } else { v }) / 32768.0)
+    } else if size == 3 {
+        let v = le16(b, p) + int(b[p + 2]) * 65536
+        f32(float(if v >= 8388608 { v - 16777216 } else { v }) / 8388608.0)
+    } else {
+        let v = le32(b, p)
+        f32(float(if v >= 2147483648 { v - 4294967296 } else { v }) / 2147483648.0)
+    }
+
+// The chunk "fmt " (a WAVE_FORMAT_EXTENSIBLE carries the real format in its GUID).
+private fn find_format(b: []u8, p: int) !Format =
+    if p + 8 > len(b) { error("wav: there is no format chunk") } else {
+        let size = le32(b, p + 4)
+        if le32(b, p) != fmt_ { find_format(b, p + 8 + size + size % 2) } else {
+            if size < 16 or p + 8 + size > len(b) { error("wav: the format chunk is cut") } else {
+                let q = p + 8
+                let code = le16(b, q)
+                let real = if code == 0xfffe and size >= 26 { le16(b, q + 24) } else { code }
+                Format(real, le16(b, q + 2), le32(b, q + 4), le16(b, q + 12), le16(b, q + 14))
+            }
+        }
+    }
+
+// Where the samples start and how many bytes they take.
+private fn find_data(b: []u8, p: int) !(int, int) =
+    if p + 8 > len(b) { error("wav: there is no data chunk") } else {
+        let size = le32(b, p + 4)
+        if le32(b, p) == data_ { (p + 8, size) } else { find_data(b, p + 8 + size + size % 2) }
+    }
+
+const pow2 = range(256) |> map(e => pow(2.0, float(e - 150)))
+
+private fn float32_of_bits(x: int) float = {
+    let e = band(ushr(x, 23), 255)
+    let m = band(x, 0x7fffff)
+    let s = if band(x, 0x80000000) != 0 { -1.0 } else { 1.0 }
+    if e == 0 { s * float(m) * pow2[1] } else if e == 255 { 0.0 } else { s * float(m + 8388608) * pow2[e] }
+}
+
+// ------------------------------------------------------------------ writing
+
+private fn put16(v: int) []u8 = [u8(band(v, 255)), u8(band(ushr(v, 8), 255))]
+private fn put32(v: int) []u8 = put16(band(v, 0xffff)) + put16(band(ushr(v, 16), 0xffff))
+
+fn encode(clip: AudioClip) []u8 = {
+    let ch = max(1, clip.channels)
+    let n = len(clip.samples) / ch * ch
+    let header = bytes("RIFF") + put32(36 + 2 * n) + bytes("WAVEfmt ") + put32(16) + put16(1) + put16(ch) + put32(clip.rate) +
+    put32(clip.rate * ch * 2) + put16(ch * 2) + put16(16) + bytes("data") + put32(2 * n)
+    let pcm = range(2 * n) |> map(i => {
+        let v = clip.samples[i / 2]
+        let s = max(-32768, min(32767, int(floor(float(v) * 32768.0 + 0.5))))
+        u8(band(if i % 2 == 0 { s } else { shr(s, 8) }, 255))
+    })
+    header + pcm
+}

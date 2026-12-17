@@ -1,14 +1,14 @@
 // Chapter 16, step 5: the woodcutter, with sound and music.
-use gltf
-use geom
+use "github.com/xace-subnormal/duna-engine/gltf"
+use "github.com/xace-subnormal/duna-engine/geom"
 use three
-use physics
-use collide
+use "github.com/xace-subnormal/duna-engine/physics"
+use "github.com/xace-subnormal/duna-engine/collide"
 use graphics
 use sandstorm
-use audio
-use wav
-use qoa
+use "github.com/xace-subnormal/duna-engine/audio"
+use "github.com/xace-subnormal/duna-engine/wav"
+use "github.com/xace-subnormal/duna-engine/qoa"
 
 const width: int = 480
 const height: int = 270

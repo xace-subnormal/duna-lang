@@ -1,10 +1,10 @@
 // El terreno del bosque y los árboles: la altura en cada punto, sus mallas (con el
-// formato de vértice de lib/gltf, para dibujarlas con gltf.shader()) y dónde crece
+// formato de vértice de packages/engine/gltf.duna, para dibujarlas con gltf.shader()) y dónde crece
 // cada árbol. Todo sale de fórmulas: no hay archivos.
 
 use three
-use geom
-use collide
+use "github.com/xace-subnormal/duna-engine/geom"
+use "github.com/xace-subnormal/duna-engine/collide"
 
 const lado: int = 72            // celdas por lado, de 1 m
 const mitad: float = 36.0

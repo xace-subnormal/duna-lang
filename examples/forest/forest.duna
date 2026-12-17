@@ -26,12 +26,12 @@
 // los N cuadros (para probarlo sin teclado; DUNA_CAPTURE guarda el último cuadro).
 
 use three
-use geom
-use collide
-use physics
-use gltf
-use audio
-use qoa
+use "github.com/xace-subnormal/duna-engine/geom"
+use "github.com/xace-subnormal/duna-engine/collide"
+use "github.com/xace-subnormal/duna-engine/physics"
+use "github.com/xace-subnormal/duna-engine/gltf"
+use "github.com/xace-subnormal/duna-engine/audio"
+use "github.com/xace-subnormal/duna-engine/qoa"
 use graphics
 use sandstorm
 use "terreno.duna"

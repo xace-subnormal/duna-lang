@@ -1,9 +1,9 @@
 // Chapter 16, step 3: solid trees and an axe in the hand.
-use gltf
-use geom
+use "github.com/xace-subnormal/duna-engine/gltf"
+use "github.com/xace-subnormal/duna-engine/geom"
 use three
-use physics
-use collide
+use "github.com/xace-subnormal/duna-engine/physics"
+use "github.com/xace-subnormal/duna-engine/collide"
 use graphics
 use sandstorm
 

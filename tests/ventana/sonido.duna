@@ -1,8 +1,8 @@
 // El mezclador con el driver dummy de SDL (sin parlantes): una voz que suena una
 // vez, música QOA que se decodifica por partes mientras suena, Playing que dice
 // cómo van, y Pads (sin mandos).
-use audio
-use qoa
+use "github.com/xace-subnormal/duna-engine/audio"
+use "github.com/xace-subnormal/duna-engine/qoa"
 
 arena Juego {
     data Musica: qoa.Music = qoa.Music(0, [], qoa.Info(1, 44100, 0, []), 0, 0.5, false, true, AudioStream(0, 0, 0.0, 0.0, [], 1, 44100))
@@ -15,7 +15,7 @@ process empezar
     write Sounds
 = {
     Sounds = [audio.tone(440.0, 0.1, 0.2)]
-    let m = qoa.music(2, read_bytes("tests/lib/qoa/mono.qoa") else []) else Musica
+    let m = qoa.music(2, read_bytes("tests/engine/qoa/mono.qoa") else []) else Musica
     // partes chicas, para que sean varias
     Musica = m with { ahead: 0.05 }
 }

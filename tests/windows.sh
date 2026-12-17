@@ -43,7 +43,7 @@ for f in examples/*.duna; do
     if [ "$out" = "$(cat "$exp")" ]; then pass; else bad "$f" "$out"; fi
 done
 
-for f in tests/programas/*.duna tutorial/soluciones/*.duna tutorial/ejemplos/*.duna tutorial/proyecto/*.duna; do
+for f in tests/programas/*.duna tests/http/*.duna tutorial/soluciones/*.duna tutorial/ejemplos/*.duna tutorial/proyecto/*.duna; do
     [ -f "${f%.duna}.txt" ] || continue
     head -1 "$f" | grep -q '^// solo unix' && continue  # exec todavía no está en Windows
     in="$raiz/${f%.duna}.entrada"; [ -f "$in" ] || in=/dev/null

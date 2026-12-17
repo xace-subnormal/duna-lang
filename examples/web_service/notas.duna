@@ -1,7 +1,7 @@
 // El corazón del servicio de notas, todo puro: el modelo, el JSON y las rutas.
 // servidor.duna lo conecta a la red y a la arena; aquí no hay efectos, así que se
 // prueba con dunac test (notas_test.duna) sin abrir ningún puerto.
-use http
+use "github.com/xace-subnormal/duna-http"
 use json
 
 type Nota { id: int, titulo: string, texto: string, hecha: bool }

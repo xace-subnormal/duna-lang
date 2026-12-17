@@ -3,8 +3,8 @@
 // mezclador tiene al menos un segundo en la cola, así que la música no se corta. El sonido
 // lo escribe el driver disk de SDL a un archivo, y tests/audio/revisar.py busca
 // silencios y saltos.
-use audio
-use qoa
+use "github.com/xace-subnormal/duna-engine/audio"
+use "github.com/xace-subnormal/duna-engine/qoa"
 
 arena A {
     data M: qoa.Music = qoa.Music(0, [], qoa.Info(1, 44100, 0, []), 0, 0.5, false, true, AudioStream(0, 0, 0.0, 0.0, [], 1, 44100))

@@ -1,5 +1,5 @@
 // dunac qoa: converts a WAV file to QOA, the format of music and sounds in Duna
-// games (see lib/qoa.duna). dunac runs it as:
+// games (see packages/engine/qoa.duna). dunac runs it as:
 //
 //     dunac qoa music.wav               writes music.qoa next to it
 //     dunac qoa music.wav -o song.qoa   chooses the name
@@ -7,9 +7,9 @@
 //
 // The arguments come after "--" (dunac qoa passes them). It prints what it wrote,
 // or the problem and exits with 1.
-use wav
-use qoa
-use audio
+use "../../packages/engine/wav.duna"
+use "../../packages/engine/qoa.duna"
+use "../../packages/engine/audio.duna"
 
 type Options { input: string, output: string, mono: bool, problem: string }
 

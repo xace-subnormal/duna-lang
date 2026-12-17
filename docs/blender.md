@@ -2,7 +2,7 @@
 
 Cómo exportar desde Blender un modelo que Duna lea bien con `gltf`: un objeto
 fijo (un árbol, una roca) o un personaje con esqueleto y animaciones. Los nombres de
-las opciones son los del exportador glTF que trae Blender 5.0, con el que se probó: [`tests/lib/gltf/blender/exportar.py`](../tests/lib/gltf/blender/exportar.py)
+las opciones son los del exportador glTF que trae Blender 5.0, con el que se probó: [`tests/engine/gltf/blender/exportar.py`](../tests/engine/gltf/blender/exportar.py)
 arma una escena y la exporta como aquí se explica, y `make test` lee el resultado.
 
 *(This guide is also [in English](blender.en.md).)*

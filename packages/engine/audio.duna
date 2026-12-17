@@ -1,0 +1,131 @@
+// Duna game engine: sound for games.  Usage: use "github.com/xace-subnormal/duna-engine/audio"
+//
+// The runtime mixes what the program writes (see BIBLIA.md, "El mezclador"):
+// Sounds has the clips, Mixer the voices that play them and the streams, and
+// Playing says how each one goes. This module builds those values:
+//
+//     audio.voice(id, sound)              a Voice with volume 1, centered, normal pitch
+//     audio.looping(v)  audio.volume(v, x)  audio.panned(v, x)  audio.pitched(v, x)
+//     audio.ended(Playing, id)            the voice id finished (or is not in the mixer)
+//     audio.mono(clip)                    the average of the channels
+//     audio.tone(hz, seconds, volume)     a sine wave (for tests and beeps)
+//
+// Effects that sound once (a hit, a step), without keeping ids by hand:
+//
+//     data Fx: audio.Effects = audio.effects()
+//     Fx = audio.play(audio.tidy(Fx, Playing), 0, 1.0)   // Sounds[0], at volume 1
+//     Mixer = Mix(Fx.voices, [])
+//
+// 3D sound: a Listener (usually the camera) hears a Source at some place. The
+// volume falls with distance (from `near` on, as 1/d, and silent past `far`),
+// pan says how much it is to the right, and the pitch changes when they move
+// closer or apart (Doppler):
+//
+//     let l = audio.listener_of(cam, vel)
+//     Mixer = Mix(sources |> map(s => audio.hear(l, s)), [])
+
+use three
+use "geom.duna"
+
+// ------------------------------------------------------------------ voices
+
+fn voice(id: int, sound: int) Voice = Voice(id, sound, 1.0, 0.0, 1.0, false)
+fn looping(v: Voice) Voice = v with { loop: true }
+fn volume(v: Voice, x: float) Voice = v with { volume: x }
+fn panned(v: Voice, x: float) Voice = v with { pan: x }
+fn pitched(v: Voice, x: float) Voice = v with { pitch: x }
+
+// The voice or stream id finished, or the mixer does not have it.
+fn ended(playing: []Playback, id: int) bool = len(playing |> filter(p => p.id == id and not p.ended)) == 0
+
+// Seconds since the voice id started (0 if the mixer does not have it).
+fn time_of(playing: []Playback, id: int) float = fold(playing, 0.0, (t, p) => if p.id == id { p.time } else { t })
+
+// Effects: the voices that sound once and have not ended. Their ids start at
+// 1000000, so the program can use smaller ones for its own voices and music.
+type Effects { voices: []Voice, next: int }
+
+fn effects() Effects = Effects([], 1000000)
+
+// The same effects and one more: sound (its position in Sounds) at that volume.
+fn play(fx: Effects, sound: int, vol: float) Effects = Effects(fx.voices + [voice(fx.next, sound) with { volume: vol }], fx.next + 1)
+
+// Without the voices that ended (one that has not started yet is not in Playing).
+fn tidy(fx: Effects, playing: []Playback) Effects =
+    fx with { voices: fx.voices |> filter(v => len(playing |> filter(p => p.id == v.id and p.ended)) == 0) }
+
+fn mono(c: AudioClip) AudioClip =
+    if c.channels <= 1 { c } else {
+        let k = c.channels
+        AudioClip(range(len(c.samples) / k) |> map(i => f32(sum(range(k) |> map(j => float(c.samples[i * k + j]))) / float(k))), 1,
+            c.rate)
+    }
+
+fn tone(hz: float, seconds: float, volume: float) AudioClip =
+    AudioClip(range(int(44100.0 * seconds)) |> map(i => f32(volume * sin(2.0 * PI * hz * float(i) / 44100.0))), 1, 44100)
+
+// ------------------------------------------------------------------ 3D
+
+type Listener { pos: three.V3, rot: geom.Quat, vel: three.V3 }
+
+type Source {
+    id: int,
+    sound: int,
+    pos: three.V3,
+    vel: three.V3,
+    volume: float,
+    pitch: float,
+    near: float,   // up to this distance it sounds at full volume
+    far: float,    // from this distance on it is silent
+    loop: bool,
+}
+
+// The speed of sound in m/s (for Doppler).
+const speed_of_sound = 343.0
+
+fn listener(pos: three.V3, rot: geom.Quat) Listener = Listener(pos, rot, geom.zero)
+fn listener_of(c: three.Camera, vel: three.V3) Listener = Listener(c.pos, geom.camera_rotation(c), vel)
+
+fn source(id: int, sound: int, pos: three.V3) Source = Source(id, sound, pos, geom.zero, 1.0, 1.0, 1.0, 50.0, false)
+
+// How much it fades with distance: 1 up to near, near/d after, and down to 0 at far.
+fn falloff(d: float, near: float, far: float) float =
+    if d <= near { 1.0 } else if d >= far { 0.0 } else {
+        let k = near / d
+        // the last tenth of the way fades to zero, so that there is no jump at far
+        let edge = (far - d) / (far * 0.1)
+        k * min(1.0, edge)
+    }
+
+// From -1 (all to the left) to 1 (all to the right).
+fn pan_of(l: Listener, pos: three.V3) float = {
+    let local = geom.rotate(geom.inverse_rotation(l.rot), three.sub(pos, l.pos))
+    let d = three.length(local)
+    if d < 0.000001 { 0.0 } else { local.x / d }
+}
+
+fn doppler(l: Listener, pos: three.V3, vel: three.V3) float = {
+    let u = geom.normalize_or_zero(three.sub(pos, l.pos))
+    let k = (speed_of_sound + three.dot(l.vel, u)) / max(1.0, speed_of_sound + three.dot(vel, u))
+    max(0.5, min(2.0, k))
+}
+
+fn hear(l: Listener, s: Source) Voice = {
+    let d = three.length(three.sub(s.pos, l.pos))
+    Voice(s.id, s.sound, s.volume * falloff(d, s.near, s.far), pan_of(l, s.pos), s.pitch * doppler(l, s.pos, s.vel), s.loop)
+}
+
+// ------------------------------------------------------------------ pads
+
+// The button (a, b, x, y, back, guide, start, left_stick, right_stick,
+// left_shoulder, right_shoulder, up, down, left, right) is down.
+fn pressed(p: Pad, button: string) bool = len(p.buttons |> filter(b => b == button)) > 0
+
+// A stick with a dead zone: below `dead` it is 0, and from there it grows to 1.
+fn stick(x: float, y: float, dead: float) (float, float) = {
+    let m = sqrt(x * x + y * y)
+    if m <= dead or m == 0.0 { (0.0, 0.0) } else {
+        let k = min(1.0, (m - dead) / (1.0 - dead)) / m
+        (x * k, y * k)
+    }
+}

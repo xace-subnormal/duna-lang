@@ -7,7 +7,7 @@
 // muestra se calcula sumando las notas que suenan en ese momento; las colas de las
 // notas del final siguen al principio, así la música da la vuelta sin un corte.
 
-use qoa
+use "github.com/xace-subnormal/duna-engine/qoa"
 
 const hz: int = 22050
 const negra: float = 60.0 / 90.0

@@ -1,0 +1,9 @@
+[package]
+name = "prueba_ventana"
+version = "v0.1.0"
+
+[deps]
+"github.com/xace-subnormal/duna-engine" = "v0.1.0"
+
+[replace]
+"github.com/xace-subnormal/duna-engine" = "../../packages/engine"

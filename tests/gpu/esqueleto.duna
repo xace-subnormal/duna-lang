@@ -1,4 +1,4 @@
-// Prueba de gltf con esqueleto en la GPU: el brazo de tests/lib/gltf/brazo.glb con
+// Prueba de gltf con esqueleto en la GPU: el brazo de tests/engine/gltf/brazo.glb con
 // el codo doblado 90° (las matrices de las articulaciones van en un bloque de
 // uniformes), visto de frente (desde +z: en la pantalla, +x queda a la izquierda)
 // con una cámara ortográfica: la parte de abajo sigue vertical, la de arriba se
@@ -7,8 +7,8 @@
 // píxel: 0.325 0.5 255 255 255
 // píxel: 0.5 0.233 10 20 30
 // píxel: 0.8 0.5 10 20 30
-use gltf
-use geom
+use "github.com/xace-subnormal/duna-engine/gltf"
+use "github.com/xace-subnormal/duna-engine/geom"
 use three
 
 arena Escena {
@@ -20,7 +20,7 @@ process cargar
     update Brazo
     write Gpu
 = {
-    let m = gltf.decode(read_bytes("tests/lib/gltf/brazo.glb") else [], []) else Brazo
+    let m = gltf.decode(read_bytes("tests/engine/gltf/brazo.glb") else [], []) else Brazo
     Brazo = m
     Gpu = GpuResources(m.meshes, gltf.gpu_textures(m, []), [gltf.shader(), gltf.skinned_shader()])
 }

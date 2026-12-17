@@ -1,0 +1,125 @@
+// packages/engine/gltf.duna: leer los modelos de tests/engine/gltf (los arma generar.py). caja.glb trae
+// todo en un archivo; escena.gltf, un buffer externo (con un espacio en el nombre)
+// y otro en un src URI, una tira de triángulos sin normales, una matriz y un
+// accesor disperso. brazo.glb, una malla con esqueleto que dobla el codo.
+use "github.com/xace-subnormal/duna-engine/gltf"
+use "github.com/xace-subnormal/duna-engine/collide"
+use "github.com/xace-subnormal/duna-engine/geom"
+use three
+use path
+
+fn r(x: float) string = fixed(x, 3)
+fn v(a: three.V3) string = "({r(a.x)}, {r(a.y)}, {r(a.z)})"
+fn q(a: geom.Quat) string = "({r(a.x)}, {r(a.y)}, {r(a.z)}, {r(a.w)})"
+fn fs(xs: []f32) string = join(xs |> map(x => r(float(x))), " ")
+
+process probar
+    on start
+= {
+    let caja = try gltf.decode(try read_bytes("tests/engine/gltf/caja.glb"), [])
+    print("glb", len(caja.meshes), len(caja.nodes), caja.roots, len(caja.animations), gltf.files(try read_bytes("tests/engine/gltf/caja.glb")))
+    let m = caja.meshes[0]
+    print("atributos", m.attributes, "índices", m.indices)
+    print("vértice 0", fs(m.vertices[:12]))
+    print("vértice 3", fs(m.vertices[36:48]))
+    let mat = gltf.material_of(caja, 0)
+    print("material", mat.name, mat.color, mat.texture, mat.alpha, r(mat.cutoff), mat.double_sided, v(mat.emissive))
+    print("textura", caja.textures, caja.images[0].mime, len(caja.images[0].bytes))
+    print("nodos", caja.nodes |> map(n => (n.name, n.parent, n.children, n.parts)))
+    print("raíz", v(caja.nodes[0].local.pos), q(caja.nodes[0].local.rot))
+    print("caja", v(caja.parts[0].box.lo), v(caja.parts[0].box.hi))
+    let gira = gltf.animation_named(caja, "girar")
+    print("animación", caja.animations |> map(a => (a.name, a.duration, len(a.channels))), gira)
+    let p0 = gltf.pose(caja, gira, 0.25)
+    print("t=0.25", q(p0[1].rot), v(p0[0].pos))
+    let p1 = gltf.pose(caja, gira, 0.75)
+    print("t=0.75", q(p1[1].rot), v(p1[0].pos))
+    let p2 = gltf.pose(caja, gira, 5.0)
+    print("t=5", q(p2[1].rot), v(p2[0].pos))
+    let suave = gltf.pose(caja, gltf.animation_named(caja, "suave"), 1.0)
+    print("cúbica", v(suave[1].pos), v(gltf.pose(caja, 1, 0.5)[1].pos))
+    let w = gltf.world(caja, gltf.rest_pose(caja), geom.identity)
+    // el hijo está 1 más arriba, dentro de una raíz con escala 2 en (-1, 2, 3)
+    print("mundo", v(geom.translation_of(w[1])), v(geom.transform_point(w[1], three.v3(1.0, 0.0, 0.0))))
+    let b = gltf.bounds(caja, w)
+    print("límites", v(b.lo), v(b.hi))
+    let ds = gltf.draws(caja, w, gltf.Slots(5, 2, 1, 2), geom.identity, three.v3(0.0, 1.0, 0.0))
+    print("trazos", len(ds), ds[0].mesh, ds[0].textures, ds[0].shader, len(ds[0].values), ds[0].blend, ds[0].one_sided)
+    print("texturas gpu", len(gltf.gpu_textures(caja, [])))
+
+    let ruta = "tests/engine/gltf/escena.gltf"
+    let src = try read_bytes(ruta)
+    print("archivos", gltf.files(src))
+    print("sin archivo:", match gltf.decode(src, []) { ok(_) => "?", error(e) => e })
+    let extra = gltf.files(src) |> map(f => (f, read_bytes(path.join(path.dir(ruta), f)) else []))
+    let esc = try gltf.decode(src, extra)
+    let e = esc.meshes[0]
+    print("tira", len(e.vertices) / gltf.vertex_size, e.indices)
+    print("normal plana", fs(e.vertices[3:6]), "disperso", v(esc.parts[0].box.hi))
+    print("matriz", v(esc.nodes[0].local.pos), esc.roots, esc.nodes[1].parts)
+    print("float32", gltf.float32_of_bits(0x3f800000), gltf.float32_of_bits(0xc0490fdb), gltf.float32_of_bits(1), gltf.float32_of_bits(0))
+    print("malo:", match gltf.decode(bytes(`{"asset": {"version": "1.0"}}`), []) { ok(_) => "?", error(e) => e })
+    print("malo:", match gltf.decode(bytes("glTF\x02\x00\x00\x00"), []) { ok(_) => "?", error(e) => e })
+    // brazo.glb: una malla con esqueleto
+    let brazo = try gltf.decode(try read_bytes("tests/engine/gltf/brazo.glb"), [])
+    let k = brazo.skins[0]
+    print("esqueleto", k.name, k.joints, k.skeleton, brazo.nodes |> map(n => (n.name, n.skin)), brazo.parts[0].skinned)
+    print("bind inversa del codo", v(geom.translation_of(k.inverse_binds[1])))
+    let bm = brazo.meshes[0]
+    print("atributos", bm.attributes, len(bm.vertices) / gltf.skinned_vertex_size, "vértice 2", fs(bm.vertices[40:60]))
+    let quieto = gltf.world(brazo, gltf.rest_pose(brazo), geom.identity)
+    print("quieto", gltf.skinned_points(brazo, 2, 0, quieto) |> map(p => v(p)))
+    let doblado = gltf.world(brazo, gltf.pose(brazo, 0, 1.0), geom.translation(three.V3(0.0, 0.0, 10.0)))
+    print("doblado", gltf.skinned_points(brazo, 2, 0, doblado) |> map(p => v(p)))
+    let js = gltf.joint_matrices(brazo, 2, doblado)
+    print("matrices", len(js), v(geom.transform_point(js[1], three.V3(0.5, 2.0, 0.0))))
+    let ds = gltf.draws(brazo, doblado, gltf.Slots(0, 0, 3, 4), geom.identity, three.v3(0.0, 1.0, 0.0))
+    print("trazo", ds[0].shader, len(ds[0].values), gltf.skinned_shader().uniforms, len(gltf.skinned_shader().vertex) > 0)
+    // un esqueleto de 257 articulaciones no entra en el bloque del sombreador
+    let nodos = join(range(257) |> map(i => "{{}}"), ", ")
+    let articulaciones = join(range(257) |> map(i => str(i)), ", ")
+    let enorme = `{"asset": {"version": "2.0"}, "nodes": [` + nodos + `], "skins": [{"joints": [` + articulaciones + `]}]}`
+    print("malo:", match gltf.decode(bytes(enorme), []) { ok(_) => "?", error(e) => e })
+    // Exportados con Blender (tests/engine/gltf/blender/exportar.py): needs pide el .bin y
+    // la textura con su ruta junto al modelo, y open los lee.
+    let nombres = ["tests/engine/gltf/blender/columna.glb", "tests/engine/gltf/blender/columna_separado.gltf", "tests/engine/gltf/blender/caja_jpeg.glb",
+        "tests/engine/gltf/errores/foto.gltf", "tests/engine/gltf/errores/webp.gltf", "tests/engine/gltf/errores/sin_textura.gltf"]
+    let abiertos = nombres |> map(n => {
+        let src = read_bytes(n) else []
+        let pide = gltf.needs(n, src)
+        let otros = pide |> map(f => (f, read_bytes(f) else []))
+        let r = match gltf.open(n, src, otros) {
+            ok(m) => {
+                let b = gltf.bounds(m, gltf.world(m, gltf.rest_pose(m), geom.identity))
+                "bien: alto {fixed(b.hi.y - b.lo.y, 2)}, animaciones {m.animations |> map(a => a.name)}, articulaciones {m.skins |> map(k => len(k.joints))}, imágenes {len(try gltf.images_of(m))}"
+            }
+            error(e) => e
+        }
+        "{pide} {r}"
+    })
+    print(join(abiertos, "\n"))
+    print("vacío:", match gltf.open("x.glb", [], []) { ok(_) => "?", error(e) => e })
+    let col = try gltf.open("columna.glb", try read_bytes("tests/engine/gltf/blender/columna.glb"), [])
+    let res = try gltf.resources([brazo, col, brazo])
+    print("recursos", len(res.gpu.meshes), len(res.gpu.textures), len(res.gpu.shaders), res.slots)
+    // Para un juego: ubicar, animar (repitiendo o una vez), un hueso y los modelos de Resources.
+    print("place", v(geom.transform_point(gltf.place(three.V3(1.0, 0.0, 0.0), PI / 2.0, 2.0), three.V3(0.0, 0.0, 1.0))))
+    print("lean", v(geom.transform_point(gltf.lean(three.V3(0.0, 0.0, 0.0), 0.0, PI / 2.0, 1.0), three.V3(0.0, 1.0, 0.0))))
+    let d = gltf.duration_of(col, "doblar")
+    let arriba = gltf.node_named(col, "arriba")
+    let giro = gltf.animate(col, "doblar", 0.3)[arriba].rot
+    let otra_vuelta = gltf.animate(col, "doblar", 0.3 + d)[arriba].rot
+    let al_final = gltf.animate_once(col, "doblar", d)[arriba].rot
+    print("duración", fixed(d, 2), gltf.duration_of(col, "no-está"), "repite", geom.quat_dot(giro, otra_vuelta) > 0.9999, "una vez", gltf.animate_once(col, "doblar", 9.0)[arriba].rot == al_final)
+    print("sin esa animación", gltf.animate(col, "no-está", 1.0) == gltf.rest_pose(col))
+    let lugar = geom.translation(three.V3(0.0, 0.0, 5.0))
+    let en_hueso = gltf.on_node(col, gltf.rest_pose(col), lugar, "arriba", geom.translation(three.V3(0.0, 1.0, 0.0)))
+    print("on_node", v(geom.translation_of(en_hueso)), v(geom.translation_of(gltf.on_node(col, gltf.rest_pose(col), lugar, "no-está", geom.identity))))
+    print("model_of", len(gltf.model_of(res, 1).nodes), len(gltf.model_of(res, 7).nodes), len(gltf.draw_model(gltf.no_resources, 0, lugar, geom.identity)))
+    print("dibujar", len(gltf.draw_model(res, 1, lugar, geom.identity)), len(gltf.draw_model_posed(res, 1, gltf.animate(col, "doblar", 0.5), lugar, geom.identity)))
+    let piso = gltf.collision_mesh(col, gltf.place(three.V3(0.0, 0.0, 0.0), 0.0, 2.0))
+    let h = collide.raycast_mesh(collide.ray(three.V3(0.0, 10.0, 0.0), three.V3(0.0, -10.0, 0.0)), piso)
+    print("colisión", len(piso.tris) > 0, h.hit, fixed(h.point.y, 2))
+}
+
+init { start probar }

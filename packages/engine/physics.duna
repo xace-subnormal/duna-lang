@@ -1,0 +1,372 @@
+// Duna game engine: rigid body physics.  Usage: use "github.com/xace-subnormal/duna-engine/physics" (with three, geom, collide)
+//
+// A World has bodies (spheres, boxes and capsules from collide) and a level (a
+// triangle mesh that does not move). physics.step(world, dt) gives the world dt
+// seconds later: gravity, collisions, friction and bounces.
+//
+//     data Mundo: physics.World = physics.world(three.V3(0.0, -9.8, 0.0))
+//     process simular
+//         on changed(Frame)
+//         read Frame
+//         update Mundo
+//     = { Mundo = physics.step(Mundo, Frame.dt) }
+//
+// Bodies are kept by their position in World.bodies (add_body says which one it
+// got). A body with mass 0 does not move (a wall); a kinematic one moves with the
+// velocity the game gives it and pushes the others without being pushed (a lift).
+// A sensor does not push: it only reports what touches it (World.touches).
+//
+// For a player there is move_character: a capsule that walks, climbs slopes and
+// steps, and slides along walls, without spinning or bouncing like a rigid body.
+//
+// How it works: each step is split into substeps of at most 1/120 s. In each one,
+// velocities get gravity, the contacts are found (sweep and prune, then
+// collide.contacts) and solved with sequential impulses (as Box2D does): several
+// passes over the contacts, each one correcting the velocities of the two bodies
+// so that they do not go into each other, with friction limited by the normal
+// impulse. The velocities live in the accumulator of a fold that is changed in
+// place.
+
+use three
+use "geom.duna"
+use "collide.duna"
+
+// ------------------------------------------------------------------ bodies and world
+
+type Body {
+    solid: collide.Solid
+    vel: three.V3
+    spin: three.V3          // angular velocity: axis × radians per second
+    mass: float             // 0: does not move
+    bounce: float           // 0: does not bounce, 1: bounces with all its speed
+    friction: float         // 0: ice, 1: rubber
+    kinematic: bool         // moves with vel, but nothing pushes it
+    sensor: bool            // reports touches but does not push
+    group: int              // bodies of the same group (other than 0) do not touch
+    asleep: bool            // still for a while: it does not move until something touches it
+    still: float            // seconds it has been almost still
+}
+
+// A touch in the last step: b = -1 is the level. The normal points from a to b.
+type Touch { a: int, b: int, point: three.V3, normal: three.V3, depth: float }
+
+type World {
+    bodies: []Body
+    level: collide.TriMesh
+    gravity: three.V3
+    touches: []Touch
+    iterations: int         // passes of the solver (more: more stable stacks, slower)
+}
+
+fn world(gravity: three.V3) World = World([], collide.mesh_of_triangles([]), gravity, [], 10)
+
+fn with_level(w: World, level: collide.TriMesh) World = w with { level: level }
+
+fn dynamic(s: collide.Solid, mass: float) Body = Body(s, geom.zero, geom.zero, mass, 0.1, 0.5, false, false, 0, false, 0.0)
+fn static_body(s: collide.Solid) Body = Body(s, geom.zero, geom.zero, 0.0, 0.1, 0.5, false, false, 0, false, 0.0)
+fn kinematic(s: collide.Solid) Body = static_body(s) with { kinematic: true }
+fn sensor(s: collide.Solid) Body = static_body(s) with { sensor: true }
+
+// The world with b added; it is the last one: len(w.bodies) - 1.
+fn add_body(w: World, b: Body) World = w with { bodies: w.bodies + [b] }
+
+fn set_body(w: World, i: int, b: Body) World = w with { bodies: w.bodies with [i: b] }
+
+fn moves(b: Body) bool = b.mass > 0.0 and not b.kinematic and not b.sensor
+
+// A push (impulse, in kg·m/s) on the body i at the point p of the world: changes
+// its velocity and spin. Wakes it up.
+fn push(w: World, i: int, impulse: three.V3, p: three.V3) World = {
+    let b = w.bodies[i]
+    if not moves(b) { w } else {
+        let r = p - b.solid.pos
+        let dw = inv_inertia(b, three.cross(r, impulse))
+        set_body(w, i, b with { vel: b.vel + impulse * (1.0 / b.mass), spin: b.spin + dw, asleep: false, still: 0.0 })
+    }
+}
+
+// The touches of the body i in the last step (with b, the other one).
+fn touches_of(w: World, i: int) []Touch =
+    (w.touches |> filter(t => t.a == i)) + (w.touches |> filter(t => t.b == i) |> map(t => Touch(t.b, t.a, t.point, -t.normal, t.depth)))
+
+// ------------------------------------------------------------------ mass
+
+// The inverse of the inertia in the body's own space (per axis).
+private fn local_inv_inertia(b: Body) three.V3 = {
+    let m = b.mass
+    if not moves(b) { geom.zero } else {
+        let i = match b.solid.shape {
+            collide.Sphere(r) => {
+                let k = 0.4 * m * r * r
+                three.V3(k, k, k)
+            }
+            collide.Cube(h) => three.V3(m / 3.0 * (h.y * h.y + h.z * h.z), m / 3.0 * (h.x * h.x + h.z * h.z), m / 3.0 * (h.x * h.x + h.y * h.y))
+            collide.Capsule(r, hh) => {
+                let hgt = 2.0 * (hh + r)
+                let side = m * (3.0 * r * r + hgt * hgt) / 12.0
+                three.V3(side, 0.5 * m * r * r, side)
+            }
+        }
+        three.V3(1.0 / max(i.x, 0.000001), 1.0 / max(i.y, 0.000001), 1.0 / max(i.z, 0.000001))
+    }
+}
+
+// I⁻¹ v in the world: to the body's space, scaled, and back.
+private fn inv_inertia(b: Body, v: three.V3) three.V3 =
+    geom.rotate(b.solid.rot, geom.scale3(local_inv_inertia(b), geom.rotate(geom.inverse_rotation(b.solid.rot), v)))
+
+private fn inv_mass(b: Body) float = if moves(b) { 1.0 / b.mass } else { 0.0 }
+
+// ------------------------------------------------------------------ the step
+
+const substep: float = 0.008333333333333333
+
+fn step(w: World, dt: float) World = {
+    let n = min(max(int(ceil(dt / substep - 0.001)), 1), 8)
+    let h = dt / float(n)
+    fold(range(n), w with { touches: [] }, (acc, k) => sub(acc, h))
+}
+
+// What the solver needs of a body: velocity, spin, inverse mass, rotation and
+// inverse inertia (local).
+private type Mass { inv_m: float, rot: geom.Quat, inv_i: three.V3 }
+
+// A contact between bodies a and b (b = level: the index after the last body).
+private type Row {
+    a: int
+    b: int
+    ra: three.V3
+    rb: three.V3
+    n: three.V3
+    t1: three.V3
+    t2: three.V3
+    kn: float               // 1 / effective mass along n, t1 and t2
+    k1: float
+    k2: float
+    bias: float             // the normal velocity it must reach (pushing out, bouncing)
+    friction: float
+}
+
+// The accumulator: first the velocity (lin) and spin (ang) of each body, then the
+// impulses accumulated by each row (lin = normal, t1, t2).
+private type Slot { lin: three.V3, ang: three.V3 }
+
+private fn sub(w: World, h: float) World = {
+    let nb = len(w.bodies)
+    // 1. gravity and damping (sleeping bodies stay as they are)
+    let bs = w.bodies |> map(b => if moves(b) and not b.asleep { b with { vel: (b.vel + w.gravity * h) * (1.0 / (1.0 + 0.05 * h)), spin: b.spin * (1.0 / (1.0 + 0.1 * h)) } } else { b })
+    // 2. contacts
+    let found = find_contacts(w, bs)
+    let woken = wake(bs, found)
+    let masses = woken |> map(b => Mass(inv_mass(b), b.solid.rot, local_inv_inertia(b)))
+    let solid_found = found |> filter(f => not is_sensor(woken, f.a) and not is_sensor(woken, f.b))
+    let rows = solid_found |> map(f => make_row(woken, masses, nb, f, h))
+    // 3. sequential impulses
+    let none_v: []Slot = woken |> map(b => Slot(b.vel, b.spin))
+    let initial = none_v + [Slot(geom.zero, geom.zero)] + (rows |> map(r => Slot(geom.zero, geom.zero)))
+    let nr = len(rows)
+    let solved = if nr == 0 { initial } else {
+        fold(range(nr * w.iterations), initial, (s, k) => {
+            let c = k % nr
+            let r = rows[c]
+            let out = solve(r, masses, nb, s[r.a], s[r.b], s[nb + 1 + c])
+            s with [r.a: out.0, r.b: out.1, nb + 1 + c: out.2]
+        })
+    }
+    // 4. move
+    let moved = range(nb) |> map(i => integrate(woken[i], solved[i], h))
+    let rested = moved |> map(b => rest(b, h))
+    let touches = found |> map(f => Touch(f.a, if f.b >= nb { -1 } else { f.b }, f.c.point, f.c.normal, f.c.depth))
+    w with { bodies: rested, touches: unique_touches(w.touches + touches) }
+}
+
+private fn is_sensor(bs: []Body, i: int) bool = i < len(bs) and bs[i].sensor
+
+// One touch per pair in the result of a step (the deepest).
+private fn unique_touches(ts: []Touch) []Touch = {
+    let g = group_by(ts, t => (t.a, t.b))
+    values(g) |> map(xs => max_by(xs, t => t.depth))
+}
+
+// A contact found: between a and b (b = len(bodies) for the level).
+private type Found { a: int, b: int, c: collide.Contact }
+
+// Two fixed or sleeping bodies do not need to be tested; a sensor wants to know
+// about anything that moves; the same group (other than 0) never touches.
+private fn can_touch(x: Body, y: Body) bool = {
+    let same_group = x.group != 0 and x.group == y.group
+    let awake = (moves(x) and not x.asleep) or (moves(y) and not y.asleep)
+    let pushed = (x.kinematic and moves(y)) or (y.kinematic and moves(x))
+    let sensed = (x.sensor and (moves(y) or y.kinematic)) or (y.sensor and (moves(x) or x.kinematic))
+    not same_group and (awake or pushed or sensed)
+}
+
+private fn find_contacts(w: World, bs: []Body) []Found = {
+    let nb = len(bs)
+    let boxes = bs |> map(b => geom.box_grow(collide.bounds(b.solid), 0.01))
+    let ps = collide.pairs(boxes) |> filter(p => can_touch(bs[p.0], bs[p.1]))
+    let between = fold(ps, [], (acc, p) => acc + (collide.contacts(bs[p.0].solid, bs[p.1].solid) |> map(c => Found(p.0, p.1, c))))
+    let level = if len(w.level.tris) == 0 { [] } else {
+        fold(range(nb) |> filter(i => (moves(bs[i]) and not bs[i].asleep) or bs[i].sensor), [], (acc, i) => acc + (collide.mesh_contacts(w.level, bs[i].solid) |> map(c => Found(i, nb, collide.flip(c)))))
+    }
+    between + level
+}
+
+// A sleeping body that something awake touches wakes up.
+private fn wake(bs: []Body, fs: []Found) []Body = {
+    let nb = len(bs)
+    range(nb) |> map(i => {
+        let b = bs[i]
+        if not b.asleep { b } else {
+            let touched = (fs |> filter(f => (f.a == i and f.b < nb and active(bs[f.b])) or (f.b == i and active(bs[f.a]))) |> count) > 0
+            if touched { b with { asleep: false, still: 0.0 } } else { b }
+        }
+    })
+}
+
+private fn active(b: Body) bool = (moves(b) and not b.asleep) or b.kinematic
+
+private fn ang_term(m: Mass, r: three.V3, n: three.V3) float = {
+    let rn = three.cross(r, n)
+    three.dot(rn, geom.rotate(m.rot, geom.scale3(m.inv_i, geom.rotate(geom.inverse_rotation(m.rot), rn))))
+}
+
+private fn eff(ma: Mass, mb: Mass, ra: three.V3, rb: three.V3, n: three.V3) float = {
+    let k = ma.inv_m + mb.inv_m + ang_term(ma, ra, n) + ang_term(mb, rb, n)
+    if k > 0.0 { 1.0 / k } else { 0.0 }
+}
+
+private const level_mass: Mass = Mass(0.0, geom.no_rotation, geom.zero)
+
+private fn mass_at(ms: []Mass, i: int) Mass = if i < len(ms) { ms[i] } else { level_mass }
+
+private fn make_row(bs: []Body, ms: []Mass, nb: int, f: Found, h: float) Row = {
+    let a = bs[f.a]
+    let pa = a.solid.pos
+    let pb = if f.b < nb { bs[f.b].solid.pos } else { f.c.point }
+    let ra = f.c.point - pa
+    let rb = f.c.point - pb
+    let n = f.c.normal
+    let t1 = geom.perpendicular(n)
+    let t2 = three.cross(n, t1)
+    let ma = mass_at(ms, f.a)
+    let mb = mass_at(ms, f.b)
+    let vb = if f.b < nb { bs[f.b].vel + three.cross(bs[f.b].spin, rb) } else { geom.zero }
+    let vn = three.dot(vb - (a.vel + three.cross(a.spin, ra)), n)
+    let other_bounce = if f.b < nb { bs[f.b].bounce } else { 0.0 }
+    let other_friction = if f.b < nb { bs[f.b].friction } else { 0.6 }
+    let bounce = max(a.bounce, other_bounce)
+    // pushes out what went in (beyond a small margin, so resting contacts stay calm)
+    let push_out = 0.2 / h * max(f.c.depth - 0.005, 0.0)
+    let bounce_v = if vn < -1.0 { -bounce * vn } else { 0.0 }
+    Row(f.a, f.b, ra, rb, n, t1, t2, eff(ma, mb, ra, rb, n), eff(ma, mb, ra, rb, t1), eff(ma, mb, ra, rb, t2), max(push_out, bounce_v), sqrt(a.friction * other_friction))
+}
+
+// One row: the normal impulse (never pulling) and then friction (at most friction
+// × the normal impulse). Gives the new slots of a, b and the row.
+private fn solve(r: Row, ms: []Mass, nb: int, sa: Slot, sb: Slot, acc: Slot) (Slot, Slot, Slot) = {
+    let ma = mass_at(ms, r.a)
+    let mb = mass_at(ms, r.b)
+    let dv = sb.lin + three.cross(sb.ang, r.rb) - sa.lin - three.cross(sa.ang, r.ra)
+    let jn0 = acc.lin.x
+    let jn = max(jn0 + r.kn * (r.bias - three.dot(dv, r.n)), 0.0)
+    let p1 = apply(ma, mb, r, sa, sb, r.n * (jn - jn0))
+    let dv2 = p1.1.lin + three.cross(p1.1.ang, r.rb) - p1.0.lin - three.cross(p1.0.ang, r.ra)
+    let lim = r.friction * jn
+    let j1 = min(max(acc.lin.y - r.k1 * three.dot(dv2, r.t1), -lim), lim)
+    let j2 = min(max(acc.lin.z - r.k2 * three.dot(dv2, r.t2), -lim), lim)
+    let p2 = apply(ma, mb, r, p1.0, p1.1, r.t1 * (j1 - acc.lin.y) + r.t2 * (j2 - acc.lin.z))
+    (p2.0, p2.1, Slot(three.V3(jn, j1, j2), geom.zero))
+}
+
+private fn apply(ma: Mass, mb: Mass, r: Row, sa: Slot, sb: Slot, p: three.V3) (Slot, Slot) = (
+    Slot(sa.lin - p * ma.inv_m, sa.ang - geom.rotate(ma.rot, geom.scale3(ma.inv_i, geom.rotate(geom.inverse_rotation(ma.rot), three.cross(r.ra, p))))),
+    Slot(sb.lin + p * mb.inv_m, sb.ang + geom.rotate(mb.rot, geom.scale3(mb.inv_i, geom.rotate(geom.inverse_rotation(mb.rot), three.cross(r.rb, p))))),
+)
+
+private fn integrate(b: Body, s: Slot, h: float) Body =
+    if b.kinematic { b with { solid: b.solid with { pos: b.solid.pos + b.vel * h, rot: turn(b.solid.rot, b.spin, h) } } } else if not moves(b) or b.asleep { b } else {
+        b with { vel: s.lin, spin: s.ang, solid: b.solid with { pos: b.solid.pos + s.lin * h, rot: turn(b.solid.rot, s.ang, h) } }
+    }
+
+// The rotation after spinning with w for h seconds.
+private fn turn(q: geom.Quat, w: three.V3, h: float) geom.Quat = {
+    let a = three.length(w) * h
+    if a < 0.0000001 { q } else { geom.quat_normalize(geom.quat_mul(geom.axis_angle(w, a), q)) }
+}
+
+// A body that has been almost still for half a second falls asleep: it stops
+// costing (it is not tested against other sleeping or fixed bodies).
+private fn rest(b: Body, h: float) Body =
+    if not moves(b) or b.asleep { b } else if geom.len2(b.vel) < 0.0025 and geom.len2(b.spin) < 0.01 {
+        let s = b.still + h
+        if s > 0.5 { b with { still: s, asleep: true, vel: geom.zero, spin: geom.zero } } else { b with { still: s } }
+    } else { b with { still: 0.0 } }
+
+// ------------------------------------------------------------------ rays
+
+// What a ray hits first in the world: body is its position, or -1 for the level.
+type WorldHit { hit: bool, body: int, t: float, point: three.V3, normal: three.V3 }
+
+// Sensors are not seen.
+fn raycast(w: World, r: collide.Ray) WorldHit = {
+    let lv = collide.raycast_mesh(r, w.level)
+    let first = if lv.hit { WorldHit(true, -1, lv.t, lv.point, lv.normal) } else { WorldHit(false, -1, 0.0, geom.zero, geom.zero) }
+    fold(range(len(w.bodies)), first, (best, i) => {
+        if w.bodies[i].sensor { best } else {
+            let h = collide.raycast(r, w.bodies[i].solid)
+            if h.hit and (not best.hit or h.t < best.t) { WorldHit(true, i, h.t, h.point, h.normal) } else { best }
+        }
+    })
+}
+
+// ------------------------------------------------------------------ a character
+
+// A character is a capsule that the game moves: it does not spin and does not
+// bounce. move_character tries to move it vel * dt and stops it against the level
+// and the bodies that do not move by themselves; it climbs slopes up to max_slope
+// radians and low steps (up to about half the radius).
+type Character { pos: three.V3, vel: three.V3, on_ground: bool, ground: three.V3 }
+
+fn character(pos: three.V3) Character = Character(pos, geom.zero, false, geom.up)
+
+// c.vel is the velocity the game wants (walking, jumping, falling: it adds the
+// gravity itself). r and height are the size of the capsule.
+fn move_character(w: World, c: Character, r: float, height: float, dt: float, max_slope: float) Character = {
+    let v = c.vel + (if c.on_ground and c.vel.y <= 0.0 { geom.zero } else { w.gravity * dt })
+    let dist = three.length(v * dt)
+    let n = min(max(int(ceil(dist / (r * 0.4))), 1), 16)
+    let h = dt / float(n)
+    let min_y = cos(max_slope)
+    let moved = fold(range(n), Character(c.pos, v, false, geom.up), (acc, k) => {
+        let p = acc.pos + acc.vel * h
+        resolve(w, Character(p, acc.vel, acc.on_ground, acc.ground), r, height, min_y, 0)
+    })
+    // stick to the ground when walking down a slope or a step
+    if c.on_ground and not moved.on_ground and moved.vel.y <= 0.0 { snap_down(w, moved, r, height, min_y) } else { moved }
+}
+
+// Pushes the capsule out of what it touches, a few times.
+private fn resolve(w: World, c: Character, r: float, height: float, min_y: float, k: int) Character = {
+    let cap = collide.capsule(r, height, c.pos)
+    let cs = collide.mesh_contacts(w.level, cap) + fold(range(len(w.bodies)) |> filter(i => not w.bodies[i].sensor and not moves(w.bodies[i])), [], (acc, i) => acc + (collide.contacts(w.bodies[i].solid, cap)))
+    if len(cs) == 0 or k >= 4 { c } else {
+        let deepest = max_by(cs, x => x.depth)
+        let n = deepest.normal
+        let walkable = n.y >= min_y
+        // on walkable ground it is pushed straight up (so it does not slide down slopes)
+        let out = if walkable { three.V3(0.0, deepest.depth / max(n.y, 0.2), 0.0) } else { n * deepest.depth }
+        let into = three.dot(c.vel, n)
+        let vel = if into < 0.0 { if walkable { c.vel with { y: max(c.vel.y, 0.0) } } else { c.vel - n * into } } else { c.vel }
+        resolve(w, Character(c.pos + out, vel, c.on_ground or walkable, if walkable { n } else { c.ground }), r, height, min_y, k + 1)
+    }
+}
+
+// If there is ground just below (a step down, the slope), it goes there.
+private fn snap_down(w: World, c: Character, r: float, height: float, min_y: float) Character = {
+    let foot = c.pos - three.V3(0.0, height / 2.0 - r, 0.0)
+    let h = collide.raycast_mesh(collide.Ray(foot, three.V3(0.0, -1.0, 0.0), r + 0.3), w.level)
+    if h.hit and h.normal.y >= min_y {
+        Character(c.pos - three.V3(0.0, h.t - r, 0.0), c.vel with { y: 0.0 }, true, h.normal)
+    } else { c }
+}

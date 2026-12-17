@@ -1,0 +1,295 @@
+// Duna game engine: QOA audio ("Quite OK Audio").  Usage: use "github.com/xace-subnormal/duna-engine/qoa"
+//
+// QOA (qoaformat.org) compresses 16-bit audio to 3.2 bits per sample with a
+// quality close to the original, and it decodes fast: each frame of 5120 samples
+// is independent, so a song can be decoded a little at a time while it plays.
+//
+//     qoa.info(b) !qoa.Info            channels, rate, samples, where each frame is
+//     qoa.decode(b) !AudioClip          the whole file, ready for Sounds
+//     qoa.decode_frames(b, i, f, n)     n frames from frame f (i is qoa.info(b))
+//     qoa.encode(clip) []u8             to QOA (the same bytes as the reference qoaconv)
+//
+// Music that plays while it is decoded (a stream of the mixer):
+//
+//     qoa.music(id, b) !qoa.Music       Music.stream goes in Mixer.streams
+//     qoa.feed(m, Playing) qoa.Music    decodes the next piece when the queue runs low
+//
+// AudioClip has the samples as f32 from -1 to 1, interleaved (left, right, left...).
+
+type Info {
+    channels: int,
+    rate: int,
+    samples: int,  // per channel
+    frames: []int, // where each frame starts
+}
+
+type Music {
+    id: int,
+    src: []u8,
+    info: Info,
+    next: int,      // the next frame to decode
+    ahead: float,   // seconds to keep in the queue
+    looping: bool,
+    finished: bool, // everything was sent (and it does not loop)
+    stream: AudioStream,
+}
+
+const frame_len = 5120
+const slice_len = 20
+
+// ------------------------------------------------------------------ tables
+
+const scalefactors = [1, 7, 21, 45, 84, 138, 211, 304, 421, 562, 731, 928, 1157, 1419, 1715, 2048]
+const reciprocals = [65536, 9363, 3121, 1457, 781, 475, 311, 216, 156, 117, 90, 71, 57, 47, 39, 32]
+const quant = [7, 7, 7, 5, 5, 3, 3, 1, 0, 0, 2, 2, 4, 4, 6, 6, 6]
+const dq = [0.75, -0.75, 2.5, -2.5, 4.5, -4.5, 7.0, -7.0]
+// dequant[sf * 8 + q]: rounded to the nearest, ties away from zero
+const dequant = range(128) |> map(k => away(float(scalefactors[k / 8]) * dq[k % 8]))
+
+private fn away(x: float) int = if x < 0.0 { -int(floor(-x + 0.5)) } else { int(floor(x + 0.5)) }
+
+// ------------------------------------------------------------------ reading
+
+private fn be16(b: []u8, p: int) int = int(b[p]) * 256 + int(b[p + 1])
+private fn be32(b: []u8, p: int) int = be16(b, p) * 65536 + be16(b, p + 2)
+private fn be64(b: []u8, p: int) int = bor(shl(be32(b, p), 32), be32(b, p + 4))
+private fn signed16(x: int) int = if x >= 32768 { x - 65536 } else { x }
+
+fn info(b: []u8) !Info = {
+    let n = len(b)
+    if n < 16 or b[0] != u8(113) or b[1] != u8(111) or b[2] != u8(97) or b[3] != u8(102) { error("qoa: not a QOA file") } else {
+        let channels = int(b[8])
+        let rate = int(b[9]) * 65536 + be16(b, 10)
+        if channels == 0 or channels > 8 or rate == 0 { error("qoa: the first frame header is wrong") } else {
+            let fs = try walk(b, 8, channels, rate, [])
+            let last = fs[len(fs) - 1]
+            Info(channels, rate, (len(fs) - 1) * frame_len + be16(b, last + 4), fs)
+        }
+    }
+}
+
+// Checks every frame header and collects where each frame starts. All frames have
+// 5120 samples but the last.
+private fn walk(b: []u8, p: int, channels: int, rate: int, acc: []int) ![]int = {
+    let n = len(b)
+    if p + 8 > n { if len(acc) == 0 { error("qoa: there are no frames") } else { acc } } else {
+        let fsamples = be16(b, p + 4)
+        let fsize = be16(b, p + 6)
+        let slices = (fsamples + slice_len - 1) / slice_len
+        if int(b[p]) != channels or int(b[p + 1]) * 65536 + be16(b, p + 2) != rate {
+            error("qoa: frame {len(acc)} changes the channels or the rate")
+        } else if fsamples == 0 or fsamples > frame_len or fsize < 8 + 16 * channels + slices * channels * 8 {
+            error("qoa: frame {len(acc)} is damaged")
+        } else if p + fsize > n {
+            error("qoa: the file is cut (frame {len(acc)})")
+        } else if fsamples < frame_len and p + fsize + 8 <= n {
+            error("qoa: frame {len(acc)} is short but it is not the last")
+        } else {
+            walk(b, p + fsize, channels, rate, acc + [p])
+        }
+    }
+}
+
+fn decode(b: []u8) !AudioClip = {
+    let i = try info(b)
+    decode_frames(b, i, 0, len(i.frames))
+}
+
+fn decode_frames(b: []u8, i: Info, first: int, count: int) !AudioClip = {
+    let nf = len(i.frames)
+    if first < 0 or count < 0 or first + count > nf { error("qoa: frames {first} to {first + count} are not in the file (it has {nf})") } else {
+        let from = first * frame_len
+        let to = min(i.samples, (first + count) * frame_len)
+        let n = max(0, to - from)
+        let chans = range(i.channels) |> map(c => channel(b, i, c, from, n))
+        let samples = if i.channels == 1 { chans[0] } else {
+            let k = i.channels
+            range(n * k) |> map(x => chans[x % k][x / k])
+        }
+        AudioClip(samples, i.channels, i.rate)
+    }
+}
+
+// The n samples of channel c from sample `from` (at the start of a frame).
+private fn channel(b: []u8, i: Info, c: int, from: int, n: int) []f32 = {
+    let none: []f32 = []
+    run(b, i.frames, i.channels, c, from, from + n, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, none)
+}
+
+private fn run(b: []u8, frames: []int, ch: int, c: int, i: int, end: int, slice: int, sf: int,
+    h0: int, h1: int, h2: int, h3: int, w0: int, w1: int, w2: int, w3: int, out: []f32) []f32 =
+    if i >= end { out } else {
+        let j = i % frame_len
+        let fp = frames[i / frame_len]
+        let p = fp + 8 + 16 * c
+        // at the start of a frame, its LMS state; every 20 samples, a new slice
+        let fresh = j == 0
+        let a0 = if fresh { signed16(be16(b, p)) } else { h0 }
+        let a1 = if fresh { signed16(be16(b, p + 2)) } else { h1 }
+        let a2 = if fresh { signed16(be16(b, p + 4)) } else { h2 }
+        let a3 = if fresh { signed16(be16(b, p + 6)) } else { h3 }
+        let v0 = if fresh { signed16(be16(b, p + 8)) } else { w0 }
+        let v1 = if fresh { signed16(be16(b, p + 10)) } else { w1 }
+        let v2 = if fresh { signed16(be16(b, p + 12)) } else { w2 }
+        let v3 = if fresh { signed16(be16(b, p + 14)) } else { w3 }
+        let first = j % slice_len == 0
+        let s0 = if first { be64(b, fp + 8 + 16 * ch + ((j / slice_len) * ch + c) * 8) } else { slice }
+        let f = if first { band(ushr(s0, 60), 15) } else { sf }
+        let s1 = if first { shl(s0, 4) } else { s0 }
+        let predicted = shr(v0 * a0 + v1 * a1 + v2 * a2 + v3 * a3, 13)
+        let d = dequant[f * 8 + band(ushr(s1, 61), 7)]
+        let r = max(-32768, min(32767, predicted + d))
+        let delta = shr(d, 4)
+        run(b, frames, ch, c, i + 1, end, shl(s1, 3), f, a1, a2, a3, r, v0 + toward(a0, delta), v1 + toward(a1, delta),
+            v2 + toward(a2, delta), v3 + toward(a3, delta), out + [f32(float(r) / 32768.0)])
+    }
+
+private fn toward(h: int, delta: int) int = if h < 0 { -delta } else { delta }
+
+// ------------------------------------------------------------------ encoding
+//
+// For each slice of 20 samples it tries the 16 scalefactors and keeps the one with
+// the least squared error (plus a penalty if the LMS weights grow too much), like
+// the reference encoder. It is the slow part: some seconds per minute of stereo.
+
+type Lms { h0: int, h1: int, h2: int, h3: int, w0: int, w1: int, w2: int, w3: int }
+
+private type Trial { rank: int, slice: int, lms: Lms, sf: int }
+
+const first_lms = Lms(0, 0, 0, 0, 0, 0, -8192, 16384)
+const no_rank = 0x7fffffffffffffff
+
+fn encode(clip: AudioClip) []u8 = {
+    let ch = max(1, clip.channels)
+    let n = len(clip.samples) / ch
+    let x = clip.samples |> map(v => max(-32768, min(32767, away(float(v) * 32768.0))))
+    let coded = range(ch) |> map(c => encode_channel(x, ch, c, n))
+    let nf = (n + frame_len - 1) / frame_len
+    let full = 1 + 2 * ch + 256 * ch
+    let last_slices = (n - (nf - 1) * frame_len + slice_len - 1) / slice_len
+    let nw = 1 + (nf - 1) * full + 1 + 2 * ch + last_slices * ch
+    let words = range(nw) |> map(w => if w == 0 { bor(shl(0x716f6166, 32), n) } else {
+        let k = (w - 1) / full
+        let r = (w - 1) % full
+        if r == 0 {
+            let flen = min(frame_len, n - k * frame_len)
+            let fsize = 8 + 16 * ch + (flen + slice_len - 1) / slice_len * 8 * ch
+            bor(bor(shl(ch, 56), shl(clip.rate, 32)), bor(shl(flen, 16), fsize))
+        } else if r <= 2 * ch {
+            let l = coded[(r - 1) / 2].1[k]
+            if (r - 1) % 2 == 0 { pack(l.h0, l.h1, l.h2, l.h3) } else { pack(l.w0, l.w1, l.w2, l.w3) }
+        } else {
+            let t = r - 1 - 2 * ch
+            coded[t % ch].0[k * 256 + t / ch]
+        }
+    })
+    range(nw * 8) |> map(i => u8(band(ushr(words[i / 8], 56 - 8 * (i % 8)), 255)))
+}
+
+private fn pack(a: int, b: int, c: int, d: int) int =
+    bor(bor(shl(band(a, 0xffff), 48), shl(band(b, 0xffff), 32)), bor(shl(band(c, 0xffff), 16), band(d, 0xffff)))
+
+// The slices of channel c and its LMS state at the start of each frame. A fold, so
+// that the lists grow in place (appending in a recursion would copy them each time).
+private type EncState { slices: []int, states: []Lms, lms: Lms, prev: int }
+
+private fn encode_channel(x: []int, ch: int, c: int, n: int) ([]int, []Lms) = {
+    let none: []int = []
+    let states: []Lms = []
+    let groups = (n + slice_len - 1) / slice_len
+    let e = fold(range(groups), EncState(none, states, first_lms, 0), (st, g) => enc_slice(x, ch, c, n, g, st))
+    (e.slices, e.states)
+}
+
+private fn enc_slice(x: []int, ch: int, c: int, n: int, g: int, st: EncState) EncState = {
+    let fresh = g % 256 == 0
+    let p = if fresh { 0 } else { st.prev }
+    let l = st.lms
+    let count = min(slice_len, n - g * slice_len)
+    let at = g * slice_len * ch + c
+    let initial = Trial(no_rank, 0, l, 0)
+    let best = fold(range(16), initial, (b, k) => {
+        let sf = band(k + p, 15)
+        let t = attempt(x, at, ch, count, sf, l, b.rank, 0, sf, 0)
+        if t.rank < b.rank { t } else { b }
+    })
+    let s = shl(best.slice, (slice_len - count) * 3)
+    EncState(st.slices + [s], if fresh { st.states + [l] } else { st.states }, best.lms, best.sf)
+}
+
+// Encodes count samples with scalefactor sf; stops if it gets worse than best.
+private fn attempt(x: []int, at: int, ch: int, count: int, sf: int, l: Lms, best: int, k: int, slice: int, rank: int) Trial =
+    if k == count { Trial(rank, slice, l, sf) } else {
+        let s = x[at + k * ch]
+        let predicted = shr(l.w0 * l.h0 + l.w1 * l.h1 + l.w2 * l.h2 + l.w3 * l.h3, 13)
+        let q = quant[max(-8, min(8, div(s - predicted, sf))) + 8]
+        let d = dequant[sf * 8 + q]
+        let r = max(-32768, min(32767, predicted + d))
+        let penalty = max(0, shr(l.w0 * l.w0 + l.w1 * l.w1 + l.w2 * l.w2 + l.w3 * l.w3, 18) - 0x8ff)
+        let e = s - r
+        let rk = rank + e * e + penalty * penalty
+        if rk > best { Trial(rk, slice, l, sf) } else {
+            let delta = shr(d, 4)
+            let next = Lms(l.h1, l.h2, l.h3, r, l.w0 + toward(l.h0, delta), l.w1 + toward(l.h1, delta), l.w2 + toward(l.h2, delta),
+                l.w3 + toward(l.h3, delta))
+            attempt(x, at, ch, count, sf, next, best, k + 1, bor(shl(slice, 3), q), rk)
+        }
+    }
+
+private fn sign(v: int) int = if v > 0 { 1 } else if v < 0 { -1 } else { 0 }
+
+private fn div(v: int, sf: int) int = {
+    let n = shr(v * reciprocals[sf] + 32768, 16)
+    n + sign(v) - sign(n)
+}
+
+// ------------------------------------------------------------------ music
+//
+// A QOA file that plays while it is decoded: a process that reads Playing calls
+// feed, which decodes the next frames when less than `ahead` seconds are queued,
+// and writes m.stream into Mixer.streams.
+//
+//     process music
+//         on changed(Playing)
+//         read Playing
+//         update Game.music
+//         write Mixer
+//     = {
+//         Game.music = qoa.feed(Game.music, Playing)
+//         Mixer = Mix([], [Game.music.stream])
+//     }
+
+fn music(id: int, src: []u8) !Music = {
+    let i = try info(src)
+    if i.channels > 2 { error("qoa: the mixer plays 1 or 2 channels, and the file has {i.channels}") } else {
+        let none: []f32 = []
+        Music(id, src, i, 0, 0.5, false, false, AudioStream(id, -1, 1.0, 0.0, none, i.channels, i.rate))
+    }
+}
+
+// Music that does not sound: the value of an arena before loading the real one.
+const no_music: Music = Music(0, [], Info(1, 44100, 0, []), 0, 0.5, false, true, AudioStream(0, -1, 0.0, 0.0, [], 1, 44100))
+
+fn feed(m: Music, playing: []Playback) Music = {
+    let queued = fold(playing, 0.0, (q, p) => if p.id == m.id { p.remaining } else { q })
+    let nf = len(m.info.frames)
+    if m.finished or queued >= m.ahead or nf == 0 { m } else {
+        let at = if m.next >= nf and m.looping { 0 } else { m.next }
+        if at >= nf { m with { finished: true } } else {
+            // `ahead` seconds each time (at least one frame)
+            let count = min(nf - at, max(1, int(ceil(m.ahead * float(m.info.rate) / float(frame_len)))))
+            let piece = decode_frames(m.src, m.info, at, count) else AudioClip([], m.info.channels, m.info.rate)
+            let s = m.stream
+            m with { next: at + count, stream: s with { part: s.part + 1, samples: piece.samples } }
+        }
+    }
+}
+
+// The volume and pan of the music (from 0 to 1, and from -1 to 1).
+fn music_volume(m: Music, volume: float, pan: float) Music = {
+    let s = m.stream
+    m with { stream: s with { volume: volume, pan: pan } }
+}
+
+// The music is over: everything was sent and the mixer played it.
+fn music_over(m: Music, playing: []Playback) bool = m.finished and len(playing |> filter(p => p.id == m.id and not p.ended)) == 0

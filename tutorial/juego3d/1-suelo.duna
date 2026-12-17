@@ -1,5 +1,5 @@
 // Capítulo 16, paso 1: la isla, las rocas y los árboles.
-use gltf
+use "github.com/xace-subnormal/duna-engine/gltf"
 use three
 use graphics
 use sandstorm

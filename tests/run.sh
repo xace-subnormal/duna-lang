@@ -73,20 +73,20 @@ for f in tests/gpu/*.duna; do
     rm -f "$t"
 done
 
-# dunac qoa: los mismos bytes que el qoaconv de referencia (tests/lib/qoa/*.qoa).
+# dunac qoa: los mismos bytes que el qoaconv de referencia (tests/engine/qoa/*.qoa).
 t=$(mktemp -d)
 for n in estereo mono corto; do
-    out=$($DUNAC qoa tests/lib/qoa/$n.wav -o "$t/$n.qoa" 2>&1 < /dev/null)
-    if cmp -s "$t/$n.qoa" tests/lib/qoa/$n.qoa; then pass; else bad "dunac qoa tests/lib/qoa/$n.wav" "$out"; fi
+    out=$($DUNAC qoa tests/engine/qoa/$n.wav -o "$t/$n.qoa" 2>&1 < /dev/null)
+    if cmp -s "$t/$n.qoa" tests/engine/qoa/$n.qoa; then pass; else bad "dunac qoa tests/engine/qoa/$n.wav" "$out"; fi
 done
-out=$($DUNAC qoa tests/lib/wav/roto.wav -o "$t/x.qoa" 2>&1 < /dev/null)
-case "$out" in "tests/lib/wav/roto.wav: wav: "*) pass ;; *) bad "dunac qoa con un WAV roto" "$out" ;; esac
+out=$($DUNAC qoa tests/engine/wav/roto.wav -o "$t/x.qoa" 2>&1 < /dev/null)
+case "$out" in "tests/engine/wav/roto.wav: wav: "*) pass ;; *) bad "dunac qoa con un WAV roto" "$out" ;; esac
 rm -rf "$t"
 
 # dunac gltf: dice qué trae un modelo (exportado con Blender) o qué tiene de malo.
-out=$($DUNAC gltf tests/lib/gltf/blender/columna.glb 2>&1 < /dev/null)
-case "$out" in "tests/lib/gltf/blender/columna.glb: 0.30 × 2.00 × 0.30 m"*"a skeleton of 2 joints: abajo, arriba"*"1 animations: doblar (1.04 s)") pass ;; *) bad "dunac gltf columna.glb" "$out" ;; esac
-out=$($DUNAC gltf tests/lib/gltf/blender/caja_jpeg.glb 2>&1 < /dev/null)
+out=$($DUNAC gltf tests/engine/gltf/blender/columna.glb 2>&1 < /dev/null)
+case "$out" in "tests/engine/gltf/blender/columna.glb: 0.30 × 2.00 × 0.30 m"*"a skeleton of 2 joints: abajo, arriba"*"1 animations: doblar (1.04 s)") pass ;; *) bad "dunac gltf columna.glb" "$out" ;; esac
+out=$($DUNAC gltf tests/engine/gltf/blender/caja_jpeg.glb 2>&1 < /dev/null)
 if [ $? -eq 1 ] && case "$out" in *"is JPEG, and Duna reads PNG"*) true ;; *) false ;; esac; then pass; else bad "dunac gltf caja_jpeg.glb" "$out"; fi
 
 # dunac dist: arma la carpeta, la mueve y corre el programa desde otra carpeta.
@@ -151,7 +151,7 @@ fi
 # Programas de prueba: la salida (stdout y stderr) debe coincidir con el .txt.
 # Si hay un .entrada, es la entrada estándar; "// args: ..." da los argumentos y
 # "// entorno: ..." variables de entorno (como DUNA_TRACE=1).
-for f in tests/programas/*.duna tests/lib/*.duna; do
+for f in tests/programas/*.duna tests/lib/*.duna tests/engine/*.duna tests/http/*.duna; do
     in="${f%.duna}.entrada"; [ -f "$in" ] || in=/dev/null
     args=$(sed -n 's|^// args: ||p' "$f")
     opts=$(sed -n 's|^// opciones: ||p' "$f")
@@ -201,7 +201,7 @@ esac
 # dunac jit: los ejemplos y los programas de prueba otra vez, compilados en memoria y
 # corridos dentro de dunac; deben dar exactamente lo mismo. Y los fallos en ejecución,
 # el mismo código de salida.
-for f in examples/*.duna tests/programas/*.duna tests/lib/*.duna; do
+for f in examples/*.duna tests/programas/*.duna tests/lib/*.duna tests/engine/*.duna tests/http/*.duna; do
     exp="tests/salidas/$(basename "$f" .duna).txt"
     case "$f" in tests/*) exp="${f%.duna}.txt" ;; esac
     [ -f "$exp" ] || continue
@@ -316,7 +316,7 @@ if [ "$(./build/dunac run -march=native tests/programas/soa_paralelo.duna 2>&1)"
 # Formateador: el código ya formateado no cambia, y sin sangría se reconstruye.
 # (Con textos crudos `...` de varias líneas solo se prueba lo primero: su contenido
 # va tal cual y no se puede reconstruir.)
-for f in examples/*.duna examples/*/*.duna lib/*.duna packages/*/*.duna tests/sqlite/*.duna tests/png/*.duna tests/redis/*.duna tests/websocket/*.duna tests/programas/*.duna tests/lib/*.duna tests/ventana/*.duna tests/gpu/*.duna tests/vivo/*.duna tutorial/*/*.duna tutorial/*/*/*.duna tutorial/*/*/*/*.duna; do
+for f in examples/*.duna examples/*/*.duna lib/*.duna packages/*/*.duna lib/tools/*.duna tests/engine/*.duna tests/http/*.duna tests/sqlite/*.duna tests/png/*.duna tests/redis/*.duna tests/websocket/*.duna tests/programas/*.duna tests/lib/*.duna tests/ventana/*.duna tests/gpu/*.duna tests/vivo/*.duna tutorial/*/*.duna tutorial/*/*/*.duna tutorial/*/*/*/*.duna; do
     [ -f "$f" ] || continue
     t=$(mktemp)
     sed -e 's/^[ \t]*//' "$f" > "$t"

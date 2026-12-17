@@ -1,0 +1,380 @@
+// Duna game engine: 3D math for games.  Usage: use "github.com/xace-subnormal/duna-engine/geom" (together with use three)
+//
+// Vectors are the V3 of lib/three; this adds what a 3D engine needs on top:
+// quaternions (rotations), 4 × 4 matrices, transforms (position, rotation, scale)
+// and boxes (AABB).
+//
+// Coordinates are those of three and sandstorm: x to the right, y up and z forward
+// (left-handed). A rotation by a positive angle turns like the yaw of a Camera:
+// around y, from +z towards +x. Models in glTF (right-handed) are converted when
+// loaded (gltf mirrors the x axis, as Unity does).
+
+use three
+
+// ------------------------------------------------------------------ vectors
+
+const zero: three.V3 = three.V3(0.0, 0.0, 0.0)
+const one: three.V3 = three.V3(1.0, 1.0, 1.0)
+const up: three.V3 = three.V3(0.0, 1.0, 0.0)
+const right: three.V3 = three.V3(1.0, 0.0, 0.0)
+const forward: three.V3 = three.V3(0.0, 0.0, 1.0)
+
+fn len2(a: three.V3) float = a.x * a.x + a.y * a.y + a.z * a.z
+fn dist(a: three.V3, b: three.V3) float = sqrt(len2(a - b))
+fn dist2(a: three.V3, b: three.V3) float = len2(a - b)
+// Component by component.
+fn scale3(a: three.V3, b: three.V3) three.V3 = three.V3(a.x * b.x, a.y * b.y, a.z * b.z)
+fn min3(a: three.V3, b: three.V3) three.V3 = three.V3(min(a.x, b.x), min(a.y, b.y), min(a.z, b.z))
+fn max3(a: three.V3, b: three.V3) three.V3 = three.V3(max(a.x, b.x), max(a.y, b.y), max(a.z, b.z))
+fn abs3(a: three.V3) three.V3 = three.V3(abs(a.x), abs(a.y), abs(a.z))
+fn clamp3(a: three.V3, lo: three.V3, hi: three.V3) three.V3 = min3(max3(a, lo), hi)
+// a, or the zero vector if a is too short to have a direction.
+fn normalize_or_zero(a: three.V3) three.V3 = {
+    let l = sqrt(len2(a))
+    if l < 0.000000001 { zero } else { a * (1.0 / l) }
+}
+// The part of a along the direction n (n of length 1), and the rest.
+fn project(a: three.V3, n: three.V3) three.V3 = n * three.dot(a, n)
+fn reject(a: three.V3, n: three.V3) three.V3 = a - n * three.dot(a, n)
+// a bounced off a surface with normal n.
+fn reflect(a: three.V3, n: three.V3) three.V3 = a - n * (2.0 * three.dot(a, n))
+// Some vector perpendicular to n.
+fn perpendicular(n: three.V3) three.V3 =
+    if abs(n.x) < 0.57 { three.normalize(three.cross(n, right)) } else { three.normalize(three.cross(n, up)) }
+fn largest(a: three.V3) float = max(a.x, max(a.y, a.z))
+
+// ------------------------------------------------------------------ quaternions
+
+// A rotation. w = 1 and the rest 0 is no rotation.
+type Quat { x: float, y: float, z: float, w: float }
+
+const no_rotation: Quat = Quat(0.0, 0.0, 0.0, 1.0)
+
+// angle radians around axis (it does not need length 1).
+fn axis_angle(axis: three.V3, angle: float) Quat = {
+    let a = normalize_or_zero(axis)
+    let s = sin(angle / 2.0)
+    Quat(a.x * s, a.y * s, a.z * s, cos(angle / 2.0))
+}
+
+// Like a Camera: first pitch (up and down), then yaw (left and right); roll turns
+// around the direction it looks at.
+fn euler(yaw: float, pitch: float, roll: float) Quat =
+    quat_mul(axis_angle(up, yaw), quat_mul(axis_angle(right, -pitch), axis_angle(forward, -roll)))
+
+// a * b: applies b first, then a.
+fn quat_mul(a: Quat, b: Quat) Quat = Quat(
+    a.w * b.x + a.x * b.w + a.y * b.z - a.z * b.y,
+    a.w * b.y - a.x * b.z + a.y * b.w + a.z * b.x,
+    a.w * b.z + a.x * b.y - a.y * b.x + a.z * b.w,
+    a.w * b.w - a.x * b.x - a.y * b.y - a.z * b.z,
+)
+
+fn conjugate(q: Quat) Quat = Quat(-q.x, -q.y, -q.z, q.w)
+fn quat_dot(a: Quat, b: Quat) float = a.x * b.x + a.y * b.y + a.z * b.z + a.w * b.w
+fn quat_normalize(q: Quat) Quat = {
+    let l = sqrt(quat_dot(q, q))
+    if l < 0.000000001 { no_rotation } else { q * (1.0 / l) }
+}
+// The opposite rotation (for quaternions of length 1).
+fn inverse_rotation(q: Quat) Quat = conjugate(q)
+
+// The vector v turned by q.
+fn rotate(q: Quat, v: three.V3) three.V3 = {
+    let u = three.V3(q.x, q.y, q.z)
+    let t = three.cross(u, v) * 2.0
+    v + t * q.w + three.cross(u, t)
+}
+
+// The axes of the rotated space.
+fn quat_right(q: Quat) three.V3 = rotate(q, right)
+fn quat_up(q: Quat) three.V3 = rotate(q, up)
+fn quat_forward(q: Quat) three.V3 = rotate(q, forward)
+
+// From a to b along the shortest path, at constant speed (t from 0 to 1).
+fn slerp(a: Quat, b0: Quat, t: float) Quat = {
+    let d0 = quat_dot(a, b0)
+    let b = if d0 < 0.0 { b0 * -1.0 } else { b0 }
+    let d = abs(d0)
+    if d > 0.9995 { quat_normalize(a + (b - a) * t) } else {
+        let th = acos_(d)
+        let s = sin(th)
+        a * (sin((1.0 - t) * th) / s) + b * (sin(t * th) / s)
+    }
+}
+
+// The rotation that turns direction a into direction b.
+fn rotation_between(a0: three.V3, b0: three.V3) Quat = {
+    let a = three.normalize(a0)
+    let b = three.normalize(b0)
+    let d = three.dot(a, b)
+    if d > 0.999999 { no_rotation } else if d < -0.999999 { axis_angle(perpendicular(a), PI) } else {
+        let c = three.cross(a, b)
+        quat_normalize(Quat(c.x, c.y, c.z, 1.0 + d))
+    }
+}
+
+// Looking towards dir, with up as close as possible to upv.
+fn look_rotation(dir: three.V3, upv: three.V3) Quat = mat3_quat(basis_of(dir, upv))
+
+// The angle and the axis of a rotation.
+fn rotation_angle(q0: Quat) float = {
+    let q = quat_normalize(q0)
+    2.0 * acos_(min(abs(q.w), 1.0))
+}
+
+fn acos_(x: float) float = atan2(sqrt(max(1.0 - x * x, 0.0)), x)
+fn asin_(x: float) float = atan2(x, sqrt(max(1.0 - x * x, 0.0)))
+
+// Yaw (around y) of the direction that q looks at, as in a Camera.
+fn yaw_of(q: Quat) float = {
+    let f = quat_forward(q)
+    atan2(f.x, f.z)
+}
+fn pitch_of(q: Quat) float = asin_(max(min(quat_forward(q).y, 1.0), -1.0))
+
+// ------------------------------------------------------------------ 3 × 3 bases
+
+// Three axes, the columns of a rotation.
+type Basis { x: three.V3, y: three.V3, z: three.V3 }
+
+fn basis_of(dir: three.V3, upv: three.V3) Basis = {
+    let z = normalize_or_zero(dir)
+    let x0 = three.cross(upv, z)
+    let x = if len2(x0) < 0.000001 { perpendicular(z) } else { three.normalize(x0) }
+    Basis(x, three.cross(z, x), z)
+}
+
+fn quat_basis(q: Quat) Basis = Basis(quat_right(q), quat_up(q), quat_forward(q))
+
+fn mat3_quat(b: Basis) Quat = {
+    let tr = b.x.x + b.y.y + b.z.z
+    let q = if tr > 0.0 {
+        let s = sqrt(tr + 1.0) * 2.0
+        Quat((b.y.z - b.z.y) / s, (b.z.x - b.x.z) / s, (b.x.y - b.y.x) / s, 0.25 * s)
+    } else if b.x.x > b.y.y and b.x.x > b.z.z {
+        let s = sqrt(1.0 + b.x.x - b.y.y - b.z.z) * 2.0
+        Quat(0.25 * s, (b.y.x + b.x.y) / s, (b.z.x + b.x.z) / s, (b.y.z - b.z.y) / s)
+    } else if b.y.y > b.z.z {
+        let s = sqrt(1.0 + b.y.y - b.x.x - b.z.z) * 2.0
+        Quat((b.y.x + b.x.y) / s, 0.25 * s, (b.z.y + b.y.z) / s, (b.z.x - b.x.z) / s)
+    } else {
+        let s = sqrt(1.0 + b.z.z - b.x.x - b.y.y) * 2.0
+        Quat((b.z.x + b.x.z) / s, (b.z.y + b.y.z) / s, 0.25 * s, (b.x.y - b.y.x) / s)
+    }
+    quat_normalize(q)
+}
+
+// b applied to v: b.x * v.x + b.y * v.y + b.z * v.z.
+fn basis_apply(b: Basis, v: three.V3) three.V3 = b.x * v.x + b.y * v.y + b.z * v.z
+// The transposed basis applied to v (the inverse, if b is a rotation).
+fn basis_apply_t(b: Basis, v: three.V3) three.V3 = three.V3(three.dot(b.x, v), three.dot(b.y, v), three.dot(b.z, v))
+fn basis_mul(a: Basis, b: Basis) Basis = Basis(basis_apply(a, b.x), basis_apply(a, b.y), basis_apply(a, b.z))
+fn basis_transpose(b: Basis) Basis =
+    Basis(three.V3(b.x.x, b.y.x, b.z.x), three.V3(b.x.y, b.y.y, b.z.y), three.V3(b.x.z, b.y.z, b.z.z))
+fn basis_scale(b: Basis, s: three.V3) Basis = Basis(b.x * s.x, b.y * s.y, b.z * s.z)
+fn basis_diagonal(d: three.V3) Basis = Basis(three.V3(d.x, 0.0, 0.0), three.V3(0.0, d.y, 0.0), three.V3(0.0, 0.0, d.z))
+
+// ------------------------------------------------------------------ 4 × 4 matrices
+
+type V4 { x: float, y: float, z: float, w: float }
+
+// Column by column, as in OpenGL: c3 has the translation.
+type Mat4 { c0: V4, c1: V4, c2: V4, c3: V4 }
+
+const identity: Mat4 = Mat4(V4(1.0, 0.0, 0.0, 0.0), V4(0.0, 1.0, 0.0, 0.0), V4(0.0, 0.0, 1.0, 0.0), V4(0.0, 0.0, 0.0, 1.0))
+
+fn mat_v4(m: Mat4, v: V4) V4 = m.c0 * v.x + m.c1 * v.y + m.c2 * v.z + m.c3 * v.w
+
+// a * b: applies b first, then a.
+fn mat_mul(a: Mat4, b: Mat4) Mat4 = Mat4(mat_v4(a, b.c0), mat_v4(a, b.c1), mat_v4(a, b.c2), mat_v4(a, b.c3))
+
+fn transform_point(m: Mat4, p: three.V3) three.V3 = {
+    let r = mat_v4(m, V4(p.x, p.y, p.z, 1.0))
+    if r.w == 1.0 or r.w == 0.0 { three.V3(r.x, r.y, r.z) } else { three.V3(r.x / r.w, r.y / r.w, r.z / r.w) }
+}
+fn transform_dir(m: Mat4, d: three.V3) three.V3 = {
+    let r = mat_v4(m, V4(d.x, d.y, d.z, 0.0))
+    three.V3(r.x, r.y, r.z)
+}
+fn translation_of(m: Mat4) three.V3 = three.V3(m.c3.x, m.c3.y, m.c3.z)
+
+fn translation(v: three.V3) Mat4 = identity with { c3: V4(v.x, v.y, v.z, 1.0) }
+fn scaling(s: three.V3) Mat4 = Mat4(V4(s.x, 0.0, 0.0, 0.0), V4(0.0, s.y, 0.0, 0.0), V4(0.0, 0.0, s.z, 0.0), V4(0.0, 0.0, 0.0, 1.0))
+fn rotation(q: Quat) Mat4 = {
+    let b = quat_basis(q)
+    Mat4(V4(b.x.x, b.x.y, b.x.z, 0.0), V4(b.y.x, b.y.y, b.y.z, 0.0), V4(b.z.x, b.z.y, b.z.z, 0.0), V4(0.0, 0.0, 0.0, 1.0))
+}
+
+fn transpose(m: Mat4) Mat4 = Mat4(
+    V4(m.c0.x, m.c1.x, m.c2.x, m.c3.x),
+    V4(m.c0.y, m.c1.y, m.c2.y, m.c3.y),
+    V4(m.c0.z, m.c1.z, m.c2.z, m.c3.z),
+    V4(m.c0.w, m.c1.w, m.c2.w, m.c3.w),
+)
+
+// The general inverse (cofactors). A matrix without an inverse gives zeros.
+fn inverse(m: Mat4) Mat4 = {
+    let (a00, a01, a02, a03) = (m.c0.x, m.c0.y, m.c0.z, m.c0.w)
+    let (a10, a11, a12, a13) = (m.c1.x, m.c1.y, m.c1.z, m.c1.w)
+    let (a20, a21, a22, a23) = (m.c2.x, m.c2.y, m.c2.z, m.c2.w)
+    let (a30, a31, a32, a33) = (m.c3.x, m.c3.y, m.c3.z, m.c3.w)
+    let b00 = a00 * a11 - a01 * a10
+    let b01 = a00 * a12 - a02 * a10
+    let b02 = a00 * a13 - a03 * a10
+    let b03 = a01 * a12 - a02 * a11
+    let b04 = a01 * a13 - a03 * a11
+    let b05 = a02 * a13 - a03 * a12
+    let b06 = a20 * a31 - a21 * a30
+    let b07 = a20 * a32 - a22 * a30
+    let b08 = a20 * a33 - a23 * a30
+    let b09 = a21 * a32 - a22 * a31
+    let b10 = a21 * a33 - a23 * a31
+    let b11 = a22 * a33 - a23 * a32
+    let det = b00 * b11 - b01 * b10 + b02 * b09 + b03 * b08 - b04 * b07 + b05 * b06
+    let k = if det == 0.0 { 0.0 } else { 1.0 / det }
+    Mat4(
+        V4((a11 * b11 - a12 * b10 + a13 * b09) * k, (a02 * b10 - a01 * b11 - a03 * b09) * k,
+            (a31 * b05 - a32 * b04 + a33 * b03) * k, (a22 * b04 - a21 * b05 - a23 * b03) * k),
+        V4((a12 * b08 - a10 * b11 - a13 * b07) * k, (a00 * b11 - a02 * b08 + a03 * b07) * k,
+            (a32 * b02 - a30 * b05 - a33 * b01) * k, (a20 * b05 - a22 * b02 + a23 * b01) * k),
+        V4((a10 * b10 - a11 * b08 + a13 * b06) * k, (a01 * b08 - a00 * b10 - a03 * b06) * k,
+            (a30 * b04 - a31 * b02 + a33 * b00) * k, (a21 * b02 - a20 * b04 - a23 * b00) * k),
+        V4((a11 * b07 - a10 * b09 - a12 * b06) * k, (a00 * b09 - a01 * b07 + a02 * b06) * k,
+            (a31 * b01 - a30 * b03 - a32 * b00) * k, (a20 * b03 - a21 * b01 + a22 * b00) * k),
+    )
+}
+
+// What a camera sees: fov is the vertical angle in radians, aspect is width /
+// height, and it sees from near to far. Like sandstorm.camera_matrix, it looks
+// towards +z.
+fn perspective(fov: float, aspect: float, near: float, far: float) Mat4 = {
+    let fy = 1.0 / tan(fov / 2.0)
+    let a = (far + near) / (far - near)
+    let b = -2.0 * far * near / (far - near)
+    Mat4(V4(fy / aspect, 0.0, 0.0, 0.0), V4(0.0, fy, 0.0, 0.0), V4(0.0, 0.0, a, 1.0), V4(0.0, 0.0, b, 0.0))
+}
+
+// A box seen without perspective (for shadows, or 2D): from lo to hi.
+fn orthographic(lo: three.V3, hi: three.V3) Mat4 = Mat4(
+    V4(2.0 / (hi.x - lo.x), 0.0, 0.0, 0.0),
+    V4(0.0, 2.0 / (hi.y - lo.y), 0.0, 0.0),
+    V4(0.0, 0.0, 2.0 / (hi.z - lo.z), 0.0),
+    V4(-(hi.x + lo.x) / (hi.x - lo.x), -(hi.y + lo.y) / (hi.y - lo.y), -(hi.z + lo.z) / (hi.z - lo.z), 1.0),
+)
+
+// From the world to an eye at pos turned by rot (the inverse of its transform).
+fn view(pos: three.V3, rot: Quat) Mat4 = {
+    let q = inverse_rotation(rot)
+    mat_mul(rotation(q), translation(-pos))
+}
+
+// An eye at eye looking at target.
+fn look_at(eye: three.V3, target: three.V3, upv: three.V3) Mat4 = view(eye, look_rotation(target - eye, upv))
+
+// The rotation of a three.Camera (yaw and pitch).
+fn camera_rotation(c: three.Camera) Quat = euler(c.yaw, c.pitch, 0.0)
+
+// The full matrix of a three.Camera, with its horizontal fov (like sandstorm).
+fn camera_matrix(c: three.Camera, aspect: float, near: float, far: float) Mat4 = {
+    let fov_y = 2.0 * atan2(tan(c.fov / 2.0), aspect)
+    mat_mul(perspective(fov_y, aspect, near, far), view(c.pos, camera_rotation(c)))
+}
+
+// The 16 values of m, column by column: what a mat4 uniform of sandstorm wants.
+fn values(m: Mat4) []f32 = [
+    f32(m.c0.x), f32(m.c0.y), f32(m.c0.z), f32(m.c0.w),
+    f32(m.c1.x), f32(m.c1.y), f32(m.c1.z), f32(m.c1.w),
+    f32(m.c2.x), f32(m.c2.y), f32(m.c2.z), f32(m.c2.w),
+    f32(m.c3.x), f32(m.c3.y), f32(m.c3.z), f32(m.c3.w),
+]
+
+// From 16 values column by column (as in glTF).
+fn mat_of(v: []float) Mat4 =
+    Mat4(V4(v[0], v[1], v[2], v[3]), V4(v[4], v[5], v[6], v[7]), V4(v[8], v[9], v[10], v[11]), V4(v[12], v[13], v[14], v[15]))
+
+fn v3_values(v: three.V3) []f32 = [f32(v.x), f32(v.y), f32(v.z)]
+
+// ------------------------------------------------------------------ transforms
+
+// Where something is, how it is turned and its size. Applied in this order: scale,
+// then rotation, then position.
+type Transform { pos: three.V3, rot: Quat, scale: three.V3 }
+
+const no_transform: Transform = Transform(zero, no_rotation, one)
+
+fn at(pos: three.V3) Transform = Transform(pos, no_rotation, one)
+
+fn matrix(t: Transform) Mat4 = {
+    let b = basis_scale(quat_basis(t.rot), t.scale)
+    Mat4(V4(b.x.x, b.x.y, b.x.z, 0.0), V4(b.y.x, b.y.y, b.y.z, 0.0), V4(b.z.x, b.z.y, b.z.z, 0.0), V4(t.pos.x, t.pos.y, t.pos.z, 1.0))
+}
+
+fn apply(t: Transform, p: three.V3) three.V3 = t.pos + rotate(t.rot, scale3(t.scale, p))
+fn apply_dir(t: Transform, d: three.V3) three.V3 = rotate(t.rot, scale3(t.scale, d))
+// The point of the world p, in the space of t (exact if the scale is the same on
+// all three axes).
+fn unapply(t: Transform, p: three.V3) three.V3 = {
+    let l = rotate(inverse_rotation(t.rot), p - t.pos)
+    three.V3(l.x / t.scale.x, l.y / t.scale.y, l.z / t.scale.z)
+}
+
+// parent ∘ child: child inside parent (exact if the parent's scale is uniform).
+fn combine(parent: Transform, child: Transform) Transform =
+    Transform(apply(parent, child.pos), quat_normalize(quat_mul(parent.rot, child.rot)), scale3(parent.scale, child.scale))
+
+fn lerp_transform(a: Transform, b: Transform, t: float) Transform =
+    Transform(three.lerp_v3(a.pos, b.pos, t), slerp(a.rot, b.rot, t), three.lerp_v3(a.scale, b.scale, t))
+
+// The parts of a matrix without shear (as in glTF).
+fn decompose(m: Mat4) Transform = {
+    let x = three.V3(m.c0.x, m.c0.y, m.c0.z)
+    let y = three.V3(m.c1.x, m.c1.y, m.c1.z)
+    let z = three.V3(m.c2.x, m.c2.y, m.c2.z)
+    let sx0 = three.length(x)
+    let sy = three.length(y)
+    let sz = three.length(z)
+    // a mirrored matrix: one axis is negative
+    let sx = if three.dot(three.cross(x, y), z) < 0.0 { -sx0 } else { sx0 }
+    let rot = mat3_quat(Basis(x * inv_or_one(sx), y * inv_or_one(sy), z * inv_or_one(sz)))
+    Transform(translation_of(m), rot, three.V3(sx, sy, sz))
+}
+
+private fn inv_or_one(s: float) float = if s == 0.0 { 1.0 } else { 1.0 / s }
+
+// ------------------------------------------------------------------ boxes
+
+// An axis-aligned box, from lo to hi.
+type Aabb { lo: three.V3, hi: three.V3 }
+
+const empty_box: Aabb = Aabb(three.V3(1.0e300, 1.0e300, 1.0e300), three.V3(-1.0e300, -1.0e300, -1.0e300))
+
+fn box_around(c: three.V3, half: three.V3) Aabb = Aabb(c - half, c + half)
+fn box_center(b: Aabb) three.V3 = (b.lo + b.hi) * 0.5
+fn box_half(b: Aabb) three.V3 = (b.hi - b.lo) * 0.5
+fn box_size(b: Aabb) three.V3 = b.hi - b.lo
+fn box_is_empty(b: Aabb) bool = b.lo.x > b.hi.x or b.lo.y > b.hi.y or b.lo.z > b.hi.z
+fn box_union(a: Aabb, b: Aabb) Aabb = Aabb(min3(a.lo, b.lo), max3(a.hi, b.hi))
+fn box_add(a: Aabb, p: three.V3) Aabb = Aabb(min3(a.lo, p), max3(a.hi, p))
+fn box_grow(a: Aabb, d: float) Aabb = Aabb(a.lo - three.V3(d, d, d), a.hi + three.V3(d, d, d))
+fn box_of_points(ps: []three.V3) Aabb = fold(ps, empty_box, (b, p) => box_add(b, p))
+fn box_overlaps(a: Aabb, b: Aabb) bool =
+    a.lo.x <= b.hi.x and b.lo.x <= a.hi.x and a.lo.y <= b.hi.y and b.lo.y <= a.hi.y and a.lo.z <= b.hi.z and b.lo.z <= a.hi.z
+fn box_contains(a: Aabb, p: three.V3) bool =
+    p.x >= a.lo.x and p.x <= a.hi.x and p.y >= a.lo.y and p.y <= a.hi.y and p.z >= a.lo.z and p.z <= a.hi.z
+fn box_surface(b: Aabb) float = {
+    let d = b.hi - b.lo
+    2.0 * (d.x * d.y + d.y * d.z + d.z * d.x)
+}
+
+// The box that holds b after moving it with m.
+fn box_transform(m: Mat4, b: Aabb) Aabb = {
+    let c = transform_point(m, box_center(b))
+    let h = box_half(b)
+    let e = three.V3(
+        abs(m.c0.x) * h.x + abs(m.c1.x) * h.y + abs(m.c2.x) * h.z,
+        abs(m.c0.y) * h.x + abs(m.c1.y) * h.y + abs(m.c2.y) * h.z,
+        abs(m.c0.z) * h.x + abs(m.c1.z) * h.y + abs(m.c2.z) * h.z,
+    )
+    if box_is_empty(b) { b } else { Aabb(c - e, c + e) }
+}

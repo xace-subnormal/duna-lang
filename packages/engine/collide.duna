@@ -1,0 +1,622 @@
+// Duna game engine: collisions.  Usage: use "github.com/xace-subnormal/duna-engine/collide" (with use three and use geom)
+//
+// Shapes (spheres, boxes, capsules) placed in the world, triangle meshes for
+// levels, and the questions a game asks about them:
+//
+//     collide.contacts(a, b)        where two solids touch: points, normal, depth
+//     collide.overlaps(a, b)        whether they touch at all
+//     collide.raycast(ray, s)       where a ray hits a solid (also meshes: raycast_mesh)
+//     collide.mesh_contacts(m, s)   where a solid touches a triangle mesh
+//     collide.pairs(boxes)          which boxes overlap, among many (sweep and prune)
+//
+// It is all pure: physics uses it for rigid bodies, and a game can use it on
+// its own (bullets, triggers, a character that walks on a level).
+//
+// The normal of a contact points from the first solid towards the second: moving
+// the second one depth meters along it (or the first one the other way) separates
+// them.
+
+use three
+use "geom.duna"
+
+// ------------------------------------------------------------------ shapes
+
+type Shape {
+    Sphere(r: float)
+    // half: half of the size on each axis (a 2 × 1 × 2 box has half (1, 0.5, 1))
+    Cube(half: three.V3)
+    // a segment from (0, -half, 0) to (0, half, 0), thickened by r: total height
+    // 2 * (half + r)
+    Capsule(r: float, half: float)
+}
+
+// A shape in the world: its position (the center) and rotation.
+type Solid { shape: Shape, pos: three.V3, rot: geom.Quat }
+
+fn sphere(r: float, pos: three.V3) Solid = Solid(Sphere(r), pos, geom.no_rotation)
+fn cube(half: three.V3, pos: three.V3, rot: geom.Quat) Solid = Solid(Cube(half), pos, rot)
+// A standing capsule of total height h (like a character).
+fn capsule(r: float, h: float, pos: three.V3) Solid = Solid(Capsule(r, max(h / 2.0 - r, 0.0)), pos, geom.no_rotation)
+
+type Contact { point: three.V3, normal: three.V3, depth: float }
+
+fn flip(c: Contact) Contact = Contact(c.point, -c.normal, c.depth)
+fn flip_all(cs: []Contact) []Contact = cs |> map(c => flip(c))
+
+// The box around a solid.
+fn bounds(s: Solid) geom.Aabb = match s.shape {
+    Sphere(r) => geom.box_around(s.pos, three.V3(r, r, r))
+    Cube(half) => geom.box_transform(geom.matrix(geom.Transform(s.pos, s.rot, geom.one)), geom.box_around(geom.zero, half))
+    Capsule(r, half) => {
+        let a = geom.abs3(geom.rotate(s.rot, three.V3(0.0, half, 0.0)))
+        geom.box_around(s.pos, a + three.V3(r, r, r))
+    }
+}
+
+// The ends of the segment of a capsule, in the world.
+fn segment(s: Solid, half: float) (three.V3, three.V3) = {
+    let d = geom.rotate(s.rot, three.V3(0.0, half, 0.0))
+    (s.pos - d, s.pos + d)
+}
+
+// ------------------------------------------------------------------ points and segments
+
+// The point of the segment a-b closest to p.
+fn closest_on_segment(a: three.V3, b: three.V3, p: three.V3) three.V3 = {
+    let ab = b - a
+    let l2 = geom.len2(ab)
+    if l2 < 0.000000000001 { a } else { a + ab * min(max(three.dot(p - a, ab) / l2, 0.0), 1.0) }
+}
+
+// The closest points of two segments, p1-q1 and p2-q2 (Ericson, Real-Time
+// Collision Detection 5.1.9).
+fn closest_segments(p1: three.V3, q1: three.V3, p2: three.V3, q2: three.V3) (three.V3, three.V3) = {
+    let d1 = q1 - p1
+    let d2 = q2 - p2
+    let r = p1 - p2
+    let a = three.dot(d1, d1)
+    let e = three.dot(d2, d2)
+    let f = three.dot(d2, r)
+    let eps = 0.000000000001
+    if a <= eps and e <= eps { (p1, p2) } else if a <= eps { (p1, p2 + d2 * min(max(f / e, 0.0), 1.0)) } else {
+        let c = three.dot(d1, r)
+        if e <= eps { (p1 + d1 * min(max(-c / a, 0.0), 1.0), p2) } else {
+            let b = three.dot(d1, d2)
+            let den = a * e - b * b
+            let s0 = if den > eps { min(max((b * f - c * e) / den, 0.0), 1.0) } else { 0.0 }
+            let t0 = (b * s0 + f) / e
+            let st = if t0 < 0.0 { (min(max(-c / a, 0.0), 1.0), 0.0) } else if t0 > 1.0 { (min(max((b - c) / a, 0.0), 1.0), 1.0) } else { (s0, t0) }
+            (p1 + d1 * st.0, p2 + d2 * st.1)
+        }
+    }
+}
+
+// The point of the triangle a, b, c closest to p (Ericson 5.1.5).
+fn closest_on_triangle(p: three.V3, a: three.V3, b: three.V3, c: three.V3) three.V3 = {
+    let ab = b - a
+    let ac = c - a
+    let ap = p - a
+    let d1 = three.dot(ab, ap)
+    let d2 = three.dot(ac, ap)
+    if d1 <= 0.0 and d2 <= 0.0 { a } else {
+        let bp = p - b
+        let d3 = three.dot(ab, bp)
+        let d4 = three.dot(ac, bp)
+        if d3 >= 0.0 and d4 <= d3 { b } else {
+            let vc = d1 * d4 - d3 * d2
+            if vc <= 0.0 and d1 >= 0.0 and d3 <= 0.0 { a + ab * (d1 / (d1 - d3)) } else {
+                let cp = p - c
+                let d5 = three.dot(ab, cp)
+                let d6 = three.dot(ac, cp)
+                if d6 >= 0.0 and d5 <= d6 { c } else {
+                    let vb = d5 * d2 - d1 * d6
+                    if vb <= 0.0 and d2 >= 0.0 and d6 <= 0.0 { a + ac * (d2 / (d2 - d6)) } else {
+                        let va = d3 * d6 - d5 * d4
+                        if va <= 0.0 and (d4 - d3) >= 0.0 and (d5 - d6) >= 0.0 { b + (c - b) * ((d4 - d3) / ((d4 - d3) + (d5 - d6))) } else {
+                            let den = 1.0 / (va + vb + vc)
+                            a + ab * (vb * den) + ac * (vc * den)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// The point of a box (in the world) closest to p.
+fn closest_on_cube(s: Solid, half: three.V3, p: three.V3) three.V3 = {
+    let l = geom.rotate(geom.inverse_rotation(s.rot), p - s.pos)
+    s.pos + geom.rotate(s.rot, geom.clamp3(l, -half, half))
+}
+
+// ------------------------------------------------------------------ pairs of solids
+
+// Two balls (centers and radii): the contact goes from the first to the second.
+private fn balls(a: three.V3, ra: float, b: three.V3, rb: float) []Contact = {
+    let d = b - a
+    let l2 = geom.len2(d)
+    let r = ra + rb
+    if l2 >= r * r { [] } else {
+        let l = sqrt(l2)
+        let n = if l > 0.000000001 { d * (1.0 / l) } else { geom.up }
+        [Contact(a + n * (ra - (r - l) / 2.0), n, r - l)]
+    }
+}
+
+// A ball against a box: from the box to the ball.
+private fn cube_ball(s: Solid, half: three.V3, c: three.V3, r: float) []Contact = {
+    let l = geom.rotate(geom.inverse_rotation(s.rot), c - s.pos)
+    let q = geom.clamp3(l, -half, half)
+    let d = l - q
+    let l2 = geom.len2(d)
+    if l2 >= r * r { [] } else if l2 > 0.000000000001 {
+        let dl = sqrt(l2)
+        let n = geom.rotate(s.rot, d * (1.0 / dl))
+        [Contact(s.pos + geom.rotate(s.rot, q), n, r - dl)]
+    } else {
+        // the center is inside: out through the nearest face
+        let gap = half - geom.abs3(l)
+        let ax = if gap.x <= gap.y and gap.x <= gap.z { 0 } else if gap.y <= gap.z { 1 } else { 2 }
+        let nl = if ax == 0 { three.V3(if l.x < 0.0 { -1.0 } else { 1.0 }, 0.0, 0.0) } else if ax == 1 {
+            three.V3(0.0, if l.y < 0.0 { -1.0 } else { 1.0 }, 0.0)
+        } else { three.V3(0.0, 0.0, if l.z < 0.0 { -1.0 } else { 1.0 }) }
+        let depth = (if ax == 0 { gap.x } else if ax == 1 { gap.y } else { gap.z }) + r
+        [Contact(c, geom.rotate(s.rot, nl), depth)]
+    }
+}
+
+// Where two solids touch (empty if they do not). Up to 8 points between boxes.
+fn contacts(a: Solid, b: Solid) []Contact = match a.shape {
+    Sphere(ra) => match b.shape {
+        Sphere(rb) => balls(a.pos, ra, b.pos, rb)
+        Cube(hb) => flip_all(cube_ball(b, hb, a.pos, ra))
+        Capsule(rb, hh) => {
+            let sb = segment(b, hh)
+            balls(a.pos, ra, closest_on_segment(sb.0, sb.1, a.pos), rb)
+        }
+    }
+    Cube(ha) => match b.shape {
+        Sphere(rb) => cube_ball(a, ha, b.pos, rb)
+        Cube(hb) => cubes(a, ha, b, hb)
+        Capsule(rb, hh) => cube_capsule(a, ha, b, rb, hh)
+    }
+    Capsule(ra, ah) => match b.shape {
+        Sphere(rb) => {
+            let sa = segment(a, ah)
+            balls(closest_on_segment(sa.0, sa.1, b.pos), ra, b.pos, rb)
+        }
+        Cube(hb) => flip_all(cube_capsule(b, hb, a, ra, ah))
+        Capsule(rb, bh) => {
+            let sa = segment(a, ah)
+            let sb = segment(b, bh)
+            let cp = closest_segments(sa.0, sa.1, sb.0, sb.1)
+            balls(cp.0, ra, cp.1, rb)
+        }
+    }
+}
+
+fn overlaps(a: Solid, b: Solid) bool = geom.box_overlaps(bounds(a), bounds(b)) and len(contacts(a, b)) > 0
+
+// A capsule against a box, as balls along the segment: its two ends and the point
+// closest to the box center (from the box to the capsule).
+private fn cube_capsule(s: Solid, half: three.V3, c: Solid, r: float, hh: float) []Contact = {
+    let sg = segment(c, hh)
+    let mid = closest_on_segment(sg.0, sg.1, s.pos)
+    let ends = cube_ball(s, half, sg.0, r) + cube_ball(s, half, sg.1, r)
+    if len(ends) > 0 { ends } else { cube_ball(s, half, mid, r) }
+}
+
+// ---- box against box: separating axes and clipping
+
+private type Axes { x: three.V3, y: three.V3, z: three.V3 }
+
+private fn axes_of(q: geom.Quat) Axes = Axes(geom.quat_right(q), geom.quat_up(q), geom.quat_forward(q))
+private fn axis_n(a: Axes, i: int) three.V3 = if i == 0 { a.x } else if i == 1 { a.y } else { a.z }
+private fn comp(v: three.V3, i: int) float = if i == 0 { v.x } else if i == 1 { v.y } else { v.z }
+
+// How far a box reaches along the direction n.
+private fn reach(a: Axes, h: three.V3, n: three.V3) float =
+    h.x * abs(three.dot(a.x, n)) + h.y * abs(three.dot(a.y, n)) + h.z * abs(three.dot(a.z, n))
+
+// The 15 axes: 3 faces of A, 3 of B and the 9 crossings of their edges. Gives the
+// one with the least overlap (axis k, overlap, direction from A to B); overlap < 0
+// means they are apart.
+private type Sep { k: int, depth: float, n: three.V3 }
+
+private fn axis_test(aa: Axes, ha: three.V3, ab: Axes, hb: three.V3, d: three.V3, k: int) Sep = {
+    let raw = if k < 3 { axis_n(aa, k) } else if k < 6 { axis_n(ab, k - 3) } else { three.cross(axis_n(aa, (k - 6) / 3), axis_n(ab, (k - 6) % 3)) }
+    let l = three.length(raw)
+    if l < 0.000001 { Sep(k, 1.0e300, geom.up) } else {
+        let n0 = raw * (1.0 / l)
+        let n = if three.dot(n0, d) < 0.0 { -n0 } else { n0 }
+        Sep(k, reach(aa, ha, n) + reach(ab, hb, n) - three.dot(d, n), n)
+    }
+}
+
+private fn cubes(a: Solid, ha: three.V3, b: Solid, hb: three.V3) []Contact = {
+    let aa = axes_of(a.rot)
+    let ab = axes_of(b.rot)
+    let d = b.pos - a.pos
+    let tests = range(15) |> map(k => axis_test(aa, ha, ab, hb, d, k))
+    if (tests |> filter(t => t.depth < 0.0) |> count) > 0 { [] } else {
+        // faces win over edges when they are almost the same (more stable stacks)
+        let best_face = fold(tests[:6], tests[0], (m, t) => if t.depth < m.depth { t } else { m })
+        let best_edge = fold(tests[6:], tests[6], (m, t) => if t.depth < m.depth { t } else { m })
+        let s = if best_edge.depth < best_face.depth * 0.95 - 0.001 { best_edge } else { best_face }
+        if s.k >= 6 { edge_contact(a, aa, ha, b, ab, hb, s) } else if s.k < 3 { face_contacts(a, aa, ha, b, ab, hb, s.n, s.depth, false) } else {
+            face_contacts(b, ab, hb, a, aa, ha, -s.n, s.depth, true)
+        }
+    }
+}
+
+// The 4 corners of the face of box (axes x, half h) that looks most along n.
+private fn face_corners(c: three.V3, x: Axes, h: three.V3, n: three.V3) []three.V3 = {
+    let ds = [three.dot(x.x, n), three.dot(x.y, n), three.dot(x.z, n)]
+    let k = if abs(ds[0]) >= abs(ds[1]) and abs(ds[0]) >= abs(ds[2]) { 0 } else if abs(ds[1]) >= abs(ds[2]) { 1 } else { 2 }
+    let sg = if ds[k] < 0.0 { -1.0 } else { 1.0 }
+    let u = (k + 1) % 3
+    let v = (k + 2) % 3
+    let center = c + axis_n(x, k) * (sg * comp(h, k))
+    let du = axis_n(x, u) * comp(h, u)
+    let dv = axis_n(x, v) * comp(h, v)
+    [center + du + dv, center - du + dv, center - du - dv, center + du - dv]
+}
+
+// Clips a polygon against the plane dot(n, p) <= off (Sutherland–Hodgman).
+private fn clip(poly: []three.V3, n: three.V3, off: float) []three.V3 =
+    fold(range(len(poly)), [], (acc, i) => {
+        let p = poly[i]
+        let q = poly[(i + 1) % len(poly)]
+        let dp = three.dot(n, p) - off
+        let dq = three.dot(n, q) - off
+        let keep = if dp <= 0.0 { [p] } else { [] }
+        let cut = if (dp <= 0.0) != (dq <= 0.0) { [p + (q - p) * (dp / (dp - dq))] } else { [] }
+        acc + keep + cut
+    })
+
+// Reference face on box r (n points out of r, towards the incident box i):
+// the incident face is clipped by the sides of the reference face, and the points
+// that are behind the reference face are contacts. swapped: r is the second solid.
+private fn face_contacts(r: Solid, ra: Axes, rh: three.V3, i: Solid, ia: Axes, ih: three.V3, n: three.V3, depth: float, swapped: bool) []Contact = {
+    let ref = face_corners(r.pos, ra, rh, n)
+    let inc = face_corners(i.pos, ia, ih, -n)
+    let ref_off = three.dot(n, ref[0])
+    // the 4 side planes of the reference face
+    let sides = range(4) |> map(k => {
+        let e = ref[(k + 1) % 4] - ref[k]
+        let sn = three.normalize(three.cross(e, n))
+        // it must point out of the face
+        let mid = (ref[0] + ref[2]) * 0.5
+        let out = if three.dot(sn, ref[k] - mid) < 0.0 { -sn } else { sn }
+        (out, three.dot(out, ref[k]))
+    })
+    let clipped = fold(sides, inc, (poly, sp) => if len(poly) == 0 { poly } else { clip(poly, sp.0, sp.1) })
+    let cs = clipped |> filter(p => three.dot(n, p) - ref_off <= 0.0001) |> map(p => {
+        let d = ref_off - three.dot(n, p)
+        Contact(p + n * (d / 2.0), if swapped { -n } else { n }, max(d, 0.0))
+    })
+    if len(cs) == 0 { [Contact((r.pos + i.pos) * 0.5, if swapped { -n } else { n }, depth)] } else { cs }
+}
+
+// Edge against edge: the closest points of the two edges that are deepest along n.
+private fn edge_contact(a: Solid, aa: Axes, ha: three.V3, b: Solid, ab: Axes, hb: three.V3, s: Sep) []Contact = {
+    let ka = (s.k - 6) / 3
+    let kb = (s.k - 6) % 3
+    let ea = edge_towards(a.pos, aa, ha, ka, s.n)
+    let eb = edge_towards(b.pos, ab, hb, kb, -s.n)
+    let cp = closest_segments(ea.0, ea.1, eb.0, eb.1)
+    [Contact((cp.0 + cp.1) * 0.5, s.n, s.depth)]
+}
+
+// The edge of a box parallel to its axis k that is furthest along n.
+private fn edge_towards(c: three.V3, x: Axes, h: three.V3, k: int, n: three.V3) (three.V3, three.V3) = {
+    let u = (k + 1) % 3
+    let v = (k + 2) % 3
+    let su = if three.dot(axis_n(x, u), n) < 0.0 { -1.0 } else { 1.0 }
+    let sv = if three.dot(axis_n(x, v), n) < 0.0 { -1.0 } else { 1.0 }
+    let mid = c + axis_n(x, u) * (su * comp(h, u)) + axis_n(x, v) * (sv * comp(h, v))
+    let e = axis_n(x, k) * comp(h, k)
+    (mid - e, mid + e)
+}
+
+// ------------------------------------------------------------------ rays
+
+// From from, towards dir (length 1), up to len meters.
+type Ray { from: three.V3, dir: three.V3, len: float }
+
+// hit says if it hits; t is the distance from the start of the ray.
+type Hit { hit: bool, t: float, point: three.V3, normal: three.V3 }
+
+const miss: Hit = Hit(false, 0.0, geom.zero, geom.zero)
+
+fn ray(from: three.V3, to: three.V3) Ray = Ray(from, geom.normalize_or_zero(to - from), geom.dist(from, to))
+
+fn closer(a: Hit, b: Hit) Hit = if not b.hit { a } else if not a.hit or b.t < a.t { b } else { a }
+
+private fn ray_ball(r: Ray, c: three.V3, rad: float) Hit = {
+    let m = r.from - c
+    let b = three.dot(m, r.dir)
+    let cc = three.dot(m, m) - rad * rad
+    let disc = b * b - cc
+    if (cc > 0.0 and b > 0.0) or disc < 0.0 { miss } else {
+        let t = max(-b - sqrt(disc), 0.0)
+        if t > r.len { miss } else {
+            let p = r.from + r.dir * t
+            Hit(true, t, p, geom.normalize_or_zero(p - c))
+        }
+    }
+}
+
+// Slabs, in the space of the box.
+private fn ray_cube(r: Ray, s: Solid, half: three.V3) Hit = {
+    let inv = geom.inverse_rotation(s.rot)
+    let o = geom.rotate(inv, r.from - s.pos)
+    let d = geom.rotate(inv, r.dir)
+    let ts = range(3) |> map(k => {
+        let ok = comp(o, k)
+        let dk = comp(d, k)
+        let hk = comp(half, k)
+        if abs(dk) < 0.000000001 { if abs(ok) > hk { (1.0e300, -1.0e300) } else { (-1.0e300, 1.0e300) } } else {
+            let t1 = (-hk - ok) / dk
+            let t2 = (hk - ok) / dk
+            (min(t1, t2), max(t1, t2))
+        }
+    })
+    let tin = max(ts[0].0, max(ts[1].0, ts[2].0))
+    let tout = min(ts[0].1, min(ts[1].1, ts[2].1))
+    if tin > tout or tout < 0.0 or tin > r.len { miss } else {
+        let t = max(tin, 0.0)
+        let k = if ts[0].0 >= ts[1].0 and ts[0].0 >= ts[2].0 { 0 } else if ts[1].0 >= ts[2].0 { 1 } else { 2 }
+        let sg = if comp(d, k) > 0.0 { -1.0 } else { 1.0 }
+        let nl = if k == 0 { three.V3(sg, 0.0, 0.0) } else if k == 1 { three.V3(0.0, sg, 0.0) } else { three.V3(0.0, 0.0, sg) }
+        let n = if tin < 0.0 { -r.dir } else { geom.rotate(s.rot, nl) }
+        Hit(true, t, r.from + r.dir * t, n)
+    }
+}
+
+// A capsule: the infinite cylinder clipped to the segment, and the two end balls.
+private fn ray_capsule(r: Ray, s: Solid, rad: float, hh: float) Hit = {
+    let sg = segment(s, hh)
+    let ends = closer(ray_ball(r, sg.0, rad), ray_ball(r, sg.1, rad))
+    let axis = sg.1 - sg.0
+    let al = three.length(axis)
+    if al < 0.000001 { ends } else {
+        let ax = axis * (1.0 / al)
+        let m = geom.reject(r.from - sg.0, ax)
+        let dd = geom.reject(r.dir, ax)
+        let a = three.dot(dd, dd)
+        let b = three.dot(m, dd)
+        let c = three.dot(m, m) - rad * rad
+        let disc = b * b - a * c
+        if a < 0.000000001 or disc < 0.0 { ends } else {
+            let t = max((-b - sqrt(disc)) / a, 0.0)
+            let p = r.from + r.dir * t
+            let along = three.dot(p - sg.0, ax)
+            if t > r.len or along < 0.0 or along > al { ends } else {
+                closer(ends, Hit(true, t, p, geom.normalize_or_zero(geom.reject(p - sg.0, ax))))
+            }
+        }
+    }
+}
+
+fn raycast(r: Ray, s: Solid) Hit = match s.shape {
+    Sphere(rad) => ray_ball(r, s.pos, rad)
+    Cube(half) => ray_cube(r, s, half)
+    Capsule(rad, hh) => ray_capsule(r, s, rad, hh)
+}
+
+// Möller–Trumbore, from both sides; the normal faces the ray.
+fn ray_triangle(r: Ray, a: three.V3, b: three.V3, c: three.V3) Hit = {
+    let e1 = b - a
+    let e2 = c - a
+    let p = three.cross(r.dir, e2)
+    let det = three.dot(e1, p)
+    if abs(det) < 0.000000000001 { miss } else {
+        let inv = 1.0 / det
+        let s = r.from - a
+        let u = three.dot(s, p) * inv
+        let q = three.cross(s, e1)
+        let v = three.dot(r.dir, q) * inv
+        let t = three.dot(e2, q) * inv
+        if u < 0.0 or v < 0.0 or u + v > 1.0 or t < 0.0 or t > r.len { miss } else {
+            let n0 = geom.normalize_or_zero(three.cross(e1, e2))
+            Hit(true, t, r.from + r.dir * t, if three.dot(n0, r.dir) > 0.0 { -n0 } else { n0 })
+        }
+    }
+}
+
+// Whether the ray passes through a box, and from what distance.
+fn ray_box(r: Ray, inv: three.V3, b: geom.Aabb) float = {
+    let t1 = geom.scale3(b.lo - r.from, inv)
+    let t2 = geom.scale3(b.hi - r.from, inv)
+    let tin = geom.largest(geom.min3(t1, t2))
+    let tout = min(max(t1.x, t2.x), min(max(t1.y, t2.y), max(t1.z, t2.z)))
+    if tout >= max(tin, 0.0) and tin <= r.len { max(tin, 0.0) } else { -1.0 }
+}
+
+private fn inverse_dir(d: three.V3) three.V3 =
+    three.V3(if d.x == 0.0 { 1.0e300 } else { 1.0 / d.x }, if d.y == 0.0 { 1.0e300 } else { 1.0 / d.y }, if d.z == 0.0 { 1.0e300 } else { 1.0 / d.z })
+
+// ------------------------------------------------------------------ triangle meshes
+
+// A triangle mesh that does not move (the level), with a hierarchy of boxes (BVH)
+// to find the triangles near something without looking at all of them.
+type Tri { a: three.V3, b: three.V3, c: three.V3, n: three.V3 }
+
+// A node: its box; a leaf has its triangles (first, count) in TriMesh.order; an
+// inner node has count 0 and its children at left and right.
+type Node { box: geom.Aabb, left: int, right: int, first: int, count: int }
+
+type TriMesh { tris: []Tri, nodes: []Node, order: []int }
+
+private const leaf_size: int = 4
+
+fn triangle(a: three.V3, b: three.V3, c: three.V3) Tri = Tri(a, b, c, geom.normalize_or_zero(three.cross(b - a, c - a)))
+
+// A mesh from points and a list of indices, 3 per triangle.
+fn mesh_of(points: []three.V3, indices: []int) TriMesh =
+    mesh_of_triangles(range(len(indices) / 3) |> map(k => triangle(points[indices[k * 3]], points[indices[k * 3 + 1]], points[indices[k * 3 + 2]])))
+
+// A mesh from a sandstorm Mesh (whose vertices start with x, y, z), placed with m.
+// stride is the number of values per vertex (sum of the attributes).
+fn mesh_of_gpu(gm: Mesh, m: geom.Mat4) TriMesh = {
+    let stride = gm.attributes |> sum
+    let n = len(gm.vertices) / max(stride, 1)
+    let ps = range(n) |> map(i => geom.transform_point(m, three.V3(float(gm.vertices[i * stride]), float(gm.vertices[i * stride + 1]), float(gm.vertices[i * stride + 2]))))
+    let idx = if len(gm.indices) > 0 { gm.indices |> map(i => int(i)) } else { range(n) }
+    mesh_of(ps, idx)
+}
+
+fn tri_box(t: Tri) geom.Aabb = geom.Aabb(geom.min3(t.a, geom.min3(t.b, t.c)), geom.max3(t.a, geom.max3(t.b, t.c)))
+private fn tri_center(t: Tri) three.V3 = (t.a + t.b + t.c) * (1.0 / 3.0)
+
+fn mesh_of_triangles(ts: []Tri) TriMesh = {
+    let boxes = ts |> map(t => tri_box(t))
+    let centers = ts |> map(t => tri_center(t))
+    let none: []int = []
+    let built = build(boxes, centers, range(len(ts)), 0, none)
+    TriMesh(ts, built.0, built.1)
+}
+
+// Builds the subtree of the triangles idx; its nodes start at base and the
+// triangles of its leaves go after `order` (the order so far). Gives the nodes
+// (the first one is the root of the subtree) and the new order.
+private fn build(boxes: []geom.Aabb, centers: []three.V3, idx: []int, base: int, order: []int) ([]Node, []int) = {
+    let box = fold(idx, geom.empty_box, (b, i) => geom.box_union(b, boxes[i]))
+    if len(idx) <= leaf_size {
+        ([Node(box, -1, -1, len(order), len(idx))], order + idx)
+    } else {
+        let cb = fold(idx, geom.empty_box, (b, i) => geom.box_add(b, centers[i]))
+        let size = geom.box_size(cb)
+        let k = if size.x >= size.y and size.x >= size.z { 0 } else if size.y >= size.z { 1 } else { 2 }
+        let sorted = sort_by(idx, i => comp(centers[i], k))
+        let half = len(sorted) / 2
+        let l = build(boxes, centers, sorted[:half], base + 1, order)
+        let r = build(boxes, centers, sorted[half:], base + 1 + len(l.0), l.1)
+        ([Node(box, base + 1, base + 1 + len(l.0), 0, 0)] + l.0 + r.0, r.1)
+    }
+}
+
+fn mesh_bounds(m: TriMesh) geom.Aabb = if len(m.nodes) == 0 { geom.empty_box } else { m.nodes[0].box }
+
+// The triangles whose box touches b (positions in m.tris).
+fn triangles_near(m: TriMesh, b: geom.Aabb) []int = if len(m.nodes) == 0 { [] } else { near(m, b, 0) }
+
+private fn near(m: TriMesh, b: geom.Aabb, k: int) []int = {
+    let nd = m.nodes[k]
+    if not geom.box_overlaps(nd.box, b) { [] } else if nd.count > 0 {
+        m.order[nd.first:nd.first + nd.count] |> filter(i => geom.box_overlaps(tri_box(m.tris[i]), b))
+    } else { near(m, b, nd.left) + near(m, b, nd.right) }
+}
+
+// The first triangle that the ray hits.
+fn raycast_mesh(r: Ray, m: TriMesh) Hit = if len(m.nodes) == 0 { miss } else { ray_node(r, inverse_dir(r.dir), m, 0, miss) }
+
+private fn ray_node(r: Ray, inv: three.V3, m: TriMesh, k: int, best: Hit) Hit = {
+    let nd = m.nodes[k]
+    let t = ray_box(r, inv, nd.box)
+    if t < 0.0 or (best.hit and t > best.t) { best } else if nd.count > 0 {
+        fold(m.order[nd.first:nd.first + nd.count], best, (h, i) => closer(h, ray_triangle(r, m.tris[i].a, m.tris[i].b, m.tris[i].c)))
+    } else {
+        // the nearer child first: then the other one is often skipped
+        let tl = ray_box(r, inv, m.nodes[nd.left].box)
+        let tr = ray_box(r, inv, m.nodes[nd.right].box)
+        if tr >= 0.0 and (tl < 0.0 or tr < tl) { ray_node(r, inv, m, nd.left, ray_node(r, inv, m, nd.right, best)) } else {
+            ray_node(r, inv, m, nd.right, ray_node(r, inv, m, nd.left, best))
+        }
+    }
+}
+
+// Where a solid touches the mesh (from the mesh to the solid).
+fn mesh_contacts(m: TriMesh, s: Solid) []Contact = {
+    let b = bounds(s)
+    let near_tris = triangles_near(m, b)
+    // a point on an edge shared by two triangles comes twice: it counts once
+    fold(near_tris, [], (acc, i) => acc + (triangle_contacts(m.tris[i], s) |> filter(c => not repeated(acc, c))))
+}
+
+private fn repeated(cs: []Contact, c: Contact) bool = (cs |> filter(k => geom.dist2(k.point, c.point) < 0.00000001) |> count) > 0
+
+fn triangle_contacts(t: Tri, s: Solid) []Contact = match s.shape {
+    Sphere(r) => tri_ball(t, s.pos, r)
+    Capsule(r, hh) => {
+        let sg = segment(s, hh)
+        let cp = closest_segment_triangle(sg.0, sg.1, t)
+        tri_ball(t, cp, r)
+    }
+    Cube(half) => tri_cube(t, s, half)
+}
+
+// A ball against a triangle: pushed out along the line to the closest point (or
+// the face normal if the center is on the triangle).
+private fn tri_ball(t: Tri, c: three.V3, r: float) []Contact = {
+    let p = closest_on_triangle(c, t.a, t.b, t.c)
+    let d = c - p
+    let l2 = geom.len2(d)
+    if l2 >= r * r { [] } else {
+        let l = sqrt(l2)
+        let n = if l > 0.000001 { d * (1.0 / l) } else if three.dot(c - t.a, t.n) < 0.0 { -t.n } else { t.n }
+        [Contact(p, n, r - l)]
+    }
+}
+
+// The point of the segment p-q closest to the triangle.
+private fn closest_segment_triangle(p: three.V3, q: three.V3, t: Tri) three.V3 = {
+    let dp = three.dot(p - t.a, t.n)
+    let dq = three.dot(q - t.a, t.n)
+    // if it crosses the plane inside the triangle, the crossing point
+    let crossing = if (dp > 0.0) != (dq > 0.0) and abs(dp - dq) > 0.000000001 { p + (q - p) * (dp / (dp - dq)) } else { p }
+    let inside = geom.dist2(closest_on_triangle(crossing, t.a, t.b, t.c), crossing) < 0.0000000001
+    if (dp > 0.0) != (dq > 0.0) and inside { crossing } else {
+        let cands = [p, q, edge_point(p, q, t.a, t.b), edge_point(p, q, t.b, t.c), edge_point(p, q, t.c, t.a)]
+        fold(cands, p, (best, x) => if geom.dist2(closest_on_triangle(x, t.a, t.b, t.c), x) < geom.dist2(closest_on_triangle(best, t.a, t.b, t.c), best) { x } else { best })
+    }
+}
+
+private fn edge_point(p: three.V3, q: three.V3, a: three.V3, b: three.V3) three.V3 = closest_segments(p, q, a, b).0
+
+// A box against a triangle: the corners of the box that are behind the triangle
+// (inside its prism and less than the box deep), and the corners of the triangle
+// that are inside the box.
+private fn tri_cube(t: Tri, s: Solid, half: three.V3) []Contact = {
+    let ax = axes_of(s.rot)
+    let toward = if three.dot(s.pos - t.a, t.n) < 0.0 { -t.n } else { t.n }
+    let corners = range(8) |> map(k => s.pos + ax.x * (if band(k, 1) == 0 { -half.x } else { half.x }) + ax.y * (if band(k, 2) == 0 { -half.y } else { half.y }) + ax.z * (if band(k, 4) == 0 { -half.z } else { half.z }))
+    let thick = reach(ax, half, toward) * 2.0
+    let from_box = corners |> filter(p => {
+        let d = three.dot(p - t.a, toward)
+        d < 0.0 and d > -thick and in_prism(t, p)
+    }) |> map(p => Contact(p, toward, -three.dot(p - t.a, toward)))
+    let inv = geom.inverse_rotation(s.rot)
+    let from_tri = [t.a, t.b, t.c] |> filter(p => {
+        let l = geom.abs3(geom.rotate(inv, p - s.pos))
+        l.x < half.x and l.y < half.y and l.z < half.z
+    }) |> map(p => {
+        // how deep the corner is in the box, measured along the triangle normal
+        Contact(p, toward, max(reach(ax, half, toward) + three.dot(p - s.pos, toward), 0.0))
+    })
+    from_box + from_tri
+}
+
+// Whether p, projected on the plane of t, falls inside it.
+private fn in_prism(t: Tri, p: three.V3) bool =
+    three.dot(three.cross(t.b - t.a, p - t.a), t.n) >= 0.0 and three.dot(three.cross(t.c - t.b, p - t.b), t.n) >= 0.0 and
+    three.dot(three.cross(t.a - t.c, p - t.c), t.n) >= 0.0
+
+// ------------------------------------------------------------------ many solids
+
+// The pairs (i, j), with i < j, whose boxes overlap: they are sorted by their left
+// edge and each one is compared only with those that start before it ends (sweep
+// and prune). Then contacts() is asked only for those.
+fn pairs(boxes: []geom.Aabb) [](int, int) = {
+    let ord = sort_by(range(len(boxes)), i => boxes[i].lo.x)
+    fold(range(len(ord)), [], (acc, k) => acc + sweep(boxes, ord, k, k + 1, []))
+}
+
+private fn sweep(boxes: []geom.Aabb, ord: []int, k: int, j: int, found: [](int, int)) [](int, int) =
+    if j >= len(ord) or boxes[ord[j]].lo.x > boxes[ord[k]].hi.x { found } else {
+        let a = ord[k]
+        let b = ord[j]
+        let more = if geom.box_overlaps(boxes[a], boxes[b]) { found + [(min(a, b), max(a, b))] } else { found }
+        sweep(boxes, ord, k, j + 1, more)
+    }

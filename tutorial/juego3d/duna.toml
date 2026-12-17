@@ -4,3 +4,9 @@ name = "lenador"
 [dist]
 # Los archivos que el juego lee con program_path: van junto al ejecutable.
 files = "recursos"
+
+[deps]
+"github.com/xace-subnormal/duna-engine" = "v0.1.0"
+
+[replace]
+"github.com/xace-subnormal/duna-engine" = "../../packages/engine"

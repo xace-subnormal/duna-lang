@@ -1,5 +1,5 @@
 // Chapter 16, step 1: the island, the rocks and the trees.
-use gltf
+use "github.com/xace-subnormal/duna-engine/gltf"
 use three
 use graphics
 use sandstorm

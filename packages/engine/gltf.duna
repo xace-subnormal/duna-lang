@@ -1,0 +1,993 @@
+// Duna game engine: 3D models in glTF 2.0.  Usage: use "github.com/xace-subnormal/duna-engine/gltf"
+//
+// glTF is the common format for 3D models (Blender exports it). It comes in two
+// forms: .glb, a single binary file, and .gltf, a JSON text that may need other
+// files next to it (.bin with the vertices, images). Reading files is an effect,
+// so it happens in a process; everything else here is pure:
+//
+//     let src = try read_bytes("modelos/pato.glb")
+//     let extra = gltf.files(src) |> map(f => (f, read_bytes(path.join("modelos", f)) else []))
+//     let model = try gltf.decode(src, extra)
+//
+// A Model has the meshes ready for sandstorm (one per glTF primitive), the
+// materials, the images (still encoded: PNG or JPEG bytes), the nodes (the
+// hierarchy, each one with its transform) and the animations of the nodes.
+// Skins (skeletons) are read and drawn on the GPU (see joint_matrices and
+// skinned_shader); morph targets are not read yet.
+//
+// Coordinates: glTF is right-handed and Duna (three, sandstorm, geom) is
+// left-handed, so the x axis is mirrored when loading, as Unity does. A model
+// that looks towards +z in Blender's glTF export looks towards +z here too.
+//
+// Drawing: shader() is a sandstorm shader for these meshes (base color, texture,
+// vertex colors, emission and a light), and draws(...) gives the draws of a pose.
+//
+// For a game, models made by others (in a process, then pure):
+//
+//     let src = try read_bytes(program_path(name))
+//     let model = try gltf.open(name, src, gltf.needs(name, src) |> map(f => (f, try read_bytes(program_path(f)))))
+//     let r = try gltf.resources(models)      // r.gpu for Gpu
+//
+//     gltf.draw_model(r, i, gltf.place(pos, yaw, size), gltf.camera(cam, aspect))
+//     gltf.draw_model_posed(r, i, gltf.animate(r.models[i], "walk", t), place, cam)
+
+use json
+use base64
+use three
+use "geom.duna"
+use graphics
+use png
+use path
+use "collide.duna"
+
+// ------------------------------------------------------------------ the model
+
+// Each vertex of a mesh has 12 values: position (3), normal (3), texture u, v (2)
+// and color r, g, b, a (4): attributes [3, 3, 2, 4].
+const vertex_size: int = 12
+
+// Meshes with a skeleton have 8 more: the 4 joints (positions in Skin.joints, as
+// floats) and their 4 weights: attributes [3, 3, 2, 4, 4, 4].
+const skinned_vertex_size: int = 20
+
+// A glTF primitive: one mesh with one material. mesh is the glTF mesh it comes from.
+type Part { mesh: int, material: int, box: geom.Aabb, skinned: bool }
+
+// alpha: 0 opaque, 1 mask (pixels with opacity below cutoff are not drawn), 2 blend.
+// Textures are positions in Model.textures, or -1. color is linear (as in glTF).
+type Material {
+    name: string
+    color: geom.V4
+    texture: int
+    metallic: float
+    roughness: float
+    emissive: three.V3
+    emissive_texture: int
+    normal_texture: int
+    alpha: int
+    cutoff: float
+    double_sided: bool
+    unlit: bool
+}
+
+// An image as it comes in the file (PNG or JPEG bytes); mime says which one.
+type Picture { name: string, mime: string, uri: string, bytes: []u8 }
+
+// image is a position in Model.images (-1 if none); smooth is false if the model
+// asks for pixels without filtering.
+type TextureRef { image: int, smooth: bool }
+
+// parent is -1 for the roots; parts are positions in Model.parts (and meshes).
+type Node { name: string, local: geom.Transform, parent: int, children: []int, parts: []int, skin: int }
+
+// A skeleton: the nodes that are its joints, and for each one the inverse of its
+// matrix in the bind pose (the pose in which the mesh was attached to it).
+type Skin { name: string, joints: []int, inverse_binds: []geom.Mat4, skeleton: int }
+
+// target: 0 position, 1 rotation, 2 scale. interp: 0 linear, 1 step, 2 cubic.
+// values has 3 numbers per key (4 for rotations); in cubic, three groups per key:
+// in-tangent, value and out-tangent.
+type Channel { node: int, target: int, interp: int, times: []float, values: []float }
+
+type Animation { name: string, duration: float, channels: []Channel }
+
+type Model {
+    meshes: []Mesh
+    parts: []Part
+    materials: []Material
+    textures: []TextureRef
+    images: []Picture
+    nodes: []Node
+    roots: []int
+    animations: []Animation
+    skins: []Skin
+}
+
+// ------------------------------------------------------------------ reading
+
+// The other files that src needs (buffers and images that are not inside it),
+// as written in the model: relative to the folder of the .gltf.
+fn files(src: []u8) []string = match container(src) {
+    ok(d) => {
+        let bufs = items(d.j, "buffers") |> map(b => json.get_str(b, "uri") else "")
+        let imgs = items(d.j, "images") |> map(b => json.get_str(b, "uri") else "")
+        (bufs + imgs) |> filter(u => u != "" and not starts_with(u, "data:")) |> map(u => unescape(u)) |> unique
+    }
+    error(_) => []
+}
+
+// The model of a .glb or a .gltf; files has the contents of the names that
+// files(src) gives.
+fn decode(src: []u8, files: [](string, []u8)) !Model = {
+    let d = try container(src)
+    let v = json.get_str(try json.get(d.j, "asset"), "version") else ""
+    if not starts_with(v, "2") { error("gltf: version '{v}' is not supported (only 2.x)") } else {
+        let bufs = try buffers(d, files)
+        let parts_raw = mesh_primitives(d.j)
+        let built = parts_raw |> map(p => try build_part(d.j, bufs, p.0, p.1))
+        let parts = built |> map(b => b.0)
+        let nodes = try read_nodes(d.j, parts)
+        Model(
+            meshes: built |> map(b => b.1),
+            parts: parts,
+            materials: items(d.j, "materials") |> map(m => read_material(m)),
+            textures: read_textures(d.j),
+            images: items(d.j, "images") |> map(i => read_image(d, bufs, files, i)),
+            nodes: nodes,
+            roots: read_roots(d.j, nodes),
+            animations: items(d.j, "animations") |> map(a => try read_animation(d.j, bufs, a)) |> filter(a => len(a.channels) > 0),
+            skins: items(d.j, "skins") |> map(k => try read_skin(d.j, bufs, len(nodes), k)),
+        )
+    }
+}
+
+// ---- the container
+
+private type Doc { j: json.Json, bin: []u8 }
+
+private fn container(src: []u8) !Doc =
+    if len(src) >= 4 and u32le(src, 0) == 0x46546c67 { split_glb(src) } else {
+        let text = try from_bytes(src)
+        Doc(try json.parse(text), [])
+    }
+
+private fn split_glb(src: []u8) !Doc = {
+    let n = len(src)
+    let jl = if n >= 20 { u32le(src, 12) } else { -1 }
+    if jl < 0 or u32le(src, 16) != 0x4e4f534a or 20 + jl > n { error("gltf: the .glb file is damaged (no JSON chunk)") } else {
+        let j = try json.parse(try from_bytes(src[20:20 + jl]))
+        let o = 20 + jl
+        let bl = if o + 8 <= n { u32le(src, o) } else { -1 }
+        let bin = if bl >= 0 and u32le(src, o + 4) == 0x004e4942 and o + 8 + bl <= n { src[o + 8:o + 8 + bl] } else { [] }
+        Doc(j, bin)
+    }
+}
+
+private fn buffers(d: Doc, files: [](string, []u8)) ![][]u8 =
+    items(d.j, "buffers") |> map(b => try buffer(d, files, b))
+
+private fn buffer(d: Doc, files: [](string, []u8), b: json.Json) ![]u8 = {
+    let uri = json.get_str(b, "uri") else ""
+    let need = json.get_int(b, "byteLength") else 0
+    let bytes = try uri_bytes(d, files, uri)
+    if len(bytes) < need { error("gltf: the buffer '{uri}' has {len(bytes)} bytes and should have {need}") } else { bytes }
+}
+
+private fn uri_bytes(d: Doc, files: [](string, []u8), uri: string) ![]u8 =
+    if uri == "" { d.bin } else if starts_with(uri, "data:") {
+        let comma = find(uri, ",")
+        if comma < 0 or not contains(uri[:comma], ";base64") { error("gltf: only base64 data URIs are read") } else { base64.decode(uri[comma + 1:]) }
+    } else {
+        let name = unescape(uri)
+        let found = files |> filter(f => f.0 == name)
+        if len(found) == 0 { error("gltf: missing the file '{name}' (see gltf.files)") } else { found[0].1 }
+    }
+
+// The names of the files are URIs: "my%20wood.png" is "my wood.png".
+// A % that does not start a %XX stays as it is; if the result is not UTF-8, so does
+// the whole name.
+private fn unescape(uri: string) string = {
+    let b = bytes(uri)
+    let r = range(len(b))
+        |> filter(i => not is_escape(b, i - 1) and not is_escape(b, i - 2))
+        |> map(i => if is_escape(b, i) { u8(hex_value(int(b[i + 1])) * 16 + hex_value(int(b[i + 2]))) } else { b[i] })
+    from_bytes(r) else uri
+}
+
+private fn is_escape(b: []u8, i: int) bool =
+    i >= 0 and i + 2 < len(b) and int(b[i]) == 37 and is_hex(int(b[i + 1])) and is_hex(int(b[i + 2]))
+private fn is_hex(c: int) bool = (c >= 48 and c <= 57) or (c >= 65 and c <= 70) or (c >= 97 and c <= 102)
+private fn hex_value(c: int) int = if c <= 57 { c - 48 } else if c <= 70 { c - 55 } else { c - 87 }
+
+// ---- bytes and json
+
+private fn u16le(b: []u8, o: int) int = int(b[o]) + int(b[o + 1]) * 256
+private fn u32le(b: []u8, o: int) int = u16le(b, o) + u16le(b, o + 2) * 65536
+
+private const pow2: []float = range(256) |> map(e => pow(2.0, float(e - 150)))
+
+// The float32 whose bits are x (IEEE 754).
+fn float32_of_bits(x: int) float = {
+    let e = band(ushr(x, 23), 255)
+    let m = band(x, 0x7fffff)
+    let s = if band(x, 0x80000000) != 0 { -1.0 } else { 1.0 }
+    if e == 0 { s * float(m) * pow2[1] } else if e == 255 { s * 1.0e308 * 10.0 } else { s * float(m + 8388608) * pow2[e] }
+}
+
+private fn items(j: json.Json, key: string) []json.Json = json.items(json.get(j, key) else json.Null)
+private fn num(j: json.Json, key: string, d: float) float = json.get_num(j, key) else d
+private fn int_of(j: json.Json, key: string, d: int) int = json.get_int(j, key) else d
+private fn nums(j: json.Json, key: string) []float = items(j, key) |> map(x => json.as_num(x) else 0.0)
+private fn nth(j: json.Json, key: string, i: int) !json.Json = json.at(try json.get(j, key), i)
+
+// ---- accessors
+
+private fn components(t: string) int = match t {
+    "SCALAR" => 1
+    "VEC2" => 2
+    "VEC3" => 3
+    "VEC4" => 4
+    "MAT2" => 4
+    "MAT3" => 9
+    "MAT4" => 16
+    else => 0
+}
+
+private fn component_size(ct: int) int = match ct {
+    5120 => 1
+    5121 => 1
+    5122 => 2
+    5123 => 2
+    5125 => 4
+    5126 => 4
+    else => 0
+}
+
+private fn component(b: []u8, o: int, ct: int, norm: bool) float = match ct {
+    5126 => float32_of_bits(u32le(b, o))
+    5121 => if norm { float(b[o]) / 255.0 } else { float(b[o]) }
+    5123 => if norm { float(u16le(b, o)) / 65535.0 } else { float(u16le(b, o)) }
+    5125 => float(u32le(b, o))
+    5120 => {
+        let v = float(if int(b[o]) > 127 { int(b[o]) - 256 } else { int(b[o]) })
+        if norm { max(v / 127.0, -1.0) } else { v }
+    }
+    else => {
+        let u = u16le(b, o)
+        let v = float(if u > 32767 { u - 65536 } else { u })
+        if norm { max(v / 32767.0, -1.0) } else { v }
+    }
+}
+
+// The values of a bufferView region: count elements of nc components each.
+private fn read_view(j: json.Json, bufs: [][]u8, view: int, offset: int, ct: int, nc: int, count: int, norm: bool) ![]float = {
+    let bv = try nth(j, "bufferViews", view)
+    let bi = int_of(bv, "buffer", 0)
+    let cs = component_size(ct)
+    let stride0 = int_of(bv, "byteStride", 0)
+    let stride = if stride0 > 0 { stride0 } else { cs * nc }
+    let first = int_of(bv, "byteOffset", 0) + offset
+    let span = if count == 0 { 0 } else { (count - 1) * stride + nc * cs }
+    if cs == 0 { error("gltf: unknown component type {ct}") } else if bi < 0 or bi >= len(bufs) { error("gltf: the bufferView {view} points to a buffer that does not exist") } else if first + span > len(bufs[bi]) or offset + span > int_of(bv, "byteLength", 0) {
+        error("gltf: the accessor goes beyond its bufferView {view}")
+    } else {
+        let b = bufs[bi]
+        range(count * nc) |> map(k => component(b, first + k / nc * stride + k % nc * cs, ct, norm))
+    }
+}
+
+// All the values of an accessor, component after component, as floats.
+private fn read_accessor(j: json.Json, bufs: [][]u8, i: int) ![]float = {
+    let a = try nth(j, "accessors", i)
+    let nc = components(json.get_str(a, "type") else "")
+    let count = int_of(a, "count", 0)
+    let ct = int_of(a, "componentType", 5126)
+    let norm = json.get_bool(a, "normalized") else false
+    let base = if json.has(a, "bufferView") {
+        try read_view(j, bufs, int_of(a, "bufferView", 0), int_of(a, "byteOffset", 0), ct, nc, count, norm)
+    } else { range(count * nc) |> map(k => 0.0) }
+    if nc == 0 { error("gltf: the accessor {i} has an unknown type") } else if json.has(a, "sparse") {
+        let sp = try json.get(a, "sparse")
+        let n = int_of(sp, "count", 0)
+        let si = try json.get(sp, "indices")
+        let sv = try json.get(sp, "values")
+        let idx = try read_view(j, bufs, int_of(si, "bufferView", 0), int_of(si, "byteOffset", 0), int_of(si, "componentType", 5125), 1, n, false)
+        let vals = try read_view(j, bufs, int_of(sv, "bufferView", 0), int_of(sv, "byteOffset", 0), ct, nc, n, norm)
+        if (idx |> filter(x => x < 0.0 or int(x) >= count) |> count) > 0 { error("gltf: sparse index out of range in the accessor {i}") } else {
+            fold(range(n * nc), base, (acc, k) => acc with [int(idx[k / nc]) * nc + k % nc: vals[k]])
+        }
+    } else { base }
+}
+
+private fn accessor_components(j: json.Json, i: int) int = components(json.get_str(json.at(json.get(j, "accessors") else json.Null, i) else json.Null, "type") else "")
+
+// ------------------------------------------------------------------ meshes
+
+private fn mesh_primitives(j: json.Json) [](int, json.Json) = {
+    let ms = items(j, "meshes")
+    fold(range(len(ms)), [], (acc, i) => acc + (items(ms[i], "primitives") |> map(p => (i, p))))
+}
+
+// The triangles of a primitive as a list of vertex numbers, 3 per triangle.
+private fn triangles(mode: int, idx: []int) ![]int = match mode {
+    4 => idx[:len(idx) / 3 * 3]
+    5 => if len(idx) < 3 { [] } else {
+        range((len(idx) - 2) * 3) |> map(k => {
+            let t = k / 3
+            let c = k % 3
+            // every other triangle of a strip turns the other way
+            if t % 2 == 0 { idx[t + c] } else { idx[t + [1, 0, 2][c]] }
+        })
+    }
+    6 => if len(idx) < 3 { [] } else { range((len(idx) - 2) * 3) |> map(k => if k % 3 == 0 { idx[0] } else { idx[k / 3 + k % 3] }) }
+    else => error("gltf: only triangles are read (the primitive has mode {mode})")
+}
+
+private fn attr(j: json.Json, bufs: [][]u8, attrs: json.Json, name: string) ![]float =
+    if json.has(attrs, name) { read_accessor(j, bufs, int_of(attrs, name, 0)) } else { [] }
+
+private fn build_part(j: json.Json, bufs: [][]u8, mi: int, p: json.Json) !(Part, Mesh) = {
+    let attrs = try json.get(p, "attributes")
+    let pos = try attr(j, bufs, attrs, "POSITION")
+    let n = len(pos) / 3
+    let nor = try attr(j, bufs, attrs, "NORMAL")
+    let uv = try attr(j, bufs, attrs, "TEXCOORD_0")
+    let col = try attr(j, bufs, attrs, "COLOR_0")
+    let cn = if json.has(attrs, "COLOR_0") { accessor_components(j, int_of(attrs, "COLOR_0", 0)) } else { 4 }
+    let skinned = json.has(attrs, "JOINTS_0") and json.has(attrs, "WEIGHTS_0")
+    let joints = if skinned { try attr(j, bufs, attrs, "JOINTS_0") } else { [] }
+    let weights = if skinned { normalize_weights(try attr(j, bufs, attrs, "WEIGHTS_0")) } else { [] }
+    let size = if skinned { skinned_vertex_size } else { vertex_size }
+    let raw = if json.has(p, "indices") { (try read_accessor(j, bufs, int_of(p, "indices", 0))) |> map(x => int(x)) } else { range(n) }
+    let tris = try triangles(int_of(p, "mode", 4), raw)
+    if n == 0 { error("gltf: a primitive of the mesh {mi} has no POSITION") } else if (tris |> filter(x => x < 0 or x >= n) |> count) > 0 {
+        error("gltf: a primitive of the mesh {mi} uses a vertex that does not exist")
+    } else if skinned and (len(joints) < n * 4 or len(weights) < n * 4) {
+        error("gltf: a primitive of the mesh {mi} has fewer JOINTS_0 or WEIGHTS_0 than vertices")
+    } else {
+        // the x axis is mirrored, so each triangle turns the other way: a, c, b
+        let order = range(len(tris)) |> map(k => tris[k / 3 * 3 + [0, 2, 1][k % 3]])
+        let flat = len(nor) < n * 3
+        let src = if flat { order } else { range(n) }
+        let vs = range(len(src) * size) |> map(k => {
+            let c = k % size
+            if c < vertex_size { f32(vertex_value(pos, nor, uv, col, cn, src, flat, k / size * vertex_size + c)) } else if c < 16 {
+                f32(joints[src[k / size] * 4 + c - 12])
+            } else { f32(weights[src[k / size] * 4 + c - 16]) }
+        })
+        let indices = if flat { range(len(order)) |> map(k => i32(k)) } else { order |> map(k => i32(k)) }
+        let box = fold(range(n), geom.empty_box, (b, v) => geom.box_add(b, three.V3(-pos[v * 3], pos[v * 3 + 1], pos[v * 3 + 2])))
+        let layout = if skinned { [3, 3, 2, 4, 4, 4] } else { [3, 3, 2, 4] }
+        (Part(mi, int_of(p, "material", -1), box, skinned), Mesh(vs, layout, indices))
+    }
+}
+
+// Each group of 4 weights adds up to 1 (exporters leave small errors).
+private fn normalize_weights(w: []float) []float =
+    range(len(w)) |> map(k => {
+        let b = k / 4 * 4
+        let total = w[b] + w[b + 1] + w[b + 2] + w[b + 3]
+        if total > 0.0 { w[k] / total } else if k % 4 == 0 { 1.0 } else { 0.0 }
+    })
+
+private fn point(pos: []float, v: int) three.V3 = three.V3(-pos[v * 3], pos[v * 3 + 1], pos[v * 3 + 2])
+
+// The normal of the triangle that the k-th vertex of order belongs to (for models
+// without normals, which glTF says are drawn flat).
+private fn face_normal(pos: []float, order: []int, k: int) three.V3 = {
+    let t = k / 3 * 3
+    let a = point(pos, order[t])
+    geom.normalize_or_zero(three.cross(point(pos, order[t + 1]) - a, point(pos, order[t + 2]) - a))
+}
+
+private fn vertex_value(pos: []float, nor: []float, uv: []float, col: []float, cn: int, src: []int, flat: bool, k: int) float = {
+    let i = k / vertex_size
+    let v = src[i]
+    let c = k % vertex_size
+    if c < 3 { if c == 0 { -pos[v * 3] } else { pos[v * 3 + c] } } else if c < 6 {
+        if flat {
+            let fnor = face_normal(pos, src, i)
+            if c == 3 { fnor.x } else if c == 4 { fnor.y } else { fnor.z }
+        } else if c == 3 { -nor[v * 3] } else { nor[v * 3 + c - 3] }
+    } else if c < 8 { if len(uv) >= (v + 1) * 2 { uv[v * 2 + c - 6] } else { 0.0 } } else {
+        let ch = c - 8
+        if len(col) < (v + 1) * cn or ch >= cn { 1.0 } else { col[v * cn + ch] }
+    }
+}
+
+// ------------------------------------------------------------------ materials, textures, images
+
+private fn tex_index(m: json.Json, key: string) int = int_of(json.get(m, key) else json.Null, "index", -1)
+
+private fn read_material(m: json.Json) Material = {
+    let pbr = json.get(m, "pbrMetallicRoughness") else json.Null
+    let c = nums(pbr, "baseColorFactor")
+    let e = nums(m, "emissiveFactor")
+    let ext = json.get(m, "extensions") else json.Null
+    let strength = num(json.get(ext, "KHR_materials_emissive_strength") else json.Null, "emissiveStrength", 1.0)
+    Material(
+        name: json.get_str(m, "name") else "",
+        color: if len(c) == 4 { geom.V4(c[0], c[1], c[2], c[3]) } else { geom.V4(1.0, 1.0, 1.0, 1.0) },
+        texture: tex_index(pbr, "baseColorTexture"),
+        metallic: num(pbr, "metallicFactor", 1.0),
+        roughness: num(pbr, "roughnessFactor", 1.0),
+        emissive: if len(e) == 3 { three.V3(e[0], e[1], e[2]) * strength } else { geom.zero },
+        emissive_texture: tex_index(m, "emissiveTexture"),
+        normal_texture: tex_index(m, "normalTexture"),
+        alpha: match json.get_str(m, "alphaMode") else "OPAQUE" { "MASK" => 1, "BLEND" => 2, else => 0 },
+        cutoff: num(m, "alphaCutoff", 0.5),
+        double_sided: json.get_bool(m, "doubleSided") else false,
+        unlit: json.has(ext, "KHR_materials_unlit"),
+    )
+}
+
+// The material of a part with no material in the model.
+const default_material: Material = Material(
+    name: "",
+    color: geom.V4(1.0, 1.0, 1.0, 1.0),
+    texture: -1,
+    metallic: 1.0,
+    roughness: 1.0,
+    emissive: geom.zero,
+    emissive_texture: -1,
+    normal_texture: -1,
+    alpha: 0,
+    cutoff: 0.5,
+    double_sided: false,
+    unlit: false,
+)
+
+fn material_of(m: Model, part: int) Material = {
+    let k = m.parts[part].material
+    if k < 0 or k >= len(m.materials) { default_material } else { m.materials[k] }
+}
+
+private fn read_textures(j: json.Json) []TextureRef = {
+    let samplers = items(j, "samplers")
+    items(j, "textures") |> map(t => {
+        let s = int_of(t, "sampler", -1)
+        let mag = if s >= 0 and s < len(samplers) { int_of(samplers[s], "magFilter", 9729) } else { 9729 }
+        TextureRef(int_of(t, "source", -1), mag != 9728)
+    })
+}
+
+private fn read_image(d: Doc, bufs: [][]u8, files: [](string, []u8), i: json.Json) Picture = {
+    let uri = json.get_str(i, "uri") else ""
+    let mime0 = json.get_str(i, "mimeType") else ""
+    let bytes = if json.has(i, "bufferView") {
+        match nth(d.j, "bufferViews", int_of(i, "bufferView", 0)) {
+            ok(bv) => {
+                let bi = int_of(bv, "buffer", 0)
+                let o = int_of(bv, "byteOffset", 0)
+                let n = int_of(bv, "byteLength", 0)
+                if bi >= 0 and bi < len(bufs) and o + n <= len(bufs[bi]) { bufs[bi][o:o + n] } else { [] }
+            }
+            error(_) => []
+        }
+    } else { uri_bytes(d, files, uri) else [] }
+    let mime = if mime0 != "" { mime0 } else if len(bytes) > 3 and bytes[0] == u8(137) and bytes[1] == u8(80) { "image/png" } else if len(bytes) > 3 and bytes[0] == u8(255) and bytes[1] == u8(216) { "image/jpeg" } else { "" }
+    Picture(json.get_str(i, "name") else "", mime, uri, bytes)
+}
+
+// ------------------------------------------------------------------ nodes
+
+// glTF (right-handed) to Duna (left-handed): the x axis is mirrored.
+fn mirror_rotation(q: geom.Quat) geom.Quat = geom.Quat(q.x, -q.y, -q.z, q.w)
+fn mirror_point(p: three.V3) three.V3 = three.V3(-p.x, p.y, p.z)
+
+// S M S with S = diag(-1, 1, 1, 1), for a column-major glTF matrix: changes the
+// sign where exactly one of the row and the column is x.
+private fn mirror_matrix(m: []float) geom.Mat4 = geom.mat_of(range(16) |> map(i => if (i % 4 == 0) != (i / 4 == 0) { -m[i] } else { m[i] }))
+
+private fn read_skin(j: json.Json, bufs: [][]u8, nn: int, k: json.Json) !Skin = {
+    let joints = items(k, "joints") |> map(x => json.as_int(x) else -1)
+    let raw = if json.has(k, "inverseBindMatrices") { try read_accessor(j, bufs, int_of(k, "inverseBindMatrices", 0)) } else { [] }
+    if (joints |> filter(x => x < 0 or x >= nn) |> count) > 0 { error("gltf: a skin has a joint that is not a node") } else if len(joints) > max_joints {
+        error("gltf: a skin has {len(joints)} joints, and the most that can be drawn is {max_joints}")
+    } else if len(raw) > 0 and len(raw) < len(joints) * 16 {
+        error("gltf: a skin has fewer inverseBindMatrices than joints")
+    } else {
+        let binds = range(len(joints)) |> map(i => if len(raw) == 0 { geom.identity } else { mirror_matrix(raw[i * 16:i * 16 + 16]) })
+        Skin(json.get_str(k, "name") else "", joints, binds, int_of(k, "skeleton", -1))
+    }
+}
+
+private fn read_local(n: json.Json) geom.Transform = {
+    let m = nums(n, "matrix")
+    if len(m) == 16 {
+        geom.decompose(mirror_matrix(m))
+    } else {
+        let t = nums(n, "translation")
+        let r = nums(n, "rotation")
+        let s = nums(n, "scale")
+        geom.Transform(
+            if len(t) == 3 { three.V3(-t[0], t[1], t[2]) } else { geom.zero },
+            if len(r) == 4 { geom.quat_normalize(geom.Quat(r[0], -r[1], -r[2], r[3])) } else { geom.no_rotation },
+            if len(s) == 3 { three.V3(s[0], s[1], s[2]) } else { geom.one },
+        )
+    }
+}
+
+private fn read_nodes(j: json.Json, parts: []Part) ![]Node = {
+    let ns = items(j, "nodes")
+    let n = len(ns)
+    let kids = ns |> map(x => items(x, "children") |> map(c => json.as_int(c) else -1))
+    if (kids |> filter(ks => (ks |> filter(c => c < 0 or c >= n) |> count) > 0) |> count) > 0 { error("gltf: a node has a child that does not exist") } else {
+        let pairs = fold(range(n), [], (acc, i) => acc + (kids[i] |> map(c => (c, i))))
+        let none: []int = range(n) |> map(i => -1)
+        let parents = fold(pairs, none, (acc, p) => acc with [p.0: p.1])
+        if has_cycle(parents) { error("gltf: the node hierarchy has a cycle") } else {
+            range(n) |> map(i => {
+                let mesh = int_of(ns[i], "mesh", -1)
+                Node(
+                    name: json.get_str(ns[i], "name") else "",
+                    local: read_local(ns[i]),
+                    parent: parents[i],
+                    children: kids[i],
+                    parts: if mesh < 0 { [] } else { range(len(parts)) |> filter(k => parts[k].mesh == mesh) },
+                    skin: int_of(ns[i], "skin", -1),
+                )
+            })
+        }
+    }
+}
+
+private fn depth_ok(parents: []int, i: int, steps: int) bool =
+    if i < 0 { true } else if steps > len(parents) { false } else { depth_ok(parents, parents[i], steps + 1) }
+
+private fn has_cycle(parents: []int) bool = (range(len(parents)) |> filter(i => not depth_ok(parents, i, 0)) |> count) > 0
+
+private fn read_roots(j: json.Json, nodes: []Node) []int = {
+    let scenes = items(j, "scenes")
+    let s = int_of(j, "scene", 0)
+    let from_scene = if s >= 0 and s < len(scenes) { items(scenes[s], "nodes") |> map(x => json.as_int(x) else -1) |> filter(x => x >= 0 and x < len(nodes)) } else { [] }
+    if len(scenes) > 0 { from_scene } else { range(len(nodes)) |> filter(i => nodes[i].parent < 0) }
+}
+
+// The position of the first node with that name, or -1.
+fn node_named(m: Model, name: string) int = {
+    let ks = range(len(m.nodes)) |> filter(i => m.nodes[i].name == name)
+    if len(ks) == 0 { -1 } else { ks[0] }
+}
+
+// ------------------------------------------------------------------ animations
+
+private fn read_animation(j: json.Json, bufs: [][]u8, a: json.Json) !Animation = {
+    let samplers = items(a, "samplers")
+    let chans = items(a, "channels") |> filter(c => {
+        let t = json.get(c, "target") else json.Null
+        let path = json.get_str(t, "path") else ""
+        json.has(t, "node") and (path == "translation" or path == "rotation" or path == "scale")
+    })
+    let cs = chans |> map(c => {
+        let t = try json.get(c, "target")
+        let si = int_of(c, "sampler", -1)
+        if si < 0 or si >= len(samplers) { error("gltf: an animation channel uses a sampler that does not exist") } else {
+            let s = samplers[si]
+            let target = match json.get_str(t, "path") else "" { "translation" => 0, "rotation" => 1, else => 2 }
+            let interp = match json.get_str(s, "interpolation") else "LINEAR" { "STEP" => 1, "CUBICSPLINE" => 2, else => 0 }
+            let times = try read_accessor(j, bufs, int_of(s, "input", 0))
+            let raw = try read_accessor(j, bufs, int_of(s, "output", 0))
+            let nc = if target == 1 { 4 } else { 3 }
+            let need = len(times) * nc * (if interp == 2 { 3 } else { 1 })
+            if len(raw) < need { error("gltf: an animation has fewer values than keys") } else {
+                let values = range(need) |> map(k => mirror_value(target, k % nc, raw[k]))
+                Channel(int_of(t, "node", 0), target, interp, times, values)
+            }
+        }
+    })
+    let duration = cs |> map(c => if len(c.times) == 0 { 0.0 } else { c.times[len(c.times) - 1] }) |> fold(0.0, (x, y) => max(x, y))
+    Animation(json.get_str(a, "name") else "", duration, cs)
+}
+
+private fn mirror_value(target: int, c: int, v: float) float =
+    if target == 0 and c == 0 { -v } else if target == 1 and (c == 1 or c == 2) { -v } else { v }
+
+// The position of the first animation with that name, or -1.
+fn animation_named(m: Model, name: string) int = {
+    let ks = range(len(m.animations)) |> filter(i => m.animations[i].name == name)
+    if len(ks) == 0 { -1 } else { ks[0] }
+}
+
+// The local transform of each node without animation.
+fn rest_pose(m: Model) []geom.Transform = m.nodes |> map(n => n.local)
+
+// The local transform of each node at the second t of the animation anim (from the
+// rest pose; nodes that the animation does not move stay as they are). t is
+// clamped to the animation: for a loop, pass t % duration.
+fn pose(m: Model, anim: int, t: float) []geom.Transform =
+    if anim < 0 or anim >= len(m.animations) { rest_pose(m) } else { pose_from(m.animations[anim], rest_pose(m), t) }
+
+// The same, starting from other transforms (to combine several animations).
+fn pose_from(a: Animation, base: []geom.Transform, t: float) []geom.Transform =
+    fold(a.channels |> filter(c => c.node >= 0 and c.node < len(base)), base, (ps, c) => ps with [c.node: apply_channel(ps[c.node], c, t)])
+
+// Mixes two poses: a when k = 0, b when k = 1 (to pass from walking to running).
+fn blend_poses(a: []geom.Transform, b: []geom.Transform, k: float) []geom.Transform =
+    range(min(len(a), len(b))) |> map(i => geom.lerp_transform(a[i], b[i], k))
+
+private fn apply_channel(tr: geom.Transform, c: Channel, t: float) geom.Transform = {
+    let nc = if c.target == 1 { 4 } else { 3 }
+    let v = sample(c, nc, t)
+    if len(v) < nc { tr } else if c.target == 0 { tr with { pos: three.V3(v[0], v[1], v[2]) } } else if c.target == 1 {
+        tr with { rot: geom.quat_normalize(geom.Quat(v[0], v[1], v[2], v[3])) }
+    } else { tr with { scale: three.V3(v[0], v[1], v[2]) } }
+}
+
+// The last key at or before t (binary search).
+private fn key_at(ts: []float, t: float, lo: int, hi: int) int =
+    if hi - lo <= 1 { lo } else {
+        let mid = (lo + hi) / 2
+        if ts[mid] <= t { key_at(ts, t, mid, hi) } else { key_at(ts, t, lo, mid) }
+    }
+
+private fn key_value(c: Channel, nc: int, k: int, part: int) []float = {
+    let base = if c.interp == 2 { (k * 3 + part) * nc } else { k * nc }
+    c.values[base:base + nc]
+}
+
+private fn sample(c: Channel, nc: int, t: float) []float = {
+    let n = len(c.times)
+    if n == 0 { [] } else if n == 1 or t <= c.times[0] { key_value(c, nc, 0, 1) } else if t >= c.times[n - 1] { key_value(c, nc, n - 1, 1) } else {
+        let k = key_at(c.times, t, 0, n)
+        let t0 = c.times[k]
+        let dt = c.times[k + 1] - t0
+        let u = if dt > 0.0 { (t - t0) / dt } else { 0.0 }
+        let a = key_value(c, nc, k, 1)
+        let b = key_value(c, nc, k + 1, 1)
+        if c.interp == 1 { a } else if c.interp == 2 {
+            let m0 = key_value(c, nc, k, 2)
+            let m1 = key_value(c, nc, k + 1, 0)
+            let u2 = u * u
+            let u3 = u2 * u
+            range(nc) |> map(i => (2.0 * u3 - 3.0 * u2 + 1.0) * a[i] + (u3 - 2.0 * u2 + u) * dt * m0[i] + (-2.0 * u3 + 3.0 * u2) * b[i] + (u3 - u2) * dt * m1[i])
+        } else if nc == 4 {
+            let q = geom.slerp(geom.Quat(a[0], a[1], a[2], a[3]), geom.Quat(b[0], b[1], b[2], b[3]), u)
+            [q.x, q.y, q.z, q.w]
+        } else { range(nc) |> map(i => a[i] + (b[i] - a[i]) * u) }
+    }
+}
+
+// ------------------------------------------------------------------ world
+
+// The matrix of each node in the world, from the local transforms of a pose, with
+// the whole model placed by place.
+fn world(m: Model, locals: []geom.Transform, place: geom.Mat4) []geom.Mat4 =
+    range(len(m.nodes)) |> map(i => world_of(m, locals, place, i, geom.identity))
+
+private fn world_of(m: Model, locals: []geom.Transform, place: geom.Mat4, i: int, below: geom.Mat4) geom.Mat4 = {
+    let here = geom.mat_mul(geom.matrix(locals[i]), below)
+    let p = m.nodes[i].parent
+    if p < 0 { geom.mat_mul(place, here) } else { world_of(m, locals, place, p, here) }
+}
+
+// The box that holds the whole model in a pose (from world(...)).
+fn bounds(m: Model, worlds: []geom.Mat4) geom.Aabb =
+    fold(range(len(m.nodes)), geom.empty_box, (b, i) => fold(m.nodes[i].parts, b, (b2, k) => geom.box_union(b2, geom.box_transform(worlds[i], m.parts[k].box))))
+
+// ------------------------------------------------------------------ skeletons
+
+// The most joints of a skeleton: the shader receives the matrices in a uniform
+// block, and OpenGL 3.3 and OpenGL ES 3.0 always allow blocks of 16 KB (256 mat4).
+const max_joints: int = 256
+
+// The matrices of the joints of the skin of node (a node with a skinned mesh) in
+// a pose (worlds, from world(...)): each one takes a vertex of the mesh to where
+// that joint puts it, relative to the node. Then the node's own matrix places it
+// in the world, as for any mesh.
+fn joint_matrices(m: Model, node: int, worlds: []geom.Mat4) []geom.Mat4 = {
+    let s = m.nodes[node].skin
+    if s < 0 or s >= len(m.skins) { [] } else {
+        let k = m.skins[s]
+        let back = geom.inverse(worlds[node])
+        range(len(k.joints)) |> map(i => geom.mat_mul(back, geom.mat_mul(worlds[k.joints[i]], k.inverse_binds[i])))
+    }
+}
+
+// Where the vertices of a part of node are in the world, in a pose, with its
+// skeleton if it has one: on the CPU, for collisions, picking or bounds.
+fn skinned_points(m: Model, node: int, part: int, worlds: []geom.Mat4) []three.V3 = {
+    let mesh = m.meshes[part]
+    let size = if m.parts[part].skinned { skinned_vertex_size } else { vertex_size }
+    let js = if m.parts[part].skinned { joint_matrices(m, node, worlds) } else { [] }
+    let w = worlds[node]
+    let v = mesh.vertices
+    range(len(v) / size) |> map(i => {
+        let b = i * size
+        let p = three.V3(float(v[b]), float(v[b + 1]), float(v[b + 2]))
+        let local = if len(js) == 0 { p } else {
+            fold(range(4), geom.zero, (acc, c) => {
+                let j = int(v[b + 12 + c])
+                let k = float(v[b + 16 + c])
+                if k == 0.0 or j < 0 or j >= len(js) { acc } else { acc + geom.transform_point(js[j], p) * k }
+            })
+        }
+        geom.transform_point(w, local)
+    })
+}
+
+// ------------------------------------------------------------------ models made by others
+//
+// A model exported from Blender or downloaded may need other files next to it (a
+// .bin, textures in a Textures/ folder). Reading them is an effect, so it goes in a
+// process; these functions say what to read and explain what went wrong:
+//
+//     let ms = ["modelos/arbol.glb", "modelos/heroe.glb"] |> map(n => {
+//         let src = try read_bytes(program_path(n))
+//         let otros = gltf.needs(n, src) |> map(f => (f, try read_bytes(program_path(f))))
+//         try gltf.open(n, src, otros)
+//     })
+//     let r = try gltf.resources(ms)
+//     Gpu = r.gpu        // and r.slots[i] says where model i is, for draws
+//
+// needs(name, src): the files the model at path `name` needs, with their path
+// (next to it). open(name, src, files): the model, with the errors saying which
+// file and what to do, and its textures checked (Duna reads PNG).
+
+fn needs(name: string, src: []u8) []string = files(src) |> map(f => path.join(path.dir(name), f))
+
+fn open(name: string, src: []u8, others: [](string, []u8)) !Model = {
+    let dir = path.dir(name)
+    let local = others |> map(f => (relative_to(dir, f.0), f.1))
+    match decode(src, local) {
+        ok(m) => match images_of(m) {
+            ok(_) => m
+            error(e) => error("{name}: {e}")
+        }
+        error(e) => if len(src) == 0 { error("{name}: the file is empty") } else { error("{name}: {e}") }
+    }
+}
+
+private fn relative_to(dir: string, p: string) string =
+    if dir != "" and starts_with(p, dir + "/") { p[len(dir) + 1:] } else { p }
+
+// The textures of a model, decoded (PNG), in the order of Model.images. The errors
+// say which image and what to do.
+fn images_of(m: Model) ![]graphics.Image = m.images |> map(p => try image_of(p))
+
+private fn image_of(p: Picture) !graphics.Image = {
+    let what = if p.uri != "" { "the texture '{p.uri}'" } else if p.name != "" { "the texture '{p.name}'" } else { "a texture" }
+    let b = p.bytes
+    if len(b) == 0 {
+        if p.uri != "" { error("{what} is missing: it must be next to the model, with that path") } else { error("{what} is empty") }
+    } else if p.mime == "image/jpeg" or len(b) > 2 and b[0] == u8(255) and b[1] == u8(216) {
+        error("{what} is JPEG, and Duna reads PNG: convert it to PNG (in Blender: Image > Save As, File Format PNG) and export with Material > Images: Automatic")
+    } else if p.mime == "image/webp" or len(b) > 11 and b[8] == u8(87) and b[9] == u8(69) and b[10] == u8(66) and b[11] == u8(80) {
+        error("{what} is WebP, and Duna reads PNG: convert it to PNG (in Blender: Image > Save As, File Format PNG) and export with Material > Images: Automatic")
+    } else {
+        match png.decode(b) {
+            ok(i) => i
+            error(e) => error("{what}: {e}")
+        }
+    }
+}
+
+// The triangles of the model in its rest pose, placed with `place`, for collide
+// and physics: a floor or a level made in Blender (physics.with_level).
+fn collision_mesh(m: Model, place: geom.Mat4) collide.TriMesh = {
+    let worlds = world(m, rest_pose(m), place)
+    let tris = fold(range(len(m.nodes)), [], (acc, i) => acc + fold(m.nodes[i].parts, [], (a, k) => a + collide.mesh_of_gpu(m.meshes[k], worlds[i]).tris))
+    collide.mesh_of_triangles(tris)
+}
+
+// ------------------------------------------------------------------ simple drawing
+// For a game that needs no more: models placed with a position, a turn and a
+// size, lit by `sun` (the direction towards the light).
+
+const sun: three.V3 = three.V3(0.4, 1.0, -0.3)
+
+// A model at pos, turned yaw radians around the vertical (0: looking towards +z)
+// and made size times bigger.
+fn place(pos: three.V3, yaw: float, size: float) geom.Mat4 = lean(pos, yaw, 0.0, size)
+
+// The same, and then leaned forward tilt radians (PI / 2: lying on the ground,
+// with its top towards yaw). A tree that falls.
+fn lean(pos: three.V3, yaw: float, tilt: float, size: float) geom.Mat4 =
+    geom.matrix(geom.Transform(pos, geom.quat_mul(geom.axis_angle(geom.up, yaw), geom.axis_angle(geom.right, tilt)), three.V3(size, size, size)))
+
+// The camera matrix of a three.Camera, for a screen of that width / height (it
+// sees from 0.1 to 500 meters).
+fn camera(c: three.Camera, aspect: float) geom.Mat4 = geom.camera_matrix(c, aspect, 0.1, 500.0)
+
+// The pose at second t of the animation with that name, repeating it (walking).
+// Without that animation, the rest pose.
+fn animate(m: Model, name: string, t: float) []geom.Transform = {
+    let a = animation_named(m, name)
+    if a < 0 { rest_pose(m) } else {
+        let d = m.animations[a].duration
+        pose(m, a, if d > 0.0 { t - floor(t / d) * d } else { 0.0 })
+    }
+}
+
+// The same, once: after its end it stays in its last pose (a hit, a fall).
+fn animate_once(m: Model, name: string, t: float) []geom.Transform = pose(m, animation_named(m, name), t)
+
+// How long the animation with that name lasts, in seconds (0 if there is none).
+fn duration_of(m: Model, name: string) float = {
+    let a = animation_named(m, name)
+    if a < 0 { 0.0 } else { m.animations[a].duration }
+}
+
+// The draws of a model without animation, at place (from place or lean).
+fn draw(m: Model, at: Slots, where: geom.Mat4, cam: geom.Mat4) []Draw = draws(m, world(m, rest_pose(m), where), at, cam, sun)
+
+// The draws of a model in a pose (from animate), at place.
+fn draw_posed(m: Model, at: Slots, p: []geom.Transform, where: geom.Mat4, cam: geom.Mat4) []Draw = draws(m, world(m, p, where), at, cam, sun)
+
+// Where the node with that name is (a hand, the head), with the model in a pose at
+// place, and then moved by offset: to draw something there, an axe in the hand.
+fn on_node(m: Model, p: []geom.Transform, where: geom.Mat4, node: string, offset: geom.Mat4) geom.Mat4 = {
+    let k = node_named(m, node)
+    geom.mat_mul(if k < 0 { where } else { world(m, p, where)[k] }, offset)
+}
+
+// Several models in one Gpu: the meshes and textures of each one, one after the
+// other, and the two shaders (0: shader(), 1: skinned_shader()). slots[i] is
+// where model i is, for draws. More meshes, textures or shaders can be added at
+// the end of gpu without moving the models.
+type Resources { gpu: GpuResources, slots: []Slots, models: []Model }
+
+// No models yet: the value of an arena before loading them.
+const no_resources: Resources = Resources(GpuResources([], [], []), [], [])
+
+// A model with nothing: what model_of gives before loading.
+const no_model: Model = Model([], [], [], [], [], [], [], [], [])
+
+// models[k], or no_model if it is not loaded (the draws of no_model are none).
+fn model_of(r: Resources, k: int) Model = if k < 0 or k >= len(r.models) { no_model } else { r.models[k] }
+
+// The draws of models[k] without animation, at place (none if it is not loaded).
+fn draw_model(r: Resources, k: int, where: geom.Mat4, cam: geom.Mat4) []Draw =
+    if k < 0 or k >= len(r.models) { [] } else { draw(r.models[k], r.slots[k], where, cam) }
+
+// The draws of models[k] in a pose (from animate), at place.
+fn draw_model_posed(r: Resources, k: int, p: []geom.Transform, where: geom.Mat4, cam: geom.Mat4) []Draw =
+    if k < 0 or k >= len(r.models) { [] } else { draw_posed(r.models[k], r.slots[k], p, where, cam) }
+
+fn resources(models: []Model) !Resources = {
+    let texs = models |> map(m => gpu_textures(m, try images_of(m)))
+    let first_mesh = fold(models, [0], (acc, m) => acc + [acc[len(acc) - 1] + len(m.meshes)])
+    let first_tex = fold(texs, [0], (acc, t) => acc + [acc[len(acc) - 1] + len(t)])
+    Resources(
+        GpuResources(fold(models, [], (a, m) => a + m.meshes), fold(texs, [], (a, t) => a + t), [shader(), skinned_shader()]),
+        range(len(models)) |> map(i => Slots(first_mesh[i], first_tex[i], 0, 1)),
+        models,
+    )
+}
+
+// ------------------------------------------------------------------ drawing with sandstorm
+
+// The textures for Gpu: one per Model.textures, with the decoded images
+// (images[i] is the image of Model.images[i]), and a white one at the end for
+// materials without a texture. A texture whose image is missing is white.
+fn gpu_textures(m: Model, images: []graphics.Image) []Texture =
+    (m.textures |> map(t => if t.image >= 0 and t.image < len(images) and images[t.image].width > 0 {
+        Texture(images[t.image].width, images[t.image].height, images[t.image].px, t.smooth)
+    } else { Texture(1, 1, [i32(16_777_215)], false) })) + [Texture(1, 1, [i32(16_777_215)], false)]
+
+// The shader of draws: uniforms camera (mat4), model (mat4), color (vec4), emissive
+// (vec3), light (vec3), cutoff, unlit; textures: the base color and the emission.
+fn shader() Shader = Shader(vertex_glsl, fragment_glsl, ["camera", "model", "color", "emissive", "light", "cutoff", "unlit"])
+
+// The same for meshes with a skeleton: also the block Joints (mat4 joints[256]),
+// at the end.
+fn skinned_shader() Shader =
+    Shader(skinned_vertex_glsl, fragment_glsl, ["camera", "model", "color", "emissive", "light", "cutoff", "unlit", "Joints"])
+
+// Where the model's resources are in Gpu: meshes from first_mesh (in the order of
+// Model.meshes), textures from first_texture (in the order of gpu_textures), and
+// the shaders (skinned_shader: only used by models with a skeleton).
+type Slots { first_mesh: int, first_texture: int, shader: int, skinned_shader: int }
+
+// The draws of the model in a pose (worlds, from world(...)), seen with camera,
+// with light being the direction towards the light.
+fn draws(m: Model, worlds: []geom.Mat4, at: Slots, camera: geom.Mat4, light: three.V3) []Draw = {
+    let cam = geom.values(camera)
+    let l = geom.normalize_or_zero(light)
+    fold(range(len(m.nodes)), [], (acc, i) => {
+        let ps = m.nodes[i].parts
+        let skinned = (ps |> filter(k => m.parts[k].skinned) |> count) > 0
+        let js = if skinned { joint_values(joint_matrices(m, i, worlds)) } else { [] }
+        acc + (ps |> map(k => part_draw(m, k, worlds[i], at, cam, l, js)))
+    })
+}
+
+// The matrices for the shader's block, one after the other (only as many as the
+// skeleton has: the block is the last uniform, and sandstorm accepts fewer values).
+private fn joint_values(js: []geom.Mat4) []f32 = {
+    let vs = js |> map(j => geom.values(j))
+    range(len(js) * 16) |> map(k => vs[k / 16][k % 16])
+}
+
+private fn tex_slot(m: Model, at: Slots, t: int) int =
+    at.first_texture + (if t >= 0 and t < len(m.textures) { t } else { len(m.textures) })
+
+private fn part_draw(m: Model, k: int, w: geom.Mat4, at: Slots, cam: []f32, light: three.V3, joints: []f32) Draw = {
+    let mat = material_of(m, k)
+    let e = mat.emissive
+    let skinned = m.parts[k].skinned and len(joints) > 0
+    Draw(
+        shader: if skinned { at.skinned_shader } else { at.shader },
+        mesh: at.first_mesh + k,
+        textures: [tex_slot(m, at, mat.texture), tex_slot(m, at, mat.emissive_texture)],
+        values: cam + geom.values(w) + [f32(mat.color.x), f32(mat.color.y), f32(mat.color.z), f32(mat.color.w)]
+            + [f32(e.x), f32(e.y), f32(e.z)] + geom.v3_values(light)
+            + [f32(if mat.alpha == 1 { mat.cutoff } else { 0.0 }), f32(if mat.unlit { 1.0 } else { 0.0 })]
+            + (if skinned { joints } else { [] }),
+        blend: if mat.alpha == 2 { 1 } else { 0 },
+        one_sided: not mat.double_sided,
+    )
+}
+
+const vertex_glsl: string = `
+layout(location = 0) in vec3 pos;
+layout(location = 1) in vec3 normal;
+layout(location = 2) in vec2 uv;
+layout(location = 3) in vec4 vcolor;
+uniform mat4 camera;
+uniform mat4 model;
+out vec3 world_normal;
+out vec2 coord;
+out vec4 tint;
+
+void main() {
+    world_normal = mat3(model) * normal;
+    coord = uv;
+    tint = vcolor;
+    gl_Position = camera * model * vec4(pos, 1.0);
+}
+`
+
+const skinned_vertex_glsl: string = `
+layout(location = 0) in vec3 pos;
+layout(location = 1) in vec3 normal;
+layout(location = 2) in vec2 uv;
+layout(location = 3) in vec4 vcolor;
+layout(location = 4) in vec4 joint;
+layout(location = 5) in vec4 weight;
+uniform mat4 camera;
+uniform mat4 model;
+layout(std140) uniform Joints {
+    mat4 joints[256];
+};
+out vec3 world_normal;
+out vec2 coord;
+out vec4 tint;
+
+mat4 bone(float j) {
+    return joints[int(j + 0.5)];
+}
+
+void main() {
+    mat4 skin = weight.x * bone(joint.x) + weight.y * bone(joint.y) + weight.z * bone(joint.z) + weight.w * bone(joint.w);
+    world_normal = mat3(model) * mat3(skin) * normal;
+    coord = uv;
+    tint = vcolor;
+    gl_Position = camera * model * skin * vec4(pos, 1.0);
+}
+`
+
+const fragment_glsl: string = `
+in vec3 world_normal;
+in vec2 coord;
+in vec4 tint;
+uniform vec4 color;
+uniform vec3 emissive;
+uniform vec3 light;
+uniform float cutoff;
+uniform float unlit;
+uniform sampler2D texture0;
+uniform sampler2D texture1;
+out vec4 result;
+
+void main() {
+    // glTF factors and vertex colors are linear; textures and the screen, sRGB
+    vec4 lin = color * tint;
+    vec4 base = texture(texture0, coord) * vec4(pow(lin.rgb, vec3(1.0 / 2.2)), lin.a);
+    if (base.a < cutoff) discard;
+    vec3 n = normalize(world_normal);
+    float k = unlit > 0.5 ? 1.0 : 0.35 + 0.65 * max(dot(n, light), 0.0);
+    vec3 glow = texture(texture1, coord).rgb * pow(max(emissive, vec3(0.0)), vec3(1.0 / 2.2));
+    result = vec4(base.rgb * k + glow, base.a);
+}
+`

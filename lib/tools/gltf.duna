@@ -7,8 +7,8 @@
 // textures, the skeleton and the animations with their length, which is what a
 // game needs to know to use it (gltf.animation_named takes those names). It exits
 // with 1 if a model has a problem.
-use gltf
-use geom
+use "../../packages/engine/gltf.duna"
+use "../../packages/engine/geom.duna"
 use path
 
 fn meters(x: float) string = fixed(x, 2)

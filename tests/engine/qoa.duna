@@ -1,0 +1,66 @@
+// packages/engine/qoa.duna: decodifica tres archivos hechos por tests/engine/qoa/generar.py (estéreo de
+// 3 frames, mono de 3 frames con el último corto y uno de 13 muestras) y los
+// compara con las sumas de esa implementación; codifica los .wav originales y
+// tiene que dar los mismos bytes; decodifica por frames y prueba errores.
+use "github.com/xace-subnormal/duna-engine/qoa"
+use "github.com/xace-subnormal/duna-engine/wav"
+
+fn s16(c: AudioClip) []int = c.samples |> map(x => int(float(x) * 32768.0))
+fn primeros(xs: []int, n: int) []int = range(min(n, len(xs))) |> map(i => xs[i])
+fn ultimos(xs: []int, n: int) []int = range(min(n, len(xs))) |> map(i => xs[len(xs) - min(n, len(xs)) + i])
+
+fn informe(nombre: string, b: []u8, w: []u8) string =
+    match qoa.info(b) {
+        ok(i) => {
+            let xs = s16(qoa.decode(b) else AudioClip([], 0, 0))
+            let original = wav.decode(w) else AudioClip([], 1, 1)
+            "{nombre} {i.channels} {i.rate} {i.samples} {len(i.frames)} {len(xs)} {sum(xs)} {sum(xs |> map(x => abs(x)))} {primeros(xs, 4)} {ultimos(xs, 3)}\n  codifica igual: {qoa.encode(original) == b}"
+        }
+        error(m) => "{nombre} {m}"
+    }
+
+fn decodificar(b: []u8) string =
+    match qoa.decode(b) {
+        ok(c) => "no falló: {len(c.samples)} muestras"
+        error(m) => m
+    }
+
+fn por_frames(b: []u8, i: qoa.Info, f: int, n: int) string =
+    match qoa.decode_frames(b, i, f, n) {
+        ok(c) => "no falló: {len(c.samples)} muestras"
+        error(m) => m
+    }
+
+process probar
+    on start
+= {
+    let nombres = ["estereo", "mono", "corto"]
+    let qs = nombres |> map(n => read_bytes("tests/engine/qoa/{n}.qoa") else [])
+    let ws = nombres |> map(n => read_bytes("tests/engine/qoa/{n}.wav") else [])
+    print(join(range(3) |> map(k => informe(nombres[k], qs[k], ws[k])), "\n"))
+    // por frames: el segundo frame del mono es el mismo pedazo que en el archivo entero
+    let b = read_bytes("tests/engine/qoa/mono.qoa") else []
+    let i = qoa.info(b) else qoa.Info(0, 0, 0, [])
+    let todo = s16(qoa.decode(b) else AudioClip([], 0, 0))
+    let dos = s16(qoa.decode_frames(b, i, 1, 2) else AudioClip([], 0, 0))
+    let mismo = range(len(dos)) |> map(k => todo[5120 + k])
+    print("frames 1 y 2:", len(dos), dos == mismo)
+    print(por_frames(b, i, 2, 1), "|", por_frames(b, i, 2, 2))
+    // errores
+    print(decodificar([u8(1), u8(2)]))
+    let cortado = range(len(b) - 100) |> map(k => b[k])
+    print(decodificar(cortado))
+    // la música: pide partes mientras la cola tiene menos de medio segundo
+    let m0 = qoa.music(7, read_bytes("tests/engine/qoa/estereo.qoa") else []) else qoa.Music(0, [], i, 0, 0.0, false, true, AudioStream(0, 0, 0.0, 0.0, [], 1, 1))
+    let m1 = qoa.feed(m0 with { looping: true }, [])
+    let m2 = qoa.feed(m1, [Playback(7, 0.1, 0.2, false)])
+    let m3 = qoa.feed(m2, [Playback(7, 0.1, 0.6, false)])
+    let m4 = qoa.feed(m3, [Playback(7, 0.2, 0.1, false)])
+    print("música en bucle", m1.stream.part, len(m1.stream.samples), m2.stream.part, m3.stream.part, m4.stream.part, m4.finished)
+    let n1 = qoa.feed(m0, [])
+    let n2 = qoa.feed(n1, [Playback(7, 0.1, 0.2, false)])
+    print("música una vez", n1.stream.part, n2.stream.part, n2.finished, qoa.music_over(n2, [Playback(7, 0.5, 0.0, true)]),
+        qoa.music_over(n2, [Playback(7, 0.5, 0.1, false)]))
+}
+
+init { start probar }

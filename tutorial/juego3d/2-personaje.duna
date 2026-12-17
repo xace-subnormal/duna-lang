@@ -1,8 +1,8 @@
 // Capítulo 16, paso 2: un personaje que camina.
-use gltf
-use geom
+use "github.com/xace-subnormal/duna-engine/gltf"
+use "github.com/xace-subnormal/duna-engine/geom"
 use three
-use physics
+use "github.com/xace-subnormal/duna-engine/physics"
 use graphics
 use sandstorm
 

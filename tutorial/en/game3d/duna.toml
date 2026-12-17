@@ -4,3 +4,9 @@ name = "woodcutter"
 [dist]
 # The files that the game reads with program_path: they go next to the executable.
 files = "assets"
+
+[deps]
+"github.com/xace-subnormal/duna-engine" = "v0.1.0"
+
+[replace]
+"github.com/xace-subnormal/duna-engine" = "../../../packages/engine"

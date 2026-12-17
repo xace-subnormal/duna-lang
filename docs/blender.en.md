@@ -3,7 +3,7 @@
 How to export from Blender a model that Duna reads well with `gltf`: a fixed object
 (a tree, a rock) or a character with a skeleton and animations. The option names are
 those of the glTF exporter that comes with Blender 5.0, which was used to test this:
-[`tests/lib/gltf/blender/exportar.py`](../tests/lib/gltf/blender/exportar.py) builds a
+[`tests/engine/gltf/blender/exportar.py`](../tests/engine/gltf/blender/exportar.py) builds a
 scene and exports it as explained here, and `make test` reads the result.
 
 *(Esta guía también está [en español](blender.md).)*

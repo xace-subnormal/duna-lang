@@ -2,8 +2,8 @@
 // Sin dispositivo de sonido (aquí, un driver que no existe) el programa sigue: avisa una
 // vez, y el mezclador avanza con el reloj, así que las voces terminan y la música se
 // consume a su ritmo, como si sonara.
-use audio
-use qoa
+use "github.com/xace-subnormal/duna-engine/audio"
+use "github.com/xace-subnormal/duna-engine/qoa"
 
 arena Juego {
     data Musica: qoa.Music = qoa.Music(0, [], qoa.Info(1, 44100, 0, []), 0, 0.5, false, true, AudioStream(0, 0, 0.0, 0.0, [], 1, 44100))
@@ -19,7 +19,7 @@ process empezar
     write Sounds
 = {
     Sounds = [audio.tone(440.0, 0.1, 0.2)]
-    let m = qoa.music(2, read_bytes("tests/lib/qoa/mono.qoa") else []) else Musica
+    let m = qoa.music(2, read_bytes("tests/engine/qoa/mono.qoa") else []) else Musica
     Musica = m with { ahead: 0.05 }
     Inicio = Time
 }

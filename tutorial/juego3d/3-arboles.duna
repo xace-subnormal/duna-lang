@@ -1,9 +1,9 @@
 // Capítulo 16, paso 3: árboles sólidos y un hacha en la mano.
-use gltf
-use geom
+use "github.com/xace-subnormal/duna-engine/gltf"
+use "github.com/xace-subnormal/duna-engine/geom"
 use three
-use physics
-use collide
+use "github.com/xace-subnormal/duna-engine/physics"
+use "github.com/xace-subnormal/duna-engine/collide"
 use graphics
 use sandstorm
 
