@@ -13,8 +13,8 @@ SDL_SRC="$ANDROID_TOOLCHAIN/fuentes/SDL3-$SDL_VERSION"
 SDL_ANDROID="$ANDROID_TOOLCHAIN/sdl-android"     # libSDL3.so y las clases Java de SDL
 ENTORNO="$(cd "$(dirname "$0")" && pwd)/entorno.sh"   # el script que hace `. config.sh` está en android/
 # La versión de las dos apps (versionName y versionCode).
-VERSION=0.12.0
-VERSION_CODIGO=1200
+VERSION=0.13.0
+VERSION_CODIGO=1300
 
 # La firma. Sin más, la llave de prueba (se crea sola; no sirve para publicar). Para
 # un release: DUNA_SIGN_KEY=<llave .jks> y DUNA_SIGN_PASSWORD=<su contraseña> en el

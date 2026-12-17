@@ -1,7 +1,7 @@
 #!/bin/sh
 # Arma el paquete de la versión JIT después de release/compilar.sh:
 #   build/release/duna-jit-<versión>-<plataforma>.tar.gz (en Windows, .zip)
-# con bin/dunac, lib/duna/ (runtime y biblioteca estándar), los ejemplos, la BIBLIA,
+# con bin/dunac, lib/duna/ (runtime y biblioteca estándar), los ejemplos, los paquetes, la BIBLIA,
 # el LEEME y las licencias. Antes revisa que dunac no dependa de bibliotecas que no
 # vienen con el sistema (LLVM, libstdc++...).
 #
@@ -41,6 +41,7 @@ if [ -n "$malas" ]; then
 fi
 
 cp -r examples "$o/examples"
+cp -r packages "$o/packages"  # el [replace] de los ejemplos apunta a ../../packages
 cp -r LICENSE LICENSES BIBLIA.md "$o/"
 if [ -n "${SDL3_DLL:-}" ]; then
     cp "$SDL3_DLL" "$o/bin/"
@@ -73,6 +74,14 @@ sed -e "s|VERSION|$ver|g" -e "s|PLATAFORMA|$plat|g" -e "s|SPEC_SDL_EN|$sdl_en|" 
 # Que el paquete funcione desde su carpeta: corre hola.duna con jit.
 out=$("$o/bin/dunac$exe" jit "$o/examples/hola.duna" 2>&1 | tr -d '\r')
 [ "$out" = "$(tr -d '\r' < tests/salidas/hola.txt)" ] || { echo "hola.duna no dio lo esperado:" >&2; echo "$out" >&2; exit 1; }
+
+# Y que los ejemplos que usan paquetes los encuentren.
+for t in "$o"/examples/*/duna.toml; do
+    for f in "$(dirname "$t")"/*.duna; do
+        "$o/bin/dunac$exe" check "$f" > "$o.log" 2>&1 || { echo "$f no compila desde el paquete:" >&2; cat "$o.log" >&2; exit 1; }
+    done
+done
+rm -f "$o.log"
 
 cd build/release
 case "$plat" in
