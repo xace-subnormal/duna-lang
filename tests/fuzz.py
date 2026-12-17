@@ -12,7 +12,8 @@ from concurrent.futures import ThreadPoolExecutor
 
 raiz = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 os.chdir(raiz)
-dunac = os.path.join(raiz, "build", "dunac")
+# DUNAC: otro dunac (por ejemplo una copia, para seguir compilando mientras corre).
+dunac = os.environ.get("DUNAC") or os.path.join(raiz, "build", "dunac")
 segundos = float(sys.argv[1]) if len(sys.argv) > 1 else 300
 semilla = int(sys.argv[2]) if len(sys.argv) > 2 else int(time.time())
 salida = os.path.join(raiz, "build", "fuzz")

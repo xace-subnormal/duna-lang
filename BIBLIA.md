@@ -1893,6 +1893,22 @@ en `~/.cache/duna-glibc`. Después se usa con bwrap mediante `tests/glibc/en-gli
   las arenas, y un programa cuyo IR se edita para forzar al mismo nivel dos
   procesos que comparten un dato. Si algún control no se detecta, el script falla.
 
+### Verificación de memoria
+
+`make sanitize` corre los programas de `make test` que tienen salida esperada con
+**AddressSanitizer** y **UndefinedBehaviorSanitizer**, en el mismo entorno glibc.
+`dunac build --asan` instrumenta el código generado y el runtime se compila con los
+dos sanitizadores. Las arenas reparten bloques grandes de `malloc`, así que el
+runtime envenena la parte libre de cada bloque: leer después del final de un slice
+se detecta aunque la memoria sea del mismo bloque. Un programa falla si su salida
+cambia o si un sanitizador avisa, y hay dos controles que deben detectarse (un
+runtime que escribe fuera de un bloque y un `unsafe` que lee fuera de un slice).
+
+`make fuzz` cambia al azar los programas `.duna` del repositorio durante 5 minutos
+(`FUZZ_SEGUNDOS`) y busca que `dunac` se cuelgue, muera por una señal o dé un error
+interno, y que un programa que pasa la revisión no compile o muera por una señal.
+Cada hallazgo queda en `build/fuzz/`.
+
 **Dentro de un proceso:** una tubería de `map` sobre un slice, un `range` o un dato
 `soa` (por ejemplo `range(n) |> map(i => pesado(i))`) se compila en una función que
 calcula un tramo, y el runtime reparte los tramos entre hilos auxiliares cuando hay
@@ -2429,8 +2445,13 @@ anidados o con texto, y `fold` en paralelo con otras formas (por ejemplo, en flo
 ```
 src/lexer.cpp     tokens; saltos de línea significativos, como en Go
 src/parser.cpp    descenso recursivo → AST (src/ast.h)
-src/sema.cpp      nombres, tipos, structs, errores (!T), permisos read/write, arranque, niveles y ciclos
-src/codegen.cpp   AST → LLVM IR (texto); fusión de tuberías
+src/sema*.cpp     nombres, tipos, structs, errores (!T), permisos read/write, arranque, niveles y
+                  ciclos: sema.cpp (tipos, genéricos, diccionarios), sema_expr.cpp,
+                  sema_builtin.cpp y sema_decl.cpp (instrucciones y declaraciones), con la
+                  clase en sema_interno.h
+src/codegen*.cpp  AST → LLVM IR (texto): codegen.cpp (datos, instrucciones, declaraciones),
+                  codegen_expr.cpp, codegen_tuberias.cpp (fusión de tuberías y paralelismo)
+                  y codegen_builtin.cpp, con la clase en codegen_interno.h
 src/main.cpp      LLVM como biblioteca: verifica, optimiza (-O2), emite .o y enlaza
 src/mlir.cpp      dunac mlir: fn numéricas → dialecto duna (mlir/: ODS, pases, duna-opt)
 src/fmt.cpp       dunac fmt: sangría y espacios
@@ -2443,7 +2464,10 @@ src/idioma.cpp    el idioma de los mensajes: M("texto en español") da su traduc
                   src/mensajes_en.inc si el idioma es inglés (el runtime, igual, con
                   runtime/mensajes_en.inc)
 runtime/duna_rt.c arenas, planificador por niveles con pool de hilos, ticks, colas de each,
-                  fallos (setjmp/longjmp) y supervisor, print, archivos y recarga en caliente
+                  fallos (setjmp/longjmp) y supervisor, print y recarga en caliente. Es una
+                  sola unidad de compilación que incluye sus partes: entrada.inc, red.inc
+                  (con http.inc y binario.inc), sonido.inc, archivos.inc, guardado.inc,
+                  textos.inc y colecciones.inc (diccionarios y ordenar)
 runtime/ventana.c la ventana: carga SDL3 al abrirla y publica Frame, Keys y Mouse
 runtime/sandstorm.c la GPU con OpenGL 3.3: sube Gpu y dibuja Drawing (y Screen encima)
 ```
