@@ -180,6 +180,18 @@ static void mu_unlock(pthread_mutex_t *m) {
     HB_BEFORE(m);
     pthread_mutex_unlock(m);
 }
+
+// Crea un hilo que nadie espera. Nace suelto (DETACHED): con pthread_detach justo después
+// de crearlo, en Windows (winpthreads) a veces la función no empezaba nunca.
+static bool hilo_suelto(void *(*f)(void *), void *arg) {
+    pthread_t th;
+    pthread_attr_t at;
+    if (pthread_attr_init(&at) != 0) return false;
+    bool ok = pthread_attr_setdetachstate(&at, PTHREAD_CREATE_DETACHED) == 0 && pthread_create(&th, &at, f, arg) == 0;
+    pthread_attr_destroy(&at);
+    return ok;
+}
+
 static void cond_wait(pthread_cond_t *c, pthread_mutex_t *m) {
     HB_BEFORE(m);
     pthread_cond_wait(c, m);
@@ -1250,9 +1262,7 @@ static bool par_init(void) {
         if (m) par_min = atol(m);
         int k = cores > 1 ? (int)cores - 1 : 0, creados = 0;
         for (int i = 0; i < k; i++) {
-            pthread_t th;
-            if (pthread_create(&th, NULL, par_helper, NULL) != 0) break;
-            pthread_detach(th);
+            if (!hilo_suelto(par_helper, NULL)) break;
             creados++;
         }
         atomic_store(&par_helpers, creados);
@@ -1367,9 +1377,7 @@ static void run_parallel(const int64_t *items, int64_t n) {
     if (nworkers == 0) {
         nworkers = nthreads - 1;
         for (int k = 0; k < nworkers; k++) {
-            pthread_t th;
-            if (pthread_create(&th, NULL, worker, NULL) != 0) fatal(M("no pude crear un hilo"));
-            pthread_detach(th);
+            if (!hilo_suelto(worker, NULL)) fatal(M("no pude crear un hilo"));
         }
     }
     mu_lock(&pool_mu);
@@ -1858,11 +1866,7 @@ void duna_bg_launch(int64_t i, void *rec, void *calc, void *commit) {
     memcpy(j->gen, arena_gen, sizeof arena_gen);
     bg_running++;
     if (!bg_wait) {
-        pthread_t th;
-        if (pthread_create(&th, NULL, bg_thread, j) == 0) {
-            pthread_detach(th);
-            return;
-        }
+        if (hilo_suelto(bg_thread, j)) return;
     }
     bg_calc(j);  // modo determinista (o no se pudo crear el hilo)
     bg_finish(j);

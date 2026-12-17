@@ -80,5 +80,3 @@ copiar código de otro lado:
 - `exec` y la recarga en caliente en Windows.
 - `dunac test` no acepta `--target`, así que esos bloques del tutorial se comprueban
   en Linux y no en Windows.
-- `tests/programas/fondo_copias` se cuelga a veces con wine (unas 2 de 40 vueltas; en
-  Linux, 0 de 60). Falta ver en un Windows real si es del runtime o de wine.
