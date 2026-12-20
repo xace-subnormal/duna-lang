@@ -1,0 +1,246 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE language>
+<!-- Resaltado de Duna para Kate (y todo lo que usa KSyntaxHighlighting: KWrite,
+     KDevelop...). Instalar: copiar a ~/.local/share/org.kde.syntax-highlighting/syntax/
+     Las listas salen de editors/vscode/syntaxes/duna.tmLanguage.json. -->
+<language name="Duna" section="Sources" version="1" kateversion="5.0" extensions="*.duna" mimetype="text/x-duna"
+          indenter="cstyle" author="Duna" license="Apache-2.0">
+  <highlighting>
+    <list name="declaraciones">
+      <item>type</item>
+      <item>arena</item>
+      <item>data</item>
+      <item>fn</item>
+      <item>const</item>
+      <item>extern</item>
+      <item>process</item>
+      <item>init</item>
+      <item>use</item>
+    </list>
+    <list name="palabras">
+      <item>if</item>
+      <item>else</item>
+      <item>match</item>
+      <item>try</item>
+      <item>on</item>
+      <item>read</item>
+      <item>write</item>
+      <item>update</item>
+      <item>background</item>
+      <item>load</item>
+      <item>unload</item>
+      <item>start</item>
+      <item>stop</item>
+      <item>let</item>
+      <item>var</item>
+      <item>unsafe</item>
+      <item>with</item>
+      <item>private</item>
+      <item>as</item>
+    </list>
+    <list name="operadores">
+      <item>and</item>
+      <item>or</item>
+      <item>not</item>
+    </list>
+    <list name="booleanos">
+      <item>true</item>
+      <item>false</item>
+    </list>
+    <list name="tipos">
+      <item>int</item>
+      <item>float</item>
+      <item>bool</item>
+      <item>string</item>
+      <item>i32</item>
+      <item>u8</item>
+      <item>f32</item>
+      <item>i64</item>
+      <item>f64</item>
+      <item>soa</item>
+    </list>
+    <list name="triggers">
+      <item>changed</item>
+      <item>each</item>
+      <item>when</item>
+      <item>tick</item>
+      <item>after</item>
+    </list>
+    <list name="funciones">
+      <item>print</item>
+      <item>exit</item>
+      <item>len</item>
+      <item>abs</item>
+      <item>sqrt</item>
+      <item>min</item>
+      <item>max</item>
+      <item>range</item>
+      <item>zip</item>
+      <item>map</item>
+      <item>filter</item>
+      <item>sum</item>
+      <item>count</item>
+      <item>fold</item>
+      <item>error</item>
+      <item>str</item>
+      <item>contains</item>
+      <item>starts_with</item>
+      <item>ends_with</item>
+      <item>split</item>
+      <item>join</item>
+      <item>trim</item>
+      <item>upper</item>
+      <item>lower</item>
+      <item>replace</item>
+      <item>find</item>
+      <item>program_path</item>
+      <item>listen</item>
+      <item>send</item>
+      <item>broadcast</item>
+      <item>ptr</item>
+      <item>as_slice</item>
+      <item>is_null</item>
+      <item>sin</item>
+      <item>cos</item>
+      <item>tan</item>
+      <item>atan2</item>
+      <item>floor</item>
+      <item>window</item>
+      <item>capture_mouse</item>
+      <item>keys</item>
+      <item>values</item>
+      <item>remove</item>
+      <item>read_file</item>
+      <item>read_bytes</item>
+      <item>write_file</item>
+      <item>write_bytes</item>
+      <item>append_file</item>
+      <item>file_exists</item>
+      <item>list_dir</item>
+      <item>make_dir</item>
+      <item>play_sound</item>
+      <item>stop_sounds</item>
+      <item>load_sound</item>
+      <item>rumble</item>
+      <item>listen_public</item>
+      <item>connect</item>
+      <item>disconnect</item>
+      <item>chunks</item>
+      <item>assert</item>
+      <item>chars</item>
+      <item>lines</item>
+      <item>parse_int</item>
+      <item>fixed</item>
+      <item>bytes</item>
+      <item>from_bytes</item>
+      <item>code</item>
+      <item>char</item>
+      <item>exp</item>
+      <item>log</item>
+      <item>log10</item>
+      <item>round</item>
+      <item>ceil</item>
+      <item>pow</item>
+      <item>hypot</item>
+      <item>sort</item>
+      <item>sort_by</item>
+      <item>sort_desc</item>
+      <item>unique</item>
+      <item>group_by</item>
+      <item>min_by</item>
+      <item>max_by</item>
+      <item>sum_by</item>
+      <item>band</item>
+      <item>bor</item>
+      <item>bxor</item>
+      <item>bnot</item>
+      <item>shl</item>
+      <item>shr</item>
+      <item>ushr</item>
+    </list>
+    <list name="sistema">
+      <item>Time</item>
+      <item>Args</item>
+      <item>Line</item>
+      <item>InputEnd</item>
+      <item>Key</item>
+      <item>Message</item>
+      <item>Connections</item>
+      <item>Screen</item>
+      <item>Frame</item>
+      <item>Keys</item>
+      <item>Mouse</item>
+      <item>Gpu</item>
+      <item>Drawing</item>
+      <item>Touches</item>
+      <item>Now</item>
+      <item>Env</item>
+      <item>Pads</item>
+      <item>Sounds</item>
+      <item>Mixer</item>
+      <item>Playing</item>
+      <item>Passes</item>
+    </list>
+    <contexts>
+      <context name="Código" attribute="Normal" lineEndContext="#stay">
+        <Detect2Chars attribute="Comentario" context="Comentario" char="/" char1="/"/>
+        <DetectChar attribute="Texto" context="Texto" char="&quot;"/>
+        <DetectChar attribute="Texto crudo" context="Texto crudo" char="`"/>
+        <keyword attribute="Declaración" context="#stay" String="declaraciones"/>
+        <keyword attribute="Palabra clave" context="#stay" String="palabras"/>
+        <keyword attribute="Operador" context="#stay" String="operadores"/>
+        <keyword attribute="Constante" context="#stay" String="booleanos"/>
+        <keyword attribute="Tipo" context="#stay" String="tipos"/>
+        <keyword attribute="Trigger" context="#stay" String="triggers"/>
+        <keyword attribute="Función" context="#stay" String="funciones"/>
+        <keyword attribute="Dato del sistema" context="#stay" String="sistema"/>
+        <RegExpr attribute="Duración" context="#stay" String="\b\d+(ms|s)\b"/>
+        <RegExpr attribute="Número" context="#stay" String="\b0[xX][0-9a-fA-F_]+\b|\b0[bB][01_]+\b"/>
+        <RegExpr attribute="Número" context="#stay" String="\b\d[0-9_]*(\.\d[0-9_]*)?([eE][+-]?\d+)?\b"/>
+        <RegExpr attribute="Operador" context="#stay" String="\|&gt;|=&gt;|==|!=|&lt;=|&gt;=|[-+*/%&lt;&gt;=!]"/>
+        <RegExpr attribute="Tipo propio" context="#stay" String="\b[A-ZÁÉÍÓÚÑ][A-Za-z0-9_áéíóúñÁÉÍÓÚÑ]*\b"/>
+      </context>
+      <context name="Comentario" attribute="Comentario" lineEndContext="#pop">
+        <DetectSpaces/>
+        <IncludeRules context="##Comments"/>
+      </context>
+      <context name="Texto" attribute="Texto" lineEndContext="#stay">
+        <RegExpr attribute="Escape" context="#stay" String="\\[nte&quot;\\]|\\x[0-9a-fA-F]{2}|\\u\{[0-9a-fA-F]+\}|\\r|\{\{|\}\}"/>
+        <DetectChar attribute="Interpolación" context="Interpolación" char="{"/>
+        <DetectChar attribute="Texto" context="#pop" char="&quot;"/>
+      </context>
+      <context name="Interpolación" attribute="Normal" lineEndContext="#stay">
+        <DetectChar attribute="Interpolación" context="#pop" char="}"/>
+        <IncludeRules context="Código"/>
+      </context>
+      <context name="Texto crudo" attribute="Texto crudo" lineEndContext="#stay">
+        <DetectChar attribute="Texto crudo" context="#pop" char="`"/>
+      </context>
+    </contexts>
+    <itemDatas>
+      <itemData name="Normal" defStyleNum="dsNormal"/>
+      <itemData name="Declaración" defStyleNum="dsKeyword" bold="1"/>
+      <itemData name="Palabra clave" defStyleNum="dsControlFlow"/>
+      <itemData name="Operador" defStyleNum="dsOperator"/>
+      <itemData name="Constante" defStyleNum="dsConstant"/>
+      <itemData name="Tipo" defStyleNum="dsDataType"/>
+      <itemData name="Tipo propio" defStyleNum="dsDataType"/>
+      <itemData name="Trigger" defStyleNum="dsAttribute"/>
+      <itemData name="Función" defStyleNum="dsBuiltIn"/>
+      <itemData name="Dato del sistema" defStyleNum="dsVariable" bold="1"/>
+      <itemData name="Duración" defStyleNum="dsDecVal"/>
+      <itemData name="Número" defStyleNum="dsDecVal"/>
+      <itemData name="Comentario" defStyleNum="dsComment"/>
+      <itemData name="Texto" defStyleNum="dsString"/>
+      <itemData name="Texto crudo" defStyleNum="dsVerbatimString"/>
+      <itemData name="Escape" defStyleNum="dsSpecialChar"/>
+      <itemData name="Interpolación" defStyleNum="dsSpecialChar"/>
+    </itemDatas>
+  </highlighting>
+  <general>
+    <comments>
+      <comment name="singleLine" start="//"/>
+    </comments>
+    <keywords casesensitive="1"/>
+  </general>
+</language>

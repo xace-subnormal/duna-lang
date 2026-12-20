@@ -2480,8 +2480,14 @@ test "doble" {
   incluidos), y formatea el documento como `dunac fmt`. En Neovim, por ejemplo:
   `vim.lsp.start({ name = "dunac", cmd = { "dunac", "lsp" } })` en un autocmd de
   `FileType duna`.
-- Resaltado de sintaxis: `editors/vim` (copiarlo a `~/.vim/`) y `editors/vscode`
-  (una gramática TextMate, que también sirve para otros editores).
+- Resaltado de sintaxis: `editors/vim` (copiarlo a `~/.vim/`), `editors/vscode`
+  (una gramática TextMate, que también sirve para otros editores) y `editors/kate`.
+- **Kate** (y KWrite, KDevelop): `editors/kate/duna.xml` es el resaltado; se copia a
+  `~/.local/share/org.kde.syntax-highlighting/syntax/`. El LSP se agrega con
+  `editors/kate/lspclient.json`: su contenido va en Configuración › Complementos ›
+  Cliente LSP › Configuración del servidor de usuario (o en
+  `~/.config/kate/lspclient/settings.json`, si ese archivo no existe). Al abrir el
+  primer `.duna`, Kate pregunta si deja correr `dunac lsp`.
 
 ## Dialecto MLIR
 

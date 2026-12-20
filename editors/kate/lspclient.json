@@ -1,0 +1,10 @@
+{
+    "servers": {
+        "duna": {
+            "command": ["dunac", "lsp"],
+            "url": "https://github.com/xace-subnormal/duna-lang",
+            "highlightingModeRegex": "^Duna$",
+            "rootIndicationFileNames": ["duna.toml"]
+        }
+    }
+}
