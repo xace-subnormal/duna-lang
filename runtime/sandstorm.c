@@ -40,6 +40,7 @@ enum {
     GL_CULL_FACE = 0x0B44,
     GL_BACK = 0x0405,
     GL_CW = 0x0900,
+    GL_CCW = 0x0901,
     GL_BLEND = 0x0BE2,
     GL_SCISSOR_TEST = 0x0C11,
     GL_UNPACK_ALIGNMENT = 0x0CF5,
@@ -68,6 +69,7 @@ enum {
     GL_STATIC_DRAW = 0x88E4,
     GL_STREAM_DRAW = 0x88E0,
     GL_ONE = 1,
+    GL_ZERO = 0,
     GL_FRAGMENT_SHADER = 0x8B30,
     GL_VERTEX_SHADER = 0x8B31,
     GL_FLOAT_VEC2 = 0x8B50,
@@ -83,6 +85,12 @@ enum {
     GL_ACTIVE_UNIFORMS = 0x8B86,
     GL_UNIFORM_BUFFER = 0x8A11,
     GL_UNIFORM_BLOCK_DATA_SIZE = 0x8A40,
+    GL_DEPTH_COMPONENT24 = 0x81A6,
+    GL_FRAMEBUFFER_COMPLETE = 0x8CD5,
+    GL_COLOR_ATTACHMENT0 = 0x8CE0,
+    GL_DEPTH_ATTACHMENT = 0x8D00,
+    GL_FRAMEBUFFER = 0x8D40,
+    GL_RENDERBUFFER = 0x8D41,
 };
 #define GL_INVALID_INDEX 0xFFFFFFFFu
 
@@ -95,6 +103,7 @@ enum {
     F(void, glDisable, (GLenum))                                                                  \
     F(void, glDepthFunc, (GLenum))                                                                \
     F(void, glBlendFunc, (GLenum, GLenum))                                                        \
+    F(void, glBlendFuncSeparate, (GLenum, GLenum, GLenum, GLenum))                                \
     F(void, glPixelStorei, (GLenum, GLint))                                                       \
     F(void, glReadPixels, (GLint, GLint, GLsizei, GLsizei, GLenum, GLenum, void *))               \
     F(GLuint, glCreateShader, (GLenum))                                                           \
@@ -151,7 +160,17 @@ enum {
     F(void, glTexImage2D, (GLenum, GLint, GLint, GLsizei, GLsizei, GLint, GLenum, GLenum, const void *)) \
     F(void, glTexSubImage2D, (GLenum, GLint, GLint, GLint, GLsizei, GLsizei, GLenum, GLenum, const void *)) \
     F(void, glTexParameteri, (GLenum, GLenum, GLint))                                             \
-    F(void, glGenerateMipmap, (GLenum))
+    F(void, glGenerateMipmap, (GLenum))                                                           \
+    F(void, glGenFramebuffers, (GLsizei, GLuint *))                                               \
+    F(void, glDeleteFramebuffers, (GLsizei, const GLuint *))                                      \
+    F(void, glBindFramebuffer, (GLenum, GLuint))                                                  \
+    F(void, glFramebufferTexture2D, (GLenum, GLenum, GLenum, GLuint, GLint))                      \
+    F(GLenum, glCheckFramebufferStatus, (GLenum))                                                 \
+    F(void, glGenRenderbuffers, (GLsizei, GLuint *))                                              \
+    F(void, glDeleteRenderbuffers, (GLsizei, const GLuint *))                                     \
+    F(void, glBindRenderbuffer, (GLenum, GLuint))                                                 \
+    F(void, glRenderbufferStorage, (GLenum, GLenum, GLsizei, GLsizei))                            \
+    F(void, glFramebufferRenderbuffer, (GLenum, GLenum, GLenum, GLuint))
 
 #define DECLARAR_GL(r, n, a) static r(APIENTRY *n) a;
 FUNCIONES_GL(DECLARAR_GL)
@@ -228,6 +247,7 @@ typedef struct {
     GLuint prog;  // 0 si no compiló
     Uniforme *us;
     int nus, floats;
+    GLint volteo;  // el uniforme duna_flip_y (ver compilar)
 } Prog;
 
 static Prog *progs;
@@ -245,23 +265,37 @@ static int floats_de(GLenum t) {
     }
 }
 
-static GLuint compilar(GLenum tipo, SsStr src, int64_t cual, const char *que) {
+// Al dibujar en un destino (una textura), OpenGL pone la primera fila abajo; las
+// texturas de Duna la tienen arriba. Para que un destino se vea como cualquier otra
+// textura, el sombreador de vértices del programa se envuelve: su main pasa a
+// llamarse duna_main_, y el main nuevo da vuelta la y cuando duna_flip_y es -1.
+static const char *ENVOLTURA_ANTES = "#define main duna_main_\n";
+static const char *ENVOLTURA_DESPUES =
+    "\n#undef main\n"
+    "uniform float duna_flip_y;\n"
+    "void main() { duna_main_(); gl_Position.y *= duna_flip_y; }\n";
+
+static GLuint compilar(GLenum tipo, SsStr src, int64_t cual, const char *que, bool envolver) {
     // Si el texto no dice su versión, es GLSL 3.30. En OpenGL ES, un "#version 330"
     // se cambia por "#version 300 es" con precisión alta: el lenguaje es casi el mismo.
     bool con_version = src.len >= 8 && memcmp(src.p, "#version", 8) == 0;
+    const char *version = VERSION_GLSL;
+    GLint largo_version = (GLint)strlen(VERSION_GLSL);
     const char *cuerpo = src.p;
     GLint largo = (GLint)src.len;
-    if (con_version && SS_GLES && src.len >= 12 && memcmp(src.p, "#version 330", 12) == 0) {
+    if (con_version) {  // la línea #version va primero; el resto, después de la envoltura
         const char *fin = memchr(src.p, '\n', (size_t)src.len);
         largo = fin ? (GLint)(src.p + src.len - (fin + 1)) : 0;
         cuerpo = fin ? fin + 1 : src.p + src.len;
-        con_version = false;
+        if (!(SS_GLES && src.len >= 12 && memcmp(src.p, "#version 330", 12) == 0)) {
+            version = src.p;
+            largo_version = (GLint)(cuerpo - src.p);
+        }
     }
-    const char *partes[2] = {VERSION_GLSL, cuerpo};
-    GLint largos[2] = {(GLint)strlen(VERSION_GLSL), largo};
+    const char *partes[4] = {version, envolver ? ENVOLTURA_ANTES : "", cuerpo, envolver ? ENVOLTURA_DESPUES : ""};
+    GLint largos[4] = {largo_version, (GLint)strlen(partes[1]), largo, (GLint)strlen(partes[3])};
     GLuint s = glCreateShader(tipo);
-    if (con_version) glShaderSource(s, 1, partes + 1, largos + 1);
-    else glShaderSource(s, 2, partes, largos);
+    glShaderSource(s, 4, partes, largos);
     glCompileShader(s);
     GLint ok = 0;
     glGetShaderiv(s, GL_COMPILE_STATUS, &ok);
@@ -289,8 +323,9 @@ static void borrar_prog(Prog *p) {
 }
 
 static void armar_prog(Prog *p, const SsSombreador *s, int64_t cual) {
-    GLuint v = compilar(GL_VERTEX_SHADER, s->vertices, cual, "vertices");
-    GLuint f = v ? compilar(GL_FRAGMENT_SHADER, s->pixeles, cual, "pixeles") : 0;
+    // cual < 0: la capa de Pantalla, que se dibuja solo en la ventana.
+    GLuint v = compilar(GL_VERTEX_SHADER, s->vertices, cual, "vertices", cual >= 0);
+    GLuint f = v ? compilar(GL_FRAGMENT_SHADER, s->pixeles, cual, "pixeles", false) : 0;
     if (!f) {
         if (v) glDeleteShader(v);
         return;
@@ -372,6 +407,7 @@ static void armar_prog(Prog *p, const SsSombreador *s, int64_t cual) {
         GLint l = glGetUniformLocation(pr, n);
         if (l >= 0) glUniform1i(l, k);
     }
+    p->volteo = glGetUniformLocation(pr, "duna_flip_y");
     p->prog = pr;
 }
 
@@ -412,6 +448,9 @@ typedef struct {
 typedef struct {
     uint64_t hash;
     GLuint tex;
+    GLuint fbo, prof;  // si es un destino: dónde dibuja la GPU y su profundidad
+    int ancho, alto;
+    bool suave;
 } Tex;
 
 // Los atributos de una malla van en location 0 a 7; los de cada copia, desde la 8.
@@ -480,12 +519,58 @@ static bool armar_malla(Malla *m, const SsMalla *s, int64_t cual, char *error, s
     return true;
 }
 
+static void borrar_textura(Tex *t) {
+    if (t->tex) glDeleteTextures(1, &t->tex);
+    if (t->fbo) glDeleteFramebuffers(1, &t->fbo);
+    if (t->prof) glDeleteRenderbuffers(1, &t->prof);
+    memset(t, 0, sizeof *t);
+}
+
+// Una textura sin píxeles es un destino: empieza transparente y la GPU dibuja en
+// ella con una pasada (Passes).
+static bool armar_destino(Tex *t, const SsTextura *s, int64_t cual, char *error, size_t n) {
+    glGenTextures(1, &t->tex);
+    glBindTexture(GL_TEXTURE_2D, t->tex);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, (GLsizei)s->ancho, (GLsizei)s->alto, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, s->suave ? GL_LINEAR_MIPMAP_LINEAR : GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, s->suave ? GL_LINEAR : GL_NEAREST);
+    if (s->suave) glGenerateMipmap(GL_TEXTURE_2D);
+    glGenRenderbuffers(1, &t->prof);
+    glBindRenderbuffer(GL_RENDERBUFFER, t->prof);
+    glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT24, (GLsizei)s->ancho, (GLsizei)s->alto);
+    glGenFramebuffers(1, &t->fbo);
+    glBindFramebuffer(GL_FRAMEBUFFER, t->fbo);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, t->tex, 0);
+    glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, t->prof);
+    bool ok = glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
+    if (ok) {
+        glDisable(GL_SCISSOR_TEST);
+        glClearColor(0, 0, 0, 0);
+        glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    }
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    if (!ok) {
+        snprintf(error, n, M("la GPU no puede dibujar en la textura %lld (de %lld × %lld)"), (long long)cual,
+                 (long long)s->ancho, (long long)s->alto);
+        return false;
+    }
+    t->ancho = (int)s->ancho;
+    t->alto = (int)s->alto;
+    t->suave = s->suave;
+    return true;
+}
+
 static bool armar_textura(Tex *t, const SsTextura *s, int64_t cual, char *error, size_t n) {
-    if (s->ancho <= 0 || s->alto <= 0 || s->ancho > 16384 || s->alto > 16384 || s->px.len != s->ancho * s->alto) {
+    bool destino = s->px.len == 0;
+    if (s->ancho <= 0 || s->alto <= 0 || s->ancho > 16384 || s->alto > 16384 ||
+        (!destino && s->px.len != s->ancho * s->alto)) {
         snprintf(error, n, M("la textura %lld es de %lld × %lld, pero tiene %lld píxeles"), (long long)cual,
                  (long long)s->ancho, (long long)s->alto, (long long)s->px.len);
         return false;
     }
+    if (destino) return armar_destino(t, s, cual, error, n);
     glGenTextures(1, &t->tex);
     glBindTexture(GL_TEXTURE_2D, t->tex);
     glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
@@ -608,8 +693,7 @@ bool ss_recursos(const SsRecursos *r, char *error, size_t n) {
     }
     // Texturas
     const SsTextura *ts = r->texturas.p;
-    for (int64_t i = r->texturas.len; i < ntexs; i++)
-        if (texs[i].tex) glDeleteTextures(1, &texs[i].tex);
+    for (int64_t i = r->texturas.len; i < ntexs; i++) borrar_textura(&texs[i]);
     cap = ntexs;
     texs = agrandar(texs, &cap, r->texturas.len, sizeof *texs);
     ntexs = r->texturas.len;
@@ -617,8 +701,7 @@ bool ss_recursos(const SsRecursos *r, char *error, size_t n) {
         uint64_t h = hash_bytes(hash_slice(HASH0, ts[i].px, 4), &ts[i].ancho, 16);
         h = hash_bytes(h, &ts[i].suave, 1);
         if (texs[i].hash == h && texs[i].tex) continue;
-        if (texs[i].tex) glDeleteTextures(1, &texs[i].tex);
-        texs[i].tex = 0;
+        borrar_textura(&texs[i]);
         if (!armar_textura(&texs[i], &ts[i], i, error, n)) return false;
         texs[i].hash = h;
     }
@@ -642,7 +725,8 @@ bool ss_recursos(const SsRecursos *r, char *error, size_t n) {
     return true;
 }
 
-static bool dibujar_trazo(const SsTrazo *t, int64_t i, char *error, size_t n) {
+// destino: la textura en la que se dibuja, o -1 si es la ventana.
+static bool dibujar_trazo(const SsTrazo *t, int64_t i, int64_t destino, char *error, size_t n) {
     if (t->sombreador < 0 || t->sombreador >= nprogs) {
         snprintf(error, n, M("el trazo %lld usa el sombreador %lld, pero Gpu tiene %lld"), (long long)i,
                  (long long)t->sombreador, (long long)nprogs);
@@ -710,8 +794,17 @@ static bool dibujar_trazo(const SsTrazo *t, int64_t i, char *error, size_t n) {
                      (long long)ntexs);
             return false;
         }
+        if (tx[k] == destino) {
+            snprintf(error, n, M("el trazo %lld usa la textura %lld, que es en la que está dibujando"), (long long)i,
+                     (long long)tx[k]);
+            return false;
+        }
         glActiveTexture(GL_TEXTURE0 + (GLenum)k);
         glBindTexture(GL_TEXTURE_2D, texs[tx[k]].tex);
+    }
+    if (p->volteo >= 0) {
+        GLfloat y = destino >= 0 ? -1.0f : 1.0f;
+        glUniform1fv(p->volteo, 1, &y);
     }
     const float *v = t->valores.p;
     const float *fin = v + t->valores.len;
@@ -722,8 +815,10 @@ static bool dibujar_trazo(const SsTrazo *t, int64_t i, char *error, size_t n) {
     }
     if (t->una_cara) glEnable(GL_CULL_FACE);
     else glDisable(GL_CULL_FACE);
-    if (t->mezcla == 1) glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-    else if (t->mezcla == 2) glBlendFunc(GL_SRC_ALPHA, GL_ONE);
+    // La opacidad que queda (importa en un destino, que después se usa como textura):
+    // la transparencia la suma como "over"; la suma de luz no la cambia.
+    if (t->mezcla == 1) glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+    else if (t->mezcla == 2) glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE, GL_ZERO, GL_ONE);
     Malla *m = &mallas[t->malla];
     glBindVertexArray(m->vao);
     if (paso > 0) {
@@ -747,8 +842,79 @@ static bool dibujar_trazo(const SsTrazo *t, int64_t i, char *error, size_t n) {
     return true;
 }
 
-bool ss_cuadro(const SsLienzo *l, const int32_t *capa, char *error, size_t n) {
+// Primero lo opaco; después lo transparente, en el orden de la lista, sin escribir
+// la profundidad (así no tapa lo que está detrás y se dibuja después).
+static bool dibujar_trazos(SsSlice trazos, int64_t destino, char *error, size_t n) {
+    const SsTrazo *trs = trazos.p;
+    glEnable(GL_DEPTH_TEST);
+    glDepthFunc(GL_LESS);
+    // En un destino la y va al revés (ver compilar), y con ella el giro de las caras.
+    glFrontFace(destino >= 0 ? GL_CCW : GL_CW);
+    bool ok = true;
+    for (int pasada = 0; pasada < 2 && ok; pasada++) {
+        if (pasada == 0) {
+            glDisable(GL_BLEND);
+            glDepthMask(1);
+        } else {
+            glEnable(GL_BLEND);
+            glDepthMask(0);
+        }
+        for (int64_t i = 0; i < trazos.len && ok; i++)
+            if ((trs[i].mezcla != 0) == (pasada == 1)) ok = dibujar_trazo(&trs[i], i, destino, error, n);
+    }
+    glDepthMask(1);
+    glDisable(GL_CULL_FACE);
+    glFrontFace(GL_CW);
+    return ok;
+}
+
+static void limpiar(int32_t fondo, bool con_transparencia) {
+    uint32_t f = (uint32_t)fondo;
+    float a = con_transparencia ? 1.0f - (float)(f >> 24) / 255.0f : 1.0f;
+    glClearColor((float)(f >> 16 & 255) / 255.0f, (float)(f >> 8 & 255) / 255.0f, (float)(f & 255) / 255.0f, a);
+    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+}
+
+// Las pasadas, en orden: cada una dibuja en su destino.
+static bool dibujar_pasadas(const SsSlice *pasadas, char *error, size_t n) {
+    const SsPasada *ps = pasadas ? pasadas->p : NULL;
+    int64_t np = pasadas ? pasadas->len : 0;
+    glDisable(GL_SCISSOR_TEST);
+    for (int64_t i = 0; i < np; i++) {
+        int64_t d = ps[i].destino;
+        if (d < 0 || d >= ntexs || !texs[d].fbo) {
+            if (d < 0 || d >= ntexs)
+                snprintf(error, n, M("la pasada %lld dibuja en la textura %lld, pero Gpu tiene %lld"), (long long)i,
+                         (long long)d, (long long)ntexs);
+            else
+                snprintf(error, n,
+                         M("la pasada %lld dibuja en la textura %lld, que tiene píxeles: para dibujar en una textura, deja px vacío"),
+                         (long long)i, (long long)d);
+            glBindFramebuffer(GL_FRAMEBUFFER, 0);
+            return false;
+        }
+        Tex *t = &texs[d];
+        glBindFramebuffer(GL_FRAMEBUFFER, t->fbo);
+        glViewport(0, 0, t->ancho, t->alto);
+        limpiar(ps[i].fondo, true);
+        char e[300];
+        if (!dibujar_trazos(ps[i].trazos, d, e, sizeof e)) {
+            snprintf(error, n, M("la pasada %lld: %s"), (long long)i, e);
+            glBindFramebuffer(GL_FRAMEBUFFER, 0);
+            return false;
+        }
+        if (t->suave) {
+            glBindTexture(GL_TEXTURE_2D, t->tex);
+            glGenerateMipmap(GL_TEXTURE_2D);
+        }
+    }
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    return true;
+}
+
+bool ss_cuadro(const SsLienzo *l, const SsSlice *pasadas, const int32_t *capa, char *error, size_t n) {
     if (!listo) return true;
+    if (!dibujar_pasadas(pasadas, error, n)) return false;
     int zx, zy, zw, zh, tw, th;
     vt_gl_zona(&zx, &zy, &zw, &zh, &tw, &th);
     glDisable(GL_SCISSOR_TEST);
@@ -758,30 +924,8 @@ bool ss_cuadro(const SsLienzo *l, const int32_t *capa, char *error, size_t n) {
     glViewport(zx, zy, zw, zh);
     glEnable(GL_SCISSOR_TEST);
     glScissor(zx, zy, zw, zh);
-    uint32_t f = l ? (uint32_t)l->fondo : 0;
-    glClearColor((float)(f >> 16 & 255) / 255.0f, (float)(f >> 8 & 255) / 255.0f, (float)(f & 255) / 255.0f, 1);
-    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
-    glEnable(GL_DEPTH_TEST);
-    glDepthFunc(GL_LESS);
-    // Primero lo opaco; después lo transparente, en el orden de la lista, sin escribir
-    // la profundidad (así no tapa lo que está detrás y se dibuja después).
-    const SsTrazo *trs = l ? l->trazos.p : NULL;
-    for (int pasada = 0; pasada < 2; pasada++) {
-        if (pasada == 0) {
-            glDisable(GL_BLEND);
-            glDepthMask(1);
-        } else {
-            glEnable(GL_BLEND);
-            glDepthMask(0);
-        }
-        for (int64_t i = 0; l && i < l->trazos.len; i++)
-            if ((trs[i].mezcla != 0) == (pasada == 1) && !dibujar_trazo(&trs[i], i, error, n)) {
-                glDepthMask(1);
-                return false;
-            }
-    }
-    glDepthMask(1);
-    glDisable(GL_CULL_FACE);
+    limpiar(l ? l->fondo : 0, false);
+    if (l && !dibujar_trazos(l->trazos, -1, error, n)) return false;
     if (capa) {
         glDisable(GL_DEPTH_TEST);
         glEnable(GL_BLEND);

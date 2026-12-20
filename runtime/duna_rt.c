@@ -914,7 +914,7 @@ static bool any_failed, in_init;
 // Datos del sistema, en el orden de SYS_SLOTS (src/ast.h).
 enum { SYS_ARGUMENTOS, SYS_LINEA, SYS_FIN, SYS_TECLA, SYS_MENSAJE, SYS_CONEXIONES,
        SYS_PANTALLA, SYS_CUADRO, SYS_TECLAS, SYS_RATON, SYS_GPU, SYS_DIBUJO, SYS_TOQUES, SYS_PETICION, SYS_PAQUETE, SYS_ENV,
-       SYS_MANDOS, SYS_SONIDOS, SYS_MEZCLA, SYS_SONANDO, N_SYS };
+       SYS_MANDOS, SYS_SONIDOS, SYS_MEZCLA, SYS_SONANDO, SYS_PASADAS, N_SYS };
 #ifndef DUNA_JIT
 extern const int64_t duna_sys_slot[];
 #endif
@@ -934,7 +934,7 @@ void duna_changed(int64_t slot) {
     }
     if (slot == duna_sys_slot[SYS_PANTALLA]) pantalla_nueva = true;
     else if (slot == duna_sys_slot[SYS_GPU]) gpu_nueva = true;
-    else if (slot == duna_sys_slot[SYS_DIBUJO]) dibujo_nuevo = true;
+    else if (slot == duna_sys_slot[SYS_DIBUJO] || slot == duna_sys_slot[SYS_PASADAS]) dibujo_nuevo = true;
     else if (slot == duna_sys_slot[SYS_SONIDOS]) sonidos_nuevos = true;
     else if (slot == duna_sys_slot[SYS_MEZCLA]) mezcla_nueva = true;
     for (int64_t k = duna_slot_trig_off[slot]; k < duna_slot_trig_off[slot + 1]; k++) {
@@ -1627,7 +1627,7 @@ static int mandos_ix, nmandos_antes;
 void duna_ventana(const char *p, int64_t n, int64_t w, int64_t h, int64_t line) {
     char titulo[256];
     snprintf(titulo, sizeof titulo, "%.*s", (int)(n < 255 ? n : 255), p);
-    modo_gpu = duna_sys_escrito & (1ll << SYS_GPU | 1ll << SYS_DIBUJO);
+    modo_gpu = duna_sys_escrito & (1ll << SYS_GPU | 1ll << SYS_DIBUJO | 1ll << SYS_PASADAS);
     if (!vt_abrir(titulo, (int)w, (int)h, modo_gpu)) {
         char m[400];
         snprintf(m, sizeof m, M("línea %lld: no se pudo abrir la ventana: %s"), (long long)line, vt_error());

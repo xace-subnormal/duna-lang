@@ -120,20 +120,22 @@ struct Arena {
 // escribe el programa. Env (las variables de entorno) se llena al arrancar, como Args.
 // Pads (los mandos) los publica el runtime en cada cuadro; Sounds y Mixer (el
 // mezclador) los escribe el programa, y Playing (cómo van las voces) lo publica el runtime.
+// Passes (lo que la GPU dibuja en texturas antes de Drawing) lo escribe el programa.
 inline const char* const SYS_SLOTS[] = {"Args", "Line",  "InputEnd", "Key", "Message", "Connections",
                                         "Screen",   "Frame", "Keys",     "Mouse", "Gpu",     "Drawing",
                                         "Touches",  "Request", "Packet", "Env",
-                                        "Pads",     "Sounds",  "Mixer",  "Playing"};
+                                        "Pads",     "Sounds",  "Mixer",  "Playing", "Passes"};
 inline const char* const SYS_TYPES[] = {"[]string", "string",    "bool",     "string",      "NetMessage", "int",
                                         "[]i32",    "FrameInfo", "[]string", "MouseState", "GpuResources", "Canvas",
                                         "[]Touch",  "HttpRequest", "NetPacket", "[string: string]",
-                                        "[]Pad",    "[]AudioClip", "Mix", "[]Playback"};
-constexpr int N_SYS = 20;
+                                        "[]Pad",    "[]AudioClip", "Mix", "[]Playback", "[]Pass"};
+constexpr int N_SYS = 21;
 constexpr int SYS_PANTALLA = 6;
 constexpr int SYS_GPU = 10;
 constexpr int SYS_DIBUJO = 11;
 constexpr int SYS_SONIDOS = 17;
 constexpr int SYS_MEZCLA = 18;
+constexpr int SYS_PASADAS = 20;
 
 struct Param {
     std::string name;

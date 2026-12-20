@@ -425,6 +425,47 @@ escribe `Gpu`.
 Si tiene un error, el programa sigue, muestra el mensaje de OpenGL y no dibuja lo
 que usa ese sombreador. Con `--live` puedes corregirlo y guardar.
 
+### Dibujar en texturas
+
+Hasta ahora todo se dibuja directo en la ventana. A veces conviene dibujar primero
+en una **textura** y después usarla: para un efecto sobre toda la imagen (un
+monitor antiguo, un desenfoque), un espejo, una cámara de seguridad que se ve en
+una pantalla del juego, o para dibujar a baja resolución y agrandar.
+
+Una textura sin píxeles es un **destino**: la tarjeta puede dibujar en ella.
+`sandstorm.target_texture(80, 50, false)` arma una de 80 × 50 píxeles nítidos. Lo
+que se dibuja en un destino va en el dato del sistema **`Passes`**, una lista de
+**pasadas**: cada `Pass` dice en qué textura dibuja, con qué fondo y qué trazos,
+igual que `Drawing`. Las pasadas se dibujan antes que `Drawing`, así que sus
+trazos ya pueden usar esa textura:
+
+```duna-fragmento
+    Passes = [Pass(1, graphics.rgb(30, 30, 30), [cubo])]
+    Drawing = Canvas(graphics.black, [Draw(shader: 1, mesh: 1, textures: [1])])
+```
+
+El cubo se dibuja en la textura 1, y la ventana muestra esa textura de borde a
+borde con `sandstorm.screen_mesh()`, una malla que cubre todo, y un sombreador
+hecho con `sandstorm.screen_shader`. Su sombreador de píxeles recibe `coord`, dónde
+está el píxel (de 0, 0 arriba a la izquierda a 1, 1), y lee la textura con
+`texture`:
+
+```duna-fragmento
+void main() {
+    vec3 c = texture(texture0, coord).rgb;
+    float brillo = dot(c, vec3(0.3, 0.6, 0.1));
+    float linea = 0.7 + 0.3 * sin(coord.y * 50.0 * 6.2832);
+    color = vec4(vec3(0.2, 1.0, 0.3) * brillo * linea, 1.0);
+}
+```
+
+Como la textura es de 80 × 50, el cubo se ve con píxeles grandes, y el sombreador
+lo pinta de verde con líneas, como un monitor antiguo. El programa completo es
+[`ejemplos/monitor_gpu.duna`](ejemplos/monitor_gpu.duna), y
+[`examples/sandstorm/retro.duna`](../examples/sandstorm/retro.duna) usa dos pasadas:
+una cámara desde arriba que se ve en un monitor dentro de la escena. Un trazo no
+puede usar la textura en la que está dibujando: el programa se detiene y lo dice.
+
 ## Cómo organizar un juego
 
 Con gráficos es fácil terminar con todo mezclado en un proceso enorme. Lo que

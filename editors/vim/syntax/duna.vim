@@ -21,7 +21,7 @@ syn keyword dunaBuiltin   chars lines parse_int fixed bytes from_bytes code char
 syn keyword dunaBuiltin   assert
 syn keyword dunaBuiltin   chunks
 syn keyword dunaSystem    Time Args Line InputEnd Key Message Connections
-syn keyword dunaSystem    Screen Frame Keys Mouse Gpu Drawing Touches Now Env Pads Sounds Mixer Playing
+syn keyword dunaSystem    Screen Frame Keys Mouse Gpu Drawing Touches Now Env Pads Sounds Mixer Playing Passes
 syn match   dunaNumber    "\<\d[0-9_]*\(\.\d[0-9_]*\)\?\([eE][+-]\?\d\+\)\?\>"
 syn match   dunaNumber    "\<0[xX][0-9a-fA-F_]\+\>"
 syn match   dunaNumber    "\<0[bB][01_]\+\>"

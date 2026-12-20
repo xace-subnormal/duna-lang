@@ -1,0 +1,66 @@
+// Dibujar en una textura (capítulo 14): un cubo que gira se dibuja en una textura
+// de 80 × 50, y esa textura se muestra en toda la ventana como un monitor verde
+// antiguo. dunac run monitor_gpu.duna; Esc sale.
+
+use sandstorm
+use three
+use graphics
+
+const ancho = 640
+const alto = 400
+
+const verde: string = `
+in vec2 coord;
+uniform sampler2D texture0;
+out vec4 color;
+
+void main() {
+    vec3 c = texture(texture0, coord).rgb;
+    float brillo = dot(c, vec3(0.3, 0.6, 0.1));
+    float linea = 0.7 + 0.3 * sin(coord.y * 50.0 * 6.2832);
+    color = vec4(vec3(0.2, 1.0, 0.3) * brillo * linea, 1.0);
+}
+`
+
+arena Escena {
+    data Angulo: float = 0.0
+}
+
+process girar
+    on     changed(Frame)
+    read   Frame
+    update Angulo
+= {
+    Angulo = Angulo + Frame.dt
+}
+
+process dibujar
+    on    changed(Angulo)
+    read  Angulo
+    write Passes, Drawing
+= {
+    let cam = sandstorm.camera_matrix(three.Camera(three.v3(0.0, 1.5, -3.0), 0.0, -0.4, 1.2), 80.0 / 50.0)
+    let cubo = sandstorm.basic_draw(0, 0, 0, cam, sandstorm.rotation_y(Angulo), three.v3(0.3, 1.0, -0.5), graphics.white)
+    Passes = [Pass(1, graphics.rgb(30, 30, 30), [cubo])]
+    Drawing = Canvas(graphics.black, [Draw(shader: 1, mesh: 1, textures: [1])])
+}
+
+process salir
+    on   each(Key)
+    read Key
+= {
+    if Key == "esc" { exit() }
+}
+
+init {
+    window("Un monitor antiguo", ancho, alto)
+    Gpu = GpuResources(
+        [sandstorm.cube_mesh(), sandstorm.screen_mesh()],
+        [sandstorm.color_texture(graphics.white), sandstorm.target_texture(80, 50, false)],
+        [sandstorm.basic_shader(), sandstorm.screen_shader(verde, [])],
+    )
+    load Escena
+    start girar
+    start dibujar
+    start salir
+}

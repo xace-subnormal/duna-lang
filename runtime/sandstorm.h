@@ -2,7 +2,8 @@
 //
 // El programa no llama a funciones de dibujo: escribe datos. Gpu tiene las mallas,
 // las texturas y los sombreadores; Dibujo, lo que se dibuja en este cuadro (una
-// lista de trazos que se refieren a esos recursos por su posición). sandstorm sube
+// lista de trazos que se refieren a esos recursos por su posición); Passes, lo que
+// se dibuja antes en texturas (render a textura: sombras, posprocesado, espejos). sandstorm sube
 // a la GPU lo que cambió de Gpu y dibuja Dibujo; encima pone Pantalla, si el
 // programa la escribe, como una capa con transparencia (para el HUD).
 //
@@ -52,6 +53,13 @@ typedef struct {
     int32_t fondo;
     SsSlice trazos;
 } SsLienzo;
+// Una pasada dibuja en una textura (un destino: una Texture con px vacío) antes del
+// cuadro; después los trazos la usan como cualquier otra textura.
+typedef struct {
+    int64_t destino;  // la textura en la que dibuja
+    int32_t fondo;    // con su transparencia: el destino puede quedar transparente
+    SsSlice trazos;
+} SsPasada;
 
 // Carga OpenGL. Después de abrir la ventana en modo gpu; ancho × alto es el
 // tamaño de Pantalla.
@@ -61,5 +69,6 @@ bool ss_iniciar(int ancho, int alto, char *error, size_t n);
 // informa por stderr y no dibuja nada; los errores de datos devuelven false.
 bool ss_recursos(const SsRecursos *r, char *error, size_t n);
 
-// Dibuja el lienzo y, si capa no es NULL, Pantalla encima; y lo muestra.
-bool ss_cuadro(const SsLienzo *l, const int32_t *capa, char *error, size_t n);
+// Dibuja las pasadas (un []SsPasada; puede ser NULL), después el lienzo y, si capa
+// no es NULL, Pantalla encima; y lo muestra.
+bool ss_cuadro(const SsLienzo *l, const SsSlice *pasadas, const int32_t *capa, char *error, size_t n);

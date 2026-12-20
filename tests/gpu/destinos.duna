@@ -1,0 +1,43 @@
+// Prueba de las pasadas (render a textura) con una ventana de verdad. La pasada
+// dibuja, en un destino de 32 × 32, una franja roja arriba sobre un fondo azul; el
+// cuadro muestra el destino en toda la ventana con los colores invertidos. Si el
+// destino quedara dado vuelta, la franja (cian) saldría abajo; si las caras
+// giraran al revés, se vería la de atrás, más oscura.
+// píxel: 0.5 0.35 0 255 255
+// píxel: 0.5 0.65 255 255 0
+// píxel: 0.5 0.05 255 255 0
+use sandstorm
+use three
+use graphics
+
+const invertir: string = `
+in vec2 coord;
+uniform sampler2D texture0;
+out vec4 color;
+
+void main() { color = vec4(1.0 - texture(texture0, coord).rgb, 1.0); }
+`
+
+process dibujar
+    on    changed(Frame)
+    read  Frame
+    write Passes, Drawing
+= {
+    let cam = sandstorm.camera_matrix(three.Camera(three.v3(0.0, 0.0, -3.0), 0.0, 0.0, 1.2), 1.0)
+    let franja = sandstorm.matrix_mul(sandstorm.translation_matrix(three.v3(0.0, 0.6, 0.0)), sandstorm.scale_matrix(three.v3(10.0, 1.0, 0.1)))
+    let roja = sandstorm.basic_draw(0, 0, 0, cam, franja, three.v3(0.0, 0.0, -1.0), graphics.rgb(255, 0, 0))
+    Passes = [Pass(1, graphics.rgb(0, 0, 255), [roja])]
+    let no_values: []f32 = []
+    Drawing = Canvas(graphics.rgb(10, 20, 30), [sandstorm.screen_draw(1, 1, [1], no_values)])
+    if Frame.number >= 3 { exit() }
+}
+
+init {
+    window("prueba de destinos", 64, 40)
+    Gpu = GpuResources(
+        [sandstorm.cube_mesh(), sandstorm.screen_mesh()],
+        [sandstorm.color_texture(graphics.white), sandstorm.target_texture(32, 32, false)],
+        [sandstorm.basic_shader(), sandstorm.screen_shader(invertir, [])],
+    )
+    start dibujar
+}

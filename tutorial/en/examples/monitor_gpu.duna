@@ -1,0 +1,66 @@
+// Drawing into a texture (chapter 14): a spinning cube is drawn into an 80 × 50
+// texture, and that texture is shown over the whole window like an old green
+// monitor. dunac run monitor_gpu.duna; Esc quits.
+
+use sandstorm
+use three
+use graphics
+
+const width = 640
+const height = 400
+
+const green: string = `
+in vec2 coord;
+uniform sampler2D texture0;
+out vec4 color;
+
+void main() {
+    vec3 c = texture(texture0, coord).rgb;
+    float brightness = dot(c, vec3(0.3, 0.6, 0.1));
+    float line = 0.7 + 0.3 * sin(coord.y * 50.0 * 6.2832);
+    color = vec4(vec3(0.2, 1.0, 0.3) * brightness * line, 1.0);
+}
+`
+
+arena Scene {
+    data Angle: float = 0.0
+}
+
+process spin
+    on     changed(Frame)
+    read   Frame
+    update Angle
+= {
+    Angle = Angle + Frame.dt
+}
+
+process draw
+    on    changed(Angle)
+    read  Angle
+    write Passes, Drawing
+= {
+    let cam = sandstorm.camera_matrix(three.Camera(three.v3(0.0, 1.5, -3.0), 0.0, -0.4, 1.2), 80.0 / 50.0)
+    let cube = sandstorm.basic_draw(0, 0, 0, cam, sandstorm.rotation_y(Angle), three.v3(0.3, 1.0, -0.5), graphics.white)
+    Passes = [Pass(1, graphics.rgb(30, 30, 30), [cube])]
+    Drawing = Canvas(graphics.black, [Draw(shader: 1, mesh: 1, textures: [1])])
+}
+
+process quit
+    on   each(Key)
+    read Key
+= {
+    if Key == "esc" { exit() }
+}
+
+init {
+    window("An old monitor", width, height)
+    Gpu = GpuResources(
+        [sandstorm.cube_mesh(), sandstorm.screen_mesh()],
+        [sandstorm.color_texture(graphics.white), sandstorm.target_texture(80, 50, false)],
+        [sandstorm.basic_shader(), sandstorm.screen_shader(green, [])],
+    )
+    load Scene
+    start spin
+    start draw
+    start quit
+}

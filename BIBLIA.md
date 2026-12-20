@@ -1668,12 +1668,13 @@ terminan y los flujos piden sus partes como si sonaran (`tests/ventana/sin_sonid
 `use sandstorm` dibuja con la tarjeta gráfica (OpenGL 3.3), a la resolución real de
 la ventana. Se usa junto con `three` (cámara, cajas) y `graphics` (colores,
 imágenes), cada uno con su `use` y su prefijo. Igual que con `Screen`, el programa no llama a funciones de dibujo:
-escribe dos datos del sistema.
+escribe datos del sistema: `Gpu` y `Drawing`, y si dibuja en texturas, `Passes`.
 
 | Dato | Contenido | Se escribe |
 |---|---|---|
 | `Gpu: GpuResources` | `{ meshes: []Mesh, textures: []Texture, shaders: []Shader }` | pocas veces (al empezar, al cambiar de nivel) |
 | `Drawing: Canvas` | `{ background: i32, draws: []Draw }`: lo que se dibuja en este cuadro | en cada cuadro |
+| `Passes: []Pass` | `{ target: int, background: i32, draws: []Draw }`: lo que se dibuja antes, en texturas | en cada cuadro (opcional) |
 
 ```
 Mesh     { vertices: []f32, attributes: []int, indices: []i32 }   // attributes: f32 por vértice de cada uno
@@ -1720,7 +1721,33 @@ mensaje de OpenGL y no dibuja; un trazo que se refiere a un recurso que no exist
 que da otra cantidad de valores, es un fallo que lo dice. Si el programa también
 escribe `Screen`, se dibuja encima, como una capa: el byte alto del color es la
 transparencia, y `sandstorm.transparent` deja ver el 3D (para el HUD). La ventana se abre
-en modo GPU si el programa escribe `Gpu` o `Drawing`.
+en modo GPU si el programa escribe `Gpu`, `Drawing` o `Passes`.
+
+**Dibujar en texturas** (render a textura): una `Texture` sin píxeles (`px` vacío,
+con `width` y `height`) es un **destino**: la GPU puede dibujar en ella.
+`sandstorm.target_texture(ancho, alto, suave)` la arma. Cada `Pass` de `Passes`
+limpia su destino con `background` (que puede ser transparente) y dibuja sus
+`draws` igual que `Drawing`, a la resolución del destino; las pasadas van en orden
+y antes de `Drawing`, así que una pasada puede usar lo que dibujó otra anterior. Después,
+cualquier trazo usa el destino como otra textura: un destino se ve igual que una
+textura normal (la primera fila arriba), y sus bordes no se repiten. Un trazo no
+puede usar la textura en la que está dibujando. Sirve para posprocesado (desenfoque,
+colores, un televisor viejo), espejos y cámaras de seguridad, dibujar a baja
+resolución y agrandar, y sombras. Para el posprocesado, la biblioteca trae
+`screen_mesh()` (dos triángulos que cubren todo, con u, v de 0 a 1 desde arriba a
+la izquierda), `screen_shader(fragment, uniforms)` (el sombreador de píxeles recibe
+`in vec2 coord`), `copy_fragment` y `screen_draw(shader, malla, texturas, valores)`:
+
+```
+Passes = [Pass(1, graphics.black, [escena])]      // la escena, en la textura 1
+Drawing = Canvas(graphics.black, [sandstorm.screen_draw(1, 2, [1], [f32(t)])])
+```
+
+Para que un destino no quede dado vuelta, sandstorm envuelve el `main` del
+sombreador de vértices (lo renombra y agrega un uniforme `duna_flip_y`), así que
+esos dos nombres no se pueden usar en un sombreador. Ejemplo:
+`examples/sandstorm/retro.duna` (una vista desde arriba en un monitor, y la escena a
+160 × 100 con efecto de televisor).
 
 La biblioteca trae matrices (`camera_matrix` con la `Camera` de `three`,
 `translation_matrix`, `rotation_y`, `matrix_mul`...), mallas desde los triángulos
@@ -2525,7 +2552,7 @@ runtime/duna_rt.c arenas, planificador por niveles con pool de hilos, ticks, col
                   (con http.inc y binario.inc), sonido.inc, archivos.inc, guardado.inc,
                   textos.inc y colecciones.inc (diccionarios y ordenar)
 runtime/ventana.c la ventana: carga SDL3 al abrirla y publica Frame, Keys y Mouse
-runtime/sandstorm.c la GPU con OpenGL 3.3: sube Gpu y dibuja Drawing (y Screen encima)
+runtime/sandstorm.c la GPU con OpenGL 3.3: sube Gpu y dibuja Passes, Drawing (y Screen encima)
 ```
 
 **`dunac jit`.** `dunac run` escribe un ejecutable y lo lanza; `dunac jit` compila

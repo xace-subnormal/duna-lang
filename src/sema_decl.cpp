@@ -810,6 +810,7 @@ static void addSystem(Program& P) {
     // GPU (sandstorm). Lienzo primero: tipo() inserta al principio, y así cada
     // struct queda después de los que usa.
     tipo("Canvas", {{"background", "i32"}, {"draws", "[]Draw"}});
+    tipo("Pass", {{"target", "int"}, {"background", "i32"}, {"draws", "[]Draw"}});
     tipo("Draw", {{"shader", "int"},
                    {"mesh", "int"},
                    {"textures", "[]int"},
@@ -841,7 +842,8 @@ static void addSystem(Program& P) {
             s->ann.args = {str, str};
         }
         s->arena = a.get();
-        s->sysOut = i == SYS_PANTALLA || i == SYS_GPU || i == SYS_DIBUJO || i == SYS_SONIDOS || i == SYS_MEZCLA;
+        s->sysOut = i == SYS_PANTALLA || i == SYS_GPU || i == SYS_DIBUJO || i == SYS_SONIDOS || i == SYS_MEZCLA ||
+                    i == SYS_PASADAS;
         a->slots.push_back(std::move(s));
     }
     P.arenas.push_back(std::move(a));

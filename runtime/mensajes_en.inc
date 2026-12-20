@@ -164,3 +164,8 @@
 {"DUNA_KEYS: no entiendo '%s' (es desde-hasta:tecla+tecla;...)\n", "DUNA_KEYS: cannot understand '%s' (it is from-to:key+key;...)\n"},
 {"se desbordó la pila: ¿una recursión sin fin o demasiado profunda?", "the stack overflowed: an endless or too deep recursion?"},
 {"acceso a memoria inválida (¿un puntero de unsafe o una función de C?)", "invalid memory access (an unsafe pointer or a C function?)"},
+{"la GPU no puede dibujar en la textura %lld (de %lld × %lld)", "the GPU cannot draw into texture %lld (%lld × %lld)"},
+{"el trazo %lld usa la textura %lld, que es en la que está dibujando", "draw %lld uses texture %lld, which is the one it is drawing into"},
+{"la pasada %lld dibuja en la textura %lld, pero Gpu tiene %lld", "pass %lld draws into texture %lld, but Gpu has %lld"},
+{"la pasada %lld dibuja en la textura %lld, que tiene píxeles: para dibujar en una textura, deja px vacío", "pass %lld draws into texture %lld, which has pixels: to draw into a texture, leave px empty"},
+{"la pasada %lld: %s", "pass %lld: %s"},

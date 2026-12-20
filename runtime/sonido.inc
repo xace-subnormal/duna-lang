@@ -252,7 +252,7 @@ static void mostrar_gpu(void) {
                  (long long)s->len, (long long)ventana_w, (long long)ventana_h, (long long)(ventana_w * ventana_h));
         fatal(m);
     }
-    if (!ss_cuadro(duna_sys_ptr[SYS_DIBUJO], s->len ? s->p : NULL, e, sizeof e)) fatal(e);
+    if (!ss_cuadro(duna_sys_ptr[SYS_DIBUJO], duna_sys_ptr[SYS_PASADAS], s->len ? s->p : NULL, e, sizeof e)) fatal(e);
 }
 
 static void mostrar_pantalla(void) {

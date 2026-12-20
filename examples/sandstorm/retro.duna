@@ -1,0 +1,104 @@
+// Dibujar en texturas con sandstorm: dunac run examples/sandstorm/retro.duna
+//
+// Dos pasadas (Passes) antes del cuadro:
+//   1. una cámara vista desde arriba dibuja los cubos en la textura 2, y
+//   2. la escena entera (con un monitor que muestra la textura 2) se dibuja en la
+//      textura 1, de solo 160 × 100 píxeles nítidos.
+// El cuadro (Drawing) muestra la textura 1 en toda la ventana con un efecto de
+// televisor viejo: líneas, bordes oscuros y colores que se corren un poco.
+//
+// Esc sale.
+
+use sandstorm
+use three
+use graphics
+
+const ancho: int = 640
+const alto: int = 400
+
+const tele: string = `
+in vec2 coord;
+uniform sampler2D texture0;
+uniform float time;
+out vec4 color;
+
+void main() {
+    vec2 c = coord - 0.5;
+    vec2 uv = 0.5 + c * (1.0 + 0.08 * dot(c, c));          // la pantalla, curva
+    float corrimiento = 0.002 + 0.001 * sin(time * 3.0);
+    vec3 px = vec3(texture(texture0, uv + vec2(corrimiento, 0.0)).r,
+                   texture(texture0, uv).g,
+                   texture(texture0, uv - vec2(corrimiento, 0.0)).b);
+    float linea = 0.75 + 0.25 * sin(uv.y * 400.0 * 3.14159);
+    float borde = smoothstep(0.75, 0.35, length(c));
+    bool afuera = uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0;
+    color = afuera ? vec4(0.0, 0.0, 0.0, 1.0) : vec4(px * linea * borde * 1.3, 1.0);
+}
+`
+
+// La pantalla del monitor: un cuadrado de 1 × 1 que mira hacia -z, con la textura
+// entera (u, v de 0 a 1) y los atributos que espera basic_shader: posición,
+// normal y u, v.
+fn pantalla_monitor() Mesh = Mesh(
+    sandstorm.to_f32([
+        -0.5, 0.5, 0.0, 0.0, 0.0, -1.0, 0.0, 0.0,
+        0.5, 0.5, 0.0, 0.0, 0.0, -1.0, 1.0, 0.0,
+        0.5, -0.5, 0.0, 0.0, 0.0, -1.0, 1.0, 1.0,
+        -0.5, -0.5, 0.0, 0.0, 0.0, -1.0, 0.0, 1.0,
+    ]),
+    [3, 3, 2],
+    [i32(0), i32(1), i32(2), i32(0), i32(2), i32(3)],
+)
+
+fn cubo(i: int, t: float) sandstorm.Instance = {
+    let a = float(i) * 0.785 + t * 0.3
+    let r = 3.0 + float(i % 3)
+    sandstorm.Instance(three.v3(cos(a) * r, 0.5 + 0.4 * sin(t * 2.0 + float(i)), sin(a) * r), t + float(i), three.v3(0.8, 0.8, 0.8),
+        graphics.rgb(80 + i * 20, 200 - i * 15, 120 + i * 10))
+}
+
+fn cubos(cam: []f32, t: float, luz: three.V3) Draw =
+    sandstorm.instanced_draw(0, 0, 0, cam, sandstorm.identity_matrix(), range(8) |> map(i => cubo(i, t)), luz, graphics.white)
+
+process dibujar
+    on    changed(Frame)
+    read  Frame
+    write Passes, Drawing
+= {
+    let t = float(Frame.number) / 60.0
+    let luz = three.v3(0.4, 1.0, -0.5)
+    // 1. Desde arriba, en la textura 2.
+    let arriba = sandstorm.camera_matrix(three.Camera(three.v3(0.0, 7.0, 0.0), 0.0, -1.55, 1.4), 1.0)
+    let vista_arriba = Pass(2, graphics.rgb(20, 30, 20), [sandstorm.basic_draw(0, 1, 0, arriba, sandstorm.identity_matrix(), luz, graphics.rgb(40, 90, 40)), cubos(arriba, t, luz)])
+    // 2. La escena, en la textura 1, con el monitor en el medio.
+    let giro = t * 0.2
+    let cam = sandstorm.camera_matrix(three.Camera(three.v3(-sin(giro) * 10.0, 3.0, -cos(giro) * 10.0), giro, -0.2, 1.1), 1.6)
+    let lugar = sandstorm.matrix_mul(sandstorm.translation_matrix(three.v3(0.0, 2.0, 0.0)), sandstorm.rotation_y(giro))
+    let caja = sandstorm.basic_draw(0, 0, 0, cam, sandstorm.matrix_mul(lugar, sandstorm.scale_matrix(three.v3(3.3, 3.3, 0.2))), luz, graphics.rgb(40, 40, 45))
+    let vidrio_m = sandstorm.matrix_mul(lugar, sandstorm.matrix_mul(sandstorm.translation_matrix(three.v3(0.0, 0.0, -0.11)), sandstorm.scale_matrix(three.v3(3.0, 3.0, 1.0))))
+    let vidrio = sandstorm.basic_draw(0, 3, 2, cam, vidrio_m, three.v3(0.0, 0.0, -1.0), graphics.white) with { one_sided: false }
+    let piso = sandstorm.basic_draw(0, 1, 0, cam, sandstorm.identity_matrix(), luz, graphics.rgb(60, 70, 90))
+    let escena = Pass(1, graphics.rgb(30, 25, 60), [piso, cubos(cam, t, luz), caja, vidrio])
+    Passes = [vista_arriba, escena]
+    // El cuadro: la textura 1 con el efecto.
+    Drawing = Canvas(graphics.black, [sandstorm.screen_draw(1, 2, [1], [f32(t)])])
+}
+
+process salir
+    on   each(Key)
+    read Key
+= {
+    if Key == "esc" { exit() }
+}
+
+init {
+    window("sandstorm: retro", ancho, alto)
+    let piso = three.Box(three.v3(-8.0, -1.0, -8.0), three.v3(8.0, -0.9, 8.0), 0, 1.0)
+    Gpu = GpuResources(
+        [sandstorm.cube_mesh(), sandstorm.mesh_of_boxes([piso]), sandstorm.screen_mesh(), pantalla_monitor()],
+        [sandstorm.color_texture(graphics.white), sandstorm.target_texture(160, 100, false), sandstorm.target_texture(128, 128, true)],
+        [sandstorm.basic_shader(), sandstorm.screen_shader(tele, ["time"])],
+    )
+    start dibujar
+    start salir
+}

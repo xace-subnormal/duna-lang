@@ -429,6 +429,47 @@ Duna's compiler doesn't check the GLSL: the card compiles it when the program
 writes `Gpu`. If it has an error, the program goes on, shows OpenGL's message and
 doesn't draw what uses that shader. With `--live` you can fix it and save.
 
+### Drawing into textures
+
+So far everything is drawn straight into the window. Sometimes it is better to draw
+into a **texture** first and use it afterwards: for an effect over the whole image
+(an old monitor, a blur), a mirror, a security camera seen on a screen inside the
+game, or to draw at a low resolution and enlarge.
+
+A texture without pixels is a **target**: the card can draw into it.
+`sandstorm.target_texture(80, 50, false)` makes one of 80 × 50 sharp pixels. What
+is drawn into a target goes in the system data **`Passes`**, a list of **passes**:
+each `Pass` says which texture it draws into, with which background and which
+draws, just like `Drawing`. Passes are drawn before `Drawing`, so its draws can
+already use that texture:
+
+```duna-fragment
+    Passes = [Pass(1, graphics.rgb(30, 30, 30), [cube])]
+    Drawing = Canvas(graphics.black, [Draw(shader: 1, mesh: 1, textures: [1])])
+```
+
+The cube is drawn into texture 1, and the window shows that texture from edge to
+edge with `sandstorm.screen_mesh()`, a mesh that covers everything, and a shader
+made with `sandstorm.screen_shader`. Its fragment shader receives `coord`, where
+the pixel is (from 0, 0 at the top left to 1, 1), and reads the texture with
+`texture`:
+
+```duna-fragment
+void main() {
+    vec3 c = texture(texture0, coord).rgb;
+    float brightness = dot(c, vec3(0.3, 0.6, 0.1));
+    float line = 0.7 + 0.3 * sin(coord.y * 50.0 * 6.2832);
+    color = vec4(vec3(0.2, 1.0, 0.3) * brightness * line, 1.0);
+}
+```
+
+Since the texture is 80 × 50, the cube shows big pixels, and the shader paints it
+green with lines, like an old monitor. The whole program is
+[`examples/monitor_gpu.duna`](examples/monitor_gpu.duna), and
+[`examples/sandstorm/retro.duna`](../../examples/sandstorm/retro.duna) uses two
+passes: a camera from above that is seen on a monitor inside the scene. A draw
+cannot use the texture it is drawing into: the program stops and says so.
+
 ## How to organize a game
 
 With graphics it is easy to end up with everything mixed in one huge process. What

@@ -20,7 +20,7 @@ export const funciones = palabras(`print exit len abs sqrt min max range zip map
   assert
   chunks`);
 export const sistema = palabras(`Time Args Line InputEnd Key Message Connections
-  Screen Frame Keys Mouse Gpu Drawing Touches Now Env Pads Sounds Mixer Playing`);
+  Screen Frame Keys Mouse Gpu Drawing Touches Now Env Pads Sounds Mixer Playing Passes`);
 export const todas = [...declaraciones, ...claves, ...operadores, ...booleanos, ...tipos, ...disparadores];
 
 // Estado: dentro de un texto "..." (con cuántas llaves de interpolación abiertas) o
