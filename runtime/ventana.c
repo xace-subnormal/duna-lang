@@ -66,6 +66,10 @@ enum {
     SDL_SCALEMODE_NEAREST = 0,
     SDL_LOGICAL_PRESENTATION_LETTERBOX = 2,
     SDL_EVENT_QUIT = 0x100,
+    SDL_EVENT_WINDOW_EXPOSED = 0x204,
+    SDL_EVENT_WINDOW_RESIZED = 0x206,
+    SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED = 0x207,
+    SDL_EVENT_WINDOW_RESTORED = 0x20C,
     SDL_EVENT_KEY_DOWN = 0x300,
     SDL_EVENT_MOUSE_WHEEL = 0x403,
     SDL_EVENT_FINGER_DOWN = 0x700,
@@ -202,6 +206,7 @@ static void avisar_ventana(int abierta) { (void)abierta; }
 #endif
 static int ancho, alto;
 static double hz = 60.0;
+static bool repintar;  // la ventana cambió de tamaño o se descubrió: hay que volver a dibujar
 static float rueda;  // fracciones de paso acumuladas (los touchpads dan menos de 1)
 
 // Los dedos apoyados: su número de SDL y su posición en la ventana (de 0 a 1).
@@ -216,6 +221,11 @@ static char error[300];
 const char *vt_error(void) { return error; }
 bool vt_abierta(void) { return ventana != NULL; }
 double vt_hz(void) { return hz; }
+bool vt_repintar(void) {
+    bool r = repintar;
+    repintar = false;
+    return r;
+}
 
 static void olvidar_mandos(void);
 static bool buscar_mandos = true;  // se conectó o desconectó un mando
@@ -416,6 +426,9 @@ bool vt_eventos(void (*al_pulsar)(const char *)) {
     bool sigue = true;
     while (SDL_PollEvent(&e)) {
         if (e.type == SDL_EVENT_QUIT) sigue = false;
+        else if (e.type == SDL_EVENT_WINDOW_EXPOSED || e.type == SDL_EVENT_WINDOW_RESIZED ||
+                 e.type == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED || e.type == SDL_EVENT_WINDOW_RESTORED)
+            repintar = true;
         else if (e.type == SDL_EVENT_KEY_DOWN && al_pulsar) {
             // SDL_KeyboardEvent: ..., scancode (24), key (28), mod, raw, down, repeat
             uint32_t sc, key;

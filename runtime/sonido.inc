@@ -236,8 +236,12 @@ static bool publicar_sonando(void) {
     return true;
 }
 
+static bool ya_mostrado;  // ya se mostró un cuadro: se puede repetir si hay que repintar
+
 static void mostrar_gpu(void) {
-    if (!pantalla_nueva && !gpu_nueva && !dibujo_nuevo) return;
+    bool repetir = vt_repintar() && ya_mostrado;
+    if (!pantalla_nueva && !gpu_nueva && !dibujo_nuevo && !repetir) return;
+    ya_mostrado = true;
     char e[300];
     if (gpu_nueva) {
         gpu_nueva = false;
@@ -260,8 +264,10 @@ static void mostrar_pantalla(void) {
         mostrar_gpu();
         return;
     }
-    if (!pantalla_nueva) return;
+    bool repetir = vt_repintar() && ya_mostrado;
+    if (!pantalla_nueva && !repetir) return;
     pantalla_nueva = false;
+    ya_mostrado = true;
     DunaSlice *s = duna_sys_ptr[SYS_PANTALLA];
     if (s->len != ventana_w * ventana_h) {
         char m[200];

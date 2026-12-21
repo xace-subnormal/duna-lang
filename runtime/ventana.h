@@ -65,6 +65,9 @@ void vt_presentar(const int32_t *px);
 
 // Frecuencia del monitor en Hz (60 si no se sabe).
 double vt_hz(void);
+// Si la ventana cambió de tamaño o se descubrió desde la última vez (y lo olvida):
+// el cuadro se vuelve a mostrar aunque el programa no haya escrito nada nuevo.
+bool vt_repintar(void);
 
 void vt_cerrar(void);
 
