@@ -204,7 +204,11 @@ void Sema::resolveStruct0(StructDecl* d) {
     int off = 0, al = 1;
     for (auto& f : d->fields) {
         if (!seen.insert(f.name).second) diag.error(f.loc, M("el campo '") + f.name + M("' está repetido"));
-        if (f.ann.present) f.ty = resolve(f.ann);  // las entradas de un diccionario ya traen sus tipos
+        if (f.ann.present) f.ty = resolve(f.ann);
+        // Las entradas de un diccionario ya traen sus tipos, pero pueden estar sin resolver
+        // (Entry[int, X] sale de porResolver antes que X): sin esto, X mediría 0.
+        else if ((f.ty.k == TK::Struct || f.ty.k == TK::Enum) && f.ty.s && f.ty.s->state == 0)
+            resolveStruct(const_cast<StructDecl*>(f.ty.s));
         if (f.ty.fallible) {
             noFallible(f.ty, f.ann, M("un campo"));
             f.ty = ERR;

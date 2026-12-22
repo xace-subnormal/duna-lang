@@ -1,0 +1,18 @@
+// Un struct con un diccionario cuyos valores son de un tipo que se resuelve después
+// (de otro módulo): las entradas deben medir lo que mide ese tipo, no 8 bytes.
+use "modulos/tablero.duna"
+use "modulos/piezas.duna"
+
+type Mundo { piezas: [int: piezas.Pieza], formas: [int: piezas.Forma] }
+
+fn cambiar(m: Mundo) Mundo = Mundo(
+    fold(range(3), m.piezas, (d, i) => d with [1: piezas.en(float(i))]),
+    m.formas with [2: piezas.Caja(piezas.Punto(7.0, 8.0, 9.0))])
+
+init {
+    let m = cambiar(Mundo([0: piezas.en(10.0), 1: piezas.en(20.0)], [1: piezas.Bola(0.5)]))
+    print(m.piezas)
+    print(m.formas)
+    print(m.piezas == [0: piezas.en(10.0), 1: piezas.en(2.0)])
+    print(tablero.mover(tablero.Tablero(["a": piezas.en(1.0), "b": piezas.en(2.0)], 1), "a", 3.0))
+}

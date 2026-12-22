@@ -1,0 +1,5 @@
+use "piezas.duna"
+
+type Tablero { piezas: [string: piezas.Pieza], turno: int }
+
+fn mover(t: Tablero, k: string, y: float) Tablero = t with { piezas: t.piezas with [k: piezas.en(y)] }

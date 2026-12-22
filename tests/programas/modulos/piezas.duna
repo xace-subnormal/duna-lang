@@ -1,0 +1,5 @@
+type Punto { x: float, y: float, z: float }
+type Pieza { pos: Punto, giro: Punto }
+type Forma { Caja(medio: Punto), Bola(r: float) }
+
+fn en(y: float) Pieza = Pieza(Punto(1.0, y, 3.0), Punto(4.0, 5.0, 6.0))
