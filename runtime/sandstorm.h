@@ -64,6 +64,8 @@ typedef struct {
 // Carga OpenGL. Después de abrir la ventana en modo gpu; ancho × alto es el
 // tamaño de Pantalla.
 bool ss_iniciar(int ancho, int alto, char *error, size_t n);
+// Cambia el tamaño de Pantalla.
+void ss_cambiar(int ancho, int alto);
 
 // Sube a la GPU lo que cambió de los recursos. Un sombreador que no compila se
 // informa por stderr y no dibuja nada; los errores de datos devuelven false.

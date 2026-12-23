@@ -1,0 +1,42 @@
+// frame_size: el cuadro cambia de tamaño con la ventana abierta. Los procesos que ya
+// dibujaron con el tamaño anterior en esa oleada no fallan, y Window trae el nuevo.
+// entorno: DUNA_FRAMES=8
+process ver
+    on   changed(Window)
+    read Window
+= {
+    print("cuadro {Window.frame_width} × {Window.frame_height}, franjas a los lados: {Window.view_x > 0}, arriba: {Window.view_y > 0}, minimizada: {Window.minimized}, escala: {Window.scale > 0.0}")
+}
+
+process pedir
+    on   changed(Frame)
+    read Frame
+= {
+    if Frame.number == 3 { frame_size(48, 64) }
+    if Frame.number == 5 { frame_size(200, 20) }
+    if Frame.number == 7 { frame_size(0, 20) }
+}
+
+process dibujar
+    on    changed(Frame)
+    read  Frame, Window
+    write Screen
+= {
+    let w = Window.frame_width
+    if Frame.number != 4 { Screen = range(0, w * Window.frame_height) |> map(i => i32((i % w) * 255 / w)) }
+}
+
+process antes
+    on   start
+    read Window
+= {
+    print("antes del primer cuadro: {Window.frame_width} × {Window.frame_height}")
+}
+
+init {
+    window("prueba", 64, 48)
+    start antes
+    start ver
+    start pedir
+    start dibujar
+}

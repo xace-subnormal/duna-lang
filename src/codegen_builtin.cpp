@@ -281,6 +281,11 @@ Val CG::builtin(Expr* e) {
         emit("call void @duna_vibrar(i64 " + a[0] + ", double " + a[1] + ", double " + a[2] + ", double " + a[3] + ")");
         return none;
     }
+    if (n == "frame_size") {
+        std::string w = expr(A[0].get()).r, h = expr(A[1].get()).r;
+        emit("call void @duna_cuadro(i64 " + w + ", i64 " + h + ", i64 " + line + ")");
+        return none;
+    }
     if (n == "disconnect") {
         emit("call void @duna_desconectar(i64 " + expr(A[0].get()).r + ")");
         return none;

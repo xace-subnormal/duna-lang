@@ -1,0 +1,5 @@
+antes del primer cuadro: 64 × 48
+cuadro 64 × 48, franjas a los lados: false, arriba: false, minimizada: false, escala: true
+cuadro 48 × 64, franjas a los lados: true, arriba: false, minimizada: false, escala: true
+cuadro 200 × 20, franjas a los lados: false, arriba: true, minimizada: false, escala: true
+runtime error (process 'pedir'): line 17: frame_size: invalid size: 0 × 20; the process stops

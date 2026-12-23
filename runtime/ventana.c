@@ -9,6 +9,7 @@
 #include "ventana.h"
 
 #include <math.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -61,6 +62,7 @@ enum {
     SDL_INIT_GAMEPAD = 0x2000,
     SDL_AUDIO_F32 = 0x8120,  // reales de 32 bits (little endian, como todas las plataformas de Duna)
     SDL_WINDOW_FULLSCREEN = 0x1,
+    SDL_WINDOW_MINIMIZED = 0x40,
     SDL_WINDOW_INPUT_FOCUS = 0x200,
     SDL_WINDOW_RESIZABLE = 0x20,
     SDL_PIXELFORMAT_XRGB8888 = 0x16161804,
@@ -138,6 +140,7 @@ typedef struct {
     F(bool, SDL_SetRenderLogicalPresentation, (void *, int, int, int))                     \
     F(bool, SDL_RenderCoordinatesFromWindow, (void *, float, float, float *, float *))     \
     F(void *, SDL_CreateTexture, (void *, uint32_t, int, int, int))                        \
+    F(void, SDL_DestroyTexture, (void *))                                                  \
     F(bool, SDL_SetTextureScaleMode, (void *, int))                                        \
     F(bool, SDL_UpdateTexture, (void *, const void *, const void *, int))                  \
     F(bool, SDL_SetRenderDrawColor, (void *, uint8_t, uint8_t, uint8_t, uint8_t))          \
@@ -151,6 +154,7 @@ typedef struct {
     F(bool, SDL_SetWindowRelativeMouseMode, (void *, bool))                                \
     F(bool, SDL_SetWindowFullscreen, (void *, bool))                                       \
     F(uint64_t, SDL_GetWindowFlags, (void *))                                              \
+    F(float, SDL_GetWindowDisplayScale, (void *))                                          \
     F(uint32_t, SDL_GetDisplayForWindow, (void *))                                         \
     F(uint32_t, SDL_GetKeyFromScancode, (int, uint16_t, bool))                             \
     F(bool, SDL_GL_SetAttribute, (int, int))                                               \
@@ -219,7 +223,7 @@ static bool repintar;  // la ventana cambió de tamaño o se descubrió: hay que
 static bool teclado_nuevo;  // cambió la distribución del teclado (o se abrió la ventana)
 // Lo que pidió fullscreen(): se aplica en el hilo principal (SDL lo exige), al abrir la
 // ventana o al atender los eventos.
-static bool completa, completa_pedida;
+static atomic_bool completa, completa_pedida;
 static float rueda;  // fracciones de paso acumuladas (los touchpads dan menos de 1)
 
 // Los dedos apoyados: su número de SDL y su posición en la ventana (de 0 a 1).
@@ -626,13 +630,22 @@ void vt_completa(bool si) {
 void vt_estado(VtVentana *v) {
     memset(v, 0, sizeof *v);  // también el relleno: se compara con memcmp
     if (!ventana) return;
-    int w = 0, h = 0;
-    SDL_GetWindowSizeInPixels(ventana, &w, &h);
+    int zx, zy, zw, zh, w, h;
+    vt_gl_zona(&zx, &zy, &zw, &zh, &w, &h);
     uint64_t f = SDL_GetWindowFlags(ventana);
     v->ancho = w;
     v->alto = h;
     v->completa = f & SDL_WINDOW_FULLSCREEN;
     v->foco = f & SDL_WINDOW_INPUT_FOCUS;
+    v->minimizada = f & SDL_WINDOW_MINIMIZED;
+    float e = SDL_GetWindowDisplayScale(ventana);
+    v->escala = e > 0 ? e : 1;
+    v->cuadro_ancho = ancho;
+    v->cuadro_alto = alto;
+    v->zona_x = zx;
+    v->zona_y = zy;
+    v->zona_ancho = zw;
+    v->zona_alto = zh;
     v->hz = hz;
     const ModoPantalla *m = SDL_GetDesktopDisplayMode(SDL_GetDisplayForWindow(ventana));
     if (!m) return;
@@ -817,6 +830,25 @@ void vt_vibrar(int64_t id, double grave, double agudo, int64_t ms) {
         if (ms > 60000) ms = 60000;
         SDL_RumbleGamepad(mandos[i].m, (uint16_t)(grave * 65535), (uint16_t)(agudo * 65535), (uint32_t)ms);
     }
+}
+
+bool vt_cuadro(int w, int h) {
+    if (!ventana) return true;
+    if (render) {
+        void *t = SDL_CreateTexture(render, SDL_PIXELFORMAT_XRGB8888, SDL_TEXTUREACCESS_STREAMING, w, h);
+        if (!t) {
+            snprintf(error, sizeof error, "%s: %s", M("no se pudo crear la textura"), SDL_GetError());
+            return false;
+        }
+        SDL_SetTextureScaleMode(t, SDL_SCALEMODE_NEAREST);
+        SDL_DestroyTexture(textura);
+        textura = t;
+        SDL_SetRenderLogicalPresentation(render, w, h, SDL_LOGICAL_PRESENTATION_LETTERBOX);
+    }
+    ancho = w;
+    alto = h;
+    repintar = true;
+    return true;
 }
 
 void vt_presentar(const int32_t *px) {

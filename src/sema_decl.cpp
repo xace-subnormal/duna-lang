@@ -781,9 +781,17 @@ static void addSystem(Program& P) {
                          {"height", "int"},
                          {"fullscreen", "bool"},
                          {"focused", "bool"},
+                         {"minimized", "bool"},
+                         {"scale", "float"},
                          {"screen_width", "int"},
                          {"screen_height", "int"},
-                         {"refresh", "float"}});
+                         {"refresh", "float"},
+                         {"frame_width", "int"},
+                         {"frame_height", "int"},
+                         {"view_x", "int"},
+                         {"view_y", "int"},
+                         {"view_width", "int"},
+                         {"view_height", "int"}});
     tipo("Touch", {{"id", "int"}, {"x", "float"}, {"y", "float"}});
     tipo("Pad", {{"id", "int"},
                  {"name", "string"},

@@ -676,6 +676,14 @@ bool ss_iniciar(int w, int h, char *error, size_t n) {
     return true;
 }
 
+void ss_cambiar(int w, int h) {
+    if (!listo) return;
+    ancho = w;
+    alto = h;
+    glBindTexture(GL_TEXTURE_2D, capa_tex);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, FORMATO_PX, TIPO_PX, NULL);
+}
+
 bool ss_recursos(const SsRecursos *r, char *error, size_t n) {
     if (!listo) return true;
     // Mallas

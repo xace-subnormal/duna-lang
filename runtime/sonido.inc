@@ -288,8 +288,10 @@ static void mostrar_gpu(void) {
         gpu_nueva = false;
         if (!ss_recursos(duna_sys_ptr[SYS_GPU], e, sizeof e)) fatal(e);
     }
+    if (pantalla_nueva) pantalla_vieja = false;
     pantalla_nueva = dibujo_nuevo = false;
-    DunaSlice *s = duna_sys_ptr[SYS_PANTALLA];
+    static const DunaSlice nada;
+    const DunaSlice *s = pantalla_vieja ? &nada : duna_sys_ptr[SYS_PANTALLA];
     // Pantalla es opcional en modo gpu: si el programa no la escribe, no hay capa.
     if (s->len != 0 && s->len != ventana_w * ventana_h) {
         char m[200];
@@ -300,13 +302,14 @@ static void mostrar_gpu(void) {
     if (!ss_cuadro(duna_sys_ptr[SYS_DIBUJO], duna_sys_ptr[SYS_PASADAS], s->len ? s->p : NULL, e, sizeof e)) fatal(e);
 }
 
-static void mostrar_pantalla(void) {
+static void mostrar_cuadro(void) {
     if (modo_gpu) {
         mostrar_gpu();
         return;
     }
     bool repetir = vt_repintar() && ya_mostrado;
-    if (!pantalla_nueva && !repetir) return;
+    if (!pantalla_nueva && (!repetir || pantalla_vieja)) return;
+    pantalla_vieja = false;
     pantalla_nueva = false;
     ya_mostrado = true;
     DunaSlice *s = duna_sys_ptr[SYS_PANTALLA];
@@ -317,6 +320,31 @@ static void mostrar_pantalla(void) {
         fatal(m);
     }
     vt_presentar(s->p);
+}
+
+static void cambiar_cuadro(int w, int h) {
+    if (!vt_cuadro(w, h)) fatal(vt_error());
+    if (modo_gpu) ss_cambiar(w, h);
+    ventana_w = w;
+    ventana_h = h;
+    pantalla_vieja = !pantalla_nueva;
+}
+
+// Lo que escribió el programa y, si llamó a frame_size, el tamaño nuevo. En la misma
+// oleada algunos procesos pudieron dibujar todavía con el tamaño anterior: ese cuadro se
+// muestra como es, y el tamaño cambia después.
+static void mostrar_pantalla(void) {
+    int64_t p = atomic_exchange(&cuadro_pedido, 0);
+    int w = (int)(p >> 32), h = (int)(p & 0x7FFFFFFF);
+    if (!p || (w == ventana_w && h == ventana_h)) {
+        mostrar_cuadro();
+        return;
+    }
+    int64_t n = ((DunaSlice *)duna_sys_ptr[SYS_PANTALLA])->len;
+    bool antes = pantalla_nueva && n != (int64_t)w * h && n == ventana_w * ventana_h;
+    if (antes) mostrar_cuadro();
+    cambiar_cuadro(w, h);
+    if (!antes) mostrar_cuadro();
 }
 
 static void paso_ventana(void) {

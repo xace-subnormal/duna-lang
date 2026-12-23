@@ -176,7 +176,9 @@ alrededor como en un juego en primera persona: ahí solo importan `dx` y `dy`.
 
 `fullscreen(true)` pide la pantalla completa, y `fullscreen(false)` vuelve a la
 ventana. El programa sabe cómo quedó por `Window.fullscreen`, que cambia también si
-la saca el sistema.
+la saca el sistema. `Window` trae también el tamaño real, y `frame_size(ancho, alto)`
+cambia el de tu `Screen` con la ventana abierta, para llenar un monitor de otra forma
+sin franjas negras (ver BIBLIA.md).
 
 ## 3D con three
 

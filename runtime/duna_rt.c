@@ -1606,6 +1606,8 @@ static void publish_message(int64_t client, const char *p, size_t n) {
 static double proximo_cuadro, ultimo_cuadro;
 static int64_t cuadros;
 static int64_t ventana_w, ventana_h;
+static _Atomic int64_t cuadro_pedido;  // frame_size: ancho << 32 | alto (0: nada); lo aplica mostrar_pantalla
+static bool pantalla_vieja;  // Pantalla se escribió para otro tamaño: no se muestra hasta que la reescriban
 static bool modo_gpu;  // el programa escribe Gpu o Dibujo: la ventana dibuja con sandstorm
 static SysStr teclas_buf[2][64];  // las dos últimas listas publicadas (como kept)
 static int teclas_ix, nteclas_antes;
@@ -1653,10 +1655,27 @@ void duna_ventana(const char *p, int64_t n, int64_t w, int64_t h, int64_t line) 
     registrado = true;
     ventana_w = w;
     ventana_h = h;
+    // Window ya vale para lo que corre antes del primer cuadro (on start), que es cuando
+    // se publica.
+    VtVentana v;
+    vt_estado(&v);
+    memcpy(duna_sys_ptr[SYS_VENTANA], &v, sizeof v);
     proximo_cuadro = now();
 }
 
 void duna_capturar_raton(bool si) { vt_capturar(si); }
+
+void duna_cuadro(int64_t w, int64_t h, int64_t line) {
+    char m[200];
+    if (!vt_abierta()) snprintf(m, sizeof m, M("línea %lld: frame_size: no hay una ventana abierta"), (long long)line);
+    else if (w <= 0 || h <= 0 || w > 16384 || h > 16384)
+        snprintf(m, sizeof m, M("línea %lld: frame_size: tamaño inválido: %lld × %lld"), (long long)line, (long long)w, (long long)h);
+    else {
+        atomic_store(&cuadro_pedido, w << 32 | h);
+        return;
+    }
+    failure(m);
+}
 
 void duna_pantalla_completa(bool si) { vt_completa(si); }
 

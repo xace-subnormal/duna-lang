@@ -108,6 +108,7 @@
       <item>window</item>
       <item>capture_mouse</item>
       <item>fullscreen</item>
+      <item>frame_size</item>
       <item>keys</item>
       <item>values</item>
       <item>remove</item>

@@ -91,6 +91,8 @@
 {"la biblioteca SDL3 no tiene %s (¿versión muy vieja?)", "the SDL3 library does not have %s (version too old?)"},
 {"ya hay una ventana abierta", "a window is already open"},
 {"tamaño inválido: %d × %d", "invalid size: %d × %d"},
+{"línea %lld: frame_size: no hay una ventana abierta", "line %lld: frame_size: there is no open window"},
+{"línea %lld: frame_size: tamaño inválido: %lld × %lld", "line %lld: frame_size: invalid size: %lld × %lld"},
 {"no se pudo iniciar el video", "could not start video"},
 {"no se pudo crear la ventana con OpenGL", "could not create the window with OpenGL"},
 {"no se pudo usar OpenGL 3.3", "could not use OpenGL 3.3"},

@@ -72,6 +72,7 @@ Type Sema::builtin(Expr* e, const Type* want) {
         {"play_sound", {{F32S}, VOID}},
         {"stop_sounds", {{}, VOID}},
         {"rumble", {{INT, FLOAT, FLOAT, FLOAT}, VOID}},
+        {"frame_size", {{INT, INT}, VOID}},
         {"load_sound", {{STR}, F32S.orError()}},
         {"listen_public", {{INT}, VOID}},
         {"connect", {{STR, INT}, INT.orError()}},

@@ -677,7 +677,7 @@ Otras funciones: `print(...)`, `exit(código?)`, `error("...")`, `len`, `abs`, `
 `sin`, `cos`, `tan`, `atan2(y, x)`, `floor`, `ceil`, `round` (al más cercano; los medios, lejos del cero: `round(-2.5)` es `-3.0`), `exp`, `log`, `log10`, `pow(x, y)` (con `y` `int` o `float`), `hypot(x, y)`, las constantes `PI` y `E` (una variable o constante propia con ese nombre las tapa), `min(a, b)`, `max(a, b)`, `int`, `float`,
 `i32`, `u8`, `f32`, `listen`, `listen_public`, `connect`, `connect_tls`, `send`, `broadcast`,
 `listen_binary`, `listen_binary_public`, `connect_binary`, `send_bytes`, `broadcast_bytes`,
-`listen_stream`, `listen_stream_public`, `connect_stream`, `disconnect`, `window`, `capture_mouse`, `fullscreen`, `exec`, las de [HTTP](#http), las de [archivos](#archivos) y las de
+`listen_stream`, `listen_stream_public`, `connect_stream`, `disconnect`, `window`, `capture_mouse`, `fullscreen`, `frame_size`, `exec`, las de [HTTP](#http), las de [archivos](#archivos) y las de
 [sonido](#sonido).
 
 **Bits:** en enteros (`int`, `i32` y `u8`) hay funciones en lugar de operadores
@@ -1517,7 +1517,7 @@ llama a ninguna biblioteca de C ni usa `unsafe`.
 | `Screen: []i32` | la escribe el programa: ancho × alto colores `0xRRGGBB` | `write Screen` |
 | `Keys: []string` | las teclas apretadas ahora, por posición física (`"w"`, `"space"`, `"shift"`, `"ctrl"`...) | `read Keys` |
 | `KeyNames: [string: string]` | cómo se llama cada tecla de `Keys` en el teclado de quien usa el programa | `on changed(KeyNames)` |
-| `Window: WindowState` | cómo está la ventana: `{ width, height: int, fullscreen, focused: bool, screen_width, screen_height: int, refresh: float }`, en píxeles reales | `on changed(Window)` |
+| `Window: WindowState` | cómo está la ventana: su tamaño real, `fullscreen`, `focused`, el monitor, la zona del dibujo... (ver abajo) | `on changed(Window)` |
 | `Mouse: MouseState` | `{ x, y, dx, dy: float, left, right, middle: bool, wheel: int }`, en píxeles de `Screen` | `read Mouse` |
 | `Touches: []Touch` | los dedos sobre una pantalla táctil: `{ id: int, x, y: float }`, en píxeles de `Screen`; `id` no cambia mientras el dedo sigue apoyado | `read Touches` |
 | `Pads: []Pad` | los mandos conectados: `{ id: int, name: string, left_x, left_y, right_x, right_y, left_trigger, right_trigger: float, buttons: []string }` | `read Pads` |
@@ -1534,11 +1534,45 @@ está `Touches` (ver `examples/bastion_gpu`).
 `fullscreen(true)` pone la ventana en pantalla completa y `fullscreen(false)` la
 devuelve a su tamaño. Antes de `window(...)`, la ventana ya se abre así. Es un pedido:
 el sistema puede tardar unos cuadros, no hacerlo, o cambiarlo por su cuenta. Cómo quedó
-llega como dato en `Window`: `width` y `height` son el tamaño real de la ventana,
-`focused` dice si recibe el teclado, y `screen_width`, `screen_height` y `refresh` (en
-Hz) son del monitor donde está. Se publica en el primer cuadro y cada vez que cambia. El
-cuadro que dibuja el programa sigue siendo el de `window(...)`: se escala sin
-deformarse, con franjas negras si la forma no coincide.
+llega como dato en `Window`, que vale desde que se abre la ventana y se publica en el
+primer cuadro y cada vez que cambia:
+
+| Campos | Qué son |
+|---|---|
+| `width`, `height` | el tamaño real de la ventana, en píxeles |
+| `fullscreen`, `focused`, `minimized` | si está en pantalla completa, si recibe el teclado y si está minimizada |
+| `scale` | la escala que eligió la persona en su sistema (`1.5` es 150 %): para el tamaño de los textos |
+| `screen_width`, `screen_height`, `refresh` | el monitor donde está: tamaño en píxeles y Hz |
+| `frame_width`, `frame_height` | el cuadro que dibuja el programa: el de `window(...)` o el último `frame_size(...)` |
+| `view_x`, `view_y`, `view_width`, `view_height` | dónde se ve ese cuadro dentro de la ventana, en píxeles reales |
+
+El cuadro se escala sin deformarse, con franjas negras si su forma no es la de la
+ventana. `frame_size(ancho, alto)` le cambia el tamaño con la ventana abierta (la
+ventana no cambia). Para llenar cualquier monitor sin franjas, el cuadro sigue a la
+ventana y el dibujo usa `Window.frame_width` y `Window.frame_height`:
+
+```
+process ajustar
+    on   changed(Window)
+    read Window
+= {
+    frame_size(320 * Window.width / Window.height, 320)   // siempre 320 de alto
+}
+
+process dibujar
+    on    changed(Frame)
+    read  Window
+    write Screen
+= {
+    let w = Window.frame_width
+    Screen = range(0, w * Window.frame_height) |> map(i => i32((i % w) * 255 / w))
+}
+```
+
+El tamaño nuevo rige después de la oleada en que se pidió, y llega en `Window` con el
+cuadro siguiente. Lo que se escribió en `Screen` con el tamaño anterior no se vuelve a
+mostrar: hay que escribirla de nuevo. En modo GPU, `Drawing` sigue valiendo; si la
+cámara usa la proporción del cuadro, sale de los mismos campos.
 
 ```
 process avisar

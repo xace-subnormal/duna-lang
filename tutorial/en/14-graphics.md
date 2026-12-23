@@ -179,7 +179,9 @@ as in a first-person game: then only `dx` and `dy` matter.
 
 `fullscreen(true)` asks for full screen, and `fullscreen(false)` goes back to the
 window. The program learns the result from `Window.fullscreen`, which also changes if
-the system takes it out.
+the system takes it out. `Window` also has the real size, and `frame_size(width, height)`
+changes that of your `Screen` with the window open, to fill a monitor of another shape
+with no black bars (see BIBLIA.md).
 
 ## 3D with three
 

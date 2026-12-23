@@ -86,11 +86,17 @@ void vt_completa(bool si);
 // son píxeles reales, no los del cuadro.
 typedef struct {
     int64_t ancho, alto;
-    bool completa, foco;
+    bool completa, foco, minimizada;
+    double escala;  // la del sistema: 1.5 es 150 %
     int64_t pantalla_ancho, pantalla_alto;  // el monitor donde está
     double hz;
+    int64_t cuadro_ancho, cuadro_alto;                // el cuadro que dibuja el programa
+    int64_t zona_x, zona_y, zona_ancho, zona_alto;    // dónde se ve, en píxeles de la ventana
 } VtVentana;
 void vt_estado(VtVentana *v);
+
+// Cambia el tamaño del cuadro con la ventana abierta (la ventana no cambia).
+bool vt_cuadro(int ancho, int alto);
 
 // Muestra un cuadro de ancho × alto píxeles 0xRRGGBB. Espera la sincronía vertical
 // del monitor si el sistema la ofrece.
