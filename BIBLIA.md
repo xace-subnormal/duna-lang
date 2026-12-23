@@ -677,7 +677,7 @@ Otras funciones: `print(...)`, `exit(código?)`, `error("...")`, `len`, `abs`, `
 `sin`, `cos`, `tan`, `atan2(y, x)`, `floor`, `ceil`, `round` (al más cercano; los medios, lejos del cero: `round(-2.5)` es `-3.0`), `exp`, `log`, `log10`, `pow(x, y)` (con `y` `int` o `float`), `hypot(x, y)`, las constantes `PI` y `E` (una variable o constante propia con ese nombre las tapa), `min(a, b)`, `max(a, b)`, `int`, `float`,
 `i32`, `u8`, `f32`, `listen`, `listen_public`, `connect`, `connect_tls`, `send`, `broadcast`,
 `listen_binary`, `listen_binary_public`, `connect_binary`, `send_bytes`, `broadcast_bytes`,
-`listen_stream`, `listen_stream_public`, `connect_stream`, `disconnect`, `window`, `capture_mouse`, `exec`, las de [HTTP](#http), las de [archivos](#archivos) y las de
+`listen_stream`, `listen_stream_public`, `connect_stream`, `disconnect`, `window`, `capture_mouse`, `fullscreen`, `exec`, las de [HTTP](#http), las de [archivos](#archivos) y las de
 [sonido](#sonido).
 
 **Bits:** en enteros (`int`, `i32` y `u8`) hay funciones en lugar de operadores
@@ -1516,6 +1516,8 @@ llama a ninguna biblioteca de C ni usa `unsafe`.
 | `Frame: FrameInfo` | `{ number: int, dt: float }`, una vez por cuadro del monitor | `on changed(Frame)` |
 | `Screen: []i32` | la escribe el programa: ancho × alto colores `0xRRGGBB` | `write Screen` |
 | `Keys: []string` | las teclas apretadas ahora, por posición física (`"w"`, `"space"`, `"shift"`, `"ctrl"`...) | `read Keys` |
+| `KeyNames: [string: string]` | cómo se llama cada tecla de `Keys` en el teclado de quien usa el programa | `on changed(KeyNames)` |
+| `Window: WindowState` | cómo está la ventana: `{ width, height: int, fullscreen, focused: bool, screen_width, screen_height: int, refresh: float }`, en píxeles reales | `on changed(Window)` |
 | `Mouse: MouseState` | `{ x, y, dx, dy: float, left, right, middle: bool, wheel: int }`, en píxeles de `Screen` | `read Mouse` |
 | `Touches: []Touch` | los dedos sobre una pantalla táctil: `{ id: int, x, y: float }`, en píxeles de `Screen`; `id` no cambia mientras el dedo sigue apoyado | `read Touches` |
 | `Pads: []Pad` | los mandos conectados: `{ id: int, name: string, left_x, left_y, right_x, right_y, left_trigger, right_trigger: float, buttons: []string }` | `read Pads` |
@@ -1529,6 +1531,41 @@ termina el programa. En una pantalla táctil, el primer dedo también mueve `Mou
 (tocar es hacer clic); para varios dedos a la vez, como una palanca y un botón,
 está `Touches` (ver `examples/bastion_gpu`).
 
+`fullscreen(true)` pone la ventana en pantalla completa y `fullscreen(false)` la
+devuelve a su tamaño. Antes de `window(...)`, la ventana ya se abre así. Es un pedido:
+el sistema puede tardar unos cuadros, no hacerlo, o cambiarlo por su cuenta. Cómo quedó
+llega como dato en `Window`: `width` y `height` son el tamaño real de la ventana,
+`focused` dice si recibe el teclado, y `screen_width`, `screen_height` y `refresh` (en
+Hz) son del monitor donde está. Se publica en el primer cuadro y cada vez que cambia. El
+cuadro que dibuja el programa sigue siendo el de `window(...)`: se escala sin
+deformarse, con franjas negras si la forma no coincide.
+
+```
+process avisar
+    on   changed(Window)
+    read Window
+= {
+    print("{Window.width} × {Window.height}, completa: {Window.fullscreen}")
+}
+```
+
+`Keys` nombra las teclas por su lugar en el teclado inglés, así `"w"`, `"a"`, `"s"` y
+`"d"` están juntas en cualquiera. Además de las que escriben algo están `"enter"`,
+`"esc"`, `"backspace"`, `"tab"`, `"space"`, `"capslock"`, `"insert"`, `"delete"`,
+`"home"`, `"end"`, `"pageup"`, `"pagedown"`, las flechas (`"up"`...), `"f1"` a
+`"f12"`, `"<"` (la que los teclados ISO, como el español, tienen junto al shift
+izquierdo) y el teclado numérico: `"numlock"`, `"kp_0"` a `"kp_9"`, `"kp_plus"`,
+`"kp_minus"`, `"kp_times"`, `"kp_divide"`, `"kp_period"` y `"kp_enter"`. Un shift, ctrl
+o alt da dos nombres, primero el general y después el de su lado: `"shift"` y
+`"left_shift"`, o `"shift"` y `"right_shift"`. A `Key` llega lo que se escribe:
+`"shift"`, sin el lado, y del teclado numérico, `"1"` o, sin Bloq Num, `"end"`.
+
+`KeyNames` sirve para mostrar una tecla, por ejemplo en un menú para elegirlas:
+`KeyNames[k] else k` da `"ñ"` para `";"` en un teclado español. Las que no escriben nada
+quedan con el mismo nombre (`"space"`), para que el programa las traduzca. Cambia si
+quien juega cambia la distribución. SDL no sabe qué escriben las teclas muertas (la del
+acento): esas quedan con el nombre inglés.
+
 Los mandos (de Xbox, PlayStation, Switch y los que SDL conoce) llegan en `Pads`, en
 el orden en que se conectaron. Las palancas van de -1 a 1, con `y` positiva hacia
 arriba, y los gatillos de 0 a 1 (sin zona muerta: `audio.stick(x, y, 0.15)` la
@@ -1539,7 +1576,11 @@ de abajo, `"b"` el de la derecha, `"x"` el de la izquierda, `"y"` el de arriba, 
 `rumble(id, grave, agudo, segundos)` hace vibrar el mando `id` (motores de 0 a 1). Para probar sin
 un mando, `DUNA_VIRTUAL_PAD="0.5 1 0 0 0 1;a start"` conecta uno virtual de SDL con
 esas palancas (izquierda x y, derecha x y), gatillos y botones
-(`tests/ventana/mandos.duna`).
+(`tests/ventana/mandos.duna`). Con rangos de cuadros, como en `DUNA_KEYS`, hace una cosa
+después de otra: `DUNA_VIRTUAL_PAD="20-22:down;40-42:a;60-120:0 1 b"` baja en un menú,
+elige, y luego empuja la palanca con `b` apretado. Cada parte tiene hasta seis números y
+los botones; las que coinciden en un cuadro se suman, y la que no tiene rango vale
+siempre (`tests/ventana/mando_rangos.duna`).
 
 Un proceso que escribe `Screen` en cada `Frame` es todo el bucle de dibujo; el
 runtime muestra `Screen` cuando cambia y espera el próximo cuadro del monitor
@@ -2604,7 +2645,13 @@ name = "forest"            # el nombre del ejecutable y de la carpeta (si no, el
 
 [dist]
 files = "personaje.glb musica.qoa modelos"
+exclude = ".gitkeep *_test.duna modelos/bocetos"   # lo que no va
 ```
+
+- `exclude` (opcional) saca archivos y carpetas de lo que nombra `files`. Son patrones
+  separados por espacios: `*` es cualquier texto y `?`, un carácter (ninguno pasa de una
+  `/`). Sin `/` se comparan con el nombre, en cualquier carpeta; con `/`, con la ruta
+  entera desde la carpeta del programa. Si uno no coincide con nada, `dunac dist` avisa.
 
 - La carpeta es `<nombre>-linux` (o `-windows`), o la de `-o`. Si ya existe, se
   rehace solo si la armó `dunac dist`; si no, falla, para no borrar nada ajeno.
@@ -2622,10 +2669,20 @@ files = "personaje.glb musica.qoa modelos"
   el `gcc` de MSYS2).
 - En Linux, el ejecutable usa la biblioteca de C del sistema donde se armó: uno
   armado con musl (Alpine, Void musl) no anda en una distribución con glibc, y uno
-  armado con un glibc nuevo puede no andar con uno viejo. Para que ande en la mayoría,
-  hay que armarlo en una distribución con glibc no muy nueva.
+  armado con un glibc nuevo puede no andar con uno viejo. Para que ande en la mayoría:
+  `dunac dist --glibc juego.duna`.
 
-`tests/run.sh` arma `tests/dist/leer.duna`, mueve la carpeta y lo corre desde otra;
+**`--glibc`** arma, desde cualquier Linux x86-64 (también con musl), un ejecutable para
+las distribuciones con glibc 2.31 o más nueva: Debian 11, Ubuntu 20.04, Fedora, Arch,
+SteamOS... Se prepara una sola vez, en la carpeta de Duna, con `make glibc`, que baja a
+`build/glibc` (unos 30 MB; no instala nada en el sistema) la glibc de Debian 11 para
+enlazar, compila el runtime con ella y toma la SDL3 que publica LWJGL. Esa SDL3 no
+necesita X11, Wayland ni PulseAudio instalados: usa los que haya. Un `make install`
+posterior lo instala también. No sirve para programas que usan bibliotecas de C (`-l`, o
+paquetes con `libs`).
+
+`tests/run.sh` arma `tests/dist/leer.duna`, mueve la carpeta y lo corre desde otra
+(con `--glibc`, en el entorno de `tests/glibc`, si está preparado);
 con pantalla, hace lo mismo con `examples/forest` y su demo. `tests/windows.sh` lo
 prueba con wine, y el CI, en Windows de verdad.
 

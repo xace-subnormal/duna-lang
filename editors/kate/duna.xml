@@ -107,6 +107,7 @@
       <item>floor</item>
       <item>window</item>
       <item>capture_mouse</item>
+      <item>fullscreen</item>
       <item>keys</item>
       <item>values</item>
       <item>remove</item>
@@ -180,6 +181,8 @@
       <item>Mixer</item>
       <item>Playing</item>
       <item>Passes</item>
+      <item>Window</item>
+      <item>KeyNames</item>
     </list>
     <contexts>
       <context name="Código" attribute="Normal" lineEndContext="#stay">

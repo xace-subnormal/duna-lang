@@ -1,0 +1,16 @@
+// DUNA_VIRTUAL_PAD por cuadros, como DUNA_KEYS: cada parte vale en su rango, las que
+// coinciden se suman y la que no tiene rango vale siempre (aquí, el gatillo derecho).
+// entorno: DUNA_FRAMES=9
+// entorno: DUNA_VIRTUAL_PAD=0 0 0 0 0 1;3-6:0 1;4-4:a;6-7:b start;8-8:nada
+process ver
+    on   changed(Pads)
+    read Pads, Frame
+= {
+    let p = Pads[0]
+    print("cuadro {Frame.number}: palanca {fixed(p.left_y, 1)}, gatillo {fixed(p.right_trigger, 1)}, {p.buttons}")
+}
+
+init {
+    window("mandos", 32, 32)
+    start ver
+}

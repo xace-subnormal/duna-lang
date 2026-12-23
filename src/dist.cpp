@@ -53,6 +53,42 @@ std::vector<std::string> palabras(const std::string& s) {
     return r;
 }
 
+// ¿Coincide un nombre con un patrón? '*' es cualquier texto sin '/', y '?', un carácter.
+bool coincide(const char* p, const char* s) {
+    if (!*p) return !*s;
+    if (*p == '*') {
+        for (;; s++) {
+            if (coincide(p + 1, s)) return true;
+            if (!*s || *s == '/') return false;
+        }
+    }
+    return *s && (*p == *s || (*p == '?' && *s != '/')) && coincide(p + 1, s + 1);
+}
+
+// Copia un archivo o una carpeta (rel: su ruta desde la carpeta del programa), sin lo que
+// dice exclude: un patrón sin '/' se compara con el nombre, en cualquier carpeta; con
+// '/', con la ruta entera. usados marca los patrones que sirvieron.
+void copiar(const Plan& p, const fs::path& rel, std::vector<bool>& usados, std::error_code& ec) {
+    std::string ruta = rel.generic_string(), nombre = rel.filename().generic_string();
+    bool fuera = false;
+    for (size_t i = 0; i < p.exclude.size(); i++) {
+        const std::string& e = p.exclude[i];
+        if (coincide(e.c_str(), (e.find('/') == std::string::npos ? nombre : ruta).c_str())) fuera = usados[i] = true;
+    }
+    if (fuera) return;
+    fs::path de = fs::path(p.progDir) / rel, a = fs::path(p.out) / rel;
+    if (!fs::is_directory(de, ec)) {
+        fs::create_directories(a.parent_path(), ec);
+        if (!ec) fs::copy_file(de, a, fs::copy_options::overwrite_existing, ec);
+        return;
+    }
+    fs::create_directories(a, ec);
+    for (fs::directory_iterator it(de, ec), fin; !ec && it != fin; it.increment(ec)) {
+        copiar(p, rel / it->path().filename(), usados, ec);
+        if (ec) return;
+    }
+}
+
 // La licencia de SDL3 (zlib), la de su LICENSE.txt.
 const char* SDL_LICENCIA =
     "SDL3 (Simple DirectMedia Layer, https://libsdl.org)\n"
@@ -119,9 +155,9 @@ bool prepare(const std::string& file, const std::string& outDir, bool windows, P
     std::string base = abs.substr(sl == std::string::npos ? 0 : sl + 1);
     if (base.size() > 5 && base.compare(base.size() - 5, 5, ".duna") == 0) base.resize(base.size() - 5);
 
-    std::string name, files, err;
+    std::string name, files, exclude, err;
     bool found = false;
-    if (!pkg::distManifest(p.progDir, name, files, found, err)) return fallo(err);
+    if (!pkg::distManifest(p.progDir, name, files, exclude, found, err)) return fallo(err);
     if (!found)
         fprintf(stderr, M("dunac dist: no hay duna.toml junto a %s: solo va el programa (los archivos del juego se "
                           "declaran en [dist] files = \"...\")\n"),
@@ -136,6 +172,10 @@ bool prepare(const std::string& file, const std::string& outDir, bool windows, P
         if (!fs::exists(fs::path(p.progDir) / rel, ec))
             return fallo(M("no existe '") + f + M("', que [dist] files nombra en ") + p.progDir + "/duna.toml");
         p.files.push_back(f);
+    }
+    for (auto& e : palabras(exclude)) {
+        while (e.size() > 1 && e.back() == '/') e.pop_back();
+        p.exclude.push_back(e.compare(0, 2, "./") == 0 ? e.substr(2) : e);
     }
     p.out = outDir.empty() ? p.name + (windows ? "-windows" : "-linux") : outDir;
     std::error_code ec;
@@ -153,17 +193,20 @@ bool prepare(const std::string& file, const std::string& outDir, bool windows, P
 }
 
 bool finish(const Plan& p, bool windows, bool usesSdl, const std::vector<std::string>& cLibs,
-            const std::string& dunacDir) {
+            const std::string& dunacDir, const std::string& sdlFija) {
     std::error_code ec;
     fs::path out(p.out);
     // Los archivos del juego, con su ruta (las carpetas, enteras).
+    std::vector<bool> usados(p.exclude.size());
     for (auto& f : p.files) {
-        fs::path de = fs::path(p.progDir) / f, a = out / f;
-        fs::create_directories(a.parent_path(), ec);
-        if (fs::is_directory(de, ec)) fs::copy(de, a, fs::copy_options::recursive, ec);
-        else fs::copy_file(de, a, ec);
+        fs::path rel = fs::path(f).lexically_normal();
+        if (!rel.has_filename()) rel = rel.parent_path();  // "datos/"
+        copiar(p, rel, usados, ec);
         if (ec) return fallo(M("no pude copiar '") + f + "': " + ec.message());
     }
+    for (size_t i = 0; i < p.exclude.size(); i++)
+        if (!usados[i])
+            fprintf(stderr, M("dunac dist: aviso: '%s', de [dist] exclude, no coincide con ningún archivo\n"), p.exclude[i].c_str());
     fs::create_directories(out / "LICENSES", ec);
     // La licencia del runtime y de la biblioteca estándar (Apache-2.0), del repositorio
     // (build/dunac, o bin/dunac del paquete publicado) o de una instalación.
@@ -181,7 +224,7 @@ bool finish(const Plan& p, bool windows, bool usesSdl, const std::vector<std::st
     if (!escribir(out / "LICENSES" / "duna.txt", std::string(DUNA_ENCABEZADO) + apache))
         return fallo(M("no pude escribir ") + (out / "LICENSES" / "duna.txt").string());
     if (usesSdl) {
-        std::string sdl = buscarSdl(windows, dunacDir);
+        std::string sdl = sdlFija.empty() ? buscarSdl(windows, dunacDir) : sdlFija;
         std::string dest = windows ? "SDL3.dll" : "libSDL3.so.0";
         if (sdl.empty())
             return fallo(M("el programa usa una ventana, sonido o mandos, y no encontré SDL3 para copiarla (") + dest + ")",

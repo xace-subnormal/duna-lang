@@ -1,0 +1,24 @@
+// Window: cómo está la ventana de verdad (no el cuadro que dibuja el programa), que
+// llega como dato. fullscreen(true) pide la pantalla completa y Window dice cómo quedó.
+// entorno: DUNA_FRAMES=30
+process ver
+    on   changed(Window)
+    read Window
+= {
+    let toda = Window.width == Window.screen_width and Window.height == Window.screen_height
+    print("completa: {Window.fullscreen}, ocupa todo el monitor: {toda}, hay tamaño: {Window.width > 0 and Window.refresh > 0.0}")
+}
+
+process pedir
+    on   changed(Frame)
+    read Frame
+= {
+    if Frame.number == 5 { fullscreen(true) }
+    if Frame.number == 15 { fullscreen(false) }
+}
+
+init {
+    window("prueba", 64, 48)
+    start ver
+    start pedir
+}

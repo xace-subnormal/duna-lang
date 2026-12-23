@@ -342,8 +342,8 @@ Val CG::builtin(Expr* e) {
              std::to_string(e->loc.line) + ")");
         return none;
     }
-    if (n == "capture_mouse") {
-        emit("call void @duna_capturar_raton(i1 zeroext " + expr(A[0].get()).r + ")");
+    if (n == "capture_mouse" || n == "fullscreen") {
+        emit("call void @" + std::string(n == "fullscreen" ? "duna_pantalla_completa" : "duna_capturar_raton") + "(i1 zeroext " + expr(A[0].get()).r + ")");
         return none;
     }
     if ((n == "int" || n == "float" || n == "abs" || n == "sqrt" || n == "i32" || n == "u8" || n == "f32" || n == "sin" ||

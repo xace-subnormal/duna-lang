@@ -914,7 +914,7 @@ static bool any_failed, in_init;
 // Datos del sistema, en el orden de SYS_SLOTS (src/ast.h).
 enum { SYS_ARGUMENTOS, SYS_LINEA, SYS_FIN, SYS_TECLA, SYS_MENSAJE, SYS_CONEXIONES,
        SYS_PANTALLA, SYS_CUADRO, SYS_TECLAS, SYS_RATON, SYS_GPU, SYS_DIBUJO, SYS_TOQUES, SYS_PETICION, SYS_PAQUETE, SYS_ENV,
-       SYS_MANDOS, SYS_SONIDOS, SYS_MEZCLA, SYS_SONANDO, SYS_PASADAS, N_SYS };
+       SYS_MANDOS, SYS_SONIDOS, SYS_MEZCLA, SYS_SONANDO, SYS_PASADAS, SYS_VENTANA, SYS_NOMBRES, N_SYS };
 #ifndef DUNA_JIT
 extern const int64_t duna_sys_slot[];
 #endif
@@ -1444,7 +1444,8 @@ static void run_passes(void) {
 // Una oleada que empieza un dato del sistema (con un detalle, para la traza).
 static const char *const sys_names[] = {"Args", "Line",  "InputEnd", "Key",     "Message", "Connections",
                                         "Screen", "Frame", "Keys",   "Mouse", "Gpu",     "Drawing", "Touches",
-                                        "Request", "Packet", "Env", "Pads", "Sounds", "Mixer", "Playing"};
+                                        "Request", "Packet", "Env", "Pads", "Sounds", "Mixer", "Playing",
+                                        "Passes", "Window", "KeyNames"};
 
 static void wave_from(int k, const char *detail, int n) {
     wave_ms = now_ms();
@@ -1609,6 +1610,10 @@ static bool modo_gpu;  // el programa escribe Gpu o Dibujo: la ventana dibuja co
 static SysStr teclas_buf[2][64];  // las dos últimas listas publicadas (como kept)
 static int teclas_ix, nteclas_antes;
 static VtRaton raton_antes;
+static VtVentana ventana_antes;
+static VtNombreTecla nombres_tec[2][VT_NOMBRES];  // como teclas_buf: las dos últimas listas publicadas
+static SysEnv nombres_ent[2][VT_NOMBRES];
+static int nombres_ix;
 static VtToque toques_buf[2][16];  // como teclas_buf: las dos últimas listas publicadas
 static int toques_ix, ntoques_antes;
 
@@ -1652,6 +1657,8 @@ void duna_ventana(const char *p, int64_t n, int64_t w, int64_t h, int64_t line) 
 }
 
 void duna_capturar_raton(bool si) { vt_capturar(si); }
+
+void duna_pantalla_completa(bool si) { vt_completa(si); }
 
 #include "sonido.inc"
 

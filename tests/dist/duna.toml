@@ -3,3 +3,4 @@ name = "leer"
 
 [dist]
 files = "datos nivel.txt"
+exclude = ".gitkeep *.duna datos/pruebas"

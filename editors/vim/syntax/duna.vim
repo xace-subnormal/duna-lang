@@ -12,7 +12,7 @@ syn match   dunaKeyword   "^test\ze \""
 syn keyword dunaBuiltin   print exit len abs sqrt min max range zip map filter sum count fold error str
 syn keyword dunaBuiltin   contains starts_with ends_with split join trim upper lower replace find keys values remove program_path
 syn keyword dunaBuiltin   listen send broadcast ptr as_slice is_null
-syn keyword dunaBuiltin   sin cos tan atan2 floor window capture_mouse
+syn keyword dunaBuiltin   sin cos tan atan2 floor window capture_mouse fullscreen
 syn keyword dunaBuiltin   read_file read_bytes write_file write_bytes append_file file_exists list_dir make_dir play_sound stop_sounds load_sound rumble listen_public connect disconnect
 syn keyword dunaBuiltin   band bor bxor bnot shl shr ushr
 syn keyword dunaBuiltin   bytes from_bytes code char
@@ -21,7 +21,7 @@ syn keyword dunaBuiltin   chars lines parse_int fixed bytes from_bytes code char
 syn keyword dunaBuiltin   assert
 syn keyword dunaBuiltin   chunks
 syn keyword dunaSystem    Time Args Line InputEnd Key Message Connections
-syn keyword dunaSystem    Screen Frame Keys Mouse Gpu Drawing Touches Now Env Pads Sounds Mixer Playing Passes
+syn keyword dunaSystem    Screen Frame Keys Mouse Gpu Drawing Touches Now Env Pads Sounds Mixer Playing Passes Window KeyNames
 syn match   dunaNumber    "\<\d[0-9_]*\(\.\d[0-9_]*\)\?\([eE][+-]\?\d\+\)\?\>"
 syn match   dunaNumber    "\<0[xX][0-9a-fA-F_]\+\>"
 syn match   dunaNumber    "\<0[bB][01_]\+\>"

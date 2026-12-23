@@ -81,10 +81,13 @@ static void publicar_teclas(void) {
     for (int i = 0; i < ninventadas && n < 64; i++) {
         TeclaInventada *t = &inventadas[i];
         if (cuadros < t->desde || cuadros > t->hasta) continue;
-        bool ya = false;
-        for (int j = 0; j < n && !ya; j++) ya = strcmp(ns[j], t->tecla) == 0;
-        if (!ya) ns[n++] = t->tecla;
-        if (cuadros == t->desde) al_pulsar(t->tecla);
+        const char *dos[2] = {vt_generica(t->tecla), t->tecla};  // left_shift también es shift
+        for (int k = 0; k < 2; k++) {
+            bool ya = !dos[k];
+            for (int j = 0; j < n && !ya; j++) ya = strcmp(ns[j], dos[k]) == 0;
+            if (!ya && n < 64) ns[n++] = dos[k];
+        }
+        if (cuadros == t->desde) al_pulsar(vt_pulsacion(t->tecla));
     }
     SysStr *antes = teclas_buf[teclas_ix];
     bool igual = n == nteclas_antes;
@@ -110,6 +113,44 @@ static void publicar_raton(void) {
     duna_publish(duna_sys_slot[SYS_RATON], &r, (int64_t)sizeof r);
 }
 
+// Window: el tamaño real de la ventana, si está en pantalla completa, si tiene el foco
+// y cómo es el monitor.
+static void publicar_ventana(void) {
+    if (!USED(SYS_VENTANA)) return;
+    VtVentana v;
+    vt_estado(&v);
+    if (memcmp(&v, &ventana_antes, sizeof v) == 0) return;
+    ventana_antes = v;
+    memcpy(duna_sys_ptr[SYS_VENTANA], &v, sizeof v);
+    duna_changed(duna_sys_slot[SYS_VENTANA]);
+    duna_publish(duna_sys_slot[SYS_VENTANA], &v, (int64_t)sizeof v);
+}
+
+static int nombre_cmp(const void *a, const void *b) {
+    const SysEnv *x = a, *y = b;
+    return (int)duna_str_cmp(x->k.p, x->k.len, y->k.p, y->k.len);
+}
+
+// KeyNames, un [string: string] (ordenado por clave, como Env): cómo se llama cada tecla
+// de Keys en el teclado de quien usa el programa.
+static void publicar_nombres(void) {
+    if (!USED(SYS_NOMBRES) || !vt_teclado_cambio()) return;
+    int ix = nombres_ix ^ 1;
+    VtNombreTecla *ns = nombres_tec[ix];
+    memset(ns, 0, sizeof nombres_tec[ix]);
+    int n = vt_nombres_teclas(ns, VT_NOMBRES);
+    if (memcmp(ns, nombres_tec[nombres_ix], sizeof nombres_tec[ix]) == 0) return;
+    nombres_ix = ix;
+    SysEnv *es = nombres_ent[ix];
+    for (int i = 0; i < n; i++)
+        es[i] = (SysEnv){{ns[i].tecla, (int64_t)strlen(ns[i].tecla)}, {ns[i].nombre, (int64_t)strlen(ns[i].nombre)}};
+    qsort(es, (size_t)n, sizeof *es, nombre_cmp);
+    DunaSlice *slot = duna_sys_ptr[SYS_NOMBRES];
+    slot->p = es;
+    slot->len = n;
+    duna_changed(duna_sys_slot[SYS_NOMBRES]);
+}
+
 static void publicar_toques(void) {
     VtToque ts[16];
     int n = vt_toques(ts, 16);
@@ -126,7 +167,7 @@ static void publicar_toques(void) {
 static void publicar_mandos(void) {
     if (!USED(SYS_MANDOS)) return;
     VtMando ms[VT_MANDOS];
-    int n = vt_mandos(ms, VT_MANDOS);
+    int n = vt_mandos(ms, VT_MANDOS, cuadros);
     int ix = mandos_ix ^ 1;
     Pad *ps = mandos_buf[ix];
     for (int i = 0; i < n; i++) {
@@ -292,6 +333,8 @@ static void paso_ventana(void) {
         double dt;
     } c = {cuadros, cuadros == 1 ? 1.0 / vt_hz() : t - ultimo_cuadro};
     ultimo_cuadro = t;
+    publicar_ventana();
+    publicar_nombres();
     publicar_teclas();
     publicar_raton();
     publicar_toques();

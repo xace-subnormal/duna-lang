@@ -23,6 +23,8 @@ game looks sharp, with big pixels. From then on there are new pieces of data:
 | `Frame: FrameInfo` | published once per monitor frame: `{ number: int, dt: float }`; `dt` is the seconds since the previous one |
 | `Screen: []i32` | **written by the program**: width × height colors, row by row |
 | `Keys: []string` | the keys held down right now |
+| `KeyNames: [string: string]` | what each key is called on the player's keyboard (`";"` is `"ñ"` on a Spanish one) |
+| `Window: WindowState` | the state of the window: its real size, `fullscreen`, `focused` and the monitor (see BIBLIA.md) |
 | `Mouse: MouseState` | `{ x, y, dx, dy: float, left, right, middle: bool, wheel: int }` |
 | `Touches: []Touch` | the fingers on a touch screen, each `{ id: int, x, y: float }` |
 | `Pads: []Pad` | the connected gamepads: sticks, triggers and the buttons held down (see BIBLIA.md) |
@@ -174,6 +176,10 @@ There are two ways to read the keyboard, and they are for different things:
 how much it moved since the previous frame (`dx`, `dy`), the buttons and the
 wheel. `capture_mouse(true)` hides the cursor and keeps it still, to look around
 as in a first-person game: then only `dx` and `dy` matter.
+
+`fullscreen(true)` asks for full screen, and `fullscreen(false)` goes back to the
+window. The program learns the result from `Window.fullscreen`, which also changes if
+the system takes it out.
 
 ## 3D with three
 

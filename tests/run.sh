@@ -96,6 +96,21 @@ out=$($DUNAC dist tests/dist/leer.duna -o "$t/armado" 2>&1 < /dev/null) && mv "$
 if [ "$out" = "$(cat tests/dist/leer.txt)" ]; then pass; else bad "dunac dist tests/dist/leer.duna" "$out"; fi
 rm -rf "$t"
 
+# Lo mismo con dunac dist --glibc, corrido en un entorno con glibc (make glibc y
+# tests/glibc/preparar.sh; si falta uno, se omite). También con una ventana y su SDL3.
+if [ -f build/glibc/duna_rt.o ] && tests/glibc/en-glibc.sh true 2> /dev/null; then
+    t=$(mktemp -d)
+    out=$($DUNAC dist --glibc tests/dist/leer.duna -o "$t/armado" 2>&1 < /dev/null) && mv "$t/armado" "$t/movido" &&
+        out=$(tests/glibc/en-glibc.sh "$t/movido/leer" 2>&1; cd "$t/movido" && find . -type f | sed 's|^\./||' | sort)
+    if [ "$out" = "$(cat tests/dist/leer.txt)" ]; then pass; else bad "dunac dist --glibc tests/dist/leer.duna" "$out"; fi
+    out=$($DUNAC dist --glibc tests/ventana/cuadros.duna -o "$t/ventana" 2>&1 < /dev/null) &&
+        out=$(tests/glibc/en-glibc.sh env SDL_VIDEODRIVER=dummy SDL_AUDIO_DRIVER=dummy "$t/ventana/prueba_ventana" 2>&1 < /dev/null)
+    if [ "$out" = "$(cat tests/ventana/cuadros.txt)" ]; then pass; else bad "dunac dist --glibc tests/ventana/cuadros.duna" "$out"; fi
+    rm -rf "$t"
+else
+    echo "(sin make glibc o el entorno de tests/glibc: se omite dunac dist --glibc)"
+fi
+
 # El juego de ejemplo (examples/forest) en modo demo: camina hasta los árboles, los
 # tala y sale. Cuántos tala depende de los cuadros por segundo: al menos uno. Una vez
 # como siempre, y otra desde otra carpeta (encuentra sus archivos con program_path) y

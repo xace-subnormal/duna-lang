@@ -963,8 +963,8 @@ int command(const std::vector<std::string>& args) {
     return bad ? 1 : 0;
 }
 
-// [package] name y [dist] files del duna.toml de una carpeta (para dunac dist).
-bool distManifest(const std::string& dir, std::string& name, std::string& files, bool& found, std::string& err) {
+// [package] name y [dist] files y exclude del duna.toml de una carpeta (para dunac dist).
+bool distManifest(const std::string& dir, std::string& name, std::string& files, std::string& exclude, bool& found, std::string& err) {
     std::error_code ec;
     fs::path p = fs::path(dir) / "duna.toml";
     found = fs::exists(p, ec);
@@ -973,9 +973,10 @@ bool distManifest(const std::string& dir, std::string& name, std::string& files,
     if (!readManifest(p, m, err)) return false;
     name = get(m.package, "name");
     files = get(m.dist, "files");
+    exclude = get(m.dist, "exclude");
     for (auto& [k, v] : m.dist)
-        if (k != "files") {
-            err = p.string() + M(": en [dist] solo va files = \"...\" (los archivos del juego), y dice ") + k;
+        if (k != "files" && k != "exclude") {
+            err = p.string() + M(": en [dist] solo van files = \"...\" (los archivos del juego) y exclude = \"...\" (los que no), y dice ") + k;
             return false;
         }
     return true;

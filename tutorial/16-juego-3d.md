@@ -839,7 +839,7 @@ files = "recursos"
 ```
 
 `files` es una lista separada por espacios (`"recursos musica.qoa"`); una carpeta va
-entera.
+entera. Para dejar algo afuera está `exclude = ".gitkeep *.blend"`.
 
 ```text
 $ dunac dist 5-sonido.duna
@@ -864,8 +864,8 @@ cualquier carpeta.
   tenga instalada.
 - En Linux, el ejecutable usa la biblioteca de C del sistema donde se armó: uno armado
   en una distribución con musl (Alpine, Void musl) solo anda en otras con musl. Para
-  que ande en la mayoría, ármalo en una con glibc que no sea muy nueva. Los detalles
-  están en la [BIBLIA](../BIBLIA.md#distribuir-un-programa).
+  que ande en la mayoría, ármalo con `dunac dist --glibc`, que se prepara una vez con
+  `make glibc`. Los detalles están en la [BIBLIA](../BIBLIA.md#distribuir-un-programa).
 - Los recursos son CC0, así que se pueden repartir. Con recursos de otra licencia,
   revisa lo que pide (por ejemplo, dar crédito).
 

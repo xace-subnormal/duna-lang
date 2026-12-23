@@ -16,7 +16,7 @@ MSYS2: `mingw-w64-ucrt-x86_64-sdl3`.
 
 `window(titulo, ancho, alto)` abre una ventana con ese tamaño en píxeles. El
 runtime la agranda al mayor múltiplo entero que entre en el monitor, así que un
-juego de 160 × 100 se ve nítido, con píxeles grandes. A partir de ahí hay cuatro
+juego de 160 × 100 se ve nítido, con píxeles grandes. A partir de ahí hay estos
 datos nuevos:
 
 | Dato | Contenido |
@@ -24,6 +24,8 @@ datos nuevos:
 | `Frame: FrameInfo` | se publica una vez por cuadro del monitor: `{ number: int, dt: float }`; `dt` son los segundos desde el anterior |
 | `Screen: []i32` | la **escribe el programa**: ancho × alto colores, fila por fila |
 | `Keys: []string` | las teclas apretadas en este momento |
+| `KeyNames: [string: string]` | cómo se llama cada tecla en el teclado de quien juega (`";"` es `"ñ"` en uno español) |
+| `Window: WindowState` | cómo está la ventana: su tamaño real, `fullscreen`, `focused` y el monitor (ver BIBLIA.md) |
 | `Mouse: MouseState` | `{ x, y, dx, dy: float, left, right, middle: bool, wheel: int }` |
 | `Touches: []Touch` | los dedos sobre una pantalla táctil, cada uno `{ id: int, x, y: float }` |
 | `Pads: []Pad` | los mandos conectados: palancas, gatillos y los botones apretados (ver BIBLIA.md) |
@@ -171,6 +173,10 @@ Hay dos formas de leer el teclado, y sirven para cosas distintas:
 agrandada), cuánto se movió desde el cuadro anterior (`dx`, `dy`), los botones y
 la rueda. `capture_mouse(true)` esconde el cursor y lo deja fijo, para mirar
 alrededor como en un juego en primera persona: ahí solo importan `dx` y `dy`.
+
+`fullscreen(true)` pide la pantalla completa, y `fullscreen(false)` vuelve a la
+ventana. El programa sabe cómo quedó por `Window.fullscreen`, que cambia también si
+la saca el sistema.
 
 ## 3D con three
 

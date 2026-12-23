@@ -290,12 +290,12 @@ Type Sema::builtin(Expr* e, const Type* want) {
         }
         return VOID;
     }
-    if (n == "capture_mouse") {
+    if (n == "capture_mouse" || n == "fullscreen") {
         e->efecto = true;
-        effects(l, "capture_mouse");
+        effects(l, n);
         if (!arity(1, 1)) return ERR;
         Type t = ex(A[0].get());
-        if (!t.err() && t.k != TK::Bool) diag.error(A[0]->loc, M("'capture_mouse' espera true o false, pero recibió ") + typeName(t));
+        if (!t.err() && t.k != TK::Bool) diag.error(A[0]->loc, "'" + n + M("' espera true o false, pero recibió ") + typeName(t));
         return VOID;
     }
     if (n == "int" || n == "float" || n == "abs" || n == "sqrt" || n == "i32" || n == "u8" || n == "f32" || n == "sin" ||

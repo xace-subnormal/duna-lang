@@ -161,6 +161,7 @@
 {"número entero en base %lld", "integer in base %lld"},
 {"assert falló: ", "assert failed: "},
 {"línea %lld: chunks necesita trozos de 1 o más elementos, pero recibió %lld", "line %lld: chunks needs chunks of 1 or more elements, but got %lld"},
+{"DUNA_VIRTUAL_PAD: no entiendo '%s' (es desde-hasta:ix iy dx dy gi gd botón botón;...)\n", "DUNA_VIRTUAL_PAD: cannot understand '%s' (it is from-to:lx ly rx ry lt rt button button;...)\n"},
 {"DUNA_KEYS: no entiendo '%s' (es desde-hasta:tecla+tecla;...)\n", "DUNA_KEYS: cannot understand '%s' (it is from-to:key+key;...)\n"},
 {"se desbordó la pila: ¿una recursión sin fin o demasiado profunda?", "the stack overflowed: an endless or too deep recursion?"},
 {"acceso a memoria inválida (¿un puntero de unsafe o una función de C?)", "invalid memory access (an unsafe pointer or a C function?)"},

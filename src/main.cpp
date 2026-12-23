@@ -86,6 +86,16 @@ static std::string rtPath() {
     return exists(local) ? local : exeDir() + "/../lib/duna/duna_rt.o";
 }
 
+// dunac dist --glibc: enlaza con una glibc vieja (y copia una SDL3 hecha para ella), para
+// que el programa ande en casi todas las distribuciones aunque se arme en una con musl o
+// con una glibc nueva. Lo deja listo make glibc (release/glibc.sh): build/glibc o
+// PREFIX/lib/duna/glibc, con sysroot/, duna_rt.o y libSDL3.so.0.
+static bool glibc = false;
+static std::string glibcDir() {
+    std::string local = exeDir() + "/glibc";
+    return exists(local + "/duna_rt.o") ? local : exeDir() + "/../lib/duna/glibc";
+}
+
 static int usage() {
     if (spanish())
         fprintf(stderr, "%s",
@@ -114,6 +124,8 @@ static int usage() {
                 "  -O0            sin optimizaciones\n"
                 "  --json         (check) los errores y avisos en JSON, para un editor\n"
                 "  -g             información de depuración (DWARF) con las líneas del programa\n"
+                "  --glibc        (dist) un ejecutable de Linux para casi todas las distribuciones,\n"
+                "                 también desde una con musl (se prepara una vez con make glibc)\n"
                 "  -march=native  usa todas las instrucciones de este procesador (el ejecutable\n"
                 "                 puede no andar en otro)\n"
                 "  -l<lib>        enlaza una biblioteca de C (para extern fn)\n"
@@ -158,6 +170,8 @@ static int usage() {
                 "  -O0            no optimizations\n"
                 "  --json         (check) errors and warnings as JSON, for an editor\n"
                 "  -g             debug information (DWARF) with the program's lines\n"
+                "  --glibc        (dist) a Linux executable for nearly every distribution, also\n"
+                "                 from one with musl (prepared once with make glibc)\n"
                 "  -march=native  uses every instruction of this processor (the executable\n"
                 "                 may not work on another one)\n"
                 "  -l<lib>        links a C library (for extern fn)\n"
@@ -523,6 +537,18 @@ static int linkExe(const std::string& obj, const std::string& out, const std::ve
     const char* defaultCC = "cc";
 #endif
     std::string cc = getenv("DUNA_CC") ? getenv("DUNA_CC") : defaultCC;
+    if (glibc) {
+        // Con los archivos de arranque y las bibliotecas de esa glibc, y ninguna del
+        // sistema; del compilador, solo libgcc (que no depende de la biblioteca de C).
+        std::string d = glibcDir(), s = d + "/sysroot", l = s + "/usr/lib/x86_64-linux-gnu";
+        int rc = runCmd({cc, "-nostdlib", "-pie", l + "/Scrt1.o", l + "/crti.o", obj, d + "/duna_rt.o", "-o", out,
+                         "-L" + l, "-L" + s + "/lib/x86_64-linux-gnu", "-Wl,--sysroot=" + s, "-Wl,--as-needed",
+                         "-Wl,-dynamic-linker,/lib64/ld-linux-x86-64.so.2", "-lm", "-lpthread", "-ldl", "-lc", "-lgcc",
+                         l + "/crtn.o"});
+        remove(obj.c_str());
+        if (rc != 0) fprintf(stderr, M("dunac: falló el enlazado (¿existe %s?)\n"), (d + "/duna_rt.o").c_str());
+        return rc ? 1 : 0;
+    }
     std::vector<std::string> link{cc, obj, rt, "-o", out};
     for (auto& l : libs) link.push_back(libParaEnlazar(l, tt));
     for (auto& l : libsDePaquetes) link.push_back(libParaEnlazar(l, tt));
@@ -760,6 +786,7 @@ static int realMain(int argc, char** argv) {
         else if (a == "-w") write = true;
         else if (a == "-g") debug = true;
         else if (a == "-march=native") native = true;
+        else if (a == "--glibc" && cmd == "dist") glibc = true;
         else if (a == "--tsan") tsan = true;
         else if (a == "--asan") asan = true;
         else if (a == "--live") vivoMode = true;
@@ -856,6 +883,20 @@ static int realMain(int argc, char** argv) {
         return runJit(backend(ir, opt, ""), file, progArgs, opt, libs);
     }
 
+    if (glibc) {
+        if (!targetTriple.empty()) return usage();
+        for (const char* f : {"/duna_rt.o", "/libSDL3.so.0", "/sysroot/usr/lib/x86_64-linux-gnu/Scrt1.o"})
+            if (std::string r = glibcDir() + f; !exists(r)) {
+                fprintf(stderr, M("dunac dist --glibc: falta %s\n  prepáralo una vez, en la carpeta de Duna, con: make glibc\n"), r.c_str());
+                return 1;
+            }
+        for (auto* ls : {&libs, &libsDePaquetes})
+            for (auto& l : *ls) {
+                fprintf(stderr, M("dunac dist --glibc: el programa usa la biblioteca de C '%s', y acá solo están las de glibc\n"), l.c_str() + 2);
+                return 1;
+            }
+        targetTriple = "x86_64-unknown-linux-gnu";
+    }
     bool windows = targetWindows();
     dist::Plan plan;
     if (cmd == "dist") {
@@ -894,7 +935,7 @@ static int realMain(int argc, char** argv) {
         std::vector<std::string> cLibs;
         for (auto& l : libs) cLibs.push_back(l.substr(2));
         for (auto& l : libsDePaquetes) cLibs.push_back(l.substr(2));
-        if (!dist::finish(plan, windows, sdl, cLibs, exeDir())) return 1;
+        if (!dist::finish(plan, windows, sdl, cLibs, exeDir(), glibc ? glibcDir() + "/libSDL3.so.0" : "")) return 1;
         printf(M("%s: listo para distribuir (copia la carpeta entera)\n"), plan.out.c_str());
         return 0;
     }

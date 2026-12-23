@@ -60,6 +60,8 @@ enum {
     SDL_INIT_AUDIO = 0x10,
     SDL_INIT_GAMEPAD = 0x2000,
     SDL_AUDIO_F32 = 0x8120,  // reales de 32 bits (little endian, como todas las plataformas de Duna)
+    SDL_WINDOW_FULLSCREEN = 0x1,
+    SDL_WINDOW_INPUT_FOCUS = 0x200,
     SDL_WINDOW_RESIZABLE = 0x20,
     SDL_PIXELFORMAT_XRGB8888 = 0x16161804,
     SDL_TEXTUREACCESS_STREAMING = 1,
@@ -71,6 +73,8 @@ enum {
     SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED = 0x207,
     SDL_EVENT_WINDOW_RESTORED = 0x20C,
     SDL_EVENT_KEY_DOWN = 0x300,
+    SDL_EVENT_KEYMAP_CHANGED = 0x304,
+    SDL_KMOD_NUM = 0x1000,
     SDL_EVENT_MOUSE_WHEEL = 0x403,
     SDL_EVENT_FINGER_DOWN = 0x700,
     SDL_EVENT_FINGER_UP = 0x701,
@@ -145,6 +149,10 @@ typedef struct {
     F(uint32_t, SDL_GetMouseState, (float *, float *))                                     \
     F(uint32_t, SDL_GetRelativeMouseState, (float *, float *))                             \
     F(bool, SDL_SetWindowRelativeMouseMode, (void *, bool))                                \
+    F(bool, SDL_SetWindowFullscreen, (void *, bool))                                       \
+    F(uint64_t, SDL_GetWindowFlags, (void *))                                              \
+    F(uint32_t, SDL_GetDisplayForWindow, (void *))                                         \
+    F(uint32_t, SDL_GetKeyFromScancode, (int, uint16_t, bool))                             \
     F(bool, SDL_GL_SetAttribute, (int, int))                                               \
     F(void *, SDL_GL_CreateContext, (void *))                                              \
     F(bool, SDL_GL_MakeCurrent, (void *, void *))                                          \
@@ -182,6 +190,7 @@ typedef struct {
     F(void *, SDL_OpenJoystick, (uint32_t))                                                \
     F(bool, SDL_SetJoystickVirtualAxis, (void *, int, int16_t))                            \
     F(bool, SDL_SetJoystickVirtualButton, (void *, int, bool))                             \
+    F(void, SDL_UpdateGamepads, (void))                                                    \
     F(void, SDL_free, (void *))
 
 #define DECLARAR(r, n, a) static r(*n) a;
@@ -207,6 +216,10 @@ static void avisar_ventana(int abierta) { (void)abierta; }
 static int ancho, alto;
 static double hz = 60.0;
 static bool repintar;  // la ventana cambió de tamaño o se descubrió: hay que volver a dibujar
+static bool teclado_nuevo;  // cambió la distribución del teclado (o se abrió la ventana)
+// Lo que pidió fullscreen(): se aplica en el hilo principal (SDL lo exige), al abrir la
+// ventana o al atender los eventos.
+static bool completa, completa_pedida;
 static float rueda;  // fracciones de paso acumuladas (los touchpads dan menos de 1)
 
 // Los dedos apoyados: su número de SDL y su posición en la ventana (de 0 a 1).
@@ -285,6 +298,9 @@ bool vt_abrir(const char *titulo, int w, int h, bool gpu) {
         while (w * (escala + 1) <= m->w * 85 / 100 && h * (escala + 1) <= m->h * 85 / 100) escala++;
         if (m->hz > 1.0f) hz = m->hz;
     }
+    uint64_t extra = completa ? SDL_WINDOW_FULLSCREEN : 0;
+    completa_pedida = false;
+    teclado_nuevo = true;
     if (gpu) {
 #ifdef __ANDROID__
         // Android: OpenGL ES 3.0 (sandstorm adapta los sombreadores y los píxeles).
@@ -302,7 +318,7 @@ bool vt_abrir(const char *titulo, int w, int h, bool gpu) {
         SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
         SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 24);
         ventana = SDL_CreateWindow(titulo, w * escala, h * escala,
-                                   SDL_WINDOW_RESIZABLE | SDL_WINDOW_OPENGL | SDL_WINDOW_HIGH_PIXEL_DENSITY);
+                                   extra | SDL_WINDOW_RESIZABLE | SDL_WINDOW_OPENGL | SDL_WINDOW_HIGH_PIXEL_DENSITY);
         if (!ventana) return fallo(M("no se pudo crear la ventana con OpenGL"));
         contexto_gl = SDL_GL_CreateContext(ventana);
 #ifdef __ANDROID__
@@ -319,7 +335,7 @@ bool vt_abrir(const char *titulo, int w, int h, bool gpu) {
         avisar_ventana(1);
         return true;
     }
-    ventana = SDL_CreateWindow(titulo, w * escala, h * escala, SDL_WINDOW_RESIZABLE);
+    ventana = SDL_CreateWindow(titulo, w * escala, h * escala, extra | SDL_WINDOW_RESIZABLE);
     if (!ventana) return fallo(M("no se pudo crear la ventana"));
     render = SDL_CreateRenderer(ventana, NULL);
     if (!render) return fallo(M("no se pudo crear el renderizador"));
@@ -352,7 +368,20 @@ void vt_cerrar(void) {
 
 // ---------------------------------------------------------------- teclas
 
+static const char *const MODIFICADORES[] = {"shift", "ctrl", "alt"};
+
+// El teclado numérico (scancodes 84 a 99): el nombre en Keys, y lo que llega a Key con
+// Bloq Num y sin él.
+static const struct {
+    const char *nombre, *con_num, *sin_num;
+} KP[16] = {
+    {"kp_divide", "/", "/"},   {"kp_times", "*", "*"},    {"kp_minus", "-", "-"},  {"kp_plus", "+", "+"},
+    {"kp_enter", "enter", "enter"}, {"kp_1", "1", "end"}, {"kp_2", "2", "down"},   {"kp_3", "3", "pagedown"},
+    {"kp_4", "4", "left"},     {"kp_5", "5", NULL},       {"kp_6", "6", "right"},  {"kp_7", "7", "home"},
+    {"kp_8", "8", "up"},       {"kp_9", "9", "pageup"},   {"kp_0", "0", "insert"}, {"kp_period", ".", "delete"}};
+
 // Nombre de una tecla por su posición (SDL_Scancode), como los de Tecla en la terminal.
+// shift, ctrl y alt llevan su lado: ver sin_lado.
 static const char *nombre_scancode(uint32_t sc) {
     static const char *const letras[] = {"a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l", "m",
                                          "n", "o", "p", "q", "r", "s", "t", "u", "v", "w", "x", "y", "z"};
@@ -361,6 +390,7 @@ static const char *nombre_scancode(uint32_t sc) {
     if (sc >= 4 && sc <= 29) return letras[sc - 4];
     if (sc >= 30 && sc <= 39) return digitos[sc - 30];
     if (sc >= 58 && sc <= 69) return fs[sc - 58];
+    if (sc >= 84 && sc <= 99) return KP[sc - 84].nombre;
     switch (sc) {
         case 40: return "enter";
         case 41: return "esc";
@@ -378,6 +408,8 @@ static const char *nombre_scancode(uint32_t sc) {
         case 54: return ",";
         case 55: return ".";
         case 56: return "/";
+        case 57: return "capslock";
+        case 73: return "insert";
         case 74: return "home";
         case 75: return "pageup";
         case 76: return "delete";
@@ -387,17 +419,41 @@ static const char *nombre_scancode(uint32_t sc) {
         case 80: return "left";
         case 81: return "down";
         case 82: return "up";
-        case 224: case 228: return "ctrl";
-        case 225: case 229: return "shift";
-        case 226: case 230: return "alt";
+        case 83: return "numlock";
+        case 100: return "<";  // la que los teclados ISO tienen al lado del shift izquierdo
+        case 224: return "left_ctrl";
+        case 225: return "left_shift";
+        case 226: return "left_alt";
+        case 228: return "right_ctrl";
+        case 229: return "right_shift";
+        case 230: return "right_alt";
         default: return NULL;
     }
+}
+
+// "shift" para "left_shift" y "right_shift" (y lo mismo con ctrl y alt), o NULL.
+static const char *sin_lado(const char *n) {
+    const char *r = strncmp(n, "left_", 5) == 0 ? n + 5 : strncmp(n, "right_", 6) == 0 ? n + 6 : NULL;
+    if (!r) return NULL;
+    // Siempre los mismos punteros: así se sabe si la lista de teclas cambió.
+    for (int i = 0; i < 3; i++)
+        if (strcmp(r, MODIFICADORES[i]) == 0) return MODIFICADORES[i];
+    return NULL;
+}
+
+const char *vt_generica(const char *nombre) { return sin_lado(nombre); }
+
+const char *vt_pulsacion(const char *nombre) {
+    for (int i = 0; i < 16; i++)
+        if (strcmp(KP[i].nombre, nombre) == 0) return KP[i].con_num;
+    const char *g = sin_lado(nombre);
+    return g ? g : nombre;
 }
 
 // Nombre de una pulsación: el carácter que escribe según la distribución del
 // teclado (así "ñ" es "ñ"), o el nombre de la tecla especial.
 static const char *nombre_pulsacion(uint32_t sc, uint32_t key, char *buf) {
-    bool especial = (sc >= 40 && sc <= 44) || sc >= 58;
+    bool especial = (sc >= 40 && sc <= 44) || (sc >= 58 && sc != 100 && sc != 135 && sc != 137);  // <, y las de Brasil y Japón
     if (!especial && key > 32 && key < 0x110000 && !(key >= 0x7F && key < 0xA0)) {
         int n = 0;
         if (key < 0x80) buf[n++] = (char)key;
@@ -422,6 +478,8 @@ static const char *nombre_pulsacion(uint32_t sc, uint32_t key, char *buf) {
 
 bool vt_eventos(void (*al_pulsar)(const char *)) {
     if (!ventana) return true;
+    if (completa_pedida) SDL_SetWindowFullscreen(ventana, completa);
+    completa_pedida = false;
     Evento e;
     bool sigue = true;
     while (SDL_PollEvent(&e)) {
@@ -435,8 +493,14 @@ bool vt_eventos(void (*al_pulsar)(const char *)) {
             memcpy(&sc, e.bytes + 24, 4);
             memcpy(&key, e.bytes + 28, 4);
             char buf[8];
-            const char *n = nombre_pulsacion(sc, key, buf);
-            if (n) al_pulsar(n);
+            uint16_t mod;
+            memcpy(&mod, e.bytes + 32, 2);
+            // El teclado numérico escribe números o mueve, según Bloq Num.
+            const char *n = sc >= 84 && sc <= 99 ? (mod & SDL_KMOD_NUM ? KP[sc - 84].con_num : KP[sc - 84].sin_num)
+                                                 : nombre_pulsacion(sc, key, buf);
+            if (n) al_pulsar(vt_pulsacion(n));
+        } else if (e.type == SDL_EVENT_KEYMAP_CHANGED) {
+            teclado_nuevo = true;
         } else if (e.type >= SDL_EVENT_FINGER_DOWN && e.type <= SDL_EVENT_FINGER_CANCELED) {
             // SDL_TouchFingerEvent: ..., touchID (16), fingerID (24), x (32), y (36)
             uint64_t id;
@@ -471,9 +535,36 @@ int vt_teclas(const char **nombres, int max) {
         if (!k[sc]) continue;
         const char *s = nombre_scancode((uint32_t)sc);
         if (!s) continue;
-        bool repetida = false;  // ctrl izquierdo y derecho son "ctrl"
-        for (int i = 0; i < n && !repetida; i++) repetida = strcmp(nombres[i], s) == 0;
-        if (!repetida) nombres[n++] = s;
+        const char *g = sin_lado(s);  // "shift" va siempre, y además el lado
+        for (int i = 0; i < n && g; i++)
+            if (nombres[i] == g) g = NULL;
+        if (g) nombres[n++] = g;
+        if (n < max) nombres[n++] = s;
+    }
+    return n;
+}
+
+bool vt_teclado_cambio(void) {
+    bool r = teclado_nuevo;
+    teclado_nuevo = false;
+    return r;
+}
+
+int vt_nombres_teclas(VtNombreTecla *ns, int max) {
+    if (!ventana) return 0;
+    int n = 0;
+    for (int i = 0; i < 3 && n < max; i++, n++) {
+        ns[n].tecla = MODIFICADORES[i];
+        snprintf(ns[n].nombre, sizeof ns[n].nombre, "%s", MODIFICADORES[i]);
+    }
+    for (int sc = 0; sc < 256 && n < max; sc++) {
+        const char *s = nombre_scancode((uint32_t)sc);
+        if (!s) continue;
+        char buf[8];
+        ns[n].tecla = s;
+        // Como en Key: la que escribe algo, con lo que escribe sin shift.
+        snprintf(ns[n].nombre, sizeof ns[n].nombre, "%s", nombre_pulsacion((uint32_t)sc, SDL_GetKeyFromScancode(sc, 0, true), buf));
+        n++;
     }
     return n;
 }
@@ -527,6 +618,30 @@ void vt_capturar(bool si) {
     if (ventana) SDL_SetWindowRelativeMouseMode(ventana, si);
 }
 
+void vt_completa(bool si) {
+    completa = si;
+    completa_pedida = true;
+}
+
+void vt_estado(VtVentana *v) {
+    memset(v, 0, sizeof *v);  // también el relleno: se compara con memcmp
+    if (!ventana) return;
+    int w = 0, h = 0;
+    SDL_GetWindowSizeInPixels(ventana, &w, &h);
+    uint64_t f = SDL_GetWindowFlags(ventana);
+    v->ancho = w;
+    v->alto = h;
+    v->completa = f & SDL_WINDOW_FULLSCREEN;
+    v->foco = f & SDL_WINDOW_INPUT_FOCUS;
+    v->hz = hz;
+    const ModoPantalla *m = SDL_GetDesktopDisplayMode(SDL_GetDisplayForWindow(ventana));
+    if (!m) return;
+    double d = m->densidad > 0 ? m->densidad : 1;
+    v->pantalla_ancho = (int64_t)(m->w * d + 0.5);
+    v->pantalla_alto = (int64_t)(m->h * d + 0.5);
+    if (m->hz > 1.0f) v->hz = m->hz;
+}
+
 // ---------------------------------------------------------------- mandos
 // SDL ubica los botones por posición: "a" es el de abajo (como en los mandos de
 // Xbox), "b" el de la derecha, "x" el de la izquierda e "y" el de arriba. Las
@@ -542,12 +657,14 @@ typedef struct {
 } Mando;
 static Mando mandos[VT_MANDOS];
 static int nmandos;
+static void *virtual;  // el SDL_Joystick del mando inventado (DUNA_VIRTUAL_PAD), o NULL
 static int estado_mandos;  // 0 sin iniciar, 1 listos, 2 SDL no los puede usar
 
 static void olvidar_mandos(void) {
     nmandos = 0;
     estado_mandos = 0;
     buscar_mandos = true;
+    virtual = NULL;
 }
 
 static void revisar_mandos(void) {
@@ -574,8 +691,52 @@ static double eje(void *m, int k) {
     return v < 0 ? v / 32768.0 : v / 32767.0;
 }
 
-// Para las pruebas: DUNA_VIRTUAL_PAD="ix iy dx dy gi gd;botón botón..." conecta
-// un mando virtual de SDL con esas palancas (y hacia arriba), gatillos y botones.
+// Para las pruebas: DUNA_VIRTUAL_PAD conecta un mando virtual de SDL. Son partes
+// separadas por ';', cada una con hasta seis números (ix iy dx dy gi gd: las palancas,
+// con y hacia arriba, y los gatillos) y nombres de botones. "20-60:0 1;80-82:a" mueve
+// la palanca del cuadro 20 al 60 y aprieta a del 80 al 82; sin rango, vale siempre.
+typedef struct {
+    int64_t desde, hasta;
+    double ejes[6];
+    uint32_t botones;
+} ParteVirtual;
+static ParteVirtual *partes;
+static int npartes;
+static ParteVirtual virtual_antes;
+
+static void leer_mando_virtual(const char *v) {
+    char *todo = strdup(v);
+    for (char *r = todo, *sig; r; r = sig) {
+        sig = strchr(r, ';');
+        if (sig) *sig++ = 0;
+        long long a = 0, b = INT64_MAX;
+        int usado = 0;
+        if (sscanf(r, " %lld-%lld:%n", &a, &b, &usado) < 2 || usado == 0) a = 0, b = INT64_MAX, usado = 0;
+        ParteVirtual p = {a, b, {0}, 0};
+        int ne = 0;
+        for (char *t = r + usado; *(t += strspn(t, " +"));) {
+            size_t l = strcspn(t, " +");
+            char c = t[l], *fin;
+            t[l] = 0;
+            double x = strtod(t, &fin);
+            int k = 0;
+            if (*fin == 0 && ne < 6) p.ejes[ne++] = x;
+            else {
+                while (k < VT_BOTONES && strcmp(BOTONES[k], t) != 0) k++;
+                if (k < VT_BOTONES) p.botones |= 1u << k;
+                else fprintf(stderr, M("DUNA_VIRTUAL_PAD: no entiendo '%s' (es desde-hasta:ix iy dx dy gi gd botón botón;...)\n"), t);
+            }
+            t[l] = c;
+            t += l;
+        }
+        ParteVirtual *q = realloc(partes, (size_t)(npartes + 1) * sizeof *q);
+        if (!q) break;
+        partes = q;
+        partes[npartes++] = p;
+    }
+    free(todo);
+}
+
 static void mando_virtual(void) {
     const char *v = getenv("DUNA_VIRTUAL_PAD");
     if (!v) return;
@@ -586,38 +747,47 @@ static void mando_virtual(void) {
     d.botones = VT_BOTONES;
     d.nombre = "Duna virtual";
     uint32_t id = SDL_AttachVirtualJoystick(&d);
-    void *j = id ? SDL_OpenJoystick(id) : NULL;
-    if (!j) {
+    virtual = id ? SDL_OpenJoystick(id) : NULL;
+    if (!virtual) {
         fprintf(stderr, "DUNA_VIRTUAL_PAD: %s\n", SDL_GetError());
         return;
     }
-    double e[6] = {0};
-    int n = 0;
-    sscanf(v, "%lf %lf %lf %lf %lf %lf%n", &e[0], &e[1], &e[2], &e[3], &e[4], &e[5], &n);
-    for (int k = 0; k < 6; k++) {
-        double x = (k == 1 || k == 3) ? -e[k] : e[k];  // y de SDL: positiva hacia abajo
-        if (k >= 4) x = x * 2 - 1;  // un gatillo virtual va de -32768 (suelto) a 32767
-        x = x < -1 ? -1 : x > 1 ? 1 : x;
-        SDL_SetJoystickVirtualAxis(j, k, (int16_t)(x < 0 ? x * 32768 : x * 32767));
-    }
-    const char *b = strchr(v, ';');
-    while (b && *b) {
-        while (*b == ';' || *b == ' ') b++;
-        size_t l = strcspn(b, " ");
-        for (int k = 0; k < VT_BOTONES; k++)
-            if (l && strlen(BOTONES[k]) == l && strncmp(BOTONES[k], b, l) == 0) SDL_SetJoystickVirtualButton(j, k, true);
-        b += l;
-    }
+    leer_mando_virtual(v);
+    virtual_antes.botones = ~0u;  // la primera vez, se escribe todo
 }
 
-int vt_mandos(VtMando *ms, int max) {
+// Deja el mando virtual como dicen las partes de este cuadro (lo que coincide se suma).
+static void mover_virtual(int64_t cuadro) {
+    if (!virtual) return;
+    ParteVirtual p = {0};
+    for (int i = 0; i < npartes; i++) {
+        if (cuadro < partes[i].desde || cuadro > partes[i].hasta) continue;
+        for (int k = 0; k < 6; k++) p.ejes[k] += partes[i].ejes[k];
+        p.botones |= partes[i].botones;
+    }
+    if (memcmp(&p, &virtual_antes, sizeof p) == 0) return;
+    virtual_antes = p;
+    for (int k = 0; k < 6; k++) {
+        double x = (k == 1 || k == 3) ? -p.ejes[k] : p.ejes[k];  // y de SDL: positiva hacia abajo
+        if (k >= 4) x = x * 2 - 1;  // un gatillo virtual va de -32768 (suelto) a 32767
+        x = x < -1 ? -1 : x > 1 ? 1 : x;
+        SDL_SetJoystickVirtualAxis(virtual, k, (int16_t)(x < 0 ? x * 32768 : x * 32767));
+    }
+    for (int k = 0; k < VT_BOTONES; k++) SDL_SetJoystickVirtualButton(virtual, k, p.botones >> k & 1);
+    SDL_UpdateGamepads();  // para que se lea en este mismo cuadro
+}
+
+int vt_mandos(VtMando *ms, int max, int64_t cuadro) {
     if (!ventana) return 0;
     if (estado_mandos == 0) {
+        // El mando inventado vale aunque la ventana de la prueba no tenga el foco.
+        if (getenv("DUNA_VIRTUAL_PAD")) SDL_SetHint("SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS", "1");
         estado_mandos = SDL_InitSubSystem(SDL_INIT_GAMEPAD) ? 1 : 2;
         if (estado_mandos == 1) mando_virtual();
     }
     if (estado_mandos != 1) return 0;  // sin mandos no es un error
     if (buscar_mandos) revisar_mandos();
+    mover_virtual(cuadro);
     int n = 0;
     for (int i = 0; i < nmandos && n < max; i++) {
         void *m = mandos[i].m;

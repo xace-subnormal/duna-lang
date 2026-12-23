@@ -42,6 +42,30 @@ OBJ := $(SRC:src/%.cpp=build/obj/%.o)
 
 all: build/dunac$(EXE) build/duna_rt.o
 
+# Para dunac dist --glibc: una glibc vieja, el runtime compilado para ella y su SDL3. Se
+# prepara una vez con make glibc; desde ahí, el runtime se recompila con los demás.
+GLIBC_S := build/glibc/sysroot
+ifneq ($(wildcard $(GLIBC_S)/listo),)
+all: build/glibc/duna_rt.o
+endif
+
+glibc: build/glibc/duna_rt.o
+
+$(GLIBC_S)/listo:
+	./release/glibc.sh build/glibc
+
+build/glibc/rt_%.o: runtime/%.c runtime/*.h runtime/*.inc $(GLIBC_S)/listo
+	$(CC) $(CFLAGS) -std=c11 -Wall -Wextra -fPIC -nostdinc -isystem $(shell $(CC) -print-file-name=include) \
+	  -isystem $(GLIBC_S)/usr/include/x86_64-linux-gnu -isystem $(GLIBC_S)/usr/include -c $< -o $@
+
+# __dso_handle lo define crtbeginS.o, del compilador: aquí no se enlaza.
+build/glibc/rt_dso.o: $(GLIBC_S)/listo
+	echo 'extern void *__dso_handle __attribute__((visibility("hidden"))); void *__dso_handle = &__dso_handle;' | \
+	  $(CC) $(CFLAGS) -fPIC -xc -c - -o $@
+
+build/glibc/duna_rt.o: build/glibc/rt_duna_rt.o build/glibc/rt_ventana.o build/glibc/rt_sandstorm.o build/glibc/rt_dso.o
+	$(CC) -r -nostdlib $^ -o $@
+
 # dunac jit lleva el runtime adentro (compilado con DUNA_JIT, y su main como
 # duna_rt_main) y una tabla con la dirección de cada símbolo duna_* del runtime, para
 # que el código compilado en memoria los encuentre.
@@ -146,6 +170,9 @@ install: all
 	install -m 644 lib/tools/*.duna $(DESTDIR)$(PREFIX)/lib/duna/std/tools/
 	install -d $(DESTDIR)$(PREFIX)/lib/duna/packages/engine  # lo que usan dunac gltf y dunac qoa
 	install -m 644 packages/engine/*.duna packages/engine/duna.toml $(DESTDIR)$(PREFIX)/lib/duna/packages/engine/
+	if [ -f build/glibc/duna_rt.o ]; then \
+	  install -d $(DESTDIR)$(PREFIX)/lib/duna/glibc && \
+	  cp -R build/glibc/duna_rt.o build/glibc/libSDL3.so.0 build/glibc/sysroot $(DESTDIR)$(PREFIX)/lib/duna/glibc/; fi
 	install -m 644 LICENSES/Apache-2.0.txt $(DESTDIR)$(PREFIX)/lib/duna/LICENSE-Apache-2.0.txt
 
 uninstall:
@@ -159,4 +186,4 @@ clean:
 windows: all
 	./tests/windows.sh
 
-.PHONY: all test threads hilos sanitize fuzz windows mlir install uninstall clean FORCE
+.PHONY: all glibc test threads hilos sanitize fuzz windows mlir install uninstall clean FORCE

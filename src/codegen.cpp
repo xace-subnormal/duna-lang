@@ -1308,6 +1308,7 @@ declare float @llvm.tan.f32(float)
 declare float @llvm.floor.f32(float)
 declare void @duna_ventana(ptr, i64, i64, i64, i64) nounwind
 declare void @duna_capturar_raton(i1 zeroext) nounwind
+declare void @duna_pantalla_completa(i1 zeroext) nounwind
 declare double @llvm.fabs.f64(double)
 declare double @llvm.minnum.f64(double, double)
 declare double @llvm.maxnum.f64(double, double)

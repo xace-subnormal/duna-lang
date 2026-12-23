@@ -1,0 +1,33 @@
+// KeyNames: cómo se llama cada tecla de Keys en el teclado de quien juega (aquí, el que
+// SDL supone sin pantalla: el inglés). DUNA_KEYS con un shift de un lado y el teclado
+// numérico: Keys dice cuál es, y Key, lo que se escribe.
+// entorno: DUNA_FRAMES=5
+// entorno: DUNA_KEYS=2-2:left_shift;3-3:kp_1+kp_plus;4-4:capslock+<
+process nombres
+    on   changed(KeyNames)
+    read KeyNames
+= {
+    let ks = [";", "a", "<", "left_shift", "shift", "kp_1", "space", "insert"]
+    print(ks |> map(k => "{k}: {KeyNames[k] else "no está"}") |> join(", "))
+}
+
+process cuadro
+    on   changed(Keys)
+    read Keys
+= {
+    print("{Keys}")
+}
+
+process tecla
+    on   each(Key)
+    read Key
+= {
+    print("pulsó {Key}")
+}
+
+init {
+    window("prueba", 64, 48)
+    start nombres
+    start cuadro
+    start tecla
+}

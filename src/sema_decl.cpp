@@ -777,6 +777,13 @@ static void addSystem(Program& P) {
                          {"body", "string"}});
     tipo("HttpResponse", {{"status", "int"}, {"headers", "[string:string]"}, {"body", "string"}});
     tipo("FrameInfo", {{"number", "int"}, {"dt", "float"}});
+    tipo("WindowState", {{"width", "int"},
+                         {"height", "int"},
+                         {"fullscreen", "bool"},
+                         {"focused", "bool"},
+                         {"screen_width", "int"},
+                         {"screen_height", "int"},
+                         {"refresh", "float"}});
     tipo("Touch", {{"id", "int"}, {"x", "float"}, {"y", "float"}});
     tipo("Pad", {{"id", "int"},
                  {"name", "string"},
@@ -833,7 +840,7 @@ static void addSystem(Program& P) {
         s->ann.present = true;
         s->ann.slice = t.rfind("[]", 0) == 0;
         s->ann.name = s->ann.slice ? t.substr(2) : t;
-        if (t == "[string: string]") {  // Env
+        if (t == "[string: string]") {  // Env y KeyNames
             TypeAnn str;
             str.present = true;
             str.name = "string";

@@ -1,0 +1,3 @@
+completa: false, ocupa todo el monitor: false, hay tamaño: true
+completa: true, ocupa todo el monitor: true, hay tamaño: true
+completa: false, ocupa todo el monitor: false, hay tamaño: true

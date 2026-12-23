@@ -44,6 +44,6 @@ int command(const std::vector<std::string>& args);
 std::string dirHash(const std::string& dir);
 
 // El [package] name y el [dist] files del duna.toml de 'dir' (found: si lo hay).
-bool distManifest(const std::string& dir, std::string& name, std::string& files, bool& found, std::string& err);
+bool distManifest(const std::string& dir, std::string& name, std::string& files, std::string& exclude, bool& found, std::string& err);
 
 }  // namespace pkg

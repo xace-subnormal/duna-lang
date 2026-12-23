@@ -1,0 +1,8 @@
+DUNA_VIRTUAL_PAD: cannot understand 'nada' (it is from-to:lx ly rx ry lt rt button button;...)
+cuadro 1: palanca 0.0, gatillo 1.0, []
+cuadro 3: palanca 1.0, gatillo 1.0, []
+cuadro 4: palanca 1.0, gatillo 1.0, ["a"]
+cuadro 5: palanca 1.0, gatillo 1.0, []
+cuadro 6: palanca 1.0, gatillo 1.0, ["b", "start"]
+cuadro 7: palanca 0.0, gatillo 1.0, ["b", "start"]
+cuadro 8: palanca 0.0, gatillo 1.0, []

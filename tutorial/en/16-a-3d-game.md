@@ -845,6 +845,7 @@ files = "assets"
 ```
 
 `files` is a list separated by spaces (`"assets music.qoa"`); a folder goes whole.
+To leave something out there is `exclude = ".gitkeep *.blend"`.
 
 ```text
 $ dunac dist 5-sound.duna
@@ -868,8 +869,8 @@ from any folder.
   for it in its own folder first, so whoever plays does not need it installed.
 - On Linux, the executable uses the C library of the system where it was built: one
   built on a distribution with musl (Alpine, Void musl) only works on others with
-  musl. For it to work on most, build it on one with a glibc that is not too new. The
-  details are in the [bible](../../BIBLIA.md#distribuir-un-programa) (in Spanish).
+  musl. For it to work on most, build it with `dunac dist --glibc`, prepared once
+  with `make glibc`. The details are in the [bible](../../BIBLIA.md#distribuir-un-programa) (in Spanish).
 - The assets are CC0, so they can be shared. With assets under another license, check
   what it asks for (for example, giving credit).
 

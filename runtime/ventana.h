@@ -20,8 +20,26 @@ bool vt_abierta(void);
 bool vt_eventos(void (*al_pulsar)(const char *nombre));
 
 // Nombres de las teclas apretadas ahora, por posición (distribución de EE. UU.),
-// sin repetir; devuelve cuántas escribió en nombres.
+// sin repetir; devuelve cuántas escribió en nombres. Un shift, ctrl o alt da dos:
+// "shift" y su lado, "left_shift" o "right_shift".
 int vt_teclas(const char **nombres, int max);
+// "shift" para "left_shift" (y así con ctrl y alt); NULL para las demás.
+const char *vt_generica(const char *nombre);
+// Lo que llega a Key al apretar la tecla con ese nombre: "shift" para "left_shift",
+// "1" para "kp_1" y el mismo nombre para las demás.
+const char *vt_pulsacion(const char *nombre);
+
+// Cómo se llama cada tecla en el teclado de quien usa el programa: el nombre que da
+// vt_teclas y lo que escribe (";" es "ñ" en uno español); las que no escriben, el
+// mismo nombre. Devuelve cuántas escribió, sin ordenar.
+#define VT_NOMBRES 128
+typedef struct {
+    const char *tecla;
+    char nombre[16];
+} VtNombreTecla;
+int vt_nombres_teclas(VtNombreTecla *ns, int max);
+// Si cambió la distribución del teclado desde la última vez (y lo olvida).
+bool vt_teclado_cambio(void);
 
 typedef struct {
     double x, y;    // posición en píxeles del cuadro
@@ -42,7 +60,6 @@ int vt_toques(VtToque *ts, int max);
 // Los mandos conectados (hasta VT_MANDOS), en el orden en que se conectaron. Las
 // palancas van de -1 a 1 (y positiva hacia arriba) y los gatillos de 0 a 1; botones
 // tiene los nombres de los apretados (ver vt_mandos en ventana.c), nombre el del
-// mando. Devuelve cuántos escribió.
 #define VT_MANDOS 8
 #define VT_BOTONES 15
 typedef struct {
@@ -52,12 +69,28 @@ typedef struct {
     const char *botones[VT_BOTONES];
     int nbotones;
 } VtMando;
-int vt_mandos(VtMando *ms, int max);
+// mando. Devuelve cuántos escribió. El cuadro es para el mando inventado de las pruebas.
+int vt_mandos(VtMando *ms, int max, int64_t cuadro);
 // Hace vibrar el mando id: motores grave y agudo de 0 a 1, durante ms milisegundos.
 void vt_vibrar(int64_t id, double grave, double agudo, int64_t ms);
 
 // Captura el ratón: se oculta y su movimiento no tiene límites (para mirar en 3D).
 void vt_capturar(bool si);
+
+// Pone o saca la pantalla completa (la ventana sin bordes, del tamaño del monitor, sin
+// cambiarle el modo). Se aplica al abrir la ventana o al atender los eventos. El
+// sistema puede tardar o no hacerlo: cómo quedó lo dice vt_estado.
+void vt_completa(bool si);
+
+// Cómo está la ventana, con la forma de WindowState (src/sema_decl.cpp). Los tamaños
+// son píxeles reales, no los del cuadro.
+typedef struct {
+    int64_t ancho, alto;
+    bool completa, foco;
+    int64_t pantalla_ancho, pantalla_alto;  // el monitor donde está
+    double hz;
+} VtVentana;
+void vt_estado(VtVentana *v);
 
 // Muestra un cuadro de ancho × alto píxeles 0xRRGGBB. Espera la sincronía vertical
 // del monitor si el sistema la ofrece.

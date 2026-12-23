@@ -120,16 +120,20 @@ struct Arena {
 // escribe el programa. Env (las variables de entorno) se llena al arrancar, como Args.
 // Pads (los mandos) los publica el runtime en cada cuadro; Sounds y Mixer (el
 // mezclador) los escribe el programa, y Playing (cómo van las voces) lo publica el runtime.
+// Window (cómo está la ventana) y KeyNames (los nombres de las teclas según el teclado)
+// los publica el runtime.
 // Passes (lo que la GPU dibuja en texturas antes de Drawing) lo escribe el programa.
 inline const char* const SYS_SLOTS[] = {"Args", "Line",  "InputEnd", "Key", "Message", "Connections",
                                         "Screen",   "Frame", "Keys",     "Mouse", "Gpu",     "Drawing",
                                         "Touches",  "Request", "Packet", "Env",
-                                        "Pads",     "Sounds",  "Mixer",  "Playing", "Passes"};
+                                        "Pads",     "Sounds",  "Mixer",  "Playing", "Passes",
+                                        "Window",   "KeyNames"};
 inline const char* const SYS_TYPES[] = {"[]string", "string",    "bool",     "string",      "NetMessage", "int",
                                         "[]i32",    "FrameInfo", "[]string", "MouseState", "GpuResources", "Canvas",
                                         "[]Touch",  "HttpRequest", "NetPacket", "[string: string]",
-                                        "[]Pad",    "[]AudioClip", "Mix", "[]Playback", "[]Pass"};
-constexpr int N_SYS = 21;
+                                        "[]Pad",    "[]AudioClip", "Mix", "[]Playback", "[]Pass",
+                                        "WindowState", "[string: string]"};
+constexpr int N_SYS = 23;
 constexpr int SYS_PANTALLA = 6;
 constexpr int SYS_GPU = 10;
 constexpr int SYS_DIBUJO = 11;
