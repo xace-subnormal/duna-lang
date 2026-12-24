@@ -59,7 +59,12 @@
 
     $ver = $env:DUNA_VERSION
     if (-not $ver) {
-        $ver = (Invoke-RestMethod 'https://api.github.com/repos/xace-subnormal/duna-lang/releases/latest').tag_name
+        # Por la redireccion de /releases/latest: la API limita las consultas por IP.
+        $pedido = [Net.WebRequest]::Create("$repo/releases/latest")
+        $pedido.AllowAutoRedirect = $false
+        $respuesta = $pedido.GetResponse()
+        $ver = ($respuesta.Headers['Location'] -split '/tag/')[-1]
+        $respuesta.Close()
     }
     $ver = $ver -replace '^v', ''
     $n = "duna-jit-$ver-windows-x86_64"
