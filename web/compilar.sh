@@ -63,4 +63,10 @@ E=$({ "$NM" -g --defined-only "$O"/rt/duna_rt.o "$O"/rt/ventana.o "$O"/rt/sandst
 
 cp -r web/sitio/. "$S/"
 python3 -I web/archivos.py "$S"
+# GitHub Pages deja cada archivo 10 minutos en el caché del navegador. Con la versión en
+# la dirección, una página nueva nunca usa un archivo de la anterior.
+V=$(cat "$S"/*.js "$S"/*.css "$S"/*.html "$S"/*.wasm "$S"/archivos.json | sha256sum | cut -c 1-10)
+for n in $(cd "$S" && ls ./*.js ./*.css ./*.wasm ./*.json ./*.svg | sed 's|^\./||'); do
+    sed -i "s#\([\"']\)\(\./\)\{0,1\}$n\([\"']\)#\1\2$n?v=$V\3#g" "$S"/*.js "$S/index.html"
+done
 ls -la "$S"
