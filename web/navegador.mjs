@@ -126,6 +126,34 @@ for (const [id, k, seg] of [['bastion', 'KeyW', 2], ['forest', 'KeyW', 2]]) awai
   if (a === (await js(huella))) throw new Error('la tecla no movió nada');
   return `${ms} ms hasta dibujar, ${f} cuadros/s`;
 });
+await caso('disparo', async () => {
+  // El primer clic toma el ratón; el segundo dispara: el arma alumbra y el cuadro cambia.
+  await tam(1280, 800);
+  await abrir('#p=bastion');
+  await hasta(`${colores}.then(n=>n>50)`, 'dibujar', 20000);
+  // El juego, con un proceso más que cuenta sus disparos.
+  await js(`{const f=document.getElementById('fuente'),v=f.value.replace(/init \\{/,'process contar\\n    on changed(Juego)\\n    read Juego\\n= if Juego.arma.disparos > 0 { print("disparos:", Juego.arma.disparos) }\\n\\ninit {').replace('start simular','start simular\\n    start contar');f.focus();f.select();document.execCommand('insertText',false,v);document.getElementById('correr').click();document.getElementById('correr').click()}`);
+  await dormir(300);
+  await hasta(`/Running/.test(${est}) && !document.getElementById('pantalla').hidden`, 'correr con el contador');
+  await dormir(500);
+  await js("{window.ev=[];const f=Worker.prototype.postMessage;Worker.prototype.postMessage=function(m,...r){if(m.tipo==='evento'&&m.e[0]===3)window.ev.push(m.e.slice(1,3).join());return f.call(this,m,...r)}}");
+  const [x, y] = await js("(()=>{const l=document.getElementById('lienzo');l.scrollIntoView({block:'center'});const r=l.getBoundingClientRect();return [r.left+r.width/2,r.top+r.height/2]})()");
+  const boton = (type) => c('Input.dispatchMouseEvent', { type, x, y, button: 'left', buttons: type === 'mousePressed' ? 1 : 0, clickCount: 1 });
+  await boton('mousePressed'); await boton('mouseReleased');
+  await hasta("document.pointerLockElement !== null", 'tomar el ratón');
+  await js('window.ev.length = 0');
+  await boton('mousePressed'); await dormir(120); await foto('disparo'); await boton('mouseReleased');
+  await dormir(100);
+  const ev = await js("window.ev.join(' ')");
+  await hasta(`/disparos: 1/.test(${con})`, 'disparar', 3000);
+  if (ev !== '0,1 0,0') throw new Error('el clic no llega al programa: ' + ev);
+  // Un toque muy corto: tiene que durar lo bastante para que un cuadro lo vea.
+  await js("{const l=document.getElementById('lienzo');window.ev.length=0;window.t=performance.now();const p=t=>l.dispatchEvent(new PointerEvent(t,{pointerId:1,pointerType:'mouse',button:0,buttons:t==='pointerdown'?1:0}));p('pointerdown');p('pointerup')}");
+  if ((await js("window.ev.join(' ')")) !== '0,1') throw new Error('un toque corto se suelta enseguida');
+  await dormir(150);
+  if ((await js("window.ev.join(' ')")) !== '0,1 0,0') throw new Error('un toque corto no se suelta');
+  await hasta(`/disparos: 2/.test(${con})`, 'disparar con un toque corto', 3000);
+});
 await caso('teléfono', async () => {
   await tam(390, 844, true); await abrir('#p=dunes'); await hasta(`${colores}.then(n=>n>50)`, 'dibujar');
   await foto('telefono');

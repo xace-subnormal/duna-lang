@@ -318,26 +318,47 @@ function donde(e) {
   const w = lienzo.width * z, h = lienzo.height * z, a = (v) => Math.min(Math.max(v, 0), 1);
   return [a((e.clientX - r.left - (r.width - w) / 2) / w), a((e.clientY - r.top - (r.height - h) / 2) / h), vista ? vista.w / w : 1];
 }
+async function tomar() {
+  try { await lienzo.requestPointerLock(); } catch (e) { if (e.name === 'NotSupportedError') quiereRaton = false; }
+}
+// El programa mira los botones una vez por cuadro: un toque de touchpad, que puede durar
+// menos, se alarga para que lo vea.
+const apretados = new Map();
+function apretar(b) {
+  const a = apretados.get(b);
+  if (a?.suelta) { clearTimeout(a.suelta); evento(3, b, 0, 0, 0); }
+  apretados.set(b, { t: performance.now() });
+  evento(3, b, 1, 0, 0);
+}
+function soltarBoton(b) {
+  const a = apretados.get(b), fin = () => { apretados.delete(b); evento(3, b, 0, 0, 0); };
+  if (!a || a.suelta) return;
+  const falta = 60 - (performance.now() - a.t);
+  if (falta > 0) a.suelta = setTimeout(fin, falta); else fin();
+}
 let dedos = new Map(), libres = 0;
 lienzo.addEventListener('pointerdown', (e) => {
   if (!obrero) return;
   lienzo.focus({ preventScroll: true });
   const [x, y] = donde(e);
   if (e.pointerType === 'touch') { const id = libres++ % 1000; dedos.set(e.pointerId, id); return evento(5, id, 0, x, y); }
-  if (quiereRaton && !document.pointerLockElement) return void lienzo.requestPointerLock?.()?.catch?.(() => {});
-  lienzo.setPointerCapture(e.pointerId);
+  // El primer clic toma el ratón. Si el navegador lo niega, se juega sin tomarlo.
+  if (quiereRaton && !document.pointerLockElement && lienzo.requestPointerLock) return void tomar();
+  // Con el ratón tomado, capturar el puntero es un error (y no hace falta).
+  if (!document.pointerLockElement) lienzo.setPointerCapture(e.pointerId);
   evento(2, 0, 0, x, y);
-  evento(3, e.button, 1, 0, 0);
+  apretar(e.button);
 });
 lienzo.addEventListener('pointermove', (e) => {
   if (!obrero) return;
   const [x, y, z] = donde(e);
   if (e.pointerType === 'touch') { if (dedos.has(e.pointerId)) evento(5, dedos.get(e.pointerId), 2, x, y); return; }
   if (quiereRaton && !document.pointerLockElement) return;
+  if (e.button >= 0) { if (e.buttons & [1, 4, 2][e.button]) apretar(e.button); else soltarBoton(e.button); }
   evento(2, Math.round(e.movementX * z * 100), Math.round(e.movementY * z * 100), x, y);
 });
 const levantar = (e) => {
-  if (e.pointerType === 'touch') { if (dedos.has(e.pointerId)) { const [x, y] = donde(e); evento(5, dedos.get(e.pointerId), 1, x, y); dedos.delete(e.pointerId); } } else evento(3, Math.max(e.button, 0), 0, 0, 0);
+  if (e.pointerType === 'touch') { if (dedos.has(e.pointerId)) { const [x, y] = donde(e); evento(5, dedos.get(e.pointerId), 1, x, y); dedos.delete(e.pointerId); } } else if (e.type === 'pointercancel') for (const b of [...apretados.keys()]) soltarBoton(b); else soltarBoton(e.button);
 };
 lienzo.addEventListener('pointerup', levantar);
 lienzo.addEventListener('pointercancel', levantar);
