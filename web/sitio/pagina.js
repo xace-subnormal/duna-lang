@@ -7,6 +7,8 @@ const T = {
   sinRed: ['The compiler could not be downloaded. Reload the page to try again.', 'No se pudo descargar el compilador. Recarga la página para volver a intentarlo.'],
   viejo: ['This browser is too old to run the playground: it needs WebAssembly 3 (browsers from 2025 on). The rest of the page works.', 'Este navegador es muy viejo para ejecutar Duna: hace falta WebAssembly 3 (navegadores desde 2025). El resto de la página funciona.'],
   compilando: ['Compiling', 'Compilando'], recursos: ['Downloading its music and models', 'Descargando su música y sus modelos'],
+  recargado: ['Reloaded, keeping its data. Ctrl+Enter starts over.', 'Recargado, con sus datos. Ctrl+Enter empieza de nuevo.'],
+  decero: ['Started over: its data did not fit the new code.', 'Empezó de nuevo: sus datos no encajaban con el código nuevo.'],
   corriendo: ['Running', 'En marcha'], detenido: ['Stopped', 'Detenido'], pausado: ['Paused while out of sight', 'En pausa mientras no se ve'],
   bien: ['No errors. Press Run (Ctrl+Enter).', 'Sin errores. Presiona Ejecutar (Ctrl+Enter).'],
   uno: ['1 error', '1 error'], varios: ['{n} errors', '{n} errores'],
@@ -173,10 +175,11 @@ function irA(m) {
   ed.scrollTop = m.line * alto - ed.clientHeight / 3;
 }
 async function revisar() {
-  const de = prog, v = JSON.stringify(fuentes), r = await pedir({ tipo: 'revisar' });
+  const de = prog, v = JSON.stringify(fuentes), mio = obrero, vivo = mio && $('vivo').checked, r = await pedir({ tipo: vivo ? 'compilar' : 'revisar' });
   if (de !== prog || v !== JSON.stringify(fuentes)) return;
   mensajes = r.mensajes || [];
   repintar();
+  if (obrero && obrero === mio && vivo && r.ir) return recargar(r.ir);
   if (obrero) return void decir(() => cuenta() || t('corriendo'));
   mostrarErrores();
   decir(() => cuenta() || t('bien'));
@@ -185,6 +188,7 @@ async function revisar() {
 // ---------------------------------------------------------------- ejecutar
 let teclas = new Set(), audio, hastaAudio = 0, bitmap, quiereRaton = false, vista;
 function detener() {
+  clearTimeout(sinResponder);
   corrida++;
   if (!obrero) return;
   obrero.terminate();
@@ -206,7 +210,14 @@ function agregarSalida(s, clase) {
   while (consola.childNodes.length > 2000) consola.firstChild.remove();
   if (abajo) consola.scrollTop = consola.scrollHeight;
 }
-async function ejecutar() {
+// Al editar un programa en marcha sigue con el código nuevo y los datos que tenía.
+let sinResponder;
+function recargar(ir) {
+  obrero.postMessage({ tipo: 'recargar', ir, archivos: { ...fuentes } });
+  clearTimeout(sinResponder);   // está en un lazo sin fin: de cero, como dunac run --live
+  sinResponder = setTimeout(() => ejecutar(true), 5000);
+}
+async function ejecutar(deCero) {
   detener();
   const yo = corrida, p = prog;
   clearTimeout(espera);
@@ -253,8 +264,12 @@ async function ejecutar() {
     } else if (m.tipo === 'capturar') { quiereRaton = m.si; if (!m.si && document.pointerLockElement) document.exitPointerLock(); }
     else if (m.tipo === 'completa') { if (m.si) lienzo.requestFullscreen?.().catch(() => {}); else if (document.fullscreenElement) document.exitFullscreen(); }
     else if (m.tipo === 'sonido') sonar(m.b);
-    else if (m.tipo === 'listo') decir(() => `${t('corriendo')} (${compilar} ms, ${Math.round(m.bytes / 1024)} KB)`);
+    else if (m.tipo === 'listo') decir(() => deCero === true ? t('decero') : `${t('corriendo')} (${compilar} ms, ${Math.round(m.bytes / 1024)} KB)`);
+    else if (m.tipo === 'recargado') { clearTimeout(sinResponder); decir(() => t('recargado')); }
+    else if (m.tipo === 'decero') ejecutar(true);
+    else if (m.tipo === 'norecarga') { clearTimeout(sinResponder); agregarSalida(t('interno') + m.error); }
     else if (m.tipo === 'fin') {
+      clearTimeout(sinResponder);
       obrero.terminate();
       obrero = null;
       quiereRaton = false;

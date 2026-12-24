@@ -1,4 +1,4 @@
-// The sun follows your mouse. Change something and press Run!
+// The sun follows your mouse. Change a number: the program keeps running.
 //
 // There is no drawing loop: a frame is a function from (x, y) to a color,
 // and Screen is that function mapped over every pixel.

@@ -153,6 +153,40 @@ await caso('disparo', async () => {
   await js("{const l=document.getElementById('lienzo');window.ev.length=0;window.t=performance.now();const p=t=>l.dispatchEvent(new PointerEvent(t,{pointerId:1,pointerType:'mouse',button:0,buttons:t==='pointerdown'?1:0}));p('pointerdown');p('pointerup')}");
   await hasta(`/disparos: 2/.test(${con})`, 'disparar con un toque corto', 8000);
 });
+await caso('partículas', async () => {
+  await tam(1280, 800);
+  await abrir('#p=particles');
+  await hasta(`${colores}.then(n=>n>50)`, 'dibujar');
+  const f = await cuadros(4);
+  await foto('particulas');
+  await js("document.getElementById('lienzo').focus()");
+  await tecla('Space', ' '); await dormir(100); await tecla('Space', ' ', true);
+  await dormir(2500);
+  await foto('particulas-otras');
+  return `${f} cuadros/s`;
+});
+await caso('en vivo', async () => {
+  // Editar sin detener: el contador sigue donde iba, con el código nuevo.
+  const poner = (de, a) => js(`{const f=document.getElementById('fuente'),v=f.value.replace(${de},${JSON.stringify(a)});f.focus();f.select();document.execCommand('insertText',false,v)}`);
+  await abrir('#p=hello');
+  await hasta(`/counter: 3/.test(${con})`, 'contar');
+  await poner('/counter: /', 'nuevo: ');
+  await hasta(`/nuevo: /.test(${con})`, 'recargar');
+  const s = await js(con), a = +s.match(/counter: (\d+)[^\d]*nuevo/)[1], b = +s.match(/nuevo: (\d+)/)[1];
+  if (b !== a && b !== a + 1) throw new Error(`perdió el estado: de ${a} a ${b}`);
+  await poner('/Counter >= 10/', 'Counter >= 1000');
+  // Un error no detiene lo que corre.
+  await poner('/Counter \\+ 1/', 'Counter + ');
+  await hasta(`/error/.test(${est})`, 'mostrar el error');
+  if ((await js("document.getElementById('correr').textContent")) !== 'Stop') throw new Error('el error detuvo el programa');
+  // Con la GPU, muchas veces seguidas, y datos que dejan de encajar.
+  await abrir('#p=bastion'); await hasta(`${colores}.then(n=>n>50)`, 'dibujar', 20000);
+  for (let i = 0; i < 20; i++) { await js("document.getElementById('estado').textContent=''"); await poner('/^/', '// ' + i + '\n'); await hasta(`/Reloaded/.test(${est})`, 'recargar Bastión'); }
+  await dormir(300); await hasta(`${colores}.then(n=>n>50)`, 'dibujar tras recargar');
+  await abrir('#p=particles'); await hasta(`${colores}.then(n=>n>50)`, 'dibujar'); await dormir(500);
+  await poner('/kinds: int = 6/', 'kinds: int = 8');
+  await hasta(`/Started over/.test(${est})`, 'empezar de cero'); await hasta(`${colores}.then(n=>n>50)`, 'dibujar otra vez');
+});
 await caso('teléfono', async () => {
   await tam(390, 844, true); await abrir('#p=dunes'); await hasta(`${colores}.then(n=>n>50)`, 'dibujar');
   await foto('telefono');

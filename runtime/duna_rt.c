@@ -1708,7 +1708,9 @@ static void vivo_senal(int sig) {
 static void vivo_iniciar(void) {
     const char *d = getenv("DUNA_LIVE");
     if (!d || !*d) return;
-#ifndef _WIN32
+#ifdef __wasm__
+    vivo_dir = d;  // la página llama a duna_web_guardar entre un paso y otro
+#elif !defined(_WIN32)
     if (pipe(vivo_pipe) != 0) return;
     fcntl(vivo_pipe[0], F_SETFL, O_NONBLOCK);
     fcntl(vivo_pipe[1], F_SETFL, O_NONBLOCK);
@@ -2253,6 +2255,11 @@ __attribute__((export_name("duna_web_paso"))) int duna_web_paso(void) {
     exit(any_failed ? 101 : 0);
 }
 __attribute__((export_name("duna_web_espera"))) int duna_web_espera(void) { return web_espera; }
+// Recarga en caliente: guarda las arenas con estado, que toma el programa siguiente.
+__attribute__((export_name("duna_web_guardar"))) void duna_web_guardar(void) {
+    fflush(stdout);
+    duna_vivo_guardar();
+}
 #endif
 
 // ---------------------------------------------------------------- impresión

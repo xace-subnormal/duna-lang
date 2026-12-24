@@ -1,0 +1,172 @@
+// Particle life: each color is attracted or repelled by each other color,
+// and nothing else. Cells, worms and hunters appear by themselves.
+//
+// Click and hold: attract.  Right click: push away.  Space: new rules.
+use graphics
+use random
+
+const width: int = 480
+const height: int = 288
+const cell: int = 32                    // no force reaches farther than one cell
+const columns: int = 15                 // width / cell
+const rows: int = 9                     // height / cell
+const amount: int = 1400
+const kinds: int = 6
+
+const reach: float = 32.0               // how far a particle feels the others
+const core: float = 0.3                 // closer than this part of reach, all repel
+const strength: float = 0.13
+const room: float = 42.0                // neighbors that pull with all their strength
+const friction: float = 0.72            // speed kept from one step to the next
+
+type Particle { x: float, y: float, vx: float, vy: float, kind: int }
+type Push { x: float, y: float }
+
+// What each kind (row) feels for each other (column), from -1 to 1. Each kind likes
+// its own, and what it feels for the rest adds up to almost zero: that is the balance
+// that keeps everything from collapsing into one ball or flying apart.
+fn new_rules(seed: int) []float = {
+    let (raw, _) = random.floats(random.seed(seed), kinds * kinds)
+    range(kinds * kinds) |> map(i => {
+        let row = i / kinds
+        let mean = (raw[row * kinds:(row + 1) * kinds] |> sum) / float(kinds)
+        if i % kinds == row { 0.6 + 0.35 * raw[i] }
+            else { min(max((raw[i] - mean) * 2.0 - 0.06, -0.9), 0.9) }
+    })
+}
+
+fn new_particles(seed: int) []Particle = {
+    let (r, _) = random.floats(random.seed(seed), amount * 2)
+    range(amount) |> map(i => Particle(r[2 * i] * float(width), r[2 * i + 1] * float(height), 0.0, 0.0, i % kinds))
+}
+
+arena World {
+    data Rules: []float = new_rules(10)
+    data Seed: int = 10
+    data Particles: []Particle = new_particles(1)
+    data Picture: []i32 = range(width * height) |> map(i => graphics.black)
+}
+
+fn cell_of(p: Particle) int = min(int(p.y) / cell, rows - 1) * columns + min(int(p.x) / cell, columns - 1)
+
+// Where each cell begins in a list sorted by cell.
+fn starts(ps: []Particle) []int = {
+    let zeros = range(columns * rows + 1) |> map(i => 0)
+    let counts = ps |> fold(zeros, (t, p) => t with [cell_of(p) + 1: t[cell_of(p) + 1] + 1])
+    range(columns * rows) |> fold(counts, (t, c) => t with [c + 1: t[c + 1] + t[c]])
+}
+
+// The world has no edges: the shortest way may go around.
+fn around(d: float, size: float) float = if d > size / 2.0 { d - size } else if d < -size / 2.0 { d + size } else { d }
+
+// What a particle feels: how it is pushed away, how it is pulled, and by how many.
+type Sense { away: Push, pulled: Push, crowd: int }
+
+fn feel(s: Sense, p: Particle, q: Particle, rules: []float) Sense = {
+    let dx = around(q.x - p.x, float(width))
+    let dy = around(q.y - p.y, float(height))
+    let d2 = dx * dx + dy * dy
+    if d2 >= reach * reach or d2 == 0.0 { s } else {
+        let d = sqrt(d2)
+        let r = d / reach
+        if r < core {
+            let f = 9.0 * (r / core - 1.0) / d
+            s with { away: Push(s.away.x + dx * f, s.away.y + dy * f), crowd: s.crowd + 1 }
+        } else {
+            // A hill: nothing at the core, the most halfway, nothing at reach.
+            let f = rules[p.kind * kinds + q.kind] * (1.0 - abs(2.0 * r - 1.0 - core) / (1.0 - core)) / d
+            s with { pulled: Push(s.pulled.x + dx * f, s.pulled.y + dy * f), crowd: s.crowd + 1 }
+        }
+    }
+}
+
+// Only the 9 cells around a particle can hold someone it feels. In a crowd the pull is
+// shared, but not the push: so no group grows forever.
+fn neighbors(p: Particle, ps: []Particle, first: []int, rules: []float) Push = {
+    let home = cell_of(p)
+    let s = range(9) |> fold(Sense(Push(), Push(), 0), (acc, k) => {
+        let cx = (home % columns + k % 3 - 1 + columns) % columns
+        let cy = (home / columns + k / 3 - 1 + rows) % rows
+        let c = cy * columns + cx
+        range(first[c], first[c + 1]) |> fold(acc, (a, i) => feel(a, p, ps[i], rules))
+    })
+    let share = min(1.0, room / float(s.crowd + 1))
+    Push(s.away.x + s.pulled.x * share, s.away.y + s.pulled.y * share)
+}
+
+fn hand(p: Particle, m: MouseState) Push = {
+    let dx = around(m.x - p.x, float(width))
+    let dy = around(m.y - p.y, float(height))
+    let d = sqrt(dx * dx + dy * dy) + 1.0
+    let f = if d > 90.0 { 0.0 } else if m.left { 2.5 / d } else if m.right { -5.0 / d } else { 0.0 }
+    Push(dx * f, dy * f)
+}
+
+fn wrap(v: float, size: float) float = if v < 0.0 { v + size } else if v >= size { v - size } else { v }
+
+fn move(p: Particle, f: Push, h: Push) Particle = {
+    let vx = min(max((p.vx + (f.x + h.x) * strength) * friction, -6.0), 6.0)
+    let vy = min(max((p.vy + (f.y + h.y) * strength) * friction, -6.0), 6.0)
+    Particle(wrap(p.x + vx, float(width)), wrap(p.y + vy, float(height)), vx, vy, p.kind)
+}
+
+process live
+    on     changed(Frame)
+    read   Rules, Mouse
+    update Particles
+= {
+    let sorted = Particles |> sort_by(p => cell_of(p))
+    let first = starts(sorted)
+    sorted |> map(p => move(p, neighbors(p, sorted, first, Rules), hand(p, Mouse)))
+}
+
+process invent
+    on     each(Key)
+    read   Key
+    update Seed
+    write  Rules
+= if Key == "space" {
+    Seed = Seed + 1
+    Rules = new_rules(Seed)
+}
+
+fn color(kind: int) i32 =
+    if kind == 0 { graphics.rgb(255, 178, 44) }
+    else if kind == 1 { graphics.rgb(255, 78, 58) }
+    else if kind == 2 { graphics.rgb(50, 200, 240) }
+    else if kind == 3 { graphics.rgb(255, 243, 214) }
+    else if kind == 4 { graphics.rgb(160, 96, 255) }
+    else { graphics.rgb(110, 220, 90) }
+
+// The pixel at (x + dx, y + dy), going around the edges.
+fn at(p: Particle, dx: int, dy: int) int =
+    (int(p.y) + dy + height) % height * width + (int(p.x) + dx + width) % width
+
+fn glow(px: i32, kind: int, light: float) i32 = graphics.add_color(px, graphics.scale_color(color(kind), light))
+
+// The picture before fades, so whatever moves leaves a trail.
+process draw
+    on     changed(Particles)
+    read   Particles
+    update Picture
+    write  Screen
+= {
+    let faded = Picture |> map(c => graphics.scale_color(c, 0.72))
+    let lit = Particles |> fold(faded, (px, p) => px with [
+        at(p, 0, 0): glow(px[at(p, 0, 0)], p.kind, 0.8),
+        at(p, 1, 0): glow(px[at(p, 1, 0)], p.kind, 0.35),
+        at(p, -1, 0): glow(px[at(p, -1, 0)], p.kind, 0.35),
+        at(p, 0, 1): glow(px[at(p, 0, 1)], p.kind, 0.35),
+        at(p, 0, -1): glow(px[at(p, 0, -1)], p.kind, 0.35),
+    ])
+    Picture = lit
+    Screen = lit
+}
+
+init {
+    window("Particle life", width, height)
+    load World
+    start live
+    start invent
+    start draw
+}

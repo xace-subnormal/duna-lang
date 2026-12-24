@@ -2674,7 +2674,8 @@ LLVM) y el runtime de siempre (`duna_rt.wasm`), y `web/sitio/ir2wasm.js` traduce
 IR que da el frontend a un módulo de WebAssembly. `web/wasm/sdl_web.c` hace de SDL3, y
 `web/sitio/gl.js` lleva OpenGL a WebGL 2, así que `ventana.c` y `sandstorm.c` son los
 mismos. El programa corre en un solo hilo y en vez de dormir en `poll` le devuelve el
-control a la página. No andan `extern fn`, `exec`, `--` con argumentos ni la red. Si el
+control a la página. Con «En vivo», editar un programa en marcha lo recarga como
+`dunac run --live`: guarda sus arenas y las toma el código nuevo. No andan `extern fn`, `exec`, `--` con argumentos ni la red. Si el
 codegen empieza a usar una instrucción nueva de LLVM, hay que enseñársela a `ir2wasm.js`.
 
 ```sh
