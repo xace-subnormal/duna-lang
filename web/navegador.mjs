@@ -88,6 +88,7 @@ await caso('ratón', async () => {
   await foto('raton');
 });
 await caso('editor', async () => {
+  await abrir('#p=dunes');
   await js("{const f=document.getElementById('fuente');f.focus();f.setSelectionRange(0,0)}");
   await c('Input.insertText', { text: 'fn roto( = 3\n' });
   await hasta(`/error/.test(${est}) || /line|línea/.test(${con})`, 'marcar el error');
@@ -145,14 +146,12 @@ await caso('disparo', async () => {
   await boton('mousePressed'); await dormir(120); await foto('disparo'); await boton('mouseReleased');
   await dormir(100);
   const ev = await js("window.ev.join(' ')");
-  await hasta(`/disparos: 1/.test(${con})`, 'disparar', 3000);
+  await hasta(`/disparos: 1/.test(${con})`, 'disparar', 8000);
   if (ev !== '0,1 0,0') throw new Error('el clic no llega al programa: ' + ev);
-  // Un toque muy corto: tiene que durar lo bastante para que un cuadro lo vea.
+  // Un toque de duración cero: el programa tiene que verlo igual, también si va lento.
+  await dormir(600);
   await js("{const l=document.getElementById('lienzo');window.ev.length=0;window.t=performance.now();const p=t=>l.dispatchEvent(new PointerEvent(t,{pointerId:1,pointerType:'mouse',button:0,buttons:t==='pointerdown'?1:0}));p('pointerdown');p('pointerup')}");
-  if ((await js("window.ev.join(' ')")) !== '0,1') throw new Error('un toque corto se suelta enseguida');
-  await dormir(150);
-  if ((await js("window.ev.join(' ')")) !== '0,1 0,0') throw new Error('un toque corto no se suelta');
-  await hasta(`/disparos: 2/.test(${con})`, 'disparar con un toque corto', 3000);
+  await hasta(`/disparos: 2/.test(${con})`, 'disparar con un toque corto', 8000);
 });
 await caso('teléfono', async () => {
   await tam(390, 844, true); await abrir('#p=dunes'); await hasta(`${colores}.then(n=>n>50)`, 'dibujar');

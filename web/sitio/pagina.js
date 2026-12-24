@@ -322,21 +322,9 @@ function donde(e) {
 async function tomar() {
   try { await lienzo.requestPointerLock(); } catch (e) { if (e.name === 'NotSupportedError') quiereRaton = false; }
 }
-// El programa mira los botones una vez por cuadro: un toque de touchpad, que puede durar
-// menos, se alarga para que lo vea.
-const apretados = new Map();
-function apretar(b) {
-  const a = apretados.get(b);
-  if (a?.suelta) { clearTimeout(a.suelta); evento(3, b, 0, 0, 0); }
-  apretados.set(b, { t: performance.now() });
-  evento(3, b, 1, 0, 0);
-}
-function soltarBoton(b) {
-  const a = apretados.get(b), fin = () => { apretados.delete(b); evento(3, b, 0, 0, 0); };
-  if (!a || a.suelta) return;
-  const falta = 60 - (performance.now() - a.t);
-  if (falta > 0) a.suelta = setTimeout(fin, falta); else fin();
-}
+const apretados = new Set();
+const apretar = (b) => { apretados.add(b); evento(3, b, 1, 0, 0); };
+const soltarBoton = (b) => { if (apretados.delete(b)) evento(3, b, 0, 0, 0); };
 let dedos = new Map(), libres = 0;
 lienzo.addEventListener('pointerdown', (e) => {
   if (!obrero) return;
@@ -359,7 +347,7 @@ lienzo.addEventListener('pointermove', (e) => {
   evento(2, Math.round(e.movementX * z * 100), Math.round(e.movementY * z * 100), x, y);
 });
 const levantar = (e) => {
-  if (e.pointerType === 'touch') { if (dedos.has(e.pointerId)) { const [x, y] = donde(e); evento(5, dedos.get(e.pointerId), 1, x, y); dedos.delete(e.pointerId); } } else if (e.type === 'pointercancel') for (const b of [...apretados.keys()]) soltarBoton(b); else soltarBoton(e.button);
+  if (e.pointerType === 'touch') { if (dedos.has(e.pointerId)) { const [x, y] = donde(e); evento(5, dedos.get(e.pointerId), 1, x, y); dedos.delete(e.pointerId); } } else if (e.type === 'pointercancel') for (const b of [...apretados]) soltarBoton(b); else soltarBoton(e.button);
 };
 lienzo.addEventListener('pointerup', levantar);
 lienzo.addEventListener('pointercancel', levantar);

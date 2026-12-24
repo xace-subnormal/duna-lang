@@ -5,7 +5,7 @@ import { Archivos } from './wasi.js';
 import { funcionesGL } from './gl.js';
 
 const HZ = 44100, dec = [null, new TextDecoder(), new TextDecoder()];
-let p, lienzo, ctx, gl, ventana = false, entrada = [], fin = false, pausa = false, debe = false, suena = false, pedido = false, enVuelo = 0, salida = '', ultimo = 0;
+let p, lienzo, ctx, gl, ventana = false, entrada = [], fin = false, pausa = false, debe = false, suena = false, pedido = false, enVuelo = 0, cuadro = 0, salida = '', ultimo = 0;
 let sonidoDesde = 0, enviados = 0, reloj = null, seguir;
 const canal = new MessageChannel();
 canal.port1.onmessage = () => paso();
@@ -19,8 +19,23 @@ function vaciar() {
 // acumulan en la memoria de la GPU sin límite.
 function mostrar() {
   enVuelo++;
+  cuadro++;
+  for (const [b, x] of botones) if (x.suelta && cuadro >= x.cuadro + 2) soltar(b);
   const b = lienzo.transferToImageBitmap();
   postMessage({ tipo: 'cuadro', b }, [b]);
+}
+
+// El programa mira los botones una vez por cuadro. Un toque de touchpad puede durar menos:
+// se suelta recién cuando pasaron dos cuadros (o un momento, si no está dibujando).
+const botones = new Map();
+function soltar(b) { clearTimeout(botones.get(b).suelta); botones.delete(b); if (!fin) p.x.duna_web_evento(3, b, 0, 0, 0); }
+function boton(tipo, b, apretado) {
+  const x = botones.get(b);
+  if (apretado) {
+    if (x?.suelta) soltar(b);
+    botones.set(b, { cuadro });
+    p.x.duna_web_evento(3, b, 1, 0, 0);
+  } else if (x && !x.suelta) { if (cuadro >= x.cuadro + 2) soltar(b); else x.suelta = setTimeout(soltar, 500, b); }
 }
 
 const web = {
@@ -80,7 +95,7 @@ function correr(f) { try { atender(f()); } catch (e) { fin = true; vaciar(); pos
 function paso() { reloj = null; if (pausa || enVuelo >= 2) debe = true; else if (!fin) correr(() => p.paso()); }
 
 onmessage = ({ data: m }) => {
-  if (m.tipo === 'evento') { if (ventana && !fin) p.x.duna_web_evento(...m.e); return; }
+  if (m.tipo === 'evento') { if (ventana && !fin) (m.e[0] === 3 ? boton : p.x.duna_web_evento)(...m.e); return; }
   if (m.tipo === 'pausa') {  // la página no se ve: el programa no avanza ni gasta batería
     pausa = m.si;
     if (!pausa && debe) { debe = false; paso(); }

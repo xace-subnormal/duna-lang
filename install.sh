@@ -13,7 +13,6 @@
 set -eu
 
 REPO=https://github.com/xace-subnormal/duna-lang
-API=https://api.github.com/repos/xace-subnormal/duna-lang
 
 # di "español" "inglés"
 di() {
@@ -35,13 +34,13 @@ baja() {
     if hay curl; then curl -fsSL --retry 3 -o "$2" "$1"; else wget -q -O "$2" "$1"; fi
 }
 
-# La versión del último release. Con curl, por la redirección de /releases/latest, que
-# no tiene el límite de consultas de la API.
+# La versión del último release, de /releases/latest: la API limita las consultas por IP.
+# Con curl sale de la dirección final; con wget, de la página.
 ultima() {
     if hay curl; then
         curl -fsSL --retry 3 -o /dev/null -w '%{url_effective}' "$REPO/releases/latest" | sed -n 's|.*/tag/v||p'
     else
-        wget -q -O - "$API/releases/latest" | sed -n 's/.*"tag_name": *"v\([^"]*\)".*/\1/p' | head -n 1
+        wget -q -O - "$REPO/releases/latest" | sed -n 's|.*property="og:url" content="[^"]*/tag/v\([^"]*\)".*|\1|p' | head -n 1
     fi
 }
 
