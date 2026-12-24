@@ -1,0 +1,171 @@
+<!doctype html>
+<html lang="en" data-l="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Duna: a language of data and reactive processes</title>
+<meta name="description" content="Duna is a compiled, concurrent language with no main: named data, and processes that run when it changes. Try it here, in your browser.">
+<meta property="og:title" content="Duna">
+<meta property="og:description" content="A compiled, concurrent language with no main. Try it in your browser.">
+<meta name="theme-color" content="#1c1b33">
+<link rel="icon" href="icono.svg">
+<link rel="stylesheet" href="pagina.css">
+<script>
+  { let l; try { l = localStorage.idioma; } catch {}
+    l = /^#es\b/.test(location.hash) ? 'es' : l || (/^es/i.test(navigator.language) ? 'es' : 'en');
+    document.documentElement.lang = document.documentElement.dataset.l = l; }
+</script>
+</head>
+<body>
+<header class="banda barra">
+  <a class="marca" href="./"><img src="icono.svg" alt="" width="36" height="36">Duna</a>
+  <nav>
+    <a href="#install"><span lang="en">Install</span><span lang="es">Instalar</span></a>
+    <a lang="en" href="https://github.com/xace-subnormal/duna-lang/blob/main/tutorial/en/README.md">Tutorial</a>
+    <a lang="es" href="https://github.com/xace-subnormal/duna-lang/blob/main/tutorial/README.md">Tutorial</a>
+    <a href="https://github.com/xace-subnormal/duna-lang">GitHub</a>
+    <button id="idioma" type="button"><span lang="en">Español</span><span lang="es">English</span></button>
+  </nav>
+</header>
+
+<main>
+<section class="banda heroe">
+  <h1><span lang="en">Declare the data. Duna works out what runs, when, and on which thread.</span><span lang="es">Declara los datos. Duna decide qué corre, cuándo y en qué hilo.</span></h1>
+  <p><span lang="en">A compiled language with no main. The landscape below is the program next to it: edit it and run it. Nothing to install, nothing leaves your browser.</span><span lang="es">Un lenguaje compilado y sin main. El paisaje de abajo es el programa que tiene al lado: cámbialo y ejecútalo. No se instala nada y nada sale de tu navegador.</span></p>
+</section>
+
+<section class="banda taller" id="play" aria-label="Playground">
+  <div class="muestras" id="muestras" role="group" aria-label="Programs"></div>
+  <p class="nota" id="nota"></p>
+  <div class="mesa">
+    <div class="codigo">
+      <div class="mandos">
+        <button id="correr" class="principal" type="button"></button>
+        <button id="formatear" type="button"><span lang="en">Format</span><span lang="es">Formatear</span></button>
+        <button id="reponer" type="button"><span lang="en">Reset</span><span lang="es">Restaurar</span></button>
+        <button id="compartir" type="button"><span lang="en">Copy link</span><span lang="es">Copiar enlace</span></button>
+      </div>
+      <div class="fichas" id="fichas"></div>
+      <div class="editor">
+        <div class="hoja">
+          <pre id="pintado" aria-hidden="true"></pre>
+          <textarea id="fuente" spellcheck="false" autocomplete="off" autocapitalize="off" autocorrect="off" wrap="off" aria-label="Duna"></textarea>
+        </div>
+      </div>
+    </div>
+    <div class="salida">
+      <div class="pantalla" id="pantalla" hidden>
+        <canvas id="lienzo" tabindex="0"></canvas>
+      </div>
+      <pre id="consola" tabindex="0" aria-live="off"></pre>
+      <form id="entrada" hidden>
+        <input id="linea" autocomplete="off" autocapitalize="off" spellcheck="false">
+        <button type="submit"><span lang="en">Send</span><span lang="es">Enviar</span></button>
+      </form>
+      <div class="pieza">
+        <p class="estado" id="estado" role="status"></p>
+        <button id="ampliar" type="button"><span lang="en">Full screen</span><span lang="es">Pantalla completa</span></button>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="banda arena">
+  <div class="dos">
+    <div>
+      <h2><span lang="en">Processes react to data</span><span lang="es">Los procesos reaccionan a los datos</span></h2>
+      <p><span lang="en">Each process states what wakes it, what it reads and what it writes. From that, the compiler puts processes in order and runs the ones that do not touch each other at the same time. You write no locks, and there are no data races to look for.</span><span lang="es">Cada proceso dice qué lo despierta, qué lee y qué escribe. Con eso el compilador los ordena y corre a la vez los que no se tocan. No escribes candados, ni tienes carreras de datos que buscar.</span></p>
+      <p><span lang="en">A process publishes everything it wrote at once, or nothing if it failed.</span><span lang="es">Un proceso publica de una vez todo lo que escribió, o nada si falló.</span></p>
+    </div>
+    <pre class="muestra" data-duna>process physics
+    on     tick(16ms)
+    update Ball
+
+process score
+    on     changed(Ball)
+    read   Ball
+    update Points
+
+process draw
+    on     changed(Ball), changed(Points)
+    read   Ball, Points
+    write  Screen</pre>
+  </div>
+</section>
+
+<section class="banda noche">
+  <div class="dos invertida">
+    <pre class="muestra" lang="en">error: process 'report' does not declare that it reads 'Stock'
+  --&gt; shop.duna:22:35
+   |
+22 | = print("order", Orders, "left:", Stock)
+   |                                   ^
+   = help: add 'read Stock' to the process header
+
+error: there is no 'Order'
+  --&gt; shop.duna:27:34
+   |
+27 | = if Orders &gt; 5 { print("total", Order) }
+   |                                  ^
+   = help: did you mean 'Orders'?</pre>
+    <pre class="muestra" lang="es">error: el proceso 'report' no declara que lee 'Stock'
+  --&gt; shop.duna:22:35
+   |
+22 | = print("order", Orders, "left:", Stock)
+   |                                   ^
+   = ayuda: agrega 'read Stock' en la cabecera del proceso
+
+error: no existe 'Order'
+  --&gt; shop.duna:27:34
+   |
+27 | = if Orders &gt; 5 { print("total", Order) }
+   |                                  ^
+   = ayuda: ¿quisiste decir 'Orders'?</pre>
+    <div>
+      <h2><span lang="en">Mistakes come with the fix</span><span lang="es">Los errores vienen con el arreglo</span></h2>
+      <p><span lang="en">An error nobody handles, a missing case or a circular dependency stops the build, and the message tells you what to write. In English or Spanish.</span><span lang="es">Un error que nadie maneja, un caso que falta o una dependencia circular detienen la compilación, y el mensaje te dice qué escribir. En español o en inglés.</span></p>
+      <button type="button" data-abrir="broken"><span lang="en">Fix this program</span><span lang="es">Arregla este programa</span></button>
+    </div>
+  </div>
+</section>
+
+<section class="banda clara">
+  <h2><span lang="en">On one thread it keeps up with C on computation. Then it uses the rest.</span><span lang="es">Con un hilo va a la par de C en cálculo. Después usa los demás.</span></h2>
+  <p class="ancho"><span lang="en">Seconds for the whole process, native build, best of 3 on an i7-1165G7 (4 cores, 8 threads). Shorter is better.</span><span lang="es">Segundos del proceso completo, compilado a nativo, el mejor de 3 en un i7-1165G7 (4 núcleos, 8 hilos). Más corto es mejor.</span></p>
+  <div class="barras" id="barras"></div>
+  <p class="ancho"><span lang="en">The Duna program is the same in both rows. It falls behind with structs of floats and with dictionaries: <a href="https://github.com/xace-subnormal/duna-lang/tree/main/bench/lenguajes">all nine benchmarks and how to repeat them</a>. On this page programs run on a single thread, as WebAssembly.</span><span lang="es">El programa de Duna es el mismo en las dos filas. Queda atrás con structs de float y con diccionarios: <a href="https://github.com/xace-subnormal/duna-lang/tree/main/bench/lenguajes">las nueve pruebas y cómo repetirlas</a>. En esta página los programas corren en un solo hilo, como WebAssembly.</span></p>
+</section>
+
+<section class="banda noche" id="install">
+  <h2><span lang="en">Install it</span><span lang="es">Instálalo</span></h2>
+  <div class="dos">
+    <div>
+      <h3>Linux (x86_64)</h3>
+      <div class="orden"><pre>curl -fsSL https://raw.githubusercontent.com/xace-subnormal/duna-lang/main/install.sh | sh</pre><button type="button" data-copiar><span lang="en">Copy</span><span lang="es">Copiar</span></button></div>
+    </div>
+    <div>
+      <h3>Windows (PowerShell)</h3>
+      <div class="orden"><pre>irm https://raw.githubusercontent.com/xace-subnormal/duna-lang/main/install.ps1 | iex</pre><button type="button" data-copiar><span lang="en">Copy</span><span lang="es">Copiar</span></button></div>
+    </div>
+  </div>
+  <p class="ancho"><span lang="en">No administrator rights. Then <code>dunac jit program.duna</code> runs a program. There are Android apps too, in the <a href="https://github.com/xace-subnormal/duna-lang/releases/latest">latest release</a>.</span><span lang="es">Sin permisos de administrador. Después, <code>dunac jit programa.duna</code> ejecuta un programa. También hay apps para Android en la <a href="https://github.com/xace-subnormal/duna-lang/releases/latest">última versión</a>.</span></p>
+</section>
+
+<section class="banda arena">
+  <h2><span lang="en">Keep going</span><span lang="es">Sigue por aquí</span></h2>
+  <ul class="enlaces">
+    <li><a lang="en" href="https://github.com/xace-subnormal/duna-lang/blob/main/tutorial/en/README.md">The tutorial</a><a lang="es" href="https://github.com/xace-subnormal/duna-lang/blob/main/tutorial/README.md">El tutorial</a>
+      <span lang="en">16 chapters with exercises, from the first print to a 3D game.</span><span lang="es">16 capítulos con ejercicios, desde el primer print hasta un juego 3D.</span></li>
+    <li><a href="https://github.com/xace-subnormal/duna-lang/blob/main/BIBLIA.md"><span lang="en">The reference</span><span lang="es">La biblia</span></a>
+      <span lang="en">The language, library, graphics and tools in full (in Spanish).</span><span lang="es">El lenguaje, la biblioteca, los gráficos y las herramientas, completos.</span></li>
+    <li><a href="https://github.com/xace-subnormal/duna-lang/tree/main/examples"><span lang="en">The examples</span><span lang="es">Los ejemplos</span></a>
+      <span lang="en">Everything you can run here, and more.</span><span lang="es">Todo lo que puedes ejecutar aquí, y más.</span></li>
+    <li><a href="https://github.com/xace-subnormal/duna-lang/issues"><span lang="en">Report a problem</span><span lang="es">Cuenta qué falló</span></a>
+      <span lang="en">Duna is young, and what broke for you is useful.</span><span lang="es">Duna es joven, y lo que se te rompió sirve.</span></li>
+  </ul>
+</section>
+</main>
+<footer class="banda noche pie"><span lang="en">Free software: MPL 2.0 for the compiler, Apache 2.0 for the runtime and library.</span><span lang="es">Software libre: MPL 2.0 el compilador, Apache 2.0 el runtime y la biblioteca.</span></footer>
+<script type="module" src="pagina.js"></script>
+</body>
+</html>

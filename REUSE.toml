@@ -9,7 +9,7 @@ SPDX-FileCopyrightText = "2026 xace-subnormal y los colaboradores de Duna"
 SPDX-License-Identifier = "Apache-2.0"
 
 [[annotations]]
-path = ["src/**", "mlir/**", "android/ide/**"]
+path = ["src/**", "mlir/**", "android/ide/**", "web/wasm/dunac_web.cpp"]
 precedence = "aggregate"
 SPDX-FileCopyrightText = "2026 xace-subnormal y los colaboradores de Duna"
 SPDX-License-Identifier = "MPL-2.0"

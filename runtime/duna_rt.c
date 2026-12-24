@@ -281,7 +281,7 @@ const char *duna_M(const char *es) {
 
 // La pila alterna para el desbordamiento de pila (ver on_segv), en cada hilo.
 #if (defined(_WIN32) && !defined(__SANITIZE_ADDRESS__)) || \
-    (!defined(_WIN32) && !defined(__ANDROID__) && !defined(__SANITIZE_ADDRESS__) && !defined(__SANITIZE_THREAD__))
+    (!defined(_WIN32) && !defined(__ANDROID__) && !defined(__wasm__) && !defined(__SANITIZE_ADDRESS__) && !defined(__SANITIZE_THREAD__))
 static void pila_alterna(void);
 #define PILA_ALTERNA_HILO() pila_alterna()
 #else
@@ -1966,7 +1966,19 @@ static bool bg_commit(void) {
     return true;
 }
 
+#ifdef __wasm__
+// En una página no se puede esperar: en vez de poll(), event_loop vuelve y deja en
+// web_espera los milisegundos que faltan (-1: hasta que llegue entrada). El navegador
+// llama a duna_web_paso (al final de este archivo) cuando pasan, y sigue donde quedó.
+static bool web_pausa;
+static int web_espera;
+__attribute__((import_module("web"), import_name("hay_entrada"))) int web_hay_entrada(void);
+#endif
+
 static void event_loop(void) {
+#ifdef __wasm__
+    if (!web_pausa)
+#endif
     start_input();
     for (;;) {
         // Un trabajo de fondo terminado empieza su propia oleada, antes que lo demás.
@@ -2026,6 +2038,15 @@ static void event_loop(void) {
         int r = 0;
         if (nfds == 0) Sleep((DWORD)timeout);  // WSAPoll no acepta una lista vacía
         else if ((r = WSAPoll(fds, (ULONG)nfds, timeout)) < 0) fatal(M("WSAPoll falló"));
+#elif defined(__wasm__)
+        if (!web_pausa) {
+            web_pausa = true;
+            web_espera = timeout;
+            return;
+        }
+        web_pausa = false;
+        int r = 0;
+        if (in_ix >= 0 && web_hay_entrada()) fds[in_ix].revents = POLLIN, r = 1;
 #else
         int r = poll(fds, (nfds_t)nfds, timeout);
         if (r < 0 && errno != EINTR) fatal(M("poll falló"));
@@ -2213,10 +2234,26 @@ int main(int argc, char **argv) {
     run_waves();
 
     event_loop();
+#ifdef __wasm__
+    if (web_pausa) return -1;  // sigue en duna_web_paso
+#endif
     fflush(stdout);
     memory_report();
     return any_failed ? 101 : 0;
 }
+
+#ifdef __wasm__
+// Corre lo que toque y devuelve cuántos milisegundos esperar hasta la próxima llamada,
+// o -1 si solo falta que llegue entrada. Cuando el programa termina, sale con exit.
+__attribute__((export_name("duna_web_paso"))) int duna_web_paso(void) {
+    event_loop();
+    if (web_pausa) return web_espera;
+    fflush(stdout);
+    memory_report();
+    exit(any_failed ? 101 : 0);
+}
+__attribute__((export_name("duna_web_espera"))) int duna_web_espera(void) { return web_espera; }
+#endif
 
 // ---------------------------------------------------------------- impresión
 

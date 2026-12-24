@@ -2646,6 +2646,7 @@ src/sema*.cpp     nombres, tipos, structs, errores (!T), permisos read/write, ar
 src/codegen*.cpp  AST → LLVM IR (texto): codegen.cpp (datos, instrucciones, declaraciones),
                   codegen_expr.cpp, codegen_tuberias.cpp (fusión de tuberías y paralelismo)
                   y codegen_builtin.cpp, con la clase en codegen_interno.h
+src/frontend.cpp  de un archivo a un programa revisado: módulos, paquetes y biblioteca
 src/main.cpp      LLVM como biblioteca: verifica, optimiza (-O2), emite .o y enlaza
 src/mlir.cpp      dunac mlir: fn numéricas → dialecto duna (mlir/: ODS, pases, duna-opt)
 src/fmt.cpp       dunac fmt: sangría y espacios
@@ -2664,7 +2665,25 @@ runtime/duna_rt.c arenas, planificador por niveles con pool de hilos, ticks, col
                   textos.inc y colecciones.inc (diccionarios y ordenar)
 runtime/ventana.c la ventana: carga SDL3 al abrirla y publica Frame, Keys y Mouse
 runtime/sandstorm.c la GPU con OpenGL 3.3: sube Gpu y dibuja Passes, Drawing (y Screen encima)
+web/              la página de Duna, con el playground
 ```
+
+**La página.** <https://xace-subnormal.github.io/duna-lang/> corre Duna en el navegador,
+sin servidor: `web/compilar.sh` compila a WebAssembly el frontend (`dunac.wasm`, sin
+LLVM) y el runtime de siempre (`duna_rt.wasm`), y `web/sitio/ir2wasm.js` traduce el LLVM
+IR que da el frontend a un módulo de WebAssembly. `web/wasm/sdl_web.c` hace de SDL3, y
+`web/sitio/gl.js` lleva OpenGL a WebGL 2, así que `ventana.c` y `sandstorm.c` son los
+mismos. El programa corre en un solo hilo y en vez de dormir en `poll` le devuelve el
+control a la página. No andan `extern fn`, `exec`, `--` con argumentos ni la red. Si el
+codegen empieza a usar una instrucción nueva de LLVM, hay que enseñársela a `ir2wasm.js`.
+
+```sh
+WASI_SDK=~/wasi-sdk web/compilar.sh            # arma build/web/sitio (con el wasi-sdk 34)
+node web/probar.mjs                            # programas de la suite, sin navegador
+CHROMIUM=chromium node web/navegador.mjs       # la página, en un Chromium sin ventana
+```
+
+`.github/workflows/pagina.yml` hace lo mismo en cada cambio y publica la de `main`.
 
 **`dunac jit`.** `dunac run` escribe un ejecutable y lo lanza; `dunac jit` compila
 el programa en memoria y lo corre dentro del mismo `dunac`, que lleva el runtime

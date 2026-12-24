@@ -34,6 +34,9 @@ init {
 }
 ```
 
+**[Pruébalo en tu navegador](https://xace-subnormal.github.io/duna-lang/)**: el compilador de verdad, con
+errores en vivo, un juego de disparos en 3D y un bosque que puedes cambiar mientras juegas.
+
 ## Instalar
 
 Linux (x86_64):

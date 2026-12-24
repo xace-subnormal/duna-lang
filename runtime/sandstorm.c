@@ -208,9 +208,9 @@ static void *buffer_temporal(size_t n) {
 
 // Los colores de Duna son 0xTTRRGGBB con TT = transparencia; OpenGL quiere
 // opacidad. Se invierte el byte alto en una copia.
-// En OpenGL ES (Android) no hay GL_BGRA: los píxeles se suben como RGBA, con el
+// En OpenGL ES (Android y WebGL 2) no hay GL_BGRA: los píxeles se suben como RGBA, con el
 // rojo y el azul intercambiados en la misma pasada que invierte la opacidad.
-#ifdef __ANDROID__
+#if defined(__ANDROID__) || defined(__wasm__)
 #define SS_GLES 1
 #define FORMATO_PX GL_RGBA
 #define TIPO_PX GL_UNSIGNED_BYTE

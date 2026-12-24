@@ -151,7 +151,7 @@ static void on_signal(int sig) {
 // 101) y dice qué pasó. El manejador corre en una pila aparte de cada hilo (la del
 // hilo ya no tiene lugar). No en Android (ART usa SIGSEGV para sus propias
 // comprobaciones) ni con los sanitizadores, que también la usan.
-#if !defined(__ANDROID__) && !defined(__SANITIZE_ADDRESS__) && !defined(__SANITIZE_THREAD__)
+#if !defined(__ANDROID__) && !defined(__wasm__) && !defined(__SANITIZE_ADDRESS__) && !defined(__SANITIZE_THREAD__)
 #define PILA_ALTERNA 1
 static _Thread_local char pila_alterna_mem[32768];
 static _Thread_local uintptr_t pila_baja;  // el comienzo de la pila del hilo (o 0)

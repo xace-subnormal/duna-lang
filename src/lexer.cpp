@@ -1,4 +1,5 @@
 #include <cstdint>
+#include <cstdlib>
 #include "lexer.h"
 
 #include <cerrno>

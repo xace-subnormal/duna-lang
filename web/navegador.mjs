@@ -1,0 +1,135 @@
+// Prueba la página en un Chromium sin ventana: abre cada programa, revisa que dibuje o
+// escriba, usa el teclado, el ratón y el editor, y no admite errores en la consola.
+//   CHROMIUM=/ruta/a/chromium node web/navegador.mjs [carpeta para las capturas] [casos]
+// casos: una expresión regular con los nombres (así se corren partes a la vez).
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
+
+const sitio = path.resolve(import.meta.dirname, '../build/web/sitio'), fotos = process.argv[2];
+const cuales = new RegExp(process.argv[3] || '.');
+const TIPO = { html: 'text/html', js: 'text/javascript', css: 'text/css', wasm: 'application/wasm', json: 'application/json', svg: 'image/svg+xml' };
+const srv = http.createServer((q, r) => {
+  // En una subcarpeta, como en GitHub Pages.
+  const f = path.join(sitio, new URL(q.url, 'http://x').pathname.replace(/^\/duna-lang/, '').replace(/\/$/, '/index.html'));
+  if (!f.startsWith(sitio) || !fs.existsSync(f)) { r.writeHead(404); return r.end(); }
+  r.writeHead(200, { 'content-type': TIPO[f.split('.').pop()] || 'application/octet-stream' });
+  fs.createReadStream(f).pipe(r);
+}).listen(0, '127.0.0.1');
+await new Promise((f) => srv.once('listening', f));
+const base = `http://127.0.0.1:${srv.address().port}/duna-lang/`;
+
+const perfil = fs.mkdtempSync(path.join(os.tmpdir(), 'duna-web-'));
+const nav = spawn(process.env.CHROMIUM || 'chromium', ['--headless=new', '--no-sandbox', '--remote-debugging-port=0', '--use-gl=angle',
+  `--use-angle=${process.env.ANGLE || 'swiftshader'}`, '--enable-unsafe-swiftshader', '--autoplay-policy=no-user-gesture-required', '--mute-audio', '--lang=en-US', '--accept-lang=en-US', '--user-data-dir=' + perfil, 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
+const url = await new Promise((ok, no) => { let s = ''; nav.stderr.on('data', (d) => { const m = (s += d).match(/ws:\/\/\S+/); if (m) ok(m[0]); }); nav.on('exit', () => no(new Error(s))); });
+const ws = new WebSocket(url), pend = new Map(), quejas = [];
+await new Promise((f) => { ws.onopen = f; });
+let n = 0;
+const cmd = (method, params = {}, sessionId) => new Promise((ok, no) => { pend.set(++n, [ok, no]); ws.send(JSON.stringify({ id: n, method, params, sessionId })); });
+ws.onmessage = ({ data }) => {
+  const m = JSON.parse(data);
+  if (m.id) { const [ok, no] = pend.get(m.id); pend.delete(m.id); if (m.error) no(new Error(m.error.message)); else ok(m.result); }
+  if (m.method === 'Runtime.exceptionThrown') quejas.push(m.params.exceptionDetails.exception?.description || m.params.exceptionDetails.text);
+  if (m.method === 'Runtime.consoleAPICalled' && m.params.type === 'error') quejas.push(m.params.args.map((a) => a.description || a.value).join(' '));
+  if (m.method === 'Log.entryAdded' && m.params.entry.level === 'error') quejas.push(m.params.entry.text + ' ' + (m.params.entry.url || ''));
+};
+const { targetId } = await cmd('Target.createTarget', { url: 'about:blank' });
+const { sessionId } = await cmd('Target.attachToTarget', { targetId, flatten: true });
+const c = (m, p) => cmd(m, p, sessionId);
+for (const d of ['Page', 'Runtime', 'Log']) await c(d + '.enable');
+const js = async (e) => { const r = await c('Runtime.evaluate', { expression: e, awaitPromise: true, returnByValue: true }); if (r.exceptionDetails) throw new Error(e + ': ' + r.exceptionDetails.exception.description); return r.result.value; };
+const dormir = (ms) => new Promise((f) => setTimeout(f, ms));
+const hasta = async (e, que, ms = 10000) => { for (const t = Date.now(); Date.now() - t < ms; await dormir(100)) if (await js(e)) return; throw new Error(`no pasó: ${que}; estado: ${await js("$('estado').textContent + ' | ' + $('consola').textContent.slice(0, 500)".replaceAll('$(', 'document.getElementById('))}`); };
+const foto = async (f, toda) => { if (fotos) fs.writeFileSync(path.join(fotos, f + '.png'), Buffer.from((await c('Page.captureScreenshot', { captureBeyondViewport: !!toda })).data, 'base64')); };
+const tam = (w, h, movil = false) => c('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: 1, mobile: movil });
+const abrir = async (h) => { await c('Page.navigate', { url: 'about:blank' }); await c('Page.navigate', { url: base + h }); await dormir(200); };
+const con = "document.getElementById('consola').textContent", est = "document.getElementById('estado').textContent";
+// Los colores distintos del cuadro que se ve: un cuadro vacío tiene uno.
+const colores = "(async()=>{const l=document.getElementById('lienzo');if(document.getElementById('pantalla').hidden)return 0;const b=await createImageBitmap(l),o=new OffscreenCanvas(64,36),x=o.getContext('2d');x.drawImage(b,0,0,64,36);return new Set(new Uint32Array(x.getImageData(0,0,64,36).data.buffer)).size})()";
+const huella = "(async()=>{const b=await createImageBitmap(document.getElementById('lienzo')),o=new OffscreenCanvas(64,36),x=o.getContext('2d');x.drawImage(b,0,0,64,36);return String(new Uint32Array(x.getImageData(0,0,64,36).data.buffer).reduce((a,v)=>(a*31+v)>>>0,7))})()";
+const cuadros = async (s) => { await js("{const l=document.getElementById('lienzo'),x=l.getContext('bitmaprenderer');window.nc=0;if(!x.viejo){x.viejo=x.transferFromImageBitmap;x.transferFromImageBitmap=function(b){window.nc++;this.viejo(b)}}}"); await dormir(s * 1000); return Math.round((await js('window.nc')) / s); };
+const tecla = (code, key, soltar) => c('Input.dispatchKeyEvent', { type: soltar ? 'keyUp' : 'keyDown', code, key });
+
+let mal = 0;
+async function terminar() {
+  ws.close(); nav.kill(); srv.close(); srv.closeAllConnections();
+  await new Promise((f) => (nav.exitCode === null && nav.signalCode === null ? nav.once('exit', f) : f()));
+  await dormir(200);
+  fs.rmSync(perfil, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  console.log(mal ? `${mal} mal` : 'todo bien');
+  process.exit(mal ? 1 : 0);
+}
+setTimeout(() => { mal++; console.log('FALLA: pasaron 90 segundos'); terminar(); }, 90000);
+const caso = async (nombre, f) => {
+  if (!cuales.test(nombre)) return;
+  quejas.length = 0;
+  try { const r = await f(); if (quejas.length) throw new Error(quejas.join('\n')); console.log('ok   ', nombre, r ?? ''); } catch (e) { mal++; console.log('FALLA', nombre, [e.message, ...quejas].join('\n').slice(0, 1200)); await foto('falla-' + nombre).catch(() => {}); if (/descargar|downloaded/.test(e.message)) terminar(); }
+};
+
+await c('Emulation.setLocaleOverride', { locale: 'en-US' });
+await c('Emulation.setUserAgentOverride', { userAgent: await js('navigator.userAgent'), acceptLanguage: 'en-US' });
+await tam(1280, 800);
+await caso('portada', async () => {
+  const t = Date.now();
+  await abrir('#p=dunes');
+  await hasta(`${colores}.then(n=>n>50)`, 'dibujar las dunas');
+  const ms = Date.now() - t, f = await cuadros(2);
+  await foto('portada');
+  return `${ms} ms hasta dibujar, ${f} cuadros/s`;
+});
+await caso('ratón', async () => {
+  const p = await js("(()=>{const r=document.getElementById('lienzo').getBoundingClientRect();return [r.left+r.width*.2,r.top+r.height*.4]})()");
+  await c('Input.dispatchMouseEvent', { type: 'mouseMoved', x: p[0], y: p[1] });
+  await dormir(1500);
+  await foto('raton');
+});
+await caso('editor', async () => {
+  await js("{const f=document.getElementById('fuente');f.focus();f.setSelectionRange(0,0)}");
+  await c('Input.insertText', { text: 'fn roto( = 3\n' });
+  await hasta(`/error/.test(${est}) || /line|línea/.test(${con})`, 'marcar el error');
+  if (!(await js("document.querySelectorAll('.mal').length"))) throw new Error('el error no se subraya');
+});
+await caso('hola', async () => { await abrir('#p=hello'); await hasta(`/counter: 10/.test(${con})`, 'contar hasta 10'); await foto('hola'); return js(est); });
+await caso('errores', async () => { await abrir('#p=broken'); await hasta("document.querySelectorAll('#consola button').length === 3", 'mostrar los 3 errores'); await foto('errores'); });
+await caso('idioma', async () => { await js("document.getElementById('idioma').click()"); await hasta(`/línea/.test(${con})`, 'pasar a español'); await foto('es'); await js("document.getElementById('idioma').click()"); });
+await caso('fallos', async () => { await abrir('#p=errors'); await hasta(`/in stock: 1/.test(${con}) && /keeps running/.test(${con})`, 'terminar'); });
+await caso('vida', async () => { await abrir('#p=life'); await hasta(`${colores}.then(n=>n>5)`, 'dibujar'); return `${await cuadros(2)} cuadros/s`; });
+await caso('enlace', async () => {
+  await js(`{const f=document.getElementById('fuente');f.focus();f.select();document.execCommand('insertText',false,'init {\\n    print("ñandú", 6 * 7)\\n}\\n')}`);
+  await js("document.getElementById('compartir').click()"); await dormir(400);
+  const h = await js('location.hash');
+  await abrir(h);
+  await hasta(`/No errors/.test(${est})`, 'abrir el enlace sin ejecutarlo');
+  await js("document.getElementById('correr').click()");
+  await hasta(`/ñandú 42/.test(${con})`, 'correr lo compartido');
+  await js(`{const f=document.getElementById('fuente');f.focus();f.select();document.execCommand('insertText',false,'process eco\\n    on each(Line)\\n    read Line\\n= print("eco", Line)\\n\\ninit { start eco }\\n');document.getElementById('correr').click()}`);
+  await hasta("!document.getElementById('entrada').hidden", 'mostrar la entrada'); await dormir(300);
+  await js("{const l=document.getElementById('linea');l.value='hola';document.getElementById('entrada').requestSubmit()}");
+  await hasta(`/eco hola/.test(${con})`, 'leer una línea');
+  await js(`{const f=document.getElementById('fuente');f.focus();f.select();document.execCommand('insertText',false,'process p\\n    on start\\n= {}\\ninit { }\\n')}`);
+});
+for (const [id, k, seg] of [['bastion', 'KeyW', 2], ['forest', 'KeyW', 2]]) await caso(id, async () => {
+  const t = Date.now();
+  await abrir('#p=' + id);
+  await hasta(`${colores}.then(n=>n>50)`, 'dibujar', 20000);
+  const ms = Date.now() - t;
+  await js("document.getElementById('lienzo').focus()");
+  await dormir(800);
+  const a = await js(huella);
+  await tecla(k, 'w'); const f = await cuadros(seg); await tecla(k, 'w', true);
+  await foto(id);
+  if (a === (await js(huella))) throw new Error('la tecla no movió nada');
+  return `${ms} ms hasta dibujar, ${f} cuadros/s`;
+});
+await caso('teléfono', async () => {
+  await tam(390, 844, true); await abrir('#p=dunes'); await hasta(`${colores}.then(n=>n>50)`, 'dibujar');
+  await foto('telefono');
+  const w = await js('document.documentElement.scrollWidth'); if (w > 390) throw new Error('se desborda: ' + w);
+  await tam(390, 5200, true); await dormir(300); await foto('telefono-toda');
+});
+await caso('toda', async () => { await tam(1280, 3600); await abrir('#p=dunes'); await hasta(`${colores}.then(n=>n>50)`, 'dibujar'); await foto('toda'); });
+
+await terminar();

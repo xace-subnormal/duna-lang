@@ -270,8 +270,8 @@ void *duna_exec(const char *pp, int64_t pn, const DunaStr *args, int64_t na, int
     return e;
 }
 #else
-#if defined(__ANDROID__) && __ANDROID_API__ < 28
-#define DUNA_SIN_SPAWN  // posix_spawn llega con Android 9: antes, fork y exec
+#if (defined(__ANDROID__) && __ANDROID_API__ < 28) || defined(__wasm__)
+#define DUNA_SIN_SPAWN  // posix_spawn llega con Android 9: antes, fork y exec (en WebAssembly, fallan)
 #else
 #include <spawn.h>
 #endif

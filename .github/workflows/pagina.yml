@@ -1,0 +1,50 @@
+# La página de Duna (web/): se arma y se prueba en cada cambio que la toca, y desde main
+# se publica en https://xace-subnormal.github.io/duna-lang/
+name: pagina
+
+on:
+  push:
+    paths: [web/**, src/**, runtime/**, lib/**, packages/**, examples/**, tests/**, tutorial/**, .github/workflows/pagina.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  armar:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: wasi-sdk
+        run: |
+          mkdir "$RUNNER_TEMP/wasi-sdk"
+          curl -fsSL "https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-$V/wasi-sdk-$V.0-x86_64-linux.tar.gz" | tar xz --strip-components=1 -C "$RUNNER_TEMP/wasi-sdk"
+        env:
+          V: 34
+      - run: WASI_SDK="$RUNNER_TEMP/wasi-sdk" web/compilar.sh
+      - name: los programas de la suite, en WebAssembly
+        run: node web/probar.mjs
+      - name: la página, en Chrome
+        run: CHROMIUM=google-chrome node web/navegador.mjs
+      - uses: actions/upload-pages-artifact@v5
+        if: github.ref == 'refs/heads/main'
+        with:
+          path: build/web/sitio
+
+  publicar:
+    if: github.ref == 'refs/heads/main'
+    needs: armar
+    runs-on: ubuntu-24.04
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.p.outputs.page_url }}
+    concurrency: pagina
+    steps:
+      - id: p
+        uses: actions/deploy-pages@v5

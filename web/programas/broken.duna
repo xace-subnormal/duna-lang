@@ -1,0 +1,34 @@
+// This program does not compile, on purpose: fix it with the messages below.
+// Each mistake here would be a bug at run time in many other languages.
+
+arena Shop {
+    data Stock:  int = 10
+    data Orders: int = 0
+}
+
+fn withdraw(stock: int, n: int) !int =
+    if n > stock { error("not enough stock") } else { stock - n }
+
+process sell
+    on     tick(200ms)
+    update Stock, Orders
+= {
+    Stock = withdraw(Stock, 3)       // it can fail, and nobody handles it
+    Orders = Orders + 1
+}
+
+process report
+    on changed(Orders)
+= print("order", Orders, "left:", Stock)   // reads Stock without declaring it
+
+process audit
+    on   changed(Orders)
+    read Orders
+= if Orders > 5 { print("total", Order) }  // a typo
+
+init {
+    load Shop
+    start sell
+    start report
+    start audit
+}

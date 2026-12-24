@@ -1,0 +1,26 @@
+// There is no main. There is data, and processes that run when
+// the data they read changes.
+
+arena State {
+    data Counter: int = 0
+}
+
+process count
+    on     tick(300ms)
+    update Counter
+= Counter + 1
+
+process show
+    on   changed(Counter)
+    read Counter
+= {
+    let bar = range(Counter) |> map(n => "▲") |> join("")
+    print("counter: {Counter} {bar}")
+    if Counter >= 10 { exit() }
+}
+
+init {
+    load State
+    start count
+    start show
+}

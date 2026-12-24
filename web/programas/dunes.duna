@@ -1,0 +1,102 @@
+// The sun follows your mouse. Change something and press Run!
+//
+// There is no drawing loop: a frame is a function from (x, y) to a color,
+// and Screen is that function mapped over every pixel.
+use graphics
+
+const width: int = 320
+const height: int = 180
+const layers: int = 5
+
+type Sun { x: float, y: float }
+
+arena Desert {
+    data Clock: float = 0.0
+    data Light: Sun = Sun(x: 230.0, y: 60.0)
+}
+
+process clock
+    on     changed(Frame)
+    read   Frame
+    update Clock
+= Clock + Frame.dt
+
+// The sun chases the mouse; until you move it, it wanders by itself.
+process follow
+    on     changed(Clock)
+    read   Clock, Mouse
+    update Light
+= {
+    let free = Mouse.x == 0.0 and Mouse.y == 0.0
+    let x = if free { 160.0 + 110.0 * cos(Clock * 0.25) } else { Mouse.x }
+    let y = if free { 62.0 + 34.0 * sin(Clock * 0.4) } else { Mouse.y }
+    Sun(x: Light.x + (x - Light.x) * 0.08, y: Light.y + (y - Light.y) * 0.08)
+}
+
+// The height of a dune's crest. Near dunes move faster than far ones.
+fn crest(layer: int, x: float, t: float) float = {
+    let l = float(layer)
+    let u = (x + t * (2.0 + l * l * 1.5)) * (0.035 - l * 0.0045) + l * 17.3
+    let sharp = 1.0 - abs(sin(u))          // pointed tops, like real dunes
+    78.0 + l * 19.0 - sharp * sharp * (13.0 + l * 4.0) - 5.0 * sin(u * 0.43 + l)
+}
+
+fn noise(a: int, b: int) float = {
+    let v = sin(float(a) * 12.9898 + float(b) * 78.233) * 43758.5453
+    v - floor(v)
+}
+
+fn mix(a: float, b: float, k: float) float = a + (b - a) * min(max(k, 0.0), 1.0)
+
+fn sky(x: int, y: int, sun: Sun) i32 = {
+    let day = 1.0 - sun.y / 125.0                      // 1: noon, 0: night
+    let h = float(y) / 125.0
+    let dx = float(x) - sun.x
+    let dy = float(y) - sun.y
+    let d = sqrt(dx * dx + dy * dy)
+    let glow = if d < 11.0 { 1.0 } else { 0.55 * exp((11.0 - d) / 34.0) }
+    let star = if noise(x, y) > 0.997 { max(0.45 - day, 0.0) } else { 0.0 }
+    graphics.rgbf(
+        mix(0.07, 0.36, day) + h * mix(0.55, 0.45, day) + glow + star,
+        mix(0.06, 0.55, day) + h * mix(0.18, 0.25, day) + glow * 0.8 + star,
+        mix(0.18, 0.85, day) + h * mix(0.10, -0.1, day) + glow * 0.45 + star,
+    )
+}
+
+fn sand(layer: int, x: int, y: int, top: float, slope: float, sun: Sun, t: float) i32 = {
+    let near = float(layer + 1) / float(layers)
+    let facing = min(max((sun.x - float(x)) / 50.0, -1.0), 1.0)   // the lit side faces the sun
+    let side = slope * facing
+    let day = 1.0 - sun.y / 150.0
+    let ripple = 0.03 * sin(float(y) * 1.9 + 3.0 * sin(float(x) * 0.05 + t * 0.6)) * near
+    let light = mix(0.25, 0.8, day) + side * 0.3 + ripple - (float(y) - top) * 0.0025
+    graphics.rgbf(light * mix(0.95, 1.1, near), light * mix(0.62, 0.74, near), light * mix(0.62, 0.32, near))
+}
+
+fn pixel(x: int, y: int, crests: []float, sun: Sun, t: float) i32 = {
+    let ground = range(layers) |> fold(sky(x, y, sun), (behind, l) => {
+        let top = crests[l * width + x]
+        if float(y) < top { behind }
+            else { sand(l, x, y, top, crests[l * width + min(x + 1, width - 1)] - top, sun, t) }
+    })
+    // Grains blown by the wind.
+    let grain = noise((x + int(t * 90.0)) / 5, y) > 0.996 and y > 70
+    if grain { graphics.mix_color(ground, graphics.rgb(255, 226, 170), 0.35) } else { ground }
+}
+
+process draw
+    on    changed(Clock)
+    read  Clock, Light
+    write Screen
+= {
+    let crests = range(layers * width) |> map(i => crest(i / width, float(i % width), Clock))
+    Screen = range(width * height) |> map(i => pixel(i % width, i / width, crests, Light, Clock))
+}
+
+init {
+    window("Dunes", width, height)
+    load Desert
+    start clock
+    start follow
+    start draw
+}

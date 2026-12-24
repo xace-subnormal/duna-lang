@@ -34,6 +34,9 @@ init {
 }
 ```
 
+**[Try it in your browser](https://xace-subnormal.github.io/duna-lang/)**: the real compiler, with live
+errors, a 3D shooter and a forest to edit while you play.
+
 ## Install
 
 Linux (x86_64):

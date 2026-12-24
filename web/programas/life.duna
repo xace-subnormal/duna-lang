@@ -1,0 +1,52 @@
+// Conway's Game of Life. Paint cells with the mouse; space clears the board.
+use graphics
+
+const width: int = 160
+const height: int = 96
+
+arena World {
+    data Cells: []bool = range(width * height) |> map(i => (i * i * 7 + i * 13) % 11 < 3)
+    data Age: []int = range(width * height) |> map(i => 0)
+}
+
+fn alive(cells: []bool, x: int, y: int) int =
+    if cells[(y + height) % height * width + (x + width) % width] { 1 } else { 0 }
+
+fn neighbors(cells: []bool, x: int, y: int) int =
+    alive(cells, x - 1, y - 1) + alive(cells, x, y - 1) + alive(cells, x + 1, y - 1)
+    + alive(cells, x - 1, y) + alive(cells, x + 1, y)
+    + alive(cells, x - 1, y + 1) + alive(cells, x, y + 1) + alive(cells, x + 1, y + 1)
+
+fn rule(lives: bool, n: int) bool = n == 3 or lives and n == 2
+
+fn under_brush(i: int, m: MouseState) bool =
+    m.left and abs(i % width - int(m.x)) <= 2 and abs(i / width - int(m.y)) <= 2
+
+process evolve
+    on     tick(50ms)
+    read   Mouse, Keys
+    update Cells, Age
+= {
+    let clear = len(Keys |> filter(k => k == "space")) > 0
+    let old = Cells
+    let cells = range(width * height) |> map(i =>
+        not clear and (under_brush(i, Mouse) or rule(old[i], neighbors(old, i % width, i / width))))
+    let ages = Age
+    Age = range(width * height) |> map(i => if cells[i] { min(ages[i] + 1, 40) } else { 0 })
+    Cells = cells
+}
+
+process draw
+    on    changed(Age)
+    read  Age
+    write Screen
+= Age |> map(a =>
+        if a == 0 { graphics.rgb(28, 27, 51) }
+        else { graphics.mix_color(graphics.rgb(255, 243, 214), graphics.rgb(185, 119, 47), float(a) / 40.0) })
+
+init {
+    window("Life", width, height)
+    load World
+    start evolve
+    start draw
+}
