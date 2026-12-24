@@ -6,20 +6,24 @@ use graphics
 
 const width: int = 320
 const height: int = 180
-const layers: int = 5
+const steps: int = 90            // how many distances are measured in each column
+
+const zoom: float = 210.0
+const horizon: float = 74.0      // the row where the ground meets the sky
+const eye: float = 21.0          // how high the camera is
 
 type Sun { x: float, y: float }
 
 arena Desert {
     data Clock: float = 0.0
-    data Light: Sun = Sun(x: 230.0, y: 60.0)
+    data Light: Sun = Sun(x: 230.0, y: 40.0)
 }
 
 process clock
     on     changed(Frame)
     read   Frame
     update Clock
-= Clock + Frame.dt
+= Clock + min(Frame.dt, 0.1)
 
 // The sun chases the mouse; until you move it, it wanders by itself.
 process follow
@@ -28,60 +32,105 @@ process follow
     update Light
 = {
     let free = Mouse.x == 0.0 and Mouse.y == 0.0
-    let x = if free { 160.0 + 110.0 * cos(Clock * 0.25) } else { Mouse.x }
-    let y = if free { 62.0 + 34.0 * sin(Clock * 0.4) } else { Mouse.y }
+    let x = if free { 160.0 + 120.0 * cos(Clock * 0.25) } else { Mouse.x }
+    let y = if free { 40.0 + 22.0 * sin(Clock * 0.4) } else { Mouse.y }
     Sun(x: Light.x + (x - Light.x) * 0.08, y: Light.y + (y - Light.y) * 0.08)
 }
 
-// The height of a dune's crest. Near dunes move faster than far ones.
-fn crest(layer: int, x: float, t: float) float = {
-    let l = float(layer)
-    let u = (x + t * (2.0 + l * l * 1.5)) * (0.035 - l * 0.0045) + l * 17.3
-    let sharp = 1.0 - abs(sin(u))          // pointed tops, like real dunes
-    78.0 + l * 19.0 - sharp * sharp * (13.0 + l * 4.0) - 5.0 * sin(u * 0.43 + l)
-}
-
-fn noise(a: int, b: int) float = {
-    let v = sin(float(a) * 12.9898 + float(b) * 78.233) * 43758.5453
-    v - floor(v)
-}
-
 fn mix(a: float, b: float, k: float) float = a + (b - a) * min(max(k, 0.0), 1.0)
+fn smooth(k: float) float = k * k * (3.0 - 2.0 * k)
 
-fn sky(x: int, y: int, sun: Sun) i32 = {
-    let day = 1.0 - sun.y / 125.0                      // 1: noon, 0: night
-    let h = float(y) / 125.0
-    let dx = float(x) - sun.x
-    let dy = float(y) - sun.y
-    let d = sqrt(dx * dx + dy * dy)
-    let glow = if d < 11.0 { 1.0 } else { 0.55 * exp((11.0 - d) / 34.0) }
-    let star = if noise(x, y) > 0.997 { max(0.45 - day, 0.0) } else { 0.0 }
-    graphics.rgbf(
-        mix(0.07, 0.36, day) + h * mix(0.55, 0.45, day) + glow + star,
-        mix(0.06, 0.55, day) + h * mix(0.18, 0.25, day) + glow * 0.8 + star,
-        mix(0.18, 0.85, day) + h * mix(0.10, -0.1, day) + glow * 0.45 + star,
+// A row of dunes seen from the side: the wind builds a long, rounded back,
+// and the sand slides down the short side.
+fn profile(u: float) float = {
+    let p = u - floor(u)
+    if p < 0.7 { pow(sin(p / 0.7 * 1.5708), 1.6) } else { 1.0 - smooth((p - 0.7) / 0.3) }
+}
+
+// The height of the sand at any point. The crests wind because u bends with z.
+fn sand(x: float, z: float) float = {
+    let bend = 0.32 * sin(z * 0.021 + 1.0) + 0.17 * sin(z * 0.047 + x * 0.012)
+    let big = profile(x * 0.0078 + z * 0.0036 + bend)
+    let small = profile(x * 0.019 - z * 0.006 + bend * 1.4 + 0.3)
+    let size = 0.68 + 0.32 * sin(x * 0.011 - z * 0.017)
+    big * size * 21.0 + small * (1.0 - big * 0.6) * 5.0
+}
+
+// The distances grow, so the near sand is measured finely and the far sand coarsely.
+fn distance(step: float) float = 14.0 * exp(step * 0.041)
+
+// The far dunes are taller, and stand out against the sky.
+fn rise(z: float) float = mix(0.75, 1.75, z / 330.0)
+
+fn world_x(x: int, z: float, t: float) float = (float(x) - 160.0) / zoom * z + t * 3.0
+fn world_z(z: float, t: float) float = z + t * 5.0
+
+// For each column and step, the highest row covered by the sand up to there.
+fn cover(ground: []float) []float = {
+    let rows = range(width * steps) |> map(i => horizon + (eye - ground[i]) / distance(float(i / width)) * zoom)
+    range(width, width * steps) |> fold(rows, (r, i) => r with [i: min(r[i], r[i - width])])
+}
+
+// `disc` is how big the sun looks; the haze uses 0, just its glow.
+fn sky(x: float, y: float, sun: Sun, disc: float) (float, float, float) = {
+    let day = 1.0 - sun.y / horizon                 // 1: noon, 0: sunset
+    let h = y / horizon
+    let d = sqrt((x - sun.x) * (x - sun.x) + (y - sun.y) * (y - sun.y))
+    let glow = if d < disc { 1.0 } else { 0.5 * exp((disc - d) / 32.0) }
+    (
+        mix(0.13, 0.34, day) + h * mix(0.62, 0.42, day) + glow,
+        mix(0.12, 0.55, day) + h * mix(0.28, 0.27, day) + glow * 0.8,
+        mix(0.30, 0.85, day) + h * mix(0.10, -0.06, day) + glow * 0.5,
     )
 }
 
-fn sand(layer: int, x: int, y: int, top: float, slope: float, sun: Sun, t: float) i32 = {
-    let near = float(layer + 1) / float(layers)
-    let facing = min(max((sun.x - float(x)) / 50.0, -1.0), 1.0)   // the lit side faces the sun
-    let side = slope * facing
-    let day = 1.0 - sun.y / 150.0
-    let ripple = 0.03 * sin(float(y) * 1.9 + 3.0 * sin(float(x) * 0.05 + t * 0.6)) * near
-    let light = mix(0.25, 0.8, day) + side * 0.3 + ripple - (float(y) - top) * 0.0025
-    graphics.rgbf(light * mix(0.95, 1.1, near), light * mix(0.62, 0.74, near), light * mix(0.62, 0.32, near))
+// How steep the sand is at a step of a column: sideways and forward.
+fn slope(ground: []float, x: int, step: int) (float, float) = {
+    let k = min(max(step, 1), steps - 2)
+    let i = k * width + min(max(x, 1), width - 2)
+    let z = distance(float(k))
+    (
+        (ground[i + 1] - ground[i - 1]) * zoom / (2.0 * z),
+        (ground[i + width] - ground[i - width]) / (z * 0.082),
+    )
 }
 
-fn pixel(x: int, y: int, crests: []float, sun: Sun, t: float) i32 = {
-    let ground = range(layers) |> fold(sky(x, y, sun), (behind, l) => {
-        let top = crests[l * width + x]
-        if float(y) < top { behind }
-            else { sand(l, x, y, top, crests[l * width + min(x + 1, width - 1)] - top, sun, t) }
-    })
-    // Grains blown by the wind.
-    let grain = noise((x + int(t * 90.0)) / 5, y) > 0.996 and y > 70
-    if grain { graphics.mix_color(ground, graphics.rgb(255, 226, 170), 0.35) } else { ground }
+fn pixel(x: int, y: int, ground: []float, rows: []float, sun: Sun, t: float) i32 = {
+    let row = float(y)
+    if row < rows[(steps - 1) * width + x] {
+        let c = sky(float(x), row, sun, 9.0)
+        graphics.rgbf(c.0, c.1, c.2)
+    } else {
+        let back = sky(float(x), horizon, sun, 0.0)
+        // The first step whose sand covers this row, by halving.
+        let found = range(7) |> fold((0, steps - 1), (s, i) => {
+            let m = (s.0 + s.1) / 2
+            if rows[m * width + x] <= row { (s.0, m) } else { (min(m + 1, s.1), s.1) }
+        })
+        let k = found.1
+        // The row falls between two steps: measure in both and mix.
+        let a = rows[max(k - 1, 0) * width + x]
+        let b = rows[k * width + x]
+        let part = if a > b { min(max((a - row) / (a - b), 0.0), 1.0) } else { 1.0 }
+        let z = distance(float(k) - 1.0 + part)
+        let (ax, az) = slope(ground, x, k - 1)
+        let (bx, bz) = slope(ground, x, k)
+        let dx = mix(ax, bx, part)
+        let dz = mix(az, bz, part)
+        let day = 1.0 - sun.y / horizon
+        let lx = (sun.x - 160.0) / 160.0
+        let ly = 0.25 + 0.45 * max(day, -0.1)
+        let ripple = 0.05 * sin((world_x(x, z, t) + world_z(z, t) * 0.4) * 2.2) * max(1.0 - z / 90.0, 0.0)
+        let facing = (ly - dx * lx - dz * 0.55) / sqrt((1.0 + dx * dx + dz * dz) * (lx * lx + ly * ly + 0.3))
+        let light = 0.16 + 0.8 * smooth(min(max(facing * 1.05 + ripple, 0.0), 1.0))
+        // Far away, the air has more color than the sand.
+        let air = 1.0 - exp(-z / 330.0)
+        graphics.rgbf(
+            mix(light * mix(1.1, 1.08, day), back.0, air),
+            mix(light * mix(0.60, 0.74, day) + 0.02, back.1, air),
+            mix(light * mix(0.36, 0.42, day) + 0.07, back.2, air),
+        )
+    }
 }
 
 process draw
@@ -89,8 +138,12 @@ process draw
     read  Clock, Light
     write Screen
 = {
-    let crests = range(layers * width) |> map(i => crest(i / width, float(i % width), Clock))
-    Screen = range(width * height) |> map(i => pixel(i % width, i / width, crests, Light, Clock))
+    let ground = range(width * steps) |> map(i => {
+        let z = distance(float(i / width))
+        sand(world_x(i % width, z, Clock), world_z(z, Clock)) * rise(z)
+    })
+    let rows = cover(ground)
+    Screen = range(width * height) |> map(i => pixel(i % width, i / width, ground, rows, Light, Clock))
 }
 
 init {
