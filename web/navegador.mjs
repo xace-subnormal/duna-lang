@@ -113,7 +113,7 @@ await caso('enlace', async () => {
   await hasta(`/eco hola/.test(${con})`, 'leer una línea');
   await js(`{const f=document.getElementById('fuente');f.focus();f.select();document.execCommand('insertText',false,'process p\\n    on start\\n= {}\\ninit { }\\n')}`);
 });
-for (const [id, k, seg] of [['bastion', 'KeyW', 2], ['forest', 'KeyW', 2]]) await caso(id, async () => {
+for (const [id, k, seg] of [['bastion', 'KeyW', 2]]) await caso(id, async () => {
   const t = Date.now();
   await abrir('#p=' + id);
   await hasta(`${colores}.then(n=>n>50)`, 'dibujar', 20000);

@@ -5,7 +5,7 @@ import { Archivos } from './wasi.js';
 import { funcionesGL } from './gl.js';
 
 const HZ = 44100, dec = [null, new TextDecoder(), new TextDecoder()];
-let p, lienzo, ctx, gl, ventana = false, entrada = [], fin = false, pausa = false, debe = false, suena = false, pedido = false, salida = '', ultimo = 0;
+let p, lienzo, ctx, gl, ventana = false, entrada = [], fin = false, pausa = false, debe = false, suena = false, pedido = false, enVuelo = 0, salida = '', ultimo = 0;
 let sonidoDesde = 0, enviados = 0, reloj = null, seguir;
 const canal = new MessageChannel();
 canal.port1.onmessage = () => paso();
@@ -15,14 +15,18 @@ function vaciar() {
   salida = '';
   ultimo = performance.now();
 }
+// Con dos cuadros sin mostrar todavía, el programa espera: si no, en un equipo lento se
+// acumulan en la memoria de la GPU sin límite.
 function mostrar() {
+  enVuelo++;
   const b = lienzo.transferToImageBitmap();
   postMessage({ tipo: 'cuadro', b }, [b]);
 }
 
 const web = {
   abrir(t, n, w, h, esGpu, tam) {
-    const k = seguir.lugar, z = Math.min(k.w / w, k.h / h), aw = esGpu ? Math.round(w * z) : w, ah = esGpu ? Math.round(h * z) : h;
+    // La GPU dibuja a lo sumo a 960 de ancho, también en pantallas muy densas.
+    const k = seguir.lugar, z = Math.min(k.w / w, k.h / h, Math.max(960 / w, 1)), aw = esGpu ? Math.round(w * z) : w, ah = esGpu ? Math.round(h * z) : h;
     lienzo = new OffscreenCanvas(aw, ah);
     if (esGpu) { gl = lienzo.getContext('webgl2', { alpha: false, antialias: true, depth: true }); if (!gl) return 0; }
     else ctx = lienzo.getContext('2d', { alpha: false });
@@ -73,12 +77,17 @@ function atender(r) {
   else reloj = ms > 0 ? setTimeout(paso, ms) : null;
 }
 function correr(f) { try { atender(f()); } catch (e) { fin = true; vaciar(); postMessage({ tipo: 'fin', codigo: -1, error: String(e.stack || e) }); } }
-function paso() { reloj = null; if (pausa) debe = true; else if (!fin) correr(() => p.paso()); }
+function paso() { reloj = null; if (pausa || enVuelo >= 2) debe = true; else if (!fin) correr(() => p.paso()); }
 
 onmessage = ({ data: m }) => {
   if (m.tipo === 'evento') { if (ventana && !fin) p.x.duna_web_evento(...m.e); return; }
   if (m.tipo === 'pausa') {  // la página no se ve: el programa no avanza ni gasta batería
     pausa = m.si;
+    if (!pausa && debe) { debe = false; paso(); }
+    return;
+  }
+  if (m.tipo === 'visto') {
+    enVuelo--;
     if (!pausa && debe) { debe = false; paso(); }
     return;
   }

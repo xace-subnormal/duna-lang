@@ -9,7 +9,4 @@ export const PROGRAMAS = [
   { id: 'bastion', ruta: '/duna/examples/bastion_gpu/bastion_gpu.duna', es: 'Bastión 3D', en: 'Bastion 3D',
     archivos: ['bastion_gpu/gpu', 'bastion_gpu/tacto', 'bastion/nivel', 'bastion/simulacion', 'bastion/dibujo', 'bastion/luz', 'bastion/texturas'].map((x) => `/duna/examples/${x}.duna`),
     nota: { es: 'Haz clic para mirar con el ratón. WASD mueve, clic dispara, espacio salta. En un teléfono, con los dedos.', en: 'Click to look around. WASD moves, click shoots, space jumps. On a phone, use your fingers.' } },
-  { id: 'forest', ruta: '/duna/examples/forest/forest.duna', es: 'Bosque', en: 'Forest',
-    archivos: ['terreno', 'sonidos'].map((x) => `/duna/examples/forest/${x}.duna`), binarios: '/duna/examples/forest/',
-    nota: { es: 'GPU, física, animación y sonido. WASD camina, E da un hachazo, las flechas giran la cámara.', en: 'GPU, physics, animation and sound. WASD walks, E swings the axe, arrows turn the camera.' } },
 ];

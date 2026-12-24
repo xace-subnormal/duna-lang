@@ -13,7 +13,8 @@ textos, binarios = {}, {}
 
 def agregar(origen, destino):
     for p in sorted((raiz / origen).rglob("*")):
-        if not p.is_file():
+        # El bosque es demasiado exigente para una página: no se ofrece.
+        if not p.is_file() or "forest" in p.relative_to(raiz).parts:
             continue
         ruta = f"{destino}/{p.relative_to(raiz / origen).as_posix()}"
         if p.suffix in (".duna", ".toml", ".lock", ".csv", ".json", ".txt"):

@@ -243,6 +243,7 @@ async function ejecutar() {
     else if (m.tipo === 'cuadro') {
       if (lienzo.width !== m.b.width || lienzo.height !== m.b.height) { lienzo.width = m.b.width; lienzo.height = m.b.height; }
       bitmap.transferFromImageBitmap(m.b);
+      requestAnimationFrame(() => mio.postMessage({ tipo: 'visto' }));
     } else if (m.tipo === 'ventana') {
       vista = m;
       bitmap ??= lienzo.getContext('bitmaprenderer', { alpha: false });
