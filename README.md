@@ -34,6 +34,29 @@ init {
 }
 ```
 
+## Install
+
+Linux (x86_64):
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/xace-subnormal/duna-lang/main/install.sh | sh
+```
+
+Windows 10 and 11 (in PowerShell):
+
+```powershell
+irm https://raw.githubusercontent.com/xace-subnormal/duna-lang/main/install.ps1 | iex
+```
+
+No administrator rights and nothing to compile. Then `dunac jit program.duna` runs a
+program. Running the command again updates Duna. `dunac run` and `dunac build` also
+need a C compiler (`gcc` or `clang`), and on Linux windows need SDL3.
+
+You can also download it by hand from the
+[latest release](https://github.com/xace-subnormal/duna-lang/releases/latest), which has
+the Android apps too, or [build it from source](#building-from-source). Where it is
+installed and how to remove it: [BIBLIA.md](BIBLIA.md#instalar) (in Spanish).
+
 ## Where to start
 
 - **[Tutorial: Duna from zero to expert](tutorial/en/README.md)**: 16 chapters with
@@ -78,7 +101,7 @@ tables; `palabras` and `texto` also use more memory than C. The full tables, wit
 memory, compile times and Lua 5.4, and the script to reproduce them are in
 [bench/lenguajes](bench/lenguajes/).
 
-## Installation
+## Building from source
 
 You need LLVM 21 or 23 with its development files (`llvm-config` on the PATH), a
 C++17 compiler and a C compiler (`cc`, which also links the programs). For windows,

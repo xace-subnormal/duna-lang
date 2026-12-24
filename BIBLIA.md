@@ -11,6 +11,7 @@ estándar. Los mensajes de error salen en inglés, o en español si el sistema e
 español (`LANG=es_...`); `DUNA_LANG=es` o `--lang=es` (y `en`) lo eligen a mano.
 Este documento está en español, con los mensajes en español.
 
+- [Instalar](#instalar)
 - [Comandos](#comandos)
 - [El lenguaje en una página](#el-lenguaje-en-una-página)
 - [Biblioteca estándar](#biblioteca-estándar)
@@ -29,6 +30,35 @@ Este documento está en español, con los mensajes en español.
 - [Dialecto MLIR](#dialecto-mlir)
 - [Cómo está hecho](#cómo-está-hecho)
 - [Plataformas](#plataformas)
+
+## Instalar
+
+En Linux (x86_64, con glibc 2.35 o posterior, o con musl) y en Windows 10 y 11 (en
+PowerShell), los binarios del último release se instalan con:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/xace-subnormal/duna-lang/main/install.sh | sh
+```
+
+```powershell
+irm https://raw.githubusercontent.com/xace-subnormal/duna-lang/main/install.ps1 | iex
+```
+
+Los dos comprueban la suma SHA-256 de la descarga y que `dunac` ande antes de reemplazar
+una instalación anterior. Repetir el comando actualiza.
+
+| | Linux | Windows |
+|---|---|---|
+| Dónde queda | `~/.local/share/duna`, con un enlace en `~/.local/bin/dunac` | `%LOCALAPPDATA%\Duna`, con su `bin` en el PATH del usuario |
+| Otra carpeta | `DUNA_HOME`, y `DUNA_BIN` para el enlace | `$env:DUNA_HOME` |
+| Otra versión | `DUNA_VERSION=0.14.3` | `$env:DUNA_VERSION = '0.14.3'` |
+| Quitarla | `curl ... \| sh -s -- --uninstall` | `$env:DUNA_UNINSTALL = 1` y el mismo comando |
+
+En Linux las variables van delante de `sh`: `curl ... | DUNA_VERSION=0.14.3 sh`.
+
+Es la versión JIT (ver [release/LEEME.md](release/LEEME.md)): `dunac jit` no necesita nada
+más; `dunac run` y `dunac build` necesitan un compilador de C. Para compilar Duna desde el
+código, ver el [README](README.es.md#compilar-desde-el-código).
 
 ## Comandos
 

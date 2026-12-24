@@ -34,6 +34,30 @@ init {
 }
 ```
 
+## Instalar
+
+Linux (x86_64):
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/xace-subnormal/duna-lang/main/install.sh | sh
+```
+
+Windows 10 y 11 (en PowerShell):
+
+```powershell
+irm https://raw.githubusercontent.com/xace-subnormal/duna-lang/main/install.ps1 | iex
+```
+
+No pide permisos de administrador ni compila nada. Después, `dunac jit programa.duna`
+corre un programa. Repetir el comando actualiza Duna. `dunac run` y `dunac build`
+necesitan además un compilador de C (`gcc` o `clang`), y en Linux las ventanas necesitan
+SDL3.
+
+También puedes descargarla a mano del
+[último release](https://github.com/xace-subnormal/duna-lang/releases/latest), que trae
+además las apps de Android, o [compilarla desde el código](#compilar-desde-el-código).
+Dónde queda y cómo quitarla: [BIBLIA.md](BIBLIA.md#instalar).
+
 ## Por dónde empezar
 
 - **[Tutorial: Duna de cero a experto](tutorial/README.md)**: 16 capítulos con
@@ -77,7 +101,7 @@ programas son de un hilo, como se escriben normalmente. Donde Duna queda atrás:
 memoria, compilación y Lua 5.4, y el script para repetirlas están en
 [bench/lenguajes](bench/lenguajes/).
 
-## Instalación
+## Compilar desde el código
 
 Hace falta LLVM 21 o 23 con sus archivos de desarrollo (`llvm-config` en el PATH), un
 compilador de C++17 y uno de C (`cc`, que también enlaza los programas). Para las

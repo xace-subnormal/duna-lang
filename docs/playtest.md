@@ -4,7 +4,7 @@ Gracias por probar Duna. Lo que más sirve no es que todo funcione, sino saber
 **dónde te confundiste, qué te sorprendió y qué rompiste**. No hay preguntas tontas:
 si algo te costó, es un problema del lenguaje o de la documentación, no tuyo.
 
-**Instalación:** en Linux, ver la sección «Instalación» del [README](../README.md);
+**Instalación:** en Linux, ver la sección «Instalar» del [README](../README.es.md);
 en Windows, [WINDOWS.md](windows.md) (para los gráficos hace falta SDL3, que ya
 está en la lista de `pacman` de esa guía); en Android, las dos apps de
 [android/README.md](../android/README.md).

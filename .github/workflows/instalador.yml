@@ -1,0 +1,67 @@
+# install.sh e install.ps1 con el último release, en sistemas limpios: al cambiarlos,
+# después de publicar los binarios y a mano.
+name: instalador
+
+on:
+  push:
+    paths: [install.sh, install.ps1, .github/workflows/instalador.yml]
+  pull_request:
+    paths: [install.sh, install.ps1, .github/workflows/instalador.yml]
+  workflow_run:
+    workflows: [binarios]
+    types: [completed]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { imagen: "debian:12", prepara: "apt-get update -q && apt-get install -yq curl ca-certificates" }
+          - { imagen: "fedora:latest", prepara: "command -v tar gzip || dnf install -yq tar gzip" }
+          - { imagen: "alpine:3.21", prepara: "true" }  # sin curl: prueba wget
+    container: ${{ matrix.imagen }}
+    steps:
+      - uses: actions/checkout@v7
+      - run: ${{ matrix.prepara }}
+      - name: instalar, actualizar y quitar
+        run: |
+          sh -eu < install.sh
+          sh -eu < install.sh
+          out=$("$HOME/.local/bin/dunac" jit "$HOME/.local/share/duna/examples/hola.duna")
+          echo "$out"
+          [ "$(echo "$out" | tail -n 1)" = "contador: 5" ]
+          sh -s -- --uninstall < install.sh
+          [ ! -e "$HOME/.local/share/duna" ] && [ ! -L "$HOME/.local/bin/dunac" ]
+
+  windows:
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shell: [powershell, pwsh]  # 5.1, la que trae Windows, y la 7
+    defaults:
+      run:
+        shell: ${{ matrix.shell }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: instalar y actualizar
+        run: |
+          Get-Content -Raw install.ps1 | iex
+          Get-Content -Raw install.ps1 | iex
+          $out = dunac jit "$env:LOCALAPPDATA\Duna\examples\hola.duna"
+          $out
+          if ($LASTEXITCODE -ne 0 -or $out[-1] -ne 'contador: 5') { exit 1 }
+          $p = [Environment]::GetEnvironmentVariable('Path', 'User') -split ';'
+          if (@($p -eq "$env:LOCALAPPDATA\Duna\bin").Count -ne 1) { throw 'PATH' }
+      - name: quitar
+        run: |
+          $env:DUNA_UNINSTALL = 1
+          Get-Content -Raw install.ps1 | iex
+          if (Test-Path "$env:LOCALAPPDATA\Duna") { throw 'quedó la carpeta' }
+          if ([Environment]::GetEnvironmentVariable('Path', 'User') -like '*\Duna\bin*') { throw 'PATH' }

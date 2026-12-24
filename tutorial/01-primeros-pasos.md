@@ -5,10 +5,21 @@ herramientas que vas a usar en el resto del tutorial.
 
 ## Instalar
 
-**La forma más rápida de empezar** es la versión JIT de `dunac`, de la [página
-de releases](https://github.com/xace-subnormal/duna-lang/releases) (para Linux y
-Windows): la descomprimes y corres los programas con `bin/dunac jit programa.duna`,
-sin instalar nada más. Duna es un lenguaje **compilado**: `dunac` convierte los
+**La forma más rápida de empezar** es la versión JIT de `dunac`. En Linux:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/xace-subnormal/duna-lang/main/install.sh | sh
+```
+
+Y en Windows, en PowerShell:
+
+```powershell
+irm https://raw.githubusercontent.com/xace-subnormal/duna-lang/main/install.ps1 | iex
+```
+
+Con eso corres los programas con `dunac jit programa.duna`, sin instalar nada más.
+También puedes descargarla a mano de la [página de
+releases](https://github.com/xace-subnormal/duna-lang/releases). Duna es un lenguaje **compilado**: `dunac` convierte los
 programas a código de máquina con LLVM, y normalmente a un ejecutable. La versión
 JIT hace lo mismo en memoria y corre el código en el acto, así que no necesita un
 compilador de C.
