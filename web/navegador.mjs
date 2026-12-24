@@ -1,6 +1,7 @@
 // Prueba la página en un Chromium sin ventana: abre cada programa, revisa que dibuje o
 // escriba, usa el teclado, el ratón y el editor, y no admite errores en la consola.
 //   CHROMIUM=/ruta/a/chromium node web/navegador.mjs [carpeta para las capturas] [casos]
+// SITIO=https://... prueba la página publicada en vez de build/web/sitio.
 // casos: una expresión regular con los nombres (así se corren partes a la vez).
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
@@ -19,7 +20,7 @@ const srv = http.createServer((q, r) => {
   fs.createReadStream(f).pipe(r);
 }).listen(0, '127.0.0.1');
 await new Promise((f) => srv.once('listening', f));
-const base = `http://127.0.0.1:${srv.address().port}/duna-lang/`;
+const base = process.env.SITIO || `http://127.0.0.1:${srv.address().port}/duna-lang/`;
 
 const perfil = fs.mkdtempSync(path.join(os.tmpdir(), 'duna-web-'));
 const nav = spawn(process.env.CHROMIUM || 'chromium', ['--headless=new', '--no-sandbox', '--remote-debugging-port=0', '--use-gl=angle',
@@ -45,7 +46,7 @@ const dormir = (ms) => new Promise((f) => setTimeout(f, ms));
 const hasta = async (e, que, ms = 10000) => { for (const t = Date.now(); Date.now() - t < ms; await dormir(100)) if (await js(e)) return; throw new Error(`no pasó: ${que}; estado: ${await js("$('estado').textContent + ' | ' + $('consola').textContent.slice(0, 500)".replaceAll('$(', 'document.getElementById('))}`); };
 const foto = async (f, toda) => { if (fotos) fs.writeFileSync(path.join(fotos, f + '.png'), Buffer.from((await c('Page.captureScreenshot', { captureBeyondViewport: !!toda })).data, 'base64')); };
 const tam = (w, h, movil = false) => c('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: 1, mobile: movil });
-const abrir = async (h) => { await c('Page.navigate', { url: 'about:blank' }); await c('Page.navigate', { url: base + h }); await dormir(200); };
+const abrir = async (h) => { await c('Page.navigate', { url: 'about:blank' }); await c('Page.navigate', { url: base + h }); await hasta("document.readyState === 'complete' && document.querySelector('#muestras button') !== null", 'cargar la página', 30000); };
 const con = "document.getElementById('consola').textContent", est = "document.getElementById('estado').textContent";
 // Los colores distintos del cuadro que se ve: un cuadro vacío tiene uno.
 const colores = "(async()=>{const l=document.getElementById('lienzo');if(document.getElementById('pantalla').hidden)return 0;const b=await createImageBitmap(l),o=new OffscreenCanvas(64,36),x=o.getContext('2d');x.drawImage(b,0,0,64,36);return new Set(new Uint32Array(x.getImageData(0,0,64,36).data.buffer)).size})()";
@@ -98,6 +99,7 @@ await caso('idioma', async () => { await js("document.getElementById('idioma').c
 await caso('fallos', async () => { await abrir('#p=errors'); await hasta(`/in stock: 1/.test(${con}) && /keeps running/.test(${con})`, 'terminar'); });
 await caso('vida', async () => { await abrir('#p=life'); await hasta(`${colores}.then(n=>n>5)`, 'dibujar'); return `${await cuadros(2)} cuadros/s`; });
 await caso('enlace', async () => {
+  await abrir('#p=hello');
   await js(`{const f=document.getElementById('fuente');f.focus();f.select();document.execCommand('insertText',false,'init {\\n    print("ñandú", 6 * 7)\\n}\\n')}`);
   await js("document.getElementById('compartir').click()"); await dormir(400);
   const h = await js('location.hash');
