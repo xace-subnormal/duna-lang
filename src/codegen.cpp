@@ -1221,6 +1221,7 @@ declare void @duna_fixed(ptr, double, i64) nounwind
 declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 declare void @llvm.memmove.p0.p0.i64(ptr, ptr, i64, i1)
 declare void @duna_parallel_for(ptr, ptr, i64) nounwind
+declare void @duna_parallel_for_x(ptr, ptr, i64, i64) nounwind
 declare void @llvm.assume(i1 noundef)
 declare zeroext i1 @duna_par_vale(i64) nounwind
 declare void @duna_arena_load(i64) nounwind

@@ -246,8 +246,10 @@ threads, and each result goes to its position: the slice is the same with any
 number of threads. On the machine where this tutorial was written, the whole
 program takes about 200 ms with one thread and about 50 ms with eight.
 
-For it to be split, the pipeline's functions must have no effects (like `print`)
-and the result must not contain strings or slices.
+For it to be split, the pipeline's functions must have no effects (like
+`print`). If each element is expensive (it has its own loop inside: another
+pipeline or a `fold`), as many elements as threads is enough: `range(48) |>
+map(h => simulate(h))` splits the 48 simulations, even if each returns a slice.
 
 The same goes for integer reductions: `sum`, `count`, `min` and `max`, and the
 `fold`s that only add (or multiply, or take the minimum or maximum of) something

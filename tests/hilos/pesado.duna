@@ -1,0 +1,40 @@
+// Un map con pocos elementos caros se reparte de a uno (PAR_PESADO), y si sus
+// resultados tienen slices o textos, los ayudantes le entregan su memoria
+// temporal al proceso (PAR_ENTREGAR). El resultado es el mismo que en orden.
+type Fila { id: int, v: []float }
+
+fn cola(h: int, n: int) []float = fold(range(n), [0.0], (acc, t) => acc + [acc[len(acc) - 1] * 0.9 + float(h + t)])
+
+fn suma(xs: []float) float = xs |> sum
+
+arena A {
+    data Vuelta: int = 0
+    data Total: float = 0.0
+}
+
+process calcular
+    on     tick(1ms)
+    update Vuelta, Total
+= {
+    // 48 elementos (como las cabezas de GDN), cada uno con su propio bucle
+    let colas = range(48) |> map(h => cola(h + Vuelta, 64))
+    let textos = range(40) |> map(i => join(range(30) |> map(j => str(i * j + Vuelta)), ","))
+    let filas = range(32) |> map(i => Fila(i, range(100) |> map(j => float(i * j))))
+    let anidado = range(16) |> map(i => range(16) |> map(j => range(j + 1) |> map(k => i + k)))
+    let t = (colas |> map(c => suma(c)) |> sum)
+        + float(textos |> map(s => len(s)) |> sum)
+        + (filas |> map(f => suma(f.v) + float(f.id)) |> sum)
+        + float(anidado |> map(a => a |> map(b => b |> sum) |> sum) |> sum)
+    Total = Total + t
+    Vuelta = Vuelta + 1
+    if Vuelta == 20 {
+        print(fixed(Total, 3))
+        print(colas[47][64], textos[39][0:12], filas[31].v[99], anidado[15][15][15])
+        // un índice fuera de rango dentro de un tramo: el fallo llega al proceso
+        let malo = [1, 2, 3]
+        let r = range(24) |> map(i => range(10) |> map(j => malo[(i + j) % 5]))
+        print(len(r))
+    }
+}
+
+init { load A; start calcular on error exit }

@@ -160,7 +160,8 @@ bool CG::parSafe(Expr* e, const BindMap& binds) {
 // variables visibles (y las ligaduras y copias de trabajo) más los valores extra, y la
 // llama con duna_parallel_for. cuerpo genera, dentro de esa función, el trabajo de un
 // tramo [%lo, %hi), con los valores extra ya cargados del contexto.
-void CG::parallelFor(const std::vector<Val>& extra, const Val& n, const std::function<void(const std::vector<Val>&)>& cuerpo) {
+void CG::parallelFor(const std::vector<Val>& extra, const Val& n, const std::function<void(const std::vector<Val>&)>& cuerpo,
+                     int flags) {
     // Contexto: las variables visibles, las copias de trabajo del proceso y los valores extra.
     std::map<std::string, Val> vars;
     for (auto& sc : scopes)
@@ -278,7 +279,69 @@ void CG::parallelFor(const std::vector<Val>& extra, const Val& n, const std::fun
     curFn = sFn;
     curProc = sProc;
 
-    emit("call void @duna_parallel_for(ptr " + name + ", ptr " + ctx + ", i64 " + n.r + ")");
+    if (flags)
+        emit("call void @duna_parallel_for_x(ptr " + name + ", ptr " + ctx + ", i64 " + n.r + ", i64 " +
+             std::to_string(flags) + ")");
+    else
+        emit("call void @duna_parallel_for(ptr " + name + ", ptr " + ctx + ", i64 " + n.r + ")");
+}
+
+// ¿Es caro calcular un elemento? Sí si adentro hay un bucle: una tubería o una
+// función incluida que recorre un slice, o una llamada a una fn que lo tiene (o que
+// se llama a sí misma). Entonces conviene repartir aunque haya pocos elementos, de a
+// uno: un map de 48 cabezas, cada una con su secuencia entera. Lo barato (cuentas,
+// índices, un campo) no lo es: ahí repartir de a pocos cuesta más que calcular.
+static bool fnPesada(const FnDecl* f, std::set<const FnDecl*>& visto);
+
+static bool exprPesada(const Expr* e, std::set<const FnDecl*>& visto) {
+    if (!e) return false;
+    if (e->k == EK::Call && !e->fn && !e->st) {
+        static const std::set<std::string> bucles = {
+            "map", "filter", "fold", "sum", "count", "range", "zip", "sort", "sort_desc", "sort_by", "unique",
+            "group_by", "min_by", "max_by", "sum_by", "chunks", "join", "split", "replace", "keys", "values"};
+        if (bucles.count(e->s)) return true;
+        // min y max de una tubería (con un argumento) recorren; min(a, b) no
+        if ((e->s == "min" || e->s == "max") && e->a.size() == 1) return true;
+    }
+    if (e->fn && !e->fn->isExtern && fnPesada(e->fn, visto)) return true;
+    for (auto& a : e->a)
+        if (exprPesada(a.get(), visto)) return true;
+    for (auto& st : e->stmts)
+        if (exprPesada(st->e.get(), visto) || exprPesada(st->target.get(), visto)) return true;
+    return false;
+}
+
+static bool fnPesada(const FnDecl* f, std::set<const FnDecl*>& visto) {
+    if (!visto.insert(f).second) return true;  // se llama a sí misma: es un bucle
+    bool r = exprPesada(f->body.get(), visto);
+    visto.erase(f);
+    return r;
+}
+
+bool CG::pesado(const Expr* f, const BindMap& binds) {
+    std::set<const FnDecl*> visto;
+    if (f->k == EK::Lambda) {
+        if (exprPesada(f->a[0].get(), visto)) return true;
+    } else if (f->fn && fnPesada(f->fn, visto))
+        return true;
+    // Un parámetro función ligado: lo decide la función ligada.
+    std::function<bool(const Expr*)> llamaLigada = [&](const Expr* e) {
+        if (!e) return false;
+        if (e->callParam) {
+            auto it = binds.find(e->s);
+            if (it != binds.end()) {
+                const Expr* bf = it->second->f;
+                std::set<const FnDecl*> v2;
+                if (bf->k == EK::Lambda ? exprPesada(bf->a[0].get(), v2) : (bf->fn && fnPesada(bf->fn, v2))) return true;
+            }
+        }
+        for (auto& a : e->a)
+            if (llamaLigada(a.get())) return true;
+        for (auto& st : e->stmts)
+            if (llamaLigada(st->e.get())) return true;
+        return false;
+    };
+    return llamaLigada(f->k == EK::Lambda ? f->a[0].get() : nullptr);
 }
 
 // Una reducción de enteros sobre una tubería de map y filter, repartida entre hilos:
@@ -501,7 +564,13 @@ Val CG::parallelMap(Expr* e, Slot* s, bool soaOut) {
     }
     if (maps.empty()) return none;
     Type et = e->ty.elem(0);
-    if (outOfLine(et) || et.k == TK::Enum) return none;
+    // Un elemento con slices o textos apunta a la memoria temporal de quien lo calculó:
+    // con PAR_ENTREGAR, los ayudantes se la pasan al hilo que llama (ver el runtime).
+    // Los enums todavía no.
+    if (et.k == TK::Enum || ((s || soaOut) && outOfLine(et))) return none;
+    int flags = outOfLine(et) ? 2 : 0;
+    for (Expr* f : maps)
+        if (pesado(f, binds)) flags |= 1;
     bool isRange = src->k == EK::Call && !src->fn && !src->st && src->s == "range";
     bool isSoa = src->k == EK::Name && src->slot && src->slot->soa;
     if (!isRange && !isSoa && (src->ty.k != TK::Slice || outOfLine(src->ty.elem(0)))) return none;
@@ -547,7 +616,7 @@ Val CG::parallelMap(Expr* e, Slot* s, bool soaOut) {
                  if (soaOut) soaStore(coerce(x, et), obuf.r, on.r, i.r);
                  else emit("store " + lty(et) + " " + coerce(x, et).r + ", ptr " + elemPtr(et, obuf.r, i.r).r);
              });
-    });
+    }, flags);
     return makeSlice(buf, n.r, et);
 }
 

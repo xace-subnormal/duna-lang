@@ -248,7 +248,9 @@ de hilos. En la máquina donde se escribió este tutorial, el programa completo
 tarda unos 200 ms con un hilo y unos 50 ms con ocho.
 
 Para que se reparta, las funciones de la tubería no deben tener efectos (como
-`print`) y el resultado no debe contener strings ni slices.
+`print`). Si cada elemento es caro (adentro tiene su propio bucle: otra tubería o
+un `fold`), alcanza con tantos elementos como hilos: `range(48) |> map(h =>
+simular(h))` reparte las 48 simulaciones, aunque cada una devuelva un slice.
 
 Lo mismo pasa con las reducciones de enteros: `sum`, `count`, `min` y `max`, y
 los `fold` que solo suman (o multiplican, o toman el mínimo o el máximo) algo que

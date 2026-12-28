@@ -1207,6 +1207,20 @@ static bool par_failed;
 static char par_msg[320];
 static int64_t par_min = 10000;
 
+// Modos de un reparto (los elige el compilador para cada map):
+// PAR_PESADO: cada elemento es caro (adentro hay bucles: tuberías, fold, recursión),
+//   así que se reparte desde tantos elementos como hilos, en tramos de hasta 1.
+// PAR_ENTREGAR: el resultado apunta a memoria temporal (elementos con slices o
+//   textos). Los ayudantes no la vacían al terminar cada tramo: al final del
+//   reparto le entregan sus bloques al hilo que llamó, que los libera junto con su
+//   propia memoria temporal, al terminar el proceso.
+#define PAR_PESADO 1
+#define PAR_ENTREGAR 2
+static int64_t par_flags;
+static struct Chunk *par_entregados;  // bloques de los ayudantes, con par_mu
+static void par_entregar(void);
+static void par_recibir(void);
+
 // Dentro de un tramo (en cualquier hilo), un parallel_for anidado corre ahí mismo,
 // sin tocar el estado compartido.
 static _Thread_local bool par_inside;
@@ -1229,8 +1243,10 @@ static void par_run(bool helper) {
             atomic_store(&par_next, par_n);  // los demás tramos no hace falta calcularlos
         }
         fail_jmp = saved;
-        if (helper) scratch_reset();  // el resultado no apunta a la memoria temporal
+        // El resultado no apunta a la memoria temporal, salvo con PAR_ENTREGAR.
+        if (helper && !(par_flags & PAR_ENTREGAR)) scratch_reset();
     }
+    if (helper && (par_flags & PAR_ENTREGAR)) par_entregar();
     par_inside = false;
 }
 
@@ -1297,24 +1313,60 @@ static int par_threads(void) {
     return par_helpers + 1;
 }
 
-void duna_parallel_for(ParFn fn, void *ctx, int64_t n) {
+static void par_go_x(ParFn fn, void *ctx, int64_t n, int64_t chunk, int64_t flags);
+
+void duna_parallel_for_x(ParFn fn, void *ctx, int64_t n, int64_t flags) {
     if (par_inside || !par_init()) {
         fn(ctx, 0, n);
         return;
     }
     // Sin ayudantes, con pocos elementos o si otro proceso los está usando: en este hilo.
-    if (par_helpers == 0 || n < par_min || pthread_mutex_trylock(&par_busy) != 0) {
+    // Un map pesado con menos elementos que hilos tampoco: dejaría hilos sin usar, y
+    // los repartos de adentro (sus tuberías) ya no se podrían repartir.
+    int64_t minimo = (flags & PAR_PESADO) ? par_helpers + 1 : par_min;
+    if (par_helpers == 0 || n < minimo || pthread_mutex_trylock(&par_busy) != 0) {
         fn(ctx, 0, n);
         return;
     }
     int64_t c = n / (4 * (par_helpers + 1));
-    par_go(fn, ctx, n, c < 256 ? 256 : c);
+    if (flags & PAR_PESADO) c = c < 1 ? 1 : c;
+    else c = c < 256 ? 256 : c;
+    par_go_x(fn, ctx, n, c, flags);
+}
+
+void duna_parallel_for(ParFn fn, void *ctx, int64_t n) { duna_parallel_for_x(fn, ctx, n, 0); }
+
+// Al final de un reparto con PAR_ENTREGAR, en un ayudante: sus bloques temporales
+// (con los resultados) pasan a par_entregados, y empieza con la memoria vacía.
+static void par_entregar(void) {
+    Chunk *c = scratch;
+    if (!c || (c->used == 0 && !c->next)) return;
+    Chunk *fin = c;
+    while (fin->next) fin = fin->next;
+    mu_lock(&par_mu);
+    fin->next = par_entregados;
+    par_entregados = c;
+    mu_unlock(&par_mu);
+    scratch = NULL;
+    crecientes_olvidar();
+}
+
+// En el hilo que llamó: los bloques entregados se liberan con su memoria temporal.
+static void par_recibir(void) {
+    mu_lock(&par_mu);
+    Chunk *c = par_entregados;
+    par_entregados = NULL;
+    mu_unlock(&par_mu);
+    retirar(c);
 }
 
 // Reparte n elementos en tramos de chunk entre los ayudantes y este hilo. Llamar con
 // par_busy tomado (lo suelta al terminar).
-static void par_go(ParFn fn, void *ctx, int64_t n, int64_t chunk) {
+static void par_go(ParFn fn, void *ctx, int64_t n, int64_t chunk) { par_go_x(fn, ctx, n, chunk, 0); }
+
+static void par_go_x(ParFn fn, void *ctx, int64_t n, int64_t chunk, int64_t flags) {
     mu_lock(&par_mu);
+    par_flags = flags;
     par_fn = fn;
     par_ctx = ctx;
     par_n = n;
@@ -1332,6 +1384,7 @@ static void par_go(ParFn fn, void *ctx, int64_t n, int64_t chunk) {
     char msg[320];
     snprintf(msg, sizeof msg, "%s", par_msg);
     mu_unlock(&par_mu);
+    if (flags & PAR_ENTREGAR) par_recibir();  // antes de soltar los ayudantes
     pthread_mutex_unlock(&par_busy);
     if (failed) failure(msg);
 }

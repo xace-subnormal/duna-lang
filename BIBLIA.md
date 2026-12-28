@@ -2089,9 +2089,23 @@ posición, así que el resultado es el mismo con cualquier cantidad de hilos. Se
 reparte solo si las funciones no tienen efectos (`print`, `error`...) ni llaman a
 C (una `fn` `extern`, un bloque `unsafe`, o una `fn` que llega a alguna de ellas,
 también pasada por nombre como en `map(f)`: C puede tener estado y no ser seguro
-entre hilos), y el resultado no contiene strings ni slices; si un tramo falla (un índice fuera de
+entre hilos); si un tramo falla (un índice fuera de
 rango), el fallo se lanza en el proceso cuando terminan todos. Si otro proceso ya
 está usando los hilos auxiliares, la tubería corre en el hilo propio.
+
+**Elementos caros.** Si calcular cada elemento lleva un bucle (una tubería, un
+`fold`, una función incluida que recorre un slice, o una `fn` que tiene alguno o
+que se llama a sí misma), el `map` se reparte aunque tenga pocos elementos, desde
+tantos como hilos, y en tramos de hasta un elemento: `range(48) |> map(h =>
+cabeza(h))`, con una secuencia entera por cabeza, usa los 8 hilos. Con menos
+elementos que hilos va en orden, para que se repartan los `map` de adentro.
+
+**Resultados con slices o textos** (`[]float`, `string`, un struct con un slice)
+también se reparten: cada hilo auxiliar arma sus elementos en su memoria temporal
+y, al terminar el reparto, se la entrega al proceso, que la libera con la suya al
+terminar. No se copia nada. Esto vale para los resultados temporales: un `map`
+que se asigna directo a un dato (`Xs = ... |> map(...)`) con elementos así, o uno
+que da enums, todavía corre en el hilo propio.
 
 Las **reducciones de enteros** (`int`, `i32`, `u8`) también se reparten: `sum`,
 `count`, `min` y `max` de una tubería de `map` y `filter`, y los `fold` de la forma

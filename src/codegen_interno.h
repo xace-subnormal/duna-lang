@@ -521,7 +521,9 @@ private:
     Val convert(const Val& v, const Type& to);
     int parN = 0;
     Val parallelMap(Expr* e, Slot* s, bool soaOut = false);
-    void parallelFor(const std::vector<Val>& extra, const Val& n, const std::function<void(const std::vector<Val>&)>& cuerpo);
+    void parallelFor(const std::vector<Val>& extra, const Val& n, const std::function<void(const std::vector<Val>&)>& cuerpo,
+                     int flags = 0);
+    static bool pesado(const Expr* e, const BindMap& binds);
     Val parallelReduce(Expr* e, const std::string& n, const Type& T, const Val* init = nullptr);
     int parDepth = 0;  // > 0 mientras se genera una función de tramo
     std::vector<std::string> tailParams;
