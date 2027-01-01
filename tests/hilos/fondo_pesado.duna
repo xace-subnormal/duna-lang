@@ -1,0 +1,29 @@
+// Un proceso de fondo que reparte un map con slices y textos: lo que le entregan los
+// ayudantes dura hasta que el trabajo se publica.
+arena A {
+    data V: int = 0
+    data R: [][]float = []
+    data S: []string = []
+}
+
+process calcular
+    on     tick(1ms)
+    update V
+    write  R, S
+    background
+= {
+    let k = V
+    R = range(48) |> map(h => range(200) |> map(j => float(h * j + k)))
+    S = range(40) |> map(i => join(range(30) |> map(j => str(i * j + k)), ","))
+    V = k + 1
+}
+
+process ver
+    on   changed(V)
+    read V, R, S
+= {
+    if V > 0 and V % 10 == 0 { print(V, len(R), R[47][199], S[39][0:12]) }
+    if V == 30 { exit(0) }
+}
+
+init { load A; start calcular; start ver }

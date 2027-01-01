@@ -2102,8 +2102,8 @@ elementos que hilos va en orden, para que se repartan los `map` de adentro.
 
 **Resultados con slices o textos** (`[]float`, `string`, un struct con un slice)
 también se reparten: cada hilo auxiliar arma sus elementos en su memoria temporal
-y, al terminar el reparto, se la entrega al proceso, que la libera con la suya al
-terminar. No se copia nada. Esto vale para los resultados temporales: un `map`
+y, al terminar el reparto, se la entrega al proceso, que la libera junto con la suya.
+No se copia nada. Esto vale para los resultados temporales: un `map`
 que se asigna directo a un dato (`Xs = ... |> map(...)`) con elementos así, o uno
 que da enums, todavía corre en el hilo propio.
 

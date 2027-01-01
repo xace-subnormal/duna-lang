@@ -1212,8 +1212,8 @@ static int64_t par_min = 10000;
 //   así que se reparte desde tantos elementos como hilos, en tramos de hasta 1.
 // PAR_ENTREGAR: el resultado apunta a memoria temporal (elementos con slices o
 //   textos). Los ayudantes no la vacían al terminar cada tramo: al final del
-//   reparto le entregan sus bloques al hilo que llamó, que los libera junto con su
-//   propia memoria temporal, al terminar el proceso.
+//   reparto le entregan sus bloques al hilo que llamó, que los suma a
+//   su propia memoria temporal.
 #define PAR_PESADO 1
 #define PAR_ENTREGAR 2
 static int64_t par_flags;
@@ -1351,13 +1351,19 @@ static void par_entregar(void) {
     crecientes_olvidar();
 }
 
-// En el hilo que llamó: los bloques entregados se liberan con su memoria temporal.
+// En el hilo que llamó: los bloques entregados pasan a ser los más nuevos de su memoria
+// temporal. Así los libera quien libere lo que él mismo reservó: el final del proceso,
+// la vuelta de un bucle (duna_scratch_keep) o el trabajo de un proceso de fondo.
 static void par_recibir(void) {
     mu_lock(&par_mu);
     Chunk *c = par_entregados;
     par_entregados = NULL;
     mu_unlock(&par_mu);
-    retirar(c);
+    if (!c) return;
+    Chunk *fin = c;
+    while (fin->next) fin = fin->next;
+    fin->next = scratch;
+    scratch = c;
 }
 
 // Reparte n elementos en tramos de chunk entre los ayudantes y este hilo. Llamar con

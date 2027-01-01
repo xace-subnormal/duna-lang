@@ -291,9 +291,11 @@ void CG::parallelFor(const std::vector<Val>& extra, const Val& n, const std::fun
 // se llama a sí misma). Entonces conviene repartir aunque haya pocos elementos, de a
 // uno: un map de 48 cabezas, cada una con su secuencia entera. Lo barato (cuentas,
 // índices, un campo) no lo es: ahí repartir de a pocos cuesta más que calcular.
-static bool fnPesada(const FnDecl* f, std::set<const FnDecl*>& visto);
+// Lo que ya se sabe de cada fn (true también mientras se la mira): cada una se recorre una vez.
+using Pesadas = std::map<const FnDecl*, bool>;
+static bool fnPesada(const FnDecl* f, Pesadas& visto);
 
-static bool exprPesada(const Expr* e, std::set<const FnDecl*>& visto) {
+static bool exprPesada(const Expr* e, Pesadas& visto) {
     if (!e) return false;
     if (e->k == EK::Call && !e->fn && !e->st) {
         static const std::set<std::string> bucles = {
@@ -311,15 +313,14 @@ static bool exprPesada(const Expr* e, std::set<const FnDecl*>& visto) {
     return false;
 }
 
-static bool fnPesada(const FnDecl* f, std::set<const FnDecl*>& visto) {
-    if (!visto.insert(f).second) return true;  // se llama a sí misma: es un bucle
-    bool r = exprPesada(f->body.get(), visto);
-    visto.erase(f);
-    return r;
+static bool fnPesada(const FnDecl* f, Pesadas& visto) {
+    auto [it, nueva] = visto.emplace(f, true);
+    if (!nueva) return it->second;  // ya se sabe, o se llama a sí misma: es un bucle
+    return it->second = exprPesada(f->body.get(), visto);
 }
 
 bool CG::pesado(const Expr* f, const BindMap& binds) {
-    std::set<const FnDecl*> visto;
+    Pesadas visto;
     if (f->k == EK::Lambda) {
         if (exprPesada(f->a[0].get(), visto)) return true;
     } else if (f->fn && fnPesada(f->fn, visto))
@@ -331,7 +332,7 @@ bool CG::pesado(const Expr* f, const BindMap& binds) {
             auto it = binds.find(e->s);
             if (it != binds.end()) {
                 const Expr* bf = it->second->f;
-                std::set<const FnDecl*> v2;
+                Pesadas v2;
                 if (bf->k == EK::Lambda ? exprPesada(bf->a[0].get(), v2) : (bf->fn && fnPesada(bf->fn, v2))) return true;
             }
         }
